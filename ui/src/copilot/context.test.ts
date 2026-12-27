@@ -62,4 +62,7 @@ test('serializeCopilotContext trims oversized context safely within 2200 chars',
   const serialized = serializeCopilotContext(huge);
   expect(serialized.length).toBeLessThanOrEqual(2_200);
   expect(() => assertContextSafe(serialized)).not.toThrow();
+  const parsed: unknown = JSON.parse(serialized);
+  expect(typeof parsed).toBe('object');
+  expect(parsed).not.toBeNull();
 });

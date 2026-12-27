@@ -51,6 +51,9 @@ const DRAFT_TX_KINDS = new Set<string>([
   'dispute_sim',
 ]);
 
+const isDraftTxKind = (value: unknown): value is CopilotDraftTxKind =>
+  typeof value === 'string' && DRAFT_TX_KINDS.has(value);
+
 const MAX_SYSTEM_PROMPT_CHARS = 6_500;
 const ACTION_FENCE_RE = /```xln-action\s*\r?\n([\s\S]*?)```/gi;
 
@@ -111,7 +114,7 @@ export function parseCopilotAction(raw: unknown): CopilotAction | null {
     const txKind = raw['kind'];
     const rationale = nonEmpty(raw['rationale'], 280);
     const paramsRaw = raw['params'];
-    if (typeof txKind !== 'string' || !DRAFT_TX_KINDS.has(txKind) || !rationale || !isRecord(paramsRaw)) {
+    if (!isDraftTxKind(txKind) || !rationale || !isRecord(paramsRaw)) {
       return null;
     }
     const params: Record<string, string | number> = {};
@@ -121,7 +124,7 @@ export function parseCopilotAction(raw: unknown): CopilotAction | null {
     }
     return {
       type: 'draft_tx',
-      kind: txKind as CopilotDraftTxKind,
+      kind: txKind,
       rationale,
       params,
     };

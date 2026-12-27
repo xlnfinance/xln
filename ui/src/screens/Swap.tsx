@@ -586,12 +586,12 @@ export function Swap() {
       const deal = `${amountInputText(prepared.effectiveGive, giveMeta.decimals)} ${giveMeta.symbol} for ${amountInputText(prepared.effectiveWant, wantMeta.decimals)} ${wantMeta.symbol}`;
       noticeOrderWaits(
         plan.mode === 'cross' ? plan.crossJurisdictionIntent.orderId : plan.offerId,
-        `${mode === 'cross' ? 'Cross-network swap submitted' : 'Order placed'}: ${deal}. It waits until it is filled.`,
+        `${mode === 'cross' ? 'Cross-Jurisdiction swap submitted' : 'Order placed'}: ${deal}. It waits until it is filled.`,
       );
       setGiveText('');
       setWantText('');
     } catch (error) {
-      toast(error instanceof Error ? error.message : String(error), 'danger');
+      toast(explainWalletError(error instanceof Error ? error.message : String(error)), 'danger');
     } finally {
       placing.current = false;
       setSubmitting(false);
@@ -608,7 +608,7 @@ export function Swap() {
       useCancelRequests.getState().ask(offerId);
       toast('Cancellation requested', 'info', orderNoticeKey(offerId));
     } catch (error) {
-      toast(error instanceof Error ? error.message : String(error), 'danger');
+      toast(explainWalletError(error instanceof Error ? error.message : String(error)), 'danger');
     } finally {
       setCancelingId(null);
     }

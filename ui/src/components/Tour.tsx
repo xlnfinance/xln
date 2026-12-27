@@ -267,10 +267,43 @@ function useFollow(target: string, bubble: RefObject<HTMLElement | null>, light:
   }, [target, bubble, light]);
   useLayoutEffect(() => {
     let frame = 0;
-    const loop = (): void => { follow(); frame = requestAnimationFrame(loop); };
-    loop();
-    return () => cancelAnimationFrame(frame);
-  }, [follow]);
+    const schedule = (): void => {
+      if (frame !== 0) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        follow();
+      });
+    };
+    follow();
+    window.addEventListener('scroll', schedule, { capture: true, passive: true });
+    window.addEventListener('resize', schedule, { passive: true });
+    const viewport = window.visualViewport;
+    viewport?.addEventListener('resize', schedule, { passive: true });
+    viewport?.addEventListener('scroll', schedule, { passive: true });
+    const resizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null;
+    if (resizeObserver) {
+      resizeObserver.observe(document.body);
+      if (bubble.current) resizeObserver.observe(bubble.current);
+    }
+    const mutationObserver = typeof MutationObserver === 'function'
+      ? new MutationObserver(records => {
+          const ownBox = bubble.current;
+          const ownSpot = light.current;
+          if (records.every(r => (ownBox && ownBox.contains(r.target)) || (ownSpot && ownSpot.contains(r.target)))) return;
+          schedule();
+        })
+      : null;
+    mutationObserver?.observe(document.body, { childList: true, subtree: true, attributes: true });
+    return () => {
+      if (frame !== 0) cancelAnimationFrame(frame);
+      window.removeEventListener('scroll', schedule, true);
+      window.removeEventListener('resize', schedule);
+      viewport?.removeEventListener('resize', schedule);
+      viewport?.removeEventListener('scroll', schedule);
+      resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
+    };
+  }, [follow, bubble, light]);
 }
 
 /** The part of the screen that the wallet's own bars leave free. A sheet covers those bars. */

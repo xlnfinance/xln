@@ -182,7 +182,7 @@ export function buildCopilotLiveContext(input: Readonly<{
     alerts: {
       pendingJBatch,
       activeDisputeCount,
-      votesWanted: 0,
+      votesWanted: core?.proposals?.size ?? 0,
     },
   };
 }
@@ -191,18 +191,54 @@ export function serializeCopilotContext(context: CopilotLiveContext): string {
   const full = JSON.stringify(context);
   assertContextSafe(full);
   if (full.length <= MAX_CONTEXT_CHARS) return full;
-  const trimmed: CopilotLiveContext = {
-    ...context,
-    screen: { ...context.screen, visibleTargets: context.screen.visibleTargets.slice(0, 14) },
-    treasury: context.treasury
-      ? {
-          ...context.treasury,
-          accounts: context.treasury.accounts.slice(0, 6),
-          tokens: context.treasury.tokens.slice(0, 4),
-        }
-      : null,
-  };
-  const compact = JSON.stringify(trimmed);
-  assertContextSafe(compact);
-  return compact.slice(0, MAX_CONTEXT_CHARS);
+  // Progressively trim optional sections so the serialized context is ALWAYS valid JSON <= MAX_CONTEXT_CHARS.
+  const candidates: CopilotLiveContext[] = [
+    {
+      ...context,
+      screen: { ...context.screen, visibleTargets: context.screen.visibleTargets.slice(0, 14) },
+      treasury: context.treasury
+        ? { ...context.treasury, accounts: context.treasury.accounts.slice(0, 6), tokens: context.treasury.tokens.slice(0, 4) }
+        : null,
+    },
+    {
+      ...context,
+      screen: { ...context.screen, visibleTargets: context.screen.visibleTargets.slice(0, 6) },
+      treasury: context.treasury
+        ? { ...context.treasury, accounts: context.treasury.accounts.slice(0, 2), tokens: context.treasury.tokens.slice(0, 2) }
+        : null,
+    },
+    {
+      ...context,
+      screen: { ...context.screen, visibleTargets: [] },
+      treasury: context.treasury
+        ? { ...context.treasury, accounts: [], tokens: [] }
+        : null,
+    },
+    {
+      ...context,
+      screen: { ...context.screen, title: context.screen.title.slice(0, 40), visibleTargets: [] },
+      treasury: null,
+    },
+    {
+      screen: { pathname: context.screen.pathname.slice(0, 80), title: '', visibleTargets: [] },
+      entity: context.entity
+        ? { ...context.entity, label: context.entity.label.slice(0, 24), jurisdiction: context.entity.jurisdiction.slice(0, 24) }
+        : null,
+      treasury: null,
+      alerts: context.alerts,
+    },
+  ];
+  for (const candidate of candidates) {
+    const serialized = JSON.stringify(candidate);
+    assertContextSafe(serialized);
+    if (serialized.length <= MAX_CONTEXT_CHARS) return serialized;
+  }
+  const minimal = JSON.stringify({
+    screen: { pathname: '/', title: '', visibleTargets: [] },
+    entity: null,
+    treasury: null,
+    alerts: context.alerts,
+  });
+  assertContextSafe(minimal);
+  return minimal;
 }
