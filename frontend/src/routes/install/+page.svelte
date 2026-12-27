@@ -51,7 +51,7 @@
     const url = new URL(window.location.href);
     if (id === 'A1') url.searchParams.delete('v');
     else url.searchParams.set('v', id);
-    window.history.replaceState({}, '', url.toString());
+    window.history.replaceState(window.history.state, '', url.toString());
   }
 
   onMount(() => {
@@ -74,7 +74,11 @@
       mac = record;
       if (record.channel === 'testnet') {
         void fetch(record.url, { method: 'HEAD' })
-          .then(answer => { macBytes = Number(answer.headers.get('content-length') ?? 0); })
+          .then(answer => {
+            if (!answer.ok) return;
+            const size = Number(answer.headers.get('content-length') ?? 0);
+            if (Number.isFinite(size) && size > 0) macBytes = size;
+          })
           .catch(() => {});
       }
     });

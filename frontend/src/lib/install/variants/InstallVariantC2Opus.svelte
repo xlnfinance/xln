@@ -76,9 +76,13 @@
   }
 
   async function copy(text: string): Promise<void> {
-    await navigator.clipboard.writeText(text);
-    copied = text;
-    setTimeout(() => { if (copied === text) copied = ''; }, 1600);
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = text;
+      setTimeout(() => { if (copied === text) copied = ''; }, 1600);
+    } catch {
+      // Clipboard may be unavailable in restricted contexts.
+    }
   }
 
   /** Arrow keys move between the tabs of one list, as a screen reader announces them. */

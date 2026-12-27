@@ -39,6 +39,7 @@ import { createTestEntityImportRuntimeTx } from '../../core/qa/entity-creation-f
 import { createEmptyEnv, processRuntime } from '../../core/runtime';
 import { bootScenario, fundEntities, registerEntities } from '../../core/scenarios/harness/boot';
 import {
+  advanceScenarioTime,
   checkAccountConservation,
   commitRuntimeInput,
   converge,
@@ -577,26 +578,30 @@ const runCrossPlatformMultisigs = async (econ: SwarmEconomy) => {
     const offlineReplicas = members.slice(1).map(m => {
       const key = `${entityId}:${m.signer}`;
       const replica = env.state.eReplicas.get(key);
-      if (replica) env.state.eReplicas.delete(key);
+      if (!replica) throw new Error(`MULTISIG_MEMBER_REPLICA_MISSING:${spec.label}:${key}`);
+      env.state.eReplicas.delete(key);
       return [key, replica] as const;
     });
     let blockedSingle = false;
     try {
       await processRuntime(env, [{ entityId, signerId: members[0]!.signer, entityTxs: [{ type: 'chat', data: { from: members[0]!.signer, message: `${spec.label} single` } }] }]);
       for (let tick = 0; tick < 5; tick += 1) await processRuntime(env, []);
-      blockedSingle = findReplica(env, entityId)[1].state.height === h0;
+      const proposer = findReplica(env, entityId)[1];
+      blockedSingle = proposer.state.height === h0 && proposer.mempool.length > 0;
     } finally {
       for (const [key, replica] of offlineReplicas) {
-        if (replica) env.state.eReplicas.set(key, replica);
+        env.state.eReplicas.set(key, replica);
       }
     }
 
-    // Restore offline board members, clear stale single-party J-prefix rounds from dropped delivery,
-    // mine one local block so processJEvents delivers fresh J-events, and wake every member.
+    // Restore offline board members. This single-env harness drops in-memory delivery while a peer
+    // replica is deleted from eReplicas, so clear the half-open single-party round before waking all members.
+    // Production multi-signer reconnect redelivery is tracked in SUBAGENT-LEDGER.md.
     for (const m of members) {
       const rep = env.state.eReplicas.get(`${entityId}:${m.signer}`);
       if (rep) delete rep.jPrefixRound;
     }
+    advanceScenarioTime(env, 60_000, true);
     await jadapter.provider.send('evm_mine', []);
     await processJEvents(env);
     await processRuntime(env, members.map((m, idx) => ({
@@ -608,7 +613,8 @@ const runCrossPlatformMultisigs = async (econ: SwarmEconomy) => {
     })));
     await converge(env, 30);
     const hAfterQuorum = findReplica(env, entityId)[1].state.height;
-    const committedWithQuorum = hAfterQuorum > h0;
+    const allAdvanced = members.every(m => (env.state.eReplicas.get(`${entityId}:${m.signer}`)?.state.height ?? 0) > h0);
+    const committedWithQuorum = hAfterQuorum > h0 && allAdvanced;
     if (!blockedSingle || !committedWithQuorum) {
       throw new Error(`MULTISIG_CHECK_FAILED:${spec.label}:blocked=${blockedSingle}:committed=${committedWithQuorum}:h0=${h0}:hQ=${hAfterQuorum}`);
     }

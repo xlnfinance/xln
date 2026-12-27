@@ -59,8 +59,8 @@
   const size = (bytes: number): string => (bytes ? `${Math.round(bytes / 1e6)} MB` : '');
 
   const commands = $derived(release.launcher ? launcherCommands(release.launcher.url) : null);
-  const launcher = $derived<LauncherId>(chosenLauncher ?? (system !== 'macos' && commands ? 'bunx' : 'curl'));
-  const command = $derived(launcher === 'curl' ? (mac ? MAC_INSTALL_COMMAND : null) : commands?.[launcher] ?? null);
+  const launcher = $derived<LauncherId>(chosenLauncher ?? (system !== 'macos' ? 'bunx' : 'curl'));
+  const command = $derived(launcher === 'curl' ? (system === 'macos' && mac ? MAC_INSTALL_COMMAND : null) : commands?.[launcher] ?? null);
   const hubCommand = $derived(release.launcher ? hubLines(release.launcher.url).slice(0, 2).join('\n') : null);
   const builds = $derived<Readonly<Record<System, ReleaseFile | null>>>({
     macos: mac && { url: mac.url, sha256: mac.sha256, bytes: macBytes },
@@ -87,9 +87,13 @@
   }
 
   async function copy(text: string): Promise<void> {
-    await navigator.clipboard.writeText(text);
-    copied = text;
-    setTimeout(() => { if (copied === text) copied = ''; }, 1600);
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = text;
+      setTimeout(() => { if (copied === text) copied = ''; }, 1600);
+    } catch {
+      // Clipboard may be unavailable in restricted contexts.
+    }
   }
 
   /** Arrow keys move between the tabs of one list, as a screen reader announces them. */

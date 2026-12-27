@@ -266,9 +266,7 @@ const clientReportJournalPath = String(
   process.env['XLN_CLIENT_REPORTS_PATH'] || `${args.dbRoot}.client-reports.jsonl`,
 ).trim();
 const clientReportJournal = openClientReportJournal(clientReportJournalPath);
-const variantFeedbackPath = String(
-  process.env['XLN_VARIANT_FEEDBACK_PATH'] || `${args.dbRoot}.variant-feedback.jsonl`,
-).trim();
+const variantFeedbackPath = process.env['XLN_VARIANT_FEEDBACK_PATH']?.trim() || `${args.dbRoot}.variant-feedback.jsonl`;
 const variantFeedbackController = createVariantFeedbackController({ path: variantFeedbackPath });
 const managedRuntimeLeases = createManagedRuntimeLeaseManager({
   controlPlaneDir,
@@ -1873,13 +1871,16 @@ const tryOrchestratorDiagnostics = (
 const handlePublicSiteApi = async (
   request: Request,
   pathname: string,
-  clientId: string,
+  assistantClientId: string,
+  peerAddress: string | null,
   operatorAuthorized: boolean,
   headers: Record<string, string>,
 ): Promise<Response | null> => {
-  const assistantResponse = await assistantProxy.handle(request, pathname, clientId);
+  const assistantResponse = await assistantProxy.handle(request, pathname, assistantClientId);
   if (assistantResponse) return assistantResponse;
-  return variantFeedbackController.handle(request, pathname, clientId, operatorAuthorized, headers);
+  return variantFeedbackController.handle(
+    request, pathname, resolveRequestClientIp(request, peerAddress), operatorAuthorized, headers,
+  );
 };
 
 const admitHttp = createOrchestratorAdmission();
@@ -1933,7 +1934,7 @@ const server = Bun.serve<OrchestratorWebSocket['data']>({
     const directClientIp = resolveAssistantDirectClientIp(serverRef, request);
     const assistantClientId = resolveAssistantRateClientId(request, directClientIp);
     const publicSiteResponse = await handlePublicSiteApi(
-      request, pathname, assistantClientId, operatorAuthorized, headers,
+      request, pathname, assistantClientId, peer, operatorAuthorized, headers,
     );
     if (publicSiteResponse) return publicSiteResponse;
 

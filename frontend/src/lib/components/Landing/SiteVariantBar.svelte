@@ -28,11 +28,22 @@
 
   let expanded = $state(false);
   let summaryLoaded = $state(false);
+  let lastPageKey = $state('');
   let comment = $state('');
   let counts = $state<Record<string, VoteCounts>>({});
   let submitting = $state(false);
   let statusMessage = $state('');
   let statusKind = $state<'ok' | 'error'>('ok');
+
+  $effect(() => {
+    if (pageKey !== lastPageKey) {
+      lastPageKey = pageKey;
+      counts = {};
+      summaryLoaded = false;
+      comment = '';
+      statusMessage = '';
+    }
+  });
 
   const current = $derived(variants.find(item => item.id === activeVariant) ?? variants[0]);
 
@@ -41,29 +52,36 @@
     return entry ? entry.prefer + entry.up + entry.down : 0;
   };
 
-  async function loadSummary(): Promise<void> {
+  async function loadSummary(): Promise<boolean> {
     try {
       const response = await fetch(`/api/feedback/variant?page=${encodeURIComponent(pageKey)}`, {
         cache: 'no-store',
       });
-      if (!response.ok) return;
+      if (!response.ok) return false;
       const body = (await response.json()) as { ok?: boolean; counts?: Record<string, VoteCounts> };
-      if (body.ok && body.counts) counts = body.counts;
+      if (body.ok && body.counts) {
+        counts = body.counts;
+        return true;
+      }
+      return false;
     } catch {
-      // Quietly ignore offline or unreachable feedback summary.
+      return false;
     }
   }
 
   function toggleExpanded(): void {
     expanded = !expanded;
     if (expanded && !summaryLoaded) {
-      summaryLoaded = true;
-      void loadSummary();
+      void loadSummary().then(ok => {
+        if (ok) summaryLoaded = true;
+      });
     }
   }
 
   async function sendVote(vote: VoteKind): Promise<void> {
-    if (!current || submitting) return;
+    const submitted = current;
+    const submittedPage = pageKey;
+    if (!submitted || submitting) return;
     submitting = true;
     statusMessage = '';
     try {
@@ -71,9 +89,9 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          page: pageKey,
-          variant: current.id,
-          author: current.author,
+          page: submittedPage,
+          variant: submitted.id,
+          author: submitted.author,
           vote,
           comment: comment.trim() || undefined,
         }),
@@ -88,10 +106,13 @@
         statusMessage = response.status === 429 ? 'Too many votes. Please try again in a minute.' : 'Could not save feedback right now.';
         return;
       }
-      if (data.summary?.counts) counts = data.summary.counts;
-      comment = '';
+      if (pageKey === submittedPage && data.summary?.counts) {
+        counts = data.summary.counts;
+        summaryLoaded = true;
+      }
+      if (current?.id === submitted.id && pageKey === submittedPage) comment = '';
       statusKind = 'ok';
-      statusMessage = `Saved feedback for ${current.label}.`;
+      statusMessage = `Saved feedback for ${submitted.label}.`;
     } catch {
       statusKind = 'error';
       statusMessage = 'Could not reach the feedback server.';
@@ -112,7 +133,7 @@
           class:active={item.id === activeVariant}
           aria-pressed={item.id === activeVariant}
           data-testid={`variant-switch-${item.id}`}
-          onclick={() => { onSelectVariant(item.id); statusMessage = ''; }}
+          onclick={() => { onSelectVariant(item.id); comment = ''; statusMessage = ''; }}
         >
           <span>{item.label}</span>
           {#if totalFor(item.id) > 0}

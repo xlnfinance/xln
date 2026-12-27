@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import {
     ArrowRight,
     Check,
@@ -16,6 +17,7 @@
     Terminal,
   } from 'lucide-svelte';
   import { GITHUB_RELEASES_URL, launcherCommands, MAC_INSTALL_COMMAND } from '#lib/install/platforms.ts';
+  import RunItYourself from '#lib/install/RunItYourself.svelte';
   import SecurityTradeoffs from '#lib/install/SecurityTradeoffs.svelte';
   import {
     ARCHITECTURE_MODES,
@@ -62,10 +64,21 @@
       : launchers?.bunx ?? null,
   );
 
+  onMount(() => {
+    const ua = navigator.userAgent;
+    if (/Android|iPhone|iPad/.test(ua)) device = 'phone';
+    else if (/Windows/.test(ua)) device = 'windows';
+    else if (/Linux|X11/.test(ua)) device = 'linux';
+  });
+
   async function copyText(text: string): Promise<void> {
-    await navigator.clipboard.writeText(text);
-    copied = text;
-    setTimeout(() => { if (copied === text) copied = ''; }, 1600);
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = text;
+      setTimeout(() => { if (copied === text) copied = ''; }, 1600);
+    } catch {
+      // Clipboard may be unavailable in restricted contexts.
+    }
   }
 </script>
 
@@ -208,36 +221,36 @@
       <p>{SHARED_ENGINE_STATEMENT}</p>
     </div>
     <div class="compact-grid">
-      <div class="site-card crow">
+      <div class="site-card crow" id="console">
         <Terminal size={18} />
-        <div><strong>Console</strong><span>curl / bunx / npm</span></div>
+        <div><strong>Console</strong><span>{device === 'macos' && mac ? 'curl (Mac)' : launchers ? 'bunx / npm' : 'Soon'}</span></div>
         {#if consoleCmd}
           <button type="button" class="site-quiet" onclick={() => copyText(consoleCmd)}>{copied === consoleCmd ? 'Copied' : 'Copy'}</button>
         {/if}
       </div>
-      <div class="site-card crow">
+      <div class="site-card crow" id="desktop">
         <Monitor size={18} />
-        <div><strong>macOS arm64</strong><span>{mac ? 'Ready' : 'Soon'}</span></div>
+        <div><strong>macOS arm64</strong><span>{mac ? `SHA ${mac.sha256.slice(0, 8)}…` : 'Soon'}</span></div>
         {#if mac}<a class="site-quiet" href={mac.url} download>Download</a>{/if}
       </div>
       <div class="site-card crow">
         <Monitor size={18} />
-        <div><strong>Windows x64</strong><span>{release.windows ? 'Ready' : 'Soon'}</span></div>
+        <div><strong>Windows x64</strong><span>{release.windows ? `SHA ${release.windows.sha256.slice(0, 8)}…` : 'Soon'}</span></div>
         {#if release.windows}<a class="site-quiet" href={release.windows.url} download>Download</a>{/if}
       </div>
       <div class="site-card crow">
         <Monitor size={18} />
-        <div><strong>Linux x64</strong><span>{release.linux ? 'Ready' : 'Soon'}</span></div>
+        <div><strong>Linux x64</strong><span>{release.linux ? `SHA ${release.linux.sha256.slice(0, 8)}…` : 'Soon'}</span></div>
         {#if release.linux}<a class="site-quiet" href={release.linux.url} download>Download</a>{/if}
       </div>
-      <div class="site-card crow">
+      <div class="site-card crow" id="extension">
         <Puzzle size={18} />
-        <div><strong>Chrome Extension</strong><span>{release.chrome ? `${Math.round(release.chrome.bytes / 1e6)} MB` : 'Soon'}</span></div>
+        <div><strong>Chrome Extension</strong><span>{release.chrome ? `${Math.round(release.chrome.bytes / 1e6)} MB · ${release.chrome.sha256.slice(0, 8)}…` : 'Soon'}</span></div>
         {#if release.chrome}<a class="site-quiet" href={release.chrome.url} download>Download</a>{/if}
       </div>
-      <div class="site-card crow">
+      <div class="site-card crow" id="mobile">
         <Smartphone size={18} />
-        <div><strong>Android APK</strong><span>{release.android ? `${Math.round(release.android.bytes / 1e6)} MB` : 'Soon'}</span></div>
+        <div><strong>Android APK</strong><span>{release.android ? `${Math.round(release.android.bytes / 1e6)} MB · ${release.android.sha256.slice(0, 8)}…` : 'Soon'}</span></div>
         {#if release.android}<a class="site-quiet" href={release.android.url} download>Download</a>{/if}
       </div>
       <div class="site-card crow">
@@ -245,12 +258,16 @@
         <div><strong>All GitHub builds</strong><span>Checksums &amp; source</span></div>
         <a class="site-quiet" href={GITHUB_RELEASES_URL} target="_blank" rel="noreferrer">Open</a>
       </div>
-      <div class="site-card crow">
+      <div class="site-card crow" id="web">
         <Globe size={18} />
         <div><strong>Web preview</strong><span>Small testnet amounts</span></div>
         <a class="site-quiet" href="/ui/">Launch</a>
       </div>
     </div>
+  </section>
+
+  <section class="site-wide shelf">
+    <RunItYourself launcherUrl={release.launcher?.url} />
   </section>
 
   <SecurityTradeoffs />

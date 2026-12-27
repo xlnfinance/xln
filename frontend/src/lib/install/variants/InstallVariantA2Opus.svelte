@@ -72,8 +72,8 @@
   const size = (bytes: number): string => (bytes ? `${Math.round(bytes / 1e6)} MB` : '');
 
   const commands = $derived(release.launcher ? launcherCommands(release.launcher.url) : null);
-  const launcher = $derived<LauncherId>(chosenLauncher ?? (device !== 'macos' && commands ? 'bunx' : 'curl'));
-  const command = $derived(launcher === 'curl' ? (mac ? MAC_INSTALL_COMMAND : null) : commands?.[launcher] ?? null);
+  const launcher = $derived<LauncherId>(chosenLauncher ?? (device !== 'macos' ? 'bunx' : 'curl'));
+  const command = $derived(launcher === 'curl' ? (device === 'macos' && mac ? MAC_INSTALL_COMMAND : null) : commands?.[launcher] ?? null);
   const macFile = $derived<ReleaseFile | null>(mac && { url: mac.url, sha256: mac.sha256, bytes: macBytes });
   const deviceFile = $derived(device === 'phone' ? null : device === 'macos' ? macFile : release[device] ?? null);
   const deviceName = $derived(DEVICES.find(([id]) => id === device)?.[1] ?? '');
@@ -110,9 +110,13 @@
   }
 
   async function copy(text: string): Promise<void> {
-    await navigator.clipboard.writeText(text);
-    copied = text;
-    setTimeout(() => { if (copied === text) copied = ''; }, 1600);
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = text;
+      setTimeout(() => { if (copied === text) copied = ''; }, 1600);
+    } catch {
+      // Clipboard may be unavailable in restricted contexts.
+    }
   }
 
   /** Arrow keys move between the tabs of one list, as a screen reader announces them. */

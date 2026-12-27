@@ -895,7 +895,9 @@ const handleApi = async (
   const siteHubs = await maybeHandlePublicTestnetHubs(req, resolveSocketPeerAddress(server, req));
   if (siteHubs) return siteHubs;
   const variantFeedbackResponse = variantFeedbackController
-    ? await variantFeedbackController.handle(req, pathname, clientId, operatorAuthorized, JSON_HEADERS)
+    ? await variantFeedbackController.handle(
+      req, pathname, resolveRequestClientIp(req, resolveSocketPeerAddress(server, req)), operatorAuthorized, JSON_HEADERS,
+    )
     : null;
   if (variantFeedbackResponse) return variantFeedbackResponse;
   const upstreamResponse = await maybeHandleUpstreamApi(req, pathname, clientId);
@@ -1407,9 +1409,7 @@ const bindServerSession = (options: XlnServerOptions): BoundServerSession => {
     process.env['XLN_CLIENT_REPORTS_PATH'] || `${dbRootPath}.client-reports.jsonl`,
   ).trim();
   const clientReportJournal = openClientReportJournal(clientReportJournalPath);
-  const variantFeedbackPath = String(
-    process.env['XLN_VARIANT_FEEDBACK_PATH'] || `${dbRootPath}.variant-feedback.jsonl`,
-  ).trim();
+  const variantFeedbackPath = process.env['XLN_VARIANT_FEEDBACK_PATH']?.trim() || `${dbRootPath}.variant-feedback.jsonl`;
   variantFeedbackController = createVariantFeedbackController({ path: variantFeedbackPath });
   const officialFoundationSignerId = getConfiguredOfficialFoundationSignerId();
   relayStore = createRelayStore(options.serverId ?? DEFAULT_OPTIONS.serverId ?? 'xln-server', {

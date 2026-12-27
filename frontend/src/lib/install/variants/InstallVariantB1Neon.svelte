@@ -57,9 +57,13 @@
   });
 
   async function copyText(text: string): Promise<void> {
-    await navigator.clipboard.writeText(text);
-    copied = text;
-    setTimeout(() => { if (copied === text) copied = ''; }, 1600);
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = text;
+      setTimeout(() => { if (copied === text) copied = ''; }, 1600);
+    } catch {
+      // Clipboard may be unavailable in restricted contexts.
+    }
   }
 </script>
 
