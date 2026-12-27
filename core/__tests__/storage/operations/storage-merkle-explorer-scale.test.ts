@@ -678,7 +678,7 @@ test('Merkle explorer walks root -> entities -> entity -> field/tree -> book/sid
     expect(json).toContain('"binary":"0x"');
   }
   // Multibyte UTF-8 bound: 140_000 Cyrillic characters (~280 KB > 256 KiB) must truncate.
-  const cyrillicValue = 'Я'.repeat(140_000);
+  const cyrillicValue = '\u042f'.repeat(140_000);
   await wal.put(rmKey, encodeBuffer({ note: cyrillicValue }));
   const rmBig = await readMerkleExplorerNode(db, { nodeId: rmNodeId, includeSecrets: false });
   const rmBigDecoded = rmBig.decoded as Record<string, unknown>;
