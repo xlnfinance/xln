@@ -1015,8 +1015,8 @@ describe('Lending + Swapbooks capacity isolation', () => {
       return { account, stagedPayout, pass };
     };
 
-    // Total 4100 (1000 USER + 3100 HUB): baseOut=3100-1000=2100 >= 1100; projected room=3100-1000=2100 >= 1100+1000 -> fill.
-    const fits = await buildCloseCase(4_100n);
+    // After USER funds 1000n, HUB holds total collateral: 3100 => baseOut=2100, projected=2100 >= 1100+1000 -> fill.
+    const fits = await buildCloseCase(3_100n);
     expect(sameMatchCapacity(fits.pass)({ orderId: 'bid-maker-close' } as never, 'offer-close-payout', 11n, 1_000_000n)).toBe('fill');
     const paidOut = await applyAccountTxToMutableReplica(fits.account, fits.stagedPayout, false, 1_200);
     expect(paidOut.ok).toBe(true);
@@ -1034,8 +1034,8 @@ describe('Lending + Swapbooks capacity isolation', () => {
     );
     expect(resolved.ok).toBe(true);
 
-    // Total 4099 (1000 USER + 3099 HUB): projected room=2099 < 2100 -> cancel-taker.
-    const tight = await buildCloseCase(4_099n);
+    // Total 3099 => projected room=2099 < 2100 -> cancel-taker.
+    const tight = await buildCloseCase(3_099n);
     expect(sameMatchCapacity(tight.pass)({ orderId: 'bid-maker-close' } as never, 'offer-close-payout', 11n, 1_000_000n)).toBe('cancel-taker');
   });
 });

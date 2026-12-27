@@ -21,11 +21,10 @@ export const normalizeLendingTerm = (value: unknown): LendingTermId => {
 };
 
 export const normalizeInterestBps = (value: unknown): number => {
-  const next = Math.floor(Number(value));
-  if (!Number.isFinite(next) || next < 0 || next > 10_000) {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value > 10_000) {
     throw rejectFailure('LENDING_INVALID_INTEREST_BPS', `LENDING_INVALID_INTEREST_BPS: ${String(value)}`);
   }
-  return next;
+  return value;
 };
 
 export const computeLendingInterest = (principal: bigint, interestBps: number): bigint => {
