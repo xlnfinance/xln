@@ -68,7 +68,11 @@ const mobileSiteMetaOrigin = process.env['XLN_UI_MOBILE_SITE']?.trim() || '';
 
 /** Inject the Capacitor mobile site origin into index.html before offlineCopy computes its SHA-256 manifest. */
 function mobileSiteMeta(origin: string): Plugin {
-	const validated = new URL(origin).origin;
+	const parsed = new URL(origin);
+	if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname))) {
+		throw new Error(`MOBILE_SITE_META_INVALID_ORIGIN:${origin}`);
+	}
+	const validated = parsed.origin;
 	return {
 		name: 'xln-mobile-site-meta',
 		transformIndexHtml(html) {
@@ -103,7 +107,7 @@ export default defineConfig(({ command, mode }) => {
 			__XLN_RUNTIME_DIGEST__: JSON.stringify(runtimeVersion),
 			'process.env.NODE_ENV': JSON.stringify(process.env['NODE_ENV'] ?? 'development'),
 		},
-		plugins: [react(), ...(mobileSiteMetaOrigin ? [mobileSiteMeta(mobileSiteMetaOrigin)] : []), ...(walletArtifactDir ? [hostedWalletPreview(walletArtifactDir)] : []), ...(mode === 'ui2' || mode === 'ios' ? [] : [ledgerDevEntry()]), ...(runtimeDir ? [sharedRuntimeBundle(runtimeDir, base)] : []), ...(runtimeVersion ? [offlineCopy(bundleDir, runtimeVersion), releaseRecord()] : [])],
+		plugins: [react(), ...(mobileSiteMetaOrigin && mode !== 'ui2' && mode !== 'ios' && !base.startsWith('/ui') ? [mobileSiteMeta(mobileSiteMetaOrigin)] : []), ...(walletArtifactDir ? [hostedWalletPreview(walletArtifactDir)] : []), ...(mode === 'ui2' || mode === 'ios' ? [] : [ledgerDevEntry()]), ...(runtimeDir ? [sharedRuntimeBundle(runtimeDir, base)] : []), ...(runtimeVersion ? [offlineCopy(bundleDir, runtimeVersion), releaseRecord()] : [])],
 		server: {
 			port: 5183,
 			strictPort: true,

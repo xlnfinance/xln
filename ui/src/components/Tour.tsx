@@ -296,6 +296,8 @@ function useFollow(target: string, bubble: RefObject<HTMLElement | null>, light:
     const resizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null;
     if (resizeObserver) {
       resizeObserver.observe(document.body);
+      const content = document.querySelector('.ledger-content');
+      if (content) resizeObserver.observe(content);
       if (bubble.current) resizeObserver.observe(bubble.current);
     }
     const mutationObserver = typeof MutationObserver === 'function'
@@ -306,7 +308,7 @@ function useFollow(target: string, bubble: RefObject<HTMLElement | null>, light:
           schedule();
         })
       : null;
-    mutationObserver?.observe(document.body, { childList: true, subtree: true, attributes: true });
+    mutationObserver?.observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true });
     return () => {
       if (frame !== 0) cancelAnimationFrame(frame);
       if (trailingTimer.current !== 0) {
