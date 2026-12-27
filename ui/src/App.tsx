@@ -70,8 +70,15 @@ function useEntranceLinks(): void {
 function useNativeDeepLink(connected: boolean): void {
   const navigate = useNavigate();
   const [pendingRoute, setPendingRoute] = useState<ReactNativeDeepLink | null>(null);
+  const connectedRef = useRef(connected);
+  connectedRef.current = connected;
   useEffect(() => subscribeNativeDeepLinks(target => {
     if (!target.requiresUnlocked) {
+      // Drop any earlier gated route so a stale unlock target never overwrites a newer link.
+      setPendingRoute(null);
+      if (target.isEntranceReload && connectedRef.current && !window.confirm('Switch to a different node? Your open wallet will reload.')) {
+        return;
+      }
       navigate({ pathname: target.pathname, search: target.search, hash: target.hash }, { replace: true });
       if (target.hash && !/^#(pay\/|xln-login\?)/i.test(target.hash)) {
         window.dispatchEvent(new Event('hashchange'));
@@ -146,9 +153,9 @@ function WalletApp() {
   const replacing = useApp(s => s.replacing !== null);
   const visit = useApp(s => s.screenVisit);
   useHomeOnWalletChange(connected);
+  useEntranceLinks();
   useInvoiceDeepLink(connected);
   useNativeDeepLink(connected);
-  useEntranceLinks();
 
   // Tray actions are navigation only. A locked wallet must finish its normal login first.
   const navigate = useNavigate();

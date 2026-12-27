@@ -34,6 +34,13 @@ test('only a payment link opens a payment, with its person, amount and reference
   expect(fixedCheckout({ ...parsed, recipientUserId: '' })).toBe(false);
   expect(invoiceLink('#xln-login?request=other', origin)).toBeNull();
   expect(invoiceLink('', origin)).toBeNull();
+
+  // Capacitor iOS uses an `xln://localhost` origin; invoiceLink returns the decoded payload.
+  const iosLink = invoiceLink(hash, 'xln://localhost/');
+  if (!iosLink) throw new Error('expected decoded iOS invoice payload');
+  const iosParsed = parseXlnInvoice(iosLink);
+  expect(iosParsed.targetEntityId).toBe(shop);
+  expect(iosParsed.amount).toBe('1.25');
 });
 
 test('a newcomer who makes a wallet from a payment link lands on that payment', async () => {

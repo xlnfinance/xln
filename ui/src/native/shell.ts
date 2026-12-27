@@ -14,6 +14,8 @@ export type ReactNativeDeepLink = {
   search: string;
   hash: string;
   requiresUnlocked: boolean;
+  /** True when the link targets a different Runtime/pairing bootstrap that reloads the wallet. */
+  isEntranceReload?: boolean | undefined;
 };
 
 type NativeEventName =
@@ -43,6 +45,8 @@ export type CapacitorBridge = {
 
 type DeepLinkSubscriber = (target: ReactNativeDeepLink, rawUrl: string) => void;
 
+const LAUNCH_URL_CONSUMED_KEY = 'xln-native-launch-url-consumed';
+
 const ALLOWED_NATIVE_ROUTES = new Set([
   'pay',
   'swap',
@@ -64,6 +68,22 @@ const ALLOWED_NATIVE_ROUTES = new Set([
   'desk',
 ]);
 
+const FORBIDDEN_SEARCH_KEYS = new Set([
+  'runtime',
+  'ws',
+  'adapter',
+  'runtimeWs',
+  'authKey',
+  'key',
+  'auth',
+  'runtime-import',
+  'runtime-import-src',
+  'xlnPair',
+  'xlnOnboarding',
+]);
+
+const RUNTIME_LINK_KEYS = new Set(['runtime', 'ws', 'token']);
+
 const subscribers = new Set<DeepLinkSubscriber>();
 let pendingDeepLink: { target: ReactNativeDeepLink; rawUrl: string } | null = null;
 let initPromise: Promise<NativeShellPlatform> | null = null;
@@ -78,11 +98,84 @@ const dispatchNativeEvent = (name: NativeEventName, detail: unknown = {}): void 
   window.dispatchEvent(new CustomEvent(name, { detail }));
 };
 
-const hasUnsafePath = (pathname: string): boolean => {
-  if (!pathname) return false;
-  if (pathname.includes('//')) return true;
-  const segments = pathname.split('/');
-  return segments.some(segment => segment === '.' || segment === '..');
+/** Inspects the raw URL path before WHATWG normalization can collapse `.` / `..` segments. */
+const hasUnsafeRawPath = (rawUrl: string): boolean => {
+  const afterScheme = rawUrl.slice('xln://'.length);
+  const endAuthority = afterScheme.search(/[/?#]/);
+  if (endAuthority < 0) return false;
+  const rest = afterScheme.slice(endAuthority);
+  if (!rest.startsWith('/')) return false;
+  const pathEnd = rest.search(/[?#]/);
+  const rawPath = pathEnd < 0 ? rest : rest.slice(0, pathEnd);
+  if (rawPath.includes('\\') || rawPath.includes('//')) return true;
+  for (const segment of rawPath.split('/')) {
+    if (!segment) continue;
+    let decoded = segment;
+    try {
+      decoded = decodeURIComponent(segment);
+    } catch {
+      return true;
+    }
+    if (decoded === '.' || decoded === '..' || decoded.includes('/') || decoded.includes('\\')) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const isEmptyPath = (pathname: string): boolean => pathname === '' || pathname === '/';
+
+const hasForbiddenBootstrapSearch = (params: URLSearchParams): boolean => {
+  for (const [key, value] of params.entries()) {
+    if (FORBIDDEN_SEARCH_KEYS.has(key)) return true;
+    if (key === 'token' && value.startsWith('xlnra1.')) return true;
+  }
+  return false;
+};
+
+const hasForbiddenBootstrapHash = (hash: string): boolean => {
+  if (!hash || hash === '#') return false;
+  if (/^#pay\//i.test(hash) || /^#xln-login\?/i.test(hash)) return false;
+  const params = new URLSearchParams(hash.slice(1));
+  return hasForbiddenBootstrapSearch(params);
+};
+
+const isValidRemoteRuntimeParams = (params: URLSearchParams): boolean => {
+  for (const key of params.keys()) {
+    if (!RUNTIME_LINK_KEYS.has(key) || params.getAll(key).length !== 1) return false;
+  }
+  const runtime = params.get('runtime');
+  if (runtime !== null && runtime !== 'remote') return false;
+  const rawWs = params.get('ws');
+  if (!rawWs) return false;
+  const token = params.get('token');
+  if (token !== null && token !== '' && !token.startsWith('xlnra1.')) return false;
+  try {
+    const endpoint = new URL(rawWs);
+    return (
+      (endpoint.protocol === 'ws:' || endpoint.protocol === 'wss:')
+      && !endpoint.username
+      && !endpoint.password
+      && !endpoint.search
+      && !endpoint.hash
+    );
+  } catch {
+    return false;
+  }
+};
+
+const isEntranceHash = (hash: string): boolean => {
+  if (!hash || hash === '#') return false;
+  if (/^#pay\//i.test(hash) || /^#xln-login\?/i.test(hash)) return true;
+  const params = new URLSearchParams(hash.slice(1));
+  if (params.has('xlnPair') || params.has('runtime-import-src')) return true;
+  return params.get('runtime') === 'remote' && isValidRemoteRuntimeParams(params);
+};
+
+const isReloadEntranceHash = (hash: string): boolean => {
+  if (!hash || hash === '#' || /^#pay\//i.test(hash) || /^#xln-login\?/i.test(hash)) return false;
+  const params = new URLSearchParams(hash.slice(1));
+  return params.has('xlnPair') || params.has('runtime-import-src') || params.get('runtime') === 'remote';
 };
 
 const normalizeAppSubpath = (pathname: string): string => {
@@ -97,9 +190,14 @@ const normalizeAppSubpath = (pathname: string): string => {
   return trimmed;
 };
 
-const normalizePaymentLink = (parsed: URL): ReactNativeDeepLink => {
+const normalizePaymentLink = (parsed: URL): ReactNativeDeepLink | null => {
   const pathname = parsed.pathname.replace(/^\/+/, '').trim();
   const params = new URLSearchParams(parsed.search);
+  if (hasForbiddenBootstrapSearch(params)) return null;
+  // Reject ambiguous dual-recipient links so wallet and SDK never disagree on beneficiary.
+  if (pathname && params.has('target')) return null;
+  if (params.getAll('target').length > 1) return null;
+  if (params.getAll('amount').length > 1 || params.getAll('token').length > 1) return null;
   if (pathname && !params.has('target')) params.set('target', pathname);
   const target = (params.get('target') ?? '').trim();
   if (!target) {
@@ -110,55 +208,87 @@ const normalizePaymentLink = (parsed: URL): ReactNativeDeepLink => {
   return { pathname: '/', search: '', hash: `#pay/${encodeURIComponent(invoice)}`, requiresUnlocked: false };
 };
 
-const normalizeRuntimeLink = (parsed: URL): ReactNativeDeepLink => {
-  if (parsed.hash.length > 1) {
-    return { pathname: '/', search: '', hash: parsed.hash, requiresUnlocked: false };
+const normalizeRuntimeLink = (parsed: URL): ReactNativeDeepLink | null => {
+  if (!isEmptyPath(parsed.pathname)) return null;
+  const hasSearch = parsed.search.length > 1;
+  const hasHash = parsed.hash.length > 1;
+  if (hasSearch && hasHash) return null;
+  if (!hasSearch && !hasHash) return null;
+  const params = new URLSearchParams(hasHash ? parsed.hash.slice(1) : parsed.search.slice(1));
+  if (!params.has('runtime') && params.has('ws')) params.set('runtime', 'remote');
+  if (!isValidRemoteRuntimeParams(params)) return null;
+  return {
+    pathname: '/',
+    search: '',
+    hash: `#${params.toString()}`,
+    requiresUnlocked: false,
+    isEntranceReload: true,
+  };
+};
+
+const normalizeAppOrUiLink = (parsed: URL): ReactNativeDeepLink | null => {
+  if (hasForbiddenBootstrapSearch(parsed.searchParams)) return null;
+  const subpath = normalizeAppSubpath(parsed.pathname);
+  if (!subpath) {
+    if (isEntranceHash(parsed.hash)) {
+      return {
+        pathname: '/',
+        search: '',
+        hash: parsed.hash,
+        requiresUnlocked: false,
+        isEntranceReload: isReloadEntranceHash(parsed.hash),
+      };
+    }
+    if (hasForbiddenBootstrapHash(parsed.hash)) return null;
+    return { pathname: '/', search: parsed.search, hash: parsed.hash, requiresUnlocked: true };
   }
-  const params = new URLSearchParams(parsed.search);
-  if (params.has('ws') && !params.has('runtime')) params.set('runtime', 'remote');
-  const hash = params.size > 0 ? `#${params.toString()}` : '#runtime';
-  return { pathname: '/', search: '', hash, requiresUnlocked: false };
+  if (!ALLOWED_NATIVE_ROUTES.has(subpath) || hasForbiddenBootstrapHash(parsed.hash)) return null;
+  return { pathname: `/${subpath}`, search: parsed.search, hash: parsed.hash, requiresUnlocked: true };
 };
 
 /**
  * Normalizes an `xln://` deep link into a canonical React Router target.
- * Fails closed (`null`) for non-`xln:` schemes, traversal paths, or unknown routes.
+ * Fails closed (`null`) for non-`xln:` schemes, credentials, ports, traversal
+ * paths, capability query params, ambiguous payment targets, or unknown routes.
  */
 export const normalizeReactNativeDeepLink = (url: string): ReactNativeDeepLink | null => {
+  if (!url.toLowerCase().startsWith('xln://')) return null;
+  if (hasUnsafeRawPath(url)) return null;
   let parsed: URL;
   try {
     parsed = new URL(url);
   } catch {
     return null;
   }
-  if (parsed.protocol !== 'xln:') return null;
-  if (hasUnsafePath(parsed.pathname)) return null;
+  if (parsed.protocol !== 'xln:' || parsed.username || parsed.password || parsed.port) return null;
   const host = parsed.hostname.toLowerCase();
 
   if (host === 'pay' || host === 'invoice') return normalizePaymentLink(parsed);
   if (host === 'runtime') return normalizeRuntimeLink(parsed);
 
   if (host === 'login' || host === 'xln-login') {
-    if (parsed.search) return { pathname: '/', search: '', hash: `#xln-login${parsed.search}`, requiresUnlocked: false };
+    if (!isEmptyPath(parsed.pathname)) return null;
+    if (parsed.search) {
+      if (hasForbiddenBootstrapSearch(parsed.searchParams)) return null;
+      return { pathname: '/', search: '', hash: `#xln-login${parsed.search}`, requiresUnlocked: false };
+    }
     if (parsed.hash.startsWith('#xln-login?')) return { pathname: '/', search: '', hash: parsed.hash, requiresUnlocked: false };
     return null;
   }
 
-  if (host === 'app' || host === 'ui') {
-    const subpath = normalizeAppSubpath(parsed.pathname);
-    if (!subpath) {
-      if (parsed.hash && /^#(pay\/|xln-login\?|runtime=|pair=)/i.test(parsed.hash)) {
-        return { pathname: '/', search: '', hash: parsed.hash, requiresUnlocked: false };
-      }
-      return { pathname: '/', search: parsed.search, hash: parsed.hash, requiresUnlocked: true };
+  if (host === 'wallet') {
+    if (!isEmptyPath(parsed.pathname) || hasForbiddenBootstrapSearch(parsed.searchParams) || hasForbiddenBootstrapHash(parsed.hash)) {
+      return null;
     }
-    if (ALLOWED_NATIVE_ROUTES.has(subpath)) {
-      return { pathname: `/${subpath}`, search: parsed.search, hash: parsed.hash, requiresUnlocked: true };
-    }
-    return null;
+    return { pathname: '/', search: parsed.search, hash: parsed.hash, requiresUnlocked: true };
   }
 
+  if (host === 'app' || host === 'ui') return normalizeAppOrUiLink(parsed);
+
   if (ALLOWED_NATIVE_ROUTES.has(host)) {
+    if (!isEmptyPath(parsed.pathname) || hasForbiddenBootstrapSearch(parsed.searchParams) || hasForbiddenBootstrapHash(parsed.hash)) {
+      return null;
+    }
     return { pathname: `/${host}`, search: parsed.search, hash: parsed.hash, requiresUnlocked: true };
   }
   return null;
@@ -235,14 +365,18 @@ const listenPlugin = async (
   listener: (payload: unknown) => void,
 ): Promise<void> => {
   if (!hasPlugin(cap, name)) return;
-  const plugin = cap.Plugins?.[name];
-  let handle: PluginListenerHandle | undefined;
-  if (typeof plugin?.addListener === 'function') {
-    handle = await plugin.addListener(eventName, listener);
-  } else if (typeof cap.addListener === 'function') {
-    handle = cap.addListener(name, eventName, listener);
+  try {
+    const plugin = cap.Plugins?.[name];
+    let handle: PluginListenerHandle | undefined;
+    if (typeof plugin?.addListener === 'function') {
+      handle = await plugin.addListener(eventName, listener);
+    } else if (typeof cap.addListener === 'function') {
+      handle = cap.addListener(name, eventName, listener);
+    }
+    if (handle) pluginHandles.push(handle);
+  } catch {
+    // Optional plugin listener setup must never abort native shell startup.
   }
-  if (handle) pluginHandles.push(handle);
 };
 
 const callOptionalPlugin = async (
@@ -256,6 +390,17 @@ const callOptionalPlugin = async (
     return await callPlugin(cap, name, method, options);
   } catch {
     return undefined;
+  }
+};
+
+const claimLaunchUrlSlot = (): boolean => {
+  try {
+    if (typeof sessionStorage === 'undefined') return true;
+    if (sessionStorage.getItem(LAUNCH_URL_CONSUMED_KEY) === '1') return false;
+    sessionStorage.setItem(LAUNCH_URL_CONSUMED_KEY, '1');
+    return true;
+  } catch {
+    return true;
   }
 };
 
@@ -298,9 +443,13 @@ const installCapacitorListeners = async (cap: CapacitorBridge, platform: 'ios' |
       deliverNativeDeepLink(payload['url'], { dispatchNormalizedEvent: true, source: 'capacitor-app' });
     }
   });
-  const launch = await callOptionalPlugin(cap, 'App', 'getLaunchUrl');
-  if (isRecord(launch) && typeof launch['url'] === 'string') {
-    deliverNativeDeepLink(launch['url'], { dispatchNormalizedEvent: true, source: 'capacitor-launch' });
+  // Native bridge retains launchUrl across WebView reloads; consume it once per session
+  // (storing only a boolean flag, never the URL or capability) to avoid reload loops.
+  if (claimLaunchUrlSlot()) {
+    const launch = await callOptionalPlugin(cap, 'App', 'getLaunchUrl');
+    if (isRecord(launch) && typeof launch['url'] === 'string') {
+      deliverNativeDeepLink(launch['url'], { dispatchNormalizedEvent: true, source: 'capacitor-launch' });
+    }
   }
   await listenPlugin(cap, 'PushNotifications', 'registration', payload => {
     if (isRecord(payload) && typeof payload['value'] === 'string') {

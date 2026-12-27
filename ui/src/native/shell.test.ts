@@ -26,16 +26,18 @@ const createFakeClassList = (): FakeClassList => {
   };
 };
 
-const installFakeBrowser = (extras: { xlnDesktop?: unknown; Capacitor?: CapacitorBridge } = {}) => {
+const installFakeBrowser = (extras: { xlnDesktop?: unknown; Capacitor?: CapacitorBridge; sessionStore?: Map<string, string> } = {}) => {
   const prevWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
   const prevDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
   const prevNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
   const prevCustomEvent = Object.getOwnPropertyDescriptor(globalThis, 'CustomEvent');
+  const prevSessionStorage = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
 
   const listeners = new Map<string, Set<ListenerFn>>();
   const dispatched: Array<{ type: string; detail: unknown }> = [];
   const htmlClasses = createFakeClassList();
   const bodyClasses = createFakeClassList();
+  const store = extras.sessionStore ?? new Map<string, string>();
 
   class FakeCustomEvent {
     readonly type: string;
@@ -80,6 +82,18 @@ const installFakeBrowser = (extras: { xlnDesktop?: unknown; Capacitor?: Capacito
     configurable: true,
     value: { platform: 'MacIntel', userAgent: 'XLNTest' },
   });
+  Object.defineProperty(globalThis, 'sessionStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        store.set(key, value);
+      },
+      removeItem: (key: string) => {
+        store.delete(key);
+      },
+    },
+  });
 
   const restore = () => {
     resetNativeShellForTests();
@@ -91,6 +105,8 @@ const installFakeBrowser = (extras: { xlnDesktop?: unknown; Capacitor?: Capacito
     else delete (globalThis as Record<string, unknown>)['navigator'];
     if (prevCustomEvent) Object.defineProperty(globalThis, 'CustomEvent', prevCustomEvent);
     else delete (globalThis as Record<string, unknown>)['CustomEvent'];
+    if (prevSessionStorage) Object.defineProperty(globalThis, 'sessionStorage', prevSessionStorage);
+    else delete (globalThis as Record<string, unknown>)['sessionStorage'];
   };
 
   return { fakeWindow, dispatched, htmlClasses, bodyClasses, restore };
@@ -131,12 +147,41 @@ describe('normalizeReactNativeDeepLink', () => {
       search: '',
       hash: '#ws=wss%3A%2F%2Fnode.example%2Fws&token=xlnra1.test&runtime=remote',
       requiresUnlocked: false,
+      isEntranceReload: true,
     });
     expect(runtimeLink).not.toBeNull();
     const parsedRuntime = parseRemoteRuntimeLink(new URL(`https://xln.finance/ui/${runtimeLink?.hash ?? ''}`));
     expect(parsedRuntime).toEqual({
       wsUrl: 'wss://node.example/ws',
       authKey: 'xlnra1.test',
+    });
+
+    expect(normalizeReactNativeDeepLink('xln://wallet')).toEqual({
+      pathname: '/',
+      search: '',
+      hash: '',
+      requiresUnlocked: true,
+    });
+    expect(normalizeReactNativeDeepLink('xln://app#ws=wss%3A%2F%2Fnode.example%2Fws&token=xlnra1.test&runtime=remote')).toEqual({
+      pathname: '/',
+      search: '',
+      hash: '#ws=wss%3A%2F%2Fnode.example%2Fws&token=xlnra1.test&runtime=remote',
+      requiresUnlocked: false,
+      isEntranceReload: true,
+    });
+    expect(normalizeReactNativeDeepLink('xln://app#xlnPair=abc123')).toEqual({
+      pathname: '/',
+      search: '',
+      hash: '#xlnPair=abc123',
+      requiresUnlocked: false,
+      isEntranceReload: true,
+    });
+    expect(normalizeReactNativeDeepLink('xln://app#runtime-import-src=/api/runtime-import?access=admin')).toEqual({
+      pathname: '/',
+      search: '',
+      hash: '#runtime-import-src=/api/runtime-import?access=admin',
+      requiresUnlocked: false,
+      isEntranceReload: true,
     });
 
     expect(normalizeReactNativeDeepLink('xln://login?origin=https://bridge.xln.finance')).toEqual({
@@ -168,6 +213,7 @@ describe('normalizeReactNativeDeepLink', () => {
       search: '',
       hash: '#pay/alice',
       requiresUnlocked: false,
+      isEntranceReload: false,
     });
     expect(normalizeReactNativeDeepLink('xln://swap?pair=1-2')).toEqual({
       pathname: '/swap',
@@ -177,15 +223,35 @@ describe('normalizeReactNativeDeepLink', () => {
     });
   });
 
-  test('fails closed for non-xln schemes, traversal, and unknown routes', () => {
+  test('fails closed for non-xln schemes, traversal, credentials, capability query, ambiguous targets, and invalid runtime links', () => {
     expect(normalizeReactNativeDeepLink('https://xln.finance/ui/')).toBeNull();
     expect(normalizeReactNativeDeepLink('javascript:alert(1)')).toBeNull();
     expect(normalizeReactNativeDeepLink('not a url')).toBeNull();
     expect(normalizeReactNativeDeepLink('xln://app/../../etc/passwd')).toBeNull();
+    expect(normalizeReactNativeDeepLink('xln://app/../../pay')).toBeNull();
+    expect(normalizeReactNativeDeepLink('xln://app/%2e%2e/pay')).toBeNull();
+    expect(normalizeReactNativeDeepLink('xln://pay/../../alice')).toBeNull();
     expect(normalizeReactNativeDeepLink('xln://app//pay')).toBeNull();
+    expect(normalizeReactNativeDeepLink('xln://swap/extra')).toBeNull();
+    expect(normalizeReactNativeDeepLink('xln://user:pass@app:8080/settings')).toBeNull();
     expect(normalizeReactNativeDeepLink('xln://app/unknown-route')).toBeNull();
     expect(normalizeReactNativeDeepLink('xln://unknown-host')).toBeNull();
     expect(normalizeReactNativeDeepLink('xln://login')).toBeNull();
+    // Ambiguous dual-recipient payment links must fail closed.
+    expect(normalizeReactNativeDeepLink('xln://pay/alice?target=bob&amount=5')).toBeNull();
+    expect(normalizeReactNativeDeepLink('xln://pay?target=alice&target=bob')).toBeNull();
+    // Capability and pairing params are forbidden in search or on gated routes.
+    expect(normalizeReactNativeDeepLink('xln://app?runtime=remote&ws=wss://n/ws&token=xlnra1.x')).toBeNull();
+    expect(normalizeReactNativeDeepLink('xln://ui/settings?token=xlnra1.x')).toBeNull();
+    expect(normalizeReactNativeDeepLink('xln://app?xlnPair=abc')).toBeNull();
+    expect(normalizeReactNativeDeepLink('xln://swap?authKey=xlnra1.x')).toBeNull();
+    expect(normalizeReactNativeDeepLink('xln://swap#ws=wss://n/ws&runtime=remote')).toBeNull();
+    // Invalid or smuggled runtime links fail closed.
+    expect(normalizeReactNativeDeepLink('xln://runtime')).toBeNull();
+    expect(normalizeReactNativeDeepLink('xln://runtime#pay/alice')).toBeNull();
+    expect(normalizeReactNativeDeepLink('xln://runtime?ws=wss://n/ws#extra')).toBeNull();
+    expect(normalizeReactNativeDeepLink('xln://runtime?ws=https://n/ws')).toBeNull();
+    expect(normalizeReactNativeDeepLink('xln://runtime?ws=wss://n/ws&token=bad')).toBeNull();
   });
 });
 
@@ -336,5 +402,51 @@ describe('initializeNativeShell', () => {
       status: 'error',
       error: 'PERMISSION_DENIED',
     });
+  });
+
+  test('consumes App.getLaunchUrl only once per WebView session and tolerates rejecting plugin listeners', async () => {
+    let launchReads = 0;
+    const cap: CapacitorBridge = {
+      isNativePlatform: () => true,
+      getPlatform: () => 'android',
+      PluginHeaders: [{ name: 'App' }, { name: 'PushNotifications' }],
+      Plugins: {
+        App: {
+          async getLaunchUrl() {
+            launchReads += 1;
+            return { url: 'xln://runtime?ws=wss://node.example/ws&token=xlnra1.test' };
+          },
+          addListener() {
+            return { remove: () => undefined };
+          },
+        },
+        PushNotifications: {
+          async addListener() {
+            throw new Error('PLUGIN_LISTENER_FAILED');
+          },
+        },
+      },
+    };
+    const sessionStore = new Map<string, string>();
+    const env = installFakeBrowser({ Capacitor: cap, sessionStore });
+    cleanup = env.restore;
+
+    expect(await initializeNativeShell()).toBe('android');
+    expect(launchReads).toBe(1);
+    const first: ReactNativeDeepLink[] = [];
+    const unsub1 = subscribeNativeDeepLinks(target => first.push(target));
+    expect(first).toHaveLength(1);
+    expect(first[0]?.isEntranceReload).toBe(true);
+    unsub1();
+
+    // Simulate WebView reload: JS module resets, sessionStorage persists -> no second launch delivery.
+    resetNativeShellForTests();
+    expect(await initializeNativeShell()).toBe('android');
+    expect(launchReads).toBe(1);
+    const second: ReactNativeDeepLink[] = [];
+    subscribeNativeDeepLinks(target => second.push(target));
+    expect(second).toHaveLength(0);
+    // Only a boolean sentinel is stored in sessionStorage, never the capability token.
+    expect([...sessionStore.values()].join(' ')).not.toContain('xlnra1');
   });
 });

@@ -12,8 +12,18 @@ export const EXTENSION_PAYMENT_HINT =
   'Keep both wallets online and unlocked until the payment arrives. You can close this wallet, but keep Chrome running.';
 
 /** `/#pay/<invoice>` is the canonical wallet link. */
-export const invoiceLink = (hash: string, href: string): string | null =>
-  /^#pay\//i.test(hash) ? new URL(hash, href).href : null;
+export const invoiceLink = (hash: string, href: string): string | null => {
+  if (!/^#pay\//i.test(hash)) return null;
+  const resolved = new URL(hash, href);
+  if (resolved.protocol === 'http:' || resolved.protocol === 'https:') return resolved.href;
+  // Capacitor iOS serves the wallet from `xln://localhost`; pass the decoded
+  // invoice payload directly so parseXlnInvoice never enters its xln:// host branch.
+  try {
+    return decodeURIComponent(hash.slice('#pay/'.length)) || null;
+  } catch {
+    return null;
+  }
+};
 
 /**
  * A new wallet starts at Home. The address changes before the wallet opens: App applies a link in the hash in the
