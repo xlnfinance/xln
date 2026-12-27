@@ -76,6 +76,9 @@ export function LendingClose({
       ? { endsAt: reconfirmEarly.endsAt, interest: reconfirmEarly.interest }
       : null;
   const early = renderEarly ?? pendingReconfirm;
+  const earlyForfeitsCoupon = early !== null && early.interest > 0n;
+  const matureClosePendingClock = earlyForfeitsCoupon && pool.closeAmount > pool.principalAmount;
+  const buttonCloseAmount = matureClosePendingClock ? pool.principalAmount : pool.closeAmount;
   const close = async () => {
     if (queued || busy || account.disputed || !wallet.signerId || !commandReady) return;
     const submitEarly = earlyCloseLoss(pool, lendingCloseEvaluationNow(Date.now(), clockInput));
@@ -147,9 +150,11 @@ export function LendingClose({
           : `What ${account.label} asks for collateral is not known. It may not be free.`}{' '}
         You pay that only if your account asks for collateral for this payout. It is taken from your balance.
       </p>
-      {early !== null && early.interest > 0n && (
+      {earlyForfeitsCoupon && (
         <p className="note" data-testid="lending-early-close">
-          The term ends on {new Date(early.endsAt).toLocaleString()}. If you close now, you lose {formatCloseAmount(early.interest)} of interest and get your own money back.
+          {matureClosePendingClock
+            ? `The term ends on ${new Date(early.endsAt).toLocaleString()}. Closing before the hub signs after maturity forfeits ${formatCloseAmount(early.interest)} of interest and guarantees ${formatCloseAmount(pool.principalAmount)} (or ${formatCloseAmount(pool.closeAmount)} if signed after maturity).`
+            : `The term ends on ${new Date(early.endsAt).toLocaleString()}. If you close now, you lose ${formatCloseAmount(early.interest)} of interest and get your own money back.`}
         </p>
       )}
       {pool.termId === 'demand' && <p className="note">The exact amount is known when the hub confirms. You keep the interest earned. If the hub fails, only collateral brings this money back.</p>}
@@ -164,8 +169,8 @@ export function LendingClose({
           {busy
             ? 'Asking…'
             : available < pool.closeAmount
-              ? `Request withdrawal of ${formatCloseAmount(pool.closeAmount)}`
-              : `Close and receive ${formatCloseAmount(pool.closeAmount)}`}
+              ? `Request withdrawal of ${formatCloseAmount(buttonCloseAmount)}`
+              : `Close and receive ${formatCloseAmount(buttonCloseAmount)}`}
         </button>
       ) : null}
     </div>

@@ -117,6 +117,31 @@ test('savings say what an early close costs and what a dispute does to them', as
   expect(render('open', true)).not.toContain('lending-early-close');
   // The finished dispute has closed the Account.
   expect(render('disputed', true, 60_000, [])).toContain('What the hub could pay is in your reserve.');
+
+  // Clock skew where hub reports matured closeAmount while local clock lags behind maturity.
+  const skewedHtml = renderToStaticMarkup(
+    <LendingClose
+      pool={{ ...pool, status: 'open', closeAmount: 5_050n, matured: true, maturesAt: Date.now() + 5_000 }}
+      wallet={{ ...wallet, accounts: [{ ...hub, disputed: false }] }}
+      onSubmitted={() => {}}
+    />,
+  );
+  expect(skewedHtml).toContain('lending-early-close');
+  expect(skewedHtml).toContain('guarantees 5000 base units (Token #1)');
+  expect(skewedHtml).toContain('or 5050 base units (Token #1) if signed after maturity');
+  expect(skewedHtml).toContain('Request withdrawal of 5000 base units (Token #1)');
+  expect(skewedHtml).not.toContain('Close and receive 5050 base units (Token #1)');
+  expect(skewedHtml).not.toContain('Request withdrawal of 5050 base units (Token #1)');
+
+  const maturedHtml = renderToStaticMarkup(
+    <LendingClose
+      pool={{ ...pool, status: 'open', closeAmount: 5_050n, matured: true, maturesAt: Date.now() - 1 }}
+      wallet={{ ...wallet, accounts: [{ ...hub, disputed: false }] }}
+      onSubmitted={() => {}}
+    />,
+  );
+  expect(maturedHtml).not.toContain('lending-early-close');
+  expect(maturedHtml).toContain('5050 base units (Token #1)');
 });
 
 test('a notice of new fees names the asset of its own network, ends on its day and remembers the answer', async () => {

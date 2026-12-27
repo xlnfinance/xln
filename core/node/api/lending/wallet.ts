@@ -76,7 +76,7 @@ export type HubClockAnchor = {
 };
 
 const monotonicNowMs = (): number =>
-	typeof performance === 'object' && typeof performance.now === 'function' ? performance.now() : Number.NaN;
+	typeof performance === 'object' && performance !== null && typeof performance.now === 'function' ? performance.now() : Number.NaN;
 
 export type LendingState = {
 	hubEntityId: string;
