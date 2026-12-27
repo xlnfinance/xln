@@ -2165,7 +2165,8 @@ fn incremental_checkpoint_skips_unchanged_runtime_machine_rows() {
 
     // Direct batch verification: same-length value with a single flipped byte emits a write.
     let mut mutated_leaves = leaves.clone();
-    mutated_leaves[0].value_bytes[mutated_leaves[0].value_bytes.len() - 1] ^= 0x01;
+    let last_idx = mutated_leaves[0].value_bytes.len() - 1;
+    mutated_leaves[0].value_bytes[last_idx] ^= 0x01;
     assert_eq!(mutated_leaves[0].value_bytes.len(), leaves[0].value_bytes.len());
     let cp_mut = CheckpointGraph {
         full: false,
