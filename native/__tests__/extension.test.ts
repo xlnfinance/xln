@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { XLN_EXTENSION_ORIGIN } from '../../core/support/site-origin';
+import { createInvoiceLink } from '../../packages/sdk';
 import { FILE_LIST, packageFiles, packExtension, packForStore, PUBLIC_SITE, zipExtension } from '../../scripts/native/extension';
 
 const ROOT = resolve(import.meta.dir, '../..');
@@ -152,9 +153,15 @@ function loadServiceWorkerHarness(options?: {
 		calls.fetched.push(url);
 		return new Response('wallet-html');
 	};
+	// Bun's WHATWG URL reports origin "null" for chrome-extension://; Chromium reports the extension origin.
+	const ChromiumURL = class extends URL {
+		override get origin(): string {
+			return this.protocol === 'chrome-extension:' ? `${this.protocol}//${this.hostname}` : super.origin;
+		}
+	};
 	const source = readFileSync(join(SHELL, 'service-worker.js'), 'utf8');
 	const run = new Function('chrome', 'self', 'location', 'fetch', 'URL', 'URLSearchParams', source);
-	run(mockChrome, mockSelf, { origin }, mockFetch, URL, URLSearchParams);
+	run(mockChrome, mockSelf, { origin }, mockFetch, ChromiumURL, URLSearchParams);
 	return { listeners, calls, origin };
 }
 
@@ -224,13 +231,23 @@ test('service worker validates badge counts and external pay links against smugg
 
 	const replies: unknown[] = [];
 	const send = (message: unknown) => h.listeners.external[0]?.(message, {}, reply => replies.push(reply));
+	const sdkLink = createInvoiceLink({
+		recipient: `0x${'11'.repeat(32)}`,
+		tokenId: 1,
+		amount: '5',
+		description: 'coffee',
+		baseUrl: 'https://xln.finance',
+	});
+	const sdkHash = new URL(sdkLink).hash;
 	send({ type: 'hello' });
+	send({ type: 'pay', hash: sdkHash });
 	send({ type: 'pay', hash: '#PAY/alice?amount=5&token=1' });
 	send({ type: 'pay', hash: '#pay/bob' });
-	expect(replies).toEqual([{ version: '0.1.31' }, { opened: true }, { opened: true }]);
+	expect(replies).toEqual([{ version: '0.1.31' }, { opened: true }, { opened: true }, { opened: true }]);
 	expect(h.calls.tabs).toEqual([
-		{ url: `${h.origin}/ui/index.html#pay/alice?amount=5&token=1` },
-		{ url: `${h.origin}/ui/index.html#pay/bob` },
+		{ url: `${h.origin}/ui/index.html${sdkHash}` },
+		{ url: `${h.origin}/ui/index.html#pay/${encodeURIComponent('alice?amount=5&token=1')}` },
+		{ url: `${h.origin}/ui/index.html#pay/${encodeURIComponent('@bob')}` },
 	]);
 
 	for (const badHash of [
@@ -239,10 +256,18 @@ test('service worker validates badge counts and external pay links against smugg
 		'#pay/..',
 		'#pay/.',
 		'#pay/a/b',
-		'#pay/alice%3Famount%3D999999',
-		'#pay/alice%26amount%3D9',
-		'#pay/alice%23frag',
 		'#pay/alice%2fbob',
+		'#pay/alice%23frag',
+		'#pay/alice%00',
+		'#pay/alice%0a',
+		`#pay/${encodeURIComponent('0x' + '11'.repeat(32) + '?desc=hi&amount=1&amount=9')}`,
+		`#pay/${encodeURIComponent('0x' + '11'.repeat(32) + '?token=xlnra1.cap')}`,
+		`#pay/${encodeURIComponent('0x' + '11'.repeat(32) + '?desc=a&desc=b')}`,
+		`#pay/${encodeURIComponent('0x' + '11'.repeat(32) + '?u=1&u=2')}`,
+		`#pay/${encodeURIComponent('0x' + '11'.repeat(32) + '?jId=1&jId=2')}`,
+		`#pay/${encodeURIComponent('0x' + '11'.repeat(32) + '?every=1&every=2')}`,
+		`#pay/${encodeURIComponent('0x' + '11'.repeat(32) + '?a=1?b=2')}`,
+		'#pay/0x1111?desc=hi%26amount%3D999999',
 		'#pay/alice?amount=1&amount=9',
 		'#pay/alice?Amount=1&amount=9',
 		'#pay/alice?token=1&token=2',
@@ -252,6 +277,7 @@ test('service worker validates badge counts and external pay links against smugg
 		'#pay/alice?runtime=wss://evil',
 		'#pay/alice?authKey=secret',
 		'#pay/%E0%A4%A',
+		'#pay/alice?desc=%E0%A4%A',
 		'#pay/alice\n',
 		'#pay/alice\\bob',
 		'#pay/alice bob',
@@ -260,6 +286,6 @@ test('service worker validates badge counts and external pay links against smugg
 	]) {
 		send({ type: 'pay', hash: badHash });
 	}
-	expect(h.calls.tabs).toHaveLength(2);
-	expect(replies).toHaveLength(3);
+	expect(h.calls.tabs).toHaveLength(3);
+	expect(replies).toHaveLength(4);
 });
