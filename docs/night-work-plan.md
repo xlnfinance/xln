@@ -1,5 +1,14 @@
 # Release handoff
 
+## Latest verified live boundary (`2026-12-27`, SHA `3f9edb4a9`)
+
+- **Live on `xln.finance` and `bridge.xln.finance`:** `3f9edb4a938dccde2c9fc52f87b52ac4fdc88a5b` (Waves A -> B -> C1 -> C2).
+- **CI:** `build-and-test` `#52044481114` (8/8 active jobs `success`, including portable `brainvault` shard) and `pages` `#52044480461` (`success`).
+- **Quorum:** Wave C2 active 2/2 `APPROVE` (Claude Opus 5.6 + Gemini Neon XHigh; 0 P0 / 0 P1).
+- **Live health:** Vultr loopback `prod-health-smoke.ts` passed (`openIncidents: 0`, `hubCount: 3`, `towerCount: 1`, `startupPhase: "offers-ready"`, `storageOk: true`, `dirty: false`, `18G` free); `https://bridge.xln.finance/api/health` returned `ok: true, reconcile: { ok: true, error: null }`.
+- **Open owner decision (Release 4 contracts):** Solidity bytecode sits near EIP-170 on live M3 (`Depository` `23,930 B` / `646 B` headroom, `EntityRegistry` `23,171 B` / `1,405 B`, `Court` `22,608 B` / `1,968 B`; `DepositoryOps` has `10,259 B` free), and `Court.sol:450` hardcodes a `block.chainid` floor table returning `0` on XLN/Tempo/`31337`. Updating Solidity changes canonical runtime bytecode checked by `assertCanonicalRpcContractStack`, so live testnet redeploy waits for explicit owner approval.
+- **Open mobile verification:** Capacitor Android builds React `native/dist/mobile-wallet`, but `initializeNativeShell` wiring and physical APK/iPhone testing remain deferred follow-ups.
+
 ## Integrator review of release 3 on 25 December 2026
 
 This is an integrator review under the exception for the current public testnet in [AGENTS.md](../AGENTS.md). This handoff limited the exception to the rollout of 20 December. The integrator uses it again for release 3 on the same testnet, because the owner ordered this release to be finished and put out. It is not a quorum and no quorum is claimed. No fresh Claude, Gemini or Astra reviewed it, and no model read the complete release or its final commit. Kimi K3.1 Pro, GLM 5.3, Grok 4.7 and DeepSeek V4 Pro read single changes from a text without tools: they saw the diff and our description of the tests, and ran nothing.

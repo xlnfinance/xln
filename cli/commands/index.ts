@@ -39,8 +39,9 @@ const withSession = async (
   run: (session: Awaited<ReturnType<typeof openSession>>) => Promise<void>,
 ): Promise<void> => {
   const settings = await loadSettings();
-  if (flagString(flags, 'api')) {
-    settings.apiBase = flagString(flags, 'api')!.replace(/\/$/, '');
+  const apiFlag = flagString(flags, 'api');
+  if (apiFlag) {
+    settings.apiBase = apiFlag.replace(/\/$/, '');
   }
   if (!(await walletExists(settings))) {
     throw new Error('No wallet. Run: xln onboard');
@@ -70,11 +71,16 @@ const withSession = async (
 /** Runs in the daemon when it has the wallet open, otherwise in this process. */
 const runWallet = async (flags: Record<string, string | boolean>, op: WalletOperation): Promise<void> => {
   const settings = await loadSettings();
-  if (flagString(flags, 'api')) settings.apiBase = flagString(flags, 'api')!.replace(/\/$/, '');
+  const apiFlag = flagString(flags, 'api');
+  if (apiFlag) settings.apiBase = apiFlag.replace(/\/$/, '');
   if (!flagBool(flags, 'local') && (await daemonSocketExists(settings))) {
     const response = await callDaemon(settings, op);
     if (!response.ok) throw new Error(response.error || 'Daemon request failed');
-    console.log((response.result as { text: string }).text);
+    const result: unknown = response.result;
+    if (typeof result !== 'object' || result === null || !('text' in result) || typeof result.text !== 'string') {
+      throw new Error('Daemon response missing text result');
+    }
+    console.log(result.text);
     return;
   }
   await withSession(flags, async session => {

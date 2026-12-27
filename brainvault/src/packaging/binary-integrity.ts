@@ -17,14 +17,15 @@ function manifestEntries(packageRoot: string): ReadonlyMap<string, string> {
   for (const [lineIndex, line] of manifest.trim().split('\n').entries()) {
     const match = line.match(/^([0-9a-f]{64})  (.+)$/);
     if (match === null) throw new Error(`BRAINVAULT_MANIFEST_LINE_INVALID:${lineIndex + 1}`);
-    const path = match[2]!;
+    const [, digest, path] = match;
+    if (!digest || !path) throw new Error(`BRAINVAULT_MANIFEST_LINE_INVALID:${lineIndex + 1}`);
     const parts = path.split('/');
     if (isAbsolute(path) || path.includes('\\')
       || parts.some(part => part === '' || part === '.' || part === '..')) {
       throw new Error(`BRAINVAULT_MANIFEST_PATH_INVALID:${lineIndex + 1}`);
     }
     if (entries.has(path)) throw new Error(`BRAINVAULT_MANIFEST_PATH_DUPLICATE:${lineIndex + 1}`);
-    entries.set(path, match[1]!);
+    entries.set(path, digest);
   }
   manifestCache.set(packageRoot, entries);
   return entries;
