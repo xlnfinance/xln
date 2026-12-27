@@ -93,7 +93,13 @@ import {
 } from '../schema/authoritative-schema';
 import type { RuntimeDbLike, StorageHead } from '../types';
 import { readStorageHead } from './read';
-import { isSecretKey, REDACTED_SECRET_SEED, redactMerkleValue } from './merkle-explorer/redact';
+import {
+  isSecretKey,
+  isSensitiveKey,
+  REDACTED_SECRET_SEED,
+  REDACTED_VALUE,
+  redactMerkleValue,
+} from './merkle-explorer/redact';
 import {
   makeBaseResponse,
   MerkleExplorerError,
@@ -137,11 +143,12 @@ const MAX_RECENT_SNAPSHOTS = 50;
 const MAX_DECODED_PREVIEW_BYTES = 256 * 1024;
 
 const boundDecodedPayload = (value: unknown, logicalBytes: number, chunkCount: number): unknown => {
-  if (logicalBytes <= MAX_DECODED_PREVIEW_BYTES) return value;
   const serialized = safeStringify(value);
+  if (serialized.length <= MAX_DECODED_PREVIEW_BYTES) return value;
   return {
     truncated: true,
     logicalBytes,
+    serializedBytes: serialized.length,
     chunkCount,
     preview: serialized.slice(0, 8_192),
   };
@@ -218,24 +225,36 @@ const readRecentSnapshotHeights = async (
   if (maxPublishedHeight <= 0) return [];
   const heights: number[] = [];
   for await (const key of iterateKeys(db, {
-    prefix: Buffer.from([KEY_SNAPSHOT_MANIFEST]),
+    gte: Buffer.from([KEY_SNAPSHOT_MANIFEST]),
+    lt: keySnapshotManifest(maxPublishedHeight + 1),
     reverse: true,
+    limit: maxCount,
   })) {
-    const height = parseSnapshotManifestHeight(key);
-    if (height > maxPublishedHeight) continue;
-    heights.push(height);
-    if (heights.length >= maxCount) break;
+    heights.push(parseSnapshotManifestHeight(key));
   }
   return heights.reverse();
 };
 
-const isSecretPath = (path: readonly unknown[]): boolean =>
-  path.some(segment => {
-    if (!segment || typeof segment !== 'object') return false;
-    const rec = segment as Record<string, unknown>;
-    const name = typeof rec['name'] === 'string' ? rec['name'] : typeof rec['key'] === 'string' ? rec['key'] : '';
-    return name.length > 0 && isSecretKey(name);
-  });
+const pathSegmentName = (segment: unknown): string => {
+  if (!segment || typeof segment !== 'object') return '';
+  const rec = segment as Record<string, unknown>;
+  return typeof rec['name'] === 'string' ? rec['name'] : typeof rec['key'] === 'string' ? rec['key'] : '';
+};
+
+const classifySecretPath = (path: readonly unknown[]): 'seed' | 'compact' | null => {
+  let seenCrossPull = false;
+  let seenData = false;
+  for (const segment of path) {
+    const name = pathSegmentName(segment);
+    if (!name) continue;
+    if (isSecretKey(name)) return 'seed';
+    if (isSensitiveKey(name)) return 'compact';
+    if (name === 'cross_pull_close') seenCrossPull = true;
+    else if (seenCrossPull && name === 'data') seenData = true;
+    else if (seenData && name === 'binary') return 'compact';
+  }
+  return null;
+};
 
 const readFieldRowStats = async (
   viewDb: RuntimeDbLike,
@@ -332,7 +351,7 @@ const readMachineNode = async (ctx: ExplorerCtx, parts: readonly string[]): Prom
       if (path.length === 0) {
         const frameMeta = await readBoundedDecodedValueWithMeta(ctx.db, keyFrame(ctx.height));
         const frame = frameMeta ? validateStorageFrameRecordValue(frameMeta.decoded) : null;
-        if ((frame?.runtimeMachineRoot?.leafCount ?? 0) === 0) {
+        if (frame !== null && (frame.runtimeMachineRoot?.leafCount ?? 0) === 0) {
           const rootHash = frame?.runtimeMachineRoot?.rootHash ?? null;
           return makeEmptyRadixRootResponse(ctx, {
             nodeId: 'machine',
@@ -386,9 +405,9 @@ const readMachineNode = async (ctx: ExplorerCtx, parts: readonly string[]): Prom
     const meta = await readBoundedDecodedValueWithMeta(viewDb, key);
     if (!meta) throw new MerkleExplorerError('E_NOT_FOUND', `machine leaf not found: ${shortHex(hex)}`);
     const [graphPath, value] = decodeStorageValueGraphLeaf(keyBytes, meta.decoded);
-    const pathRedacted = !ctx.includeSecrets && isSecretPath(graphPath);
-    const redactedValue = pathRedacted
-      ? { value: REDACTED_SECRET_SEED, redacted: true }
+    const secretKind = ctx.includeSecrets ? null : classifySecretPath(graphPath);
+    const redactedValue = secretKind !== null
+      ? { value: secretKind === 'seed' ? REDACTED_SECRET_SEED : REDACTED_VALUE, redacted: true }
       : redactMerkleValue(value, ctx.includeSecrets);
     const path = radixMerklePathSlots(keyBytes, 16);
     const { breadcrumbs, edgeHash } = await walkRadixAncestors({
@@ -401,7 +420,10 @@ const readMachineNode = async (ctx: ExplorerCtx, parts: readonly string[]): Prom
         return row ? decodeStorageValueGraphBranch(row.decoded, p).children : null;
       },
     });
-    const leafHash = edgeHash ?? computeIntegrityDigest(meta.encoded);
+    if (!edgeHash) {
+      throw new Error(`STORAGE_MERKLE_EXPLORER_LEAF_EDGE_MISSING:machine:${shortHex(hex)}`);
+    }
+    const leafHash = edgeHash;
     breadcrumbs.push({ nodeId: `machine:l:${hex}`, label: 'Leaf', kind: 'radix-leaf', hash: leafHash });
     const physKey = physicalKeyFor(ctx, key);
     return makeBaseResponse(ctx, {
@@ -547,7 +569,9 @@ const readEntityFieldNode = async (
   const redactedValue = nameRedacted
     ? { value: REDACTED_SECRET_SEED, redacted: true }
     : redactMerkleValue(decodeBuffer(stats.rawBytes), ctx.includeSecrets);
-  const liveFieldKey = keyLiveEntityField(entityId, tag);
+  const liveFieldKey = descriptor.chunkCount > 0
+    ? keyLiveEntityFieldChunk(entityId, tag, 0)
+    : keyLiveEntityField(entityId, tag);
   const physKey = physicalKeyFor(ctx, liveFieldKey);
   const nodeId = `entity:${entityId}:field:${tag}`;
   return makeBaseResponse(ctx, {
@@ -579,8 +603,12 @@ const readEntityTreeNode = async (
 ): Promise<MerkleExplorerNodeResponse> => {
   assertMaxParts(rest, 3, 'entity tree nodeId');
   const namespace = rest[0] ?? '';
-  const nsTag = (ENTITY_COLLECTION_NAMESPACE_TAG as Record<string, number>)[namespace];
-  if (!nsTag) throw new MerkleExplorerError('E_BAD_QUERY', `unknown entity tree namespace: ${namespace}`);
+  const nsTag = Object.hasOwn(ENTITY_COLLECTION_NAMESPACE_TAG, namespace)
+    ? (ENTITY_COLLECTION_NAMESPACE_TAG as Record<string, number>)[namespace]
+    : undefined;
+  if (typeof nsTag !== 'number') {
+    throw new MerkleExplorerError('E_BAD_QUERY', `unknown entity tree namespace: ${namespace}`);
+  }
   const treeNodeId = `entity:${entityId}:tree:${namespace}`;
   const treeCrumbs = [...baseCrumbs, { nodeId: treeNodeId, label: namespace, kind: 'radix-branch' as const, hash: null }];
   const mode = rest[1] ?? 'b';
@@ -673,7 +701,10 @@ const readEntityTreeNode = async (
         return row ? decodeRadixBranchRecord(decodeBuffer(row), p, 'entity').children : null;
       },
     });
-    const hash = edgeHash ?? computeIntegrityDigest(raw);
+    if (!edgeHash) {
+      throw new Error(`STORAGE_MERKLE_EXPLORER_LEAF_EDGE_MISSING:entity:${namespace}:${shortHex(hex)}`);
+    }
+    const hash = edgeHash;
     const redactedValue = redactMerkleValue(decodeBuffer(raw), ctx.includeSecrets);
     breadcrumbs.push({ nodeId: `${treeNodeId}:l:${hex}`, label: 'Leaf', kind: 'radix-leaf', hash });
     const physKey = physicalKeyFor(ctx, key);
@@ -913,7 +944,12 @@ const readAccountFieldNode = async (
   const redactedValue = nameRedacted
     ? { value: REDACTED_SECRET_SEED, redacted: true }
     : redactMerkleValue(decodeBuffer(stats.rawBytes), ctx.includeSecrets);
-  const physKey = physicalKeyFor(ctx, keyLiveAccountField(entityId, peerId, tag));
+  const physKey = physicalKeyFor(
+    ctx,
+    descriptor.chunkCount > 0
+      ? keyLiveAccountFieldChunk(entityId, peerId, tag, 0)
+      : keyLiveAccountField(entityId, peerId, tag),
+  );
   const nodeId = `account:${entityId}:${peerId}:field:${tag}`;
   return makeBaseResponse(ctx, {
     nodeId,
@@ -945,8 +981,12 @@ const readAccountTreeNode = async (
 ): Promise<MerkleExplorerNodeResponse> => {
   assertMaxParts(rest, 3, 'account tree nodeId');
   const namespace = rest[0] ?? '';
-  const nsTag = (ACCOUNT_TREE_NAMESPACE_TAG as Record<string, number>)[namespace];
-  if (!nsTag) throw new MerkleExplorerError('E_BAD_QUERY', `unknown account tree namespace: ${namespace}`);
+  const nsTag = Object.hasOwn(ACCOUNT_TREE_NAMESPACE_TAG, namespace)
+    ? (ACCOUNT_TREE_NAMESPACE_TAG as Record<string, number>)[namespace]
+    : undefined;
+  if (typeof nsTag !== 'number') {
+    throw new MerkleExplorerError('E_BAD_QUERY', `unknown account tree namespace: ${namespace}`);
+  }
   const treeNodeId = `account:${entityId}:${peerId}:tree:${namespace}`;
   const treeCrumbs = [...baseCrumbs, { nodeId: treeNodeId, label: namespace, kind: 'radix-branch' as const, hash: null }];
   const mode = rest[1] ?? 'b';
@@ -1039,7 +1079,10 @@ const readAccountTreeNode = async (
         return row ? decodeRadixBranchRecord(decodeBuffer(row), p, 'account').children : null;
       },
     });
-    const hash = edgeHash ?? computeIntegrityDigest(raw);
+    if (!edgeHash) {
+      throw new Error(`STORAGE_MERKLE_EXPLORER_LEAF_EDGE_MISSING:account:${namespace}:${shortHex(hex)}`);
+    }
+    const hash = edgeHash;
     const redactedValue = redactMerkleValue(decodeBuffer(raw), ctx.includeSecrets);
     breadcrumbs.push({ nodeId: `${treeNodeId}:l:${hex}`, label: 'Leaf', kind: 'radix-leaf', hash });
     const physKey = physicalKeyFor(ctx, key);
@@ -1271,7 +1314,10 @@ const readBookSideNode = async (
         return row ? decodeRadixBranchRecord(decodeBuffer(row), p, 'book').children : null;
       },
     });
-    const hash = edgeHash ?? computeIntegrityDigest(raw);
+    if (!edgeHash) {
+      throw new Error(`STORAGE_MERKLE_EXPLORER_LEAF_EDGE_MISSING:book:${sideLabel}:${shortHex(hex)}`);
+    }
+    const hash = edgeHash;
     breadcrumbs.push({ nodeId: `${sideNodeId}:l:${hex}`, label: `price=${pageKey.priceTicks}`, kind: 'radix-leaf', hash });
     const physKey = physicalKeyFor(ctx, key);
     return makeBaseResponse(ctx, {

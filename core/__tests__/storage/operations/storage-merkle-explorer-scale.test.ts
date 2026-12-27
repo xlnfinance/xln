@@ -32,11 +32,12 @@ import { encodeTaggedField } from '../../../node/storage/schema/nodes/tagged-fie
 import { decodeEntityGraphManifest } from '../../../node/storage/schema/entity/layout';
 import { STORAGE_ENTITY_FIELD_TAG } from '../../../node/storage/schema/entity/field-tags';
 import { STORAGE_ACCOUNT_FIELD_TAG } from '../../../node/storage/schema/account-field-tags';
-import { clearRuntimeMachineGraphCache } from '../../../node/storage/wal/runtime-machine-graph';
+import { clearRuntimeMachineGraphCache, prepareRuntimeMachineGraphRows } from '../../../node/storage/wal/runtime-machine-graph';
 import {
   MerkleExplorerError,
   readMerkleExplorerNode,
 } from '../../../node/storage/read/merkle-explorer';
+import { redactMerkleValue } from '../../../node/storage/read/merkle-explorer/redact';
 import { resolveRuntimeAdapterRead } from '../../../node/api/runtime-adapter/resolve';
 import { createBook, commitBookOverlay, applyCommand, replaceOrderbookPair } from '../../../books/swap';
 import { mergeOverlayRecordsIntoEnv } from '../../../node/storage/schema/overlay-docs';
@@ -495,6 +496,155 @@ test('Merkle explorer walks root -> entities -> entity -> field/tree -> book/sid
   expect(afterUnpublished.availableSnapshots).not.toContain(5);
   await expect(readMerkleExplorerNode(db, { nodeId: 'root', atHeight: 5 }))
     .rejects.toMatchObject({ code: 'E_BAD_QUERY' });
+
+  // Prototype-lookup namespace injection fails with E_BAD_QUERY (never E_INTERNAL).
+  await expect(readMerkleExplorerNode(db, { nodeId: `entity:${entityId}:tree:constructor` }))
+    .rejects.toMatchObject({ code: 'E_BAD_QUERY' });
+  await expect(readMerkleExplorerNode(db, { nodeId: `account:${entityId}:${peerId}:tree:toString` }))
+    .rejects.toMatchObject({ code: 'E_BAD_QUERY' });
+
+  // DAG reuse in redactMerkleValue must redact every reference to the same object.
+  const sharedSecret = { secret: 'SENTINEL_DAG_SECRET_aa11' };
+  const dagResult = redactMerkleValue([sharedSecret, sharedSecret], false);
+  expect(dagResult.redacted).toBe(true);
+  expect(safeStringify(dagResult.value)).not.toContain('SENTINEL_DAG_SECRET_aa11');
+
+  // cross_pull_close.data.binary (fullSecret / reveals) must be redacted in Account mempool.
+  const crossPullBinary = '0x' + 'de'.repeat(32) + 'beef';
+  const mempoolCrossPullKeys = {
+    field: (tag: number) => keyLiveAccountField(entityId, peerId, tag),
+    chunk: (tag: number, index: number) => keyLiveAccountFieldChunk(entityId, peerId, tag, index),
+  };
+  const crossPullField = encodeTaggedField(mempoolCrossPullKeys, STORAGE_ACCOUNT_FIELD_TAG.mempool, [{
+    type: 'cross_pull_close',
+    data: { binary: crossPullBinary, lockId: SENTINELS.publicLockId },
+  }]);
+  for (const row of crossPullField.rows) await wal.put(row.key, row.value);
+  await wal.put(keyLiveAccount(entityId, peerId), encodeBuffer({
+    version: 4,
+    fields: [crossPullField.descriptor],
+    trees: [],
+  }));
+  const crossPullRes = await resolveRuntimeAdapterRead<typeof jBatchDirect>(
+    adapterCtx,
+    'storage/merkle',
+    { q: `account:${entityId}:${peerId}:field:${STORAGE_ACCOUNT_FIELD_TAG.mempool}` },
+  );
+  expect(crossPullRes.rawHex).toBeNull();
+  expect(safeStringify(crossPullRes.decoded)).not.toContain(crossPullBinary);
+  expect(safeStringify(crossPullRes.decoded)).toContain(SENTINELS.publicLockId);
+
+  // Chunked field (> 10 KB) reports chunk-0 key as physicalKeyHex instead of nonexistent base key.
+  const chunkedProfileKeys = {
+    field: (tag: number) => keyLiveEntityField(entityId, tag),
+    chunk: (tag: number, index: number) => keyLiveEntityFieldChunk(entityId, tag, index),
+  };
+  const chunkedField = encodeTaggedField(chunkedProfileKeys, STORAGE_ENTITY_FIELD_TAG.profile, {
+    name: 'ChunkedEntity',
+    bio: 'x'.repeat(16_000),
+  });
+  expect(chunkedField.descriptor.chunkCount).toBeGreaterThan(1);
+  const baseEntityRaw = await wal.get(keyLiveEntity(entityId));
+  if (!baseEntityRaw) throw new Error('TEST_ENTITY_ROOT_MISSING');
+  const baseManifest = decodeEntityGraphManifest(baseEntityRaw);
+  for (const row of chunkedField.rows) await wal.put(row.key, row.value);
+  await wal.put(keyLiveEntity(entityId), encodeBuffer({
+    schemaVersion: STORAGE_SCHEMA_VERSION,
+    fields: [
+      ...baseManifest.fields
+        .filter(f => f.tag !== STORAGE_ENTITY_FIELD_TAG.profile)
+        .map(({ tag, valueHash, byteLength, chunkCount }) => ({ tag, valueHash, byteLength, chunkCount })),
+      chunkedField.descriptor,
+    ].sort((a, b) => a.tag - b.tag),
+    trees: baseManifest.trees,
+  }));
+  const chunkedRes = await readMerkleExplorerNode(db, {
+    nodeId: `entity:${entityId}:field:${STORAGE_ENTITY_FIELD_TAG.profile}`,
+  });
+  expect(chunkedRes.physicalKeyHex).toBe(`0x${keyLiveEntityFieldChunk(entityId, STORAGE_ENTITY_FIELD_TAG.profile, 0).toString('hex')}`);
+
+  // Restore original non-chunked profile for integrity mutation test below.
+  await wal.put(keyLiveEntity(entityId), baseEntityRaw);
+  for (let i = 0; i < chunkedField.descriptor.chunkCount; i += 1) {
+    await wal.del(keyLiveEntityFieldChunk(entityId, STORAGE_ENTITY_FIELD_TAG.profile, i));
+  }
+
+  // Runtime machine leaf atoms from pendingCommittedJOutbox must redact encodedBatch, rawTransaction,
+  // competingTransactions, sig, starterInitialArguments, and reveals (both direct and via RuntimeAdapter).
+  const machineSentinels = {
+    encodedBatch: '0xaa' + '11'.repeat(16),
+    rawTransaction: '0xbb' + '22'.repeat(16),
+    competingTx: '0xcc' + '33'.repeat(16),
+    sig: '0xdd' + '44'.repeat(16),
+    starterArgs: '0xee' + '55'.repeat(16),
+    revealAtom: '0xff' + '66'.repeat(16),
+  };
+  const outboxMachine = prepareRuntimeMachineGraphRows({
+    infrastructure: {
+      pendingCommittedJOutbox: [{
+        jurisdiction: 'test-j',
+        jTxs: [{
+          data: {
+            encodedBatch: machineSentinels.encodedBatch,
+            runtimeSubmitAttempt: {
+              rawTransaction: machineSentinels.rawTransaction,
+              competingTransactions: [machineSentinels.competingTx],
+            },
+            disputeStarts: [{
+              sig: machineSentinels.sig,
+              starterInitialArguments: machineSentinels.starterArgs,
+            }],
+            witness: {
+              reveals: [machineSentinels.revealAtom],
+            },
+          },
+        }],
+      }],
+    },
+  });
+  const machineDb = new Level<Buffer, Buffer>(join(root, 'machine-redact'), { keyEncoding: 'buffer', valueEncoding: 'buffer' });
+  await machineDb.open();
+  try {
+    for (const row of outboxMachine.rows) await machineDb.put(row.key, row.value);
+    const machineHeadKey = Buffer.from([0x20]);
+    const headRaw = await wal.get(machineHeadKey);
+    if (!headRaw) throw new Error('TEST_HEAD_MISSING');
+    await machineDb.put(machineHeadKey, headRaw);
+    const mDb = machineDb as unknown as RuntimeDbLike;
+    const mAdapterCtx = {
+      env,
+      readMerkleNode: (options: Parameters<typeof readMerkleExplorerNode>[1]) => readMerkleExplorerNode(mDb, options),
+    };
+    const mRoot = await readMerkleExplorerNode(mDb, { nodeId: 'machine' });
+    const mQueue = mRoot.children.map(c => c.nodeId);
+    let mLeaves = 0;
+    const mRedactedPaths: string[] = [];
+    while (mQueue.length > 0) {
+      const id = mQueue.shift()!;
+      const direct = await readMerkleExplorerNode(mDb, { nodeId: id, includeSecrets: false });
+      const viaAdapter = await resolveRuntimeAdapterRead<typeof direct>(mAdapterCtx, 'storage/merkle', { q: id });
+      if (direct.kind === 'radix-leaf') {
+        mLeaves += 1;
+        for (const res of [direct, viaAdapter]) {
+          const text = safeStringify(res.decoded);
+          for (const secret of Object.values(machineSentinels)) {
+            expect(text).not.toContain(secret);
+          }
+          if (text.includes('[redacted]') || text.includes('[REDACTED_SECRET_SEED]')) {
+            expect(res.rawHex).toBeNull();
+            mRedactedPaths.push(text);
+          }
+        }
+      } else {
+        for (const c of direct.children) mQueue.push(c.nodeId);
+      }
+    }
+    expect(mLeaves).toBeGreaterThanOrEqual(6);
+    expect(mRedactedPaths.length).toBeGreaterThanOrEqual(6);
+  } finally {
+    clearRuntimeMachineGraphCache(machineDb as unknown as RuntimeDbLike);
+    await machineDb.close();
+  }
 
   // 200 O(1) clicks stay well under CI-safe 50 ms p99.
   const targets = ['root', 'entities', `entity:${entityId}`, 'machine', 'wal:frame', 'replica-meta'];

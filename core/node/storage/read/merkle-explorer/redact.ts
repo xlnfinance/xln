@@ -5,6 +5,7 @@ const SECRET_KEY_PATTERN = /seed|privatekey|mnemonic|secret|encprivkey/i;
 const COMPACT_REDACTED_KEYS: ReadonlySet<string> = new Set([
   'encodedbatch',
   'rawtransaction',
+  'competingtransactions',
   'starterinitialarguments',
   'startercounterarguments',
   'starterarguments',
@@ -35,8 +36,12 @@ export const isSecretKey = (key: string): boolean => {
   if (PUBLIC_SECRET_METADATA_KEYS.has(lower)) return false;
   return SECRET_KEY_PATTERN.test(key);
 };
+
+export const isSensitiveKey = (key: string): boolean =>
+  isSecretKey(key) || COMPACT_REDACTED_KEYS.has(key.toLowerCase());
+
 export const REDACTED_SECRET_SEED = '[REDACTED_SECRET_SEED]';
-const REDACTED_VALUE = '[redacted]';
+export const REDACTED_VALUE = '[redacted]';
 
 const isNonEmptySensitiveValue = (value: unknown): boolean => {
   if (typeof value === 'string') return value.length > 0 && value !== '0x';
@@ -76,50 +81,66 @@ const redactInternal = (value: unknown, seen: Set<object>): RedactResult => {
   }
   if (seen.has(value)) return { value, redacted: false };
   seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      let redacted = false;
+      const out = value.map(item => {
+        const next = redactInternal(item, seen);
+        if (next.redacted) redacted = true;
+        return next.value;
+      });
+      return { value: redacted ? out : value, redacted };
+    }
 
-  if (Array.isArray(value)) {
-    let redacted = false;
-    const out = value.map(item => {
-      const next = redactInternal(item, seen);
-      if (next.redacted) redacted = true;
-      return next.value;
-    });
-    return { value: redacted ? out : value, redacted };
-  }
+    if (value instanceof Map) {
+      let redacted = false;
+      const out = new Map<unknown, unknown>();
+      for (const [k, v] of value.entries()) {
+        const keyLabel = typeof k === 'string' ? k : '';
+        const next = keyLabel ? redactEntryValue(keyLabel, v, seen) : redactInternal(v, seen);
+        if (next.redacted) redacted = true;
+        out.set(k, next.value);
+      }
+      return { value: redacted ? out : value, redacted };
+    }
 
-  if (value instanceof Map) {
+    if (value instanceof Set) {
+      let redacted = false;
+      const out = new Set<unknown>();
+      for (const item of value.values()) {
+        const next = redactInternal(item, seen);
+        if (next.redacted) redacted = true;
+        out.add(next.value);
+      }
+      return { value: redacted ? out : value, redacted };
+    }
+
+    if (!isPlainObject(value)) return { value, redacted: false };
+
     let redacted = false;
-    const out = new Map<unknown, unknown>();
-    for (const [k, v] of value.entries()) {
-      const keyLabel = typeof k === 'string' ? k : '';
-      const next = keyLabel ? redactEntryValue(keyLabel, v, seen) : redactInternal(v, seen);
+    const isCrossPullClose = value['type'] === 'cross_pull_close';
+    const out: Record<string, unknown> = {};
+    for (const [key, entryValue] of Object.entries(value)) {
+      if (isCrossPullClose && key === 'data' && entryValue && typeof entryValue === 'object' && isPlainObject(entryValue)) {
+        const nested = redactInternal(entryValue, seen);
+        const dataRec = nested.value as Record<string, unknown>;
+        if (Object.hasOwn(dataRec, 'binary') && isNonEmptySensitiveValue(dataRec['binary'])) {
+          out[key] = { ...dataRec, binary: REDACTED_VALUE };
+          redacted = true;
+          continue;
+        }
+        if (nested.redacted) redacted = true;
+        out[key] = nested.value;
+        continue;
+      }
+      const next = redactEntryValue(key, entryValue, seen);
       if (next.redacted) redacted = true;
-      out.set(k, next.value);
+      out[key] = next.value;
     }
     return { value: redacted ? out : value, redacted };
+  } finally {
+    seen.delete(value);
   }
-
-  if (value instanceof Set) {
-    let redacted = false;
-    const out = new Set<unknown>();
-    for (const item of value.values()) {
-      const next = redactInternal(item, seen);
-      if (next.redacted) redacted = true;
-      out.add(next.value);
-    }
-    return { value: redacted ? out : value, redacted };
-  }
-
-  if (!isPlainObject(value)) return { value, redacted: false };
-
-  let redacted = false;
-  const out: Record<string, unknown> = {};
-  for (const [key, entryValue] of Object.entries(value)) {
-    const next = redactEntryValue(key, entryValue, seen);
-    if (next.redacted) redacted = true;
-    out[key] = next.value;
-  }
-  return { value: redacted ? out : value, redacted };
 };
 
 export const redactMerkleValue = (value: unknown, includeSecrets: boolean): RedactResult => {
