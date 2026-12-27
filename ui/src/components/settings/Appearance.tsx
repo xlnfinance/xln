@@ -162,7 +162,7 @@ export function Appearance() {
         </div>
         <div className="setting stacked design-sample" data-testid="design-sample">
           <div className="hero-label">Sample</div>
-          <div className="display num" style={{ fontSize: 34 }}>
+          <div className="display num" style={{ fontSize: 32 }}>
             $1,284,500<span className="dec">.00</span>
           </div>
           <div className="rb">
@@ -170,7 +170,7 @@ export function Appearance() {
           </div>
           {/* Presentation, not controls: this card shows what the chosen design
             looks like, so these must not read as buttons a person can press. */}
-          <div className="actions" style={{ marginTop: 10 }} aria-hidden>
+          <div className="actions" style={{ marginTop: 12 }} aria-hidden>
             <span className="btn primary sm">Pay</span>
             <span className="btn sm">Receive</span>
           </div>

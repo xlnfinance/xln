@@ -68,7 +68,7 @@ export function MerkleNodeDetail({ node }: MerkleNodeDetailProps) {
         ) : null}
       </div>
 
-      <div className="segc" role="group" aria-label="Node view" style={{ marginTop: 10, marginBottom: 8 }}>
+      <div className="segc" role="group" aria-label="Node view" style={{ marginTop: 12, marginBottom: 8 }}>
         <button type="button" className={detailTab === 'decoded' ? 'active' : ''} onClick={() => setDetailTab('decoded')}>
           Decoded state
         </button>

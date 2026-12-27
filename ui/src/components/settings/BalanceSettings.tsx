@@ -40,7 +40,7 @@ function ScalePreview({ usdPerPx }: { usdPerPx: number }) {
           <ValueBar position={samplePosition(BigInt(amount))} size="account" />
         </div>
       ))}
-      <p className="note" style={{ marginTop: 14 }}>
+      <p className="note" style={{ marginTop: 16 }}>
         A bar wider than its card is cut at the edge, and the cut shows. Raise dollars per pixel to fit big balances; lower it to see
         small payments.
       </p>

@@ -90,7 +90,7 @@ export function BoardDraftEditor({
 								placeholder="0x… address of the director"
 								aria-label={`Director ${idx + 1} address`}
 								className="mono"
-								style={{ minWidth: 0, padding: '7px 9px', borderRadius: 8, border: '1px solid var(--line-2)', background: 'var(--bg-2)', color: 'var(--ink)', fontSize: 12 }}
+								style={{ minWidth: 0, padding: '8px', borderRadius: 8, border: '1px solid var(--line-2)', background: 'var(--bg-2)', color: 'var(--ink)', fontSize: 12 }}
 							/>
 						)}
 						<input
@@ -100,10 +100,10 @@ export function BoardDraftEditor({
 							placeholder="Votes"
 							aria-label={`Director ${idx + 1} votes`}
 							className="num"
-							style={{ minWidth: 0, padding: '7px 9px', borderRadius: 8, border: '1px solid var(--line-2)', background: 'var(--bg-2)', color: 'var(--ink)', fontSize: 12 }}
+							style={{ minWidth: 0, padding: '8px', borderRadius: 8, border: '1px solid var(--line-2)', background: 'var(--bg-2)', color: 'var(--ink)', fontSize: 12 }}
 						/>
 						{directors.length > 1 && (!keepFirst || idx !== 0) ? (
-							<button type="button" className="btn ghost" style={{ padding: '6px 9px' }} onClick={() => removeDirector(idx)} aria-label={`Remove director ${idx + 1}`}>
+							<button type="button" className="btn ghost" style={{ padding: '6px 8px' }} onClick={() => removeDirector(idx)} aria-label={`Remove director ${idx + 1}`}>
 								×
 							</button>
 						) : <span />}

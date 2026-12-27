@@ -1,22 +1,22 @@
 .formation > summary {
   cursor: pointer;
   font-weight: 650;
-  font-size: 17px;
+  font-size: 16px;
   color: var(--ink);
 }
 .formation-stack, .formation-outcome, .formation-result, .formation-board-panel {
   display: grid;
   min-width: 0;
-  gap: 14px;
+  gap: 12px;
   align-content: start;
   overflow-wrap: anywhere;
 }
 .formation-stack {
-  margin: 14px 0 0;
+  margin: 16px 0 0;
   padding: 0;
   border: 0;
 }
-.formation-result { margin-top: 14px; justify-items: start; }
+.formation-result { margin-top: 16px; justify-items: start; }
 .formation-summary, .formation-panel-head, .formation-footer {
   display: flex;
   justify-content: space-between;
@@ -47,7 +47,7 @@
   align-items: center;
   gap: 0 8px;
   min-width: 0;
-  padding: 9px 0 9px 12px;
+  padding: 8px 0 8px 12px;
   border-radius: 12px;
   background: var(--surface-1, var(--bg));
   font-size: 13px;
@@ -55,7 +55,7 @@
 .formation-weight-input {
   width: 76px;
   text-align: right;
-  padding: 9px 10px;
+  padding: 8px 12px;
 }
 .formation-remove-btn {
   padding: 0;
@@ -63,15 +63,15 @@
   height: 36px;
   display: grid;
   place-items: center;
-  font-size: 18px;
+  font-size: 20px;
 }
 .formation-controls-bar {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 10px;
-  padding-top: 10px;
+  gap: 8px;
+  padding-top: 12px;
   border-top: 1px solid var(--line);
 }
 .formation-quorum-controls {
@@ -90,8 +90,8 @@
 .formation-preset-chips { display: inline-flex; gap: 6px; }
 
 .formation-outcome {
-  padding: 18px;
-  border-radius: 18px;
+  padding: 16px;
+  border-radius: 16px;
   background: var(--surface-2);
 }
 
@@ -100,7 +100,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 20px;
-  padding: 14px 16px;
+  padding: 16px;
   border-radius: 16px;
   background: var(--surface-1, var(--bg));
 }
@@ -128,8 +128,8 @@
 .quorum-center strong { font-size: 24px; line-height: 1.1; color: var(--ink); letter-spacing: -0.02em; }
 .quorum-center span { font-size: 11px; color: var(--ink-2); margin-top: 2px; }
 
-.quorum-legend { display: grid; gap: 10px; flex: 1; min-width: 180px; }
-.quorum-headline { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink); }
+.quorum-legend { display: grid; gap: 8px; flex: 1; min-width: 180px; }
+.quorum-headline { margin: 0; font-size: 16px; font-weight: 600; color: var(--ink); }
 .quorum-pills { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .quorum-pills li {
   display: grid;
@@ -143,7 +143,7 @@
 .quorum-weight { color: var(--ink-2); font-size: 12px; }
 
 .formation-charter {
-  padding: 14px 0;
+  padding: 16px 0;
   border-block: 1px solid var(--line);
 }
 .formation-charter dl { display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; }
@@ -151,21 +151,21 @@
 .formation-charter dd { margin: 4px 0 0; font-weight: 650; }
 .formation-charter h3.caps { margin-bottom: 8px; }
 .formation > .note { margin: 12px 0; }
-.formation .board-invite { margin-block: 18px; }
-.charter-guide { margin-top: 10px; font-size: 13px; line-height: 1.5; }
-.charter-guide ul { padding-inline-start: 18px; margin-bottom: 0; }
+.formation .board-invite { margin-block: 20px; }
+.charter-guide { margin-top: 12px; font-size: 13px; line-height: 1.5; }
+.charter-guide ul { padding-inline-start: 16px; margin-bottom: 0; }
 .charter-guide li + li { margin-top: 6px; }
 .charter-guide summary, .board-invite summary { color: var(--accent); cursor: pointer; font-size: 14px; }
-.board-review, .board-transfer { display: grid; gap: 10px; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
-.board-review { margin-top: 14px; }
-.board-transfer img { width: min(100%, 340px); height: auto; border-radius: 10px; margin-inline: auto; }
+.board-review, .board-transfer { display: grid; gap: 8px; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
+.board-review { margin-top: 16px; }
+.board-transfer img { width: min(100%, 340px); height: auto; border-radius: 12px; margin-inline: auto; }
 .board-review .hash { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
 /* Copy is one word: only the word answers, not the whole line. */
 .board-transfer .hash { justify-self: start; }
 .board-review textarea { min-width: 0; font-size: 12px; }
 
 .organization { overflow-wrap: anywhere; }
-.organization h2 { margin: 10px 0; font-size: 24px; }
+.organization h2 { margin: 12px 0; font-size: 24px; }
 .organization summary { color: var(--accent); cursor: pointer; font-weight: 550; }
 .authority-order {
   display: grid;
@@ -181,7 +181,7 @@
   display: block;
   background: var(--accent-dim);
   color: var(--accent);
-  border-radius: 9px;
+  border-radius: 8px;
   padding: 8px 2px;
   margin-bottom: 6px;
   font-size: 16px;

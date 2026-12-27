@@ -135,7 +135,7 @@ export function Sovereignty() {
 							<span><i className="sw c-coll" /> <MoneyTerm word="collateralized" /> <b className="num">{formatUsd(totals.secured)}</b></span>
 							<span data-testid="sovereignty-risk"><i className="sw c-risk" /> <MoneyTerm word="unsecured" /> <b className="num">{formatUsd(unsecuredUsd)}</b>{savingsUsd > 0 ? <span className="faint"> (incl. {formatUsd(savingsUsd)} savings)</span> : null}</span>
 						</div>
-						<p className="note" style={{ marginTop: 10 }}>
+						<p className="note" style={{ marginTop: 12 }}>
 							Green money is yours on the network even if the other side disappears. Violet money is a promise of the other side until collateral covers it.
 						</p>
 						<SimulateDispute scope={{ wallet, accounts: wallet.accounts, total: wallet.accountsPage?.totalItems }} />
@@ -205,7 +205,7 @@ export function Sovereignty() {
 							</span>
 						</div>
 						{safety.length > 0 ? (
-							<p className="note" style={{ marginTop: 10 }} data-testid="evidence-preview">
+							<p className="note" style={{ marginTop: 12 }} data-testid="evidence-preview">
 								The backup file holds {safety.length} {safety.length === 1 ? 'account' : 'accounts'}:{' '}
 								{safety.map(entry => `${entry.label} at page ${entry.frameHeight}, ${entry.frameCosigned ? 'signed by both' : 'waiting for their signature'}`).join(' · ')}.
 							</p>
@@ -224,7 +224,7 @@ export function Sovereignty() {
 				</div>
 				<div className="aside">
 					{desktop ? (
-						<div className="card" data-testid="desktop-auto-backup" style={{ marginBottom: 14 }}>
+						<div className="card" data-testid="desktop-auto-backup" style={{ marginBottom: 16 }}>
 							<h3 className="caps">Automatic backup of the Mac app</h3>
 							<div className="kv" style={{ marginTop: 8 }}>
 								<span className="k">Newest state saved</span>
@@ -242,7 +242,7 @@ export function Sovereignty() {
 								<button
 									type="button"
 									className="btn ghost"
-									style={{ marginTop: 10 }}
+									style={{ marginTop: 12 }}
 									onClick={() => void desktop.pickRecoveryDir?.().then(() => refreshDesktopBackup())}
 									data-testid="desktop-pick-recovery-dir"
 								>

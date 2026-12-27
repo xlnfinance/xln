@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import { expectAllInReach } from './in-reach';
 import { completeWalletSetup, openSection, pressTestWallet } from './wallet-ui';
 
 type ShotRecord = {
@@ -71,6 +72,7 @@ async function assertScreenAndCapture(
     expect(diagnostics.bodyText, `${spec.id}: forbidden text ${pattern}`).not.toMatch(pattern);
   }
   expect(diagnostics.overflow, `${spec.id}: horizontal overflow ${diagnostics.overflow}px`).toBeLessThanOrEqual(2);
+  await expectAllInReach(page, spec.id);
   for (const role of ['button', 'link'] as const) {
     await expect(page.getByRole(role, { name: '', exact: true }),
       `${spec.id}: every exposed ${role} needs an accessible name`).toHaveCount(0);
@@ -176,37 +178,44 @@ test('entry-to-exit visual audit captures all screens in light, dark, and mobile
   await setTheme(page, 'light');
   await page.getByTestId('mode-simple').click();
 
+  /** The same screen on a computer and on a phone. */
+  const captureBoth = async (id: string, title: string, route: string): Promise<void> => {
+    await assertScreenAndCapture(page, auditDir, shots, { id: `${id}-light`, title, route, theme: 'light', viewport: desktop });
+    await assertScreenAndCapture(page, auditDir, shots, { id: `${id}-mobile`, title: `${title} Mobile`, route, theme: 'light', viewport: mobile });
+    await page.setViewportSize(desktop);
+  };
+
   const homeFlow = async (testId: string, id: string, title: string, route: string): Promise<void> => {
     await page.getByTestId('nav-home').locator('visible=true').first().click();
     await expect(page.getByTestId(testId)).toBeVisible({ timeout: 15_000 });
     await page.getByTestId(testId).click();
     await page.waitForTimeout(250);
-    await assertScreenAndCapture(page, auditDir, shots, { id, title, route, theme: 'light', viewport: desktop });
+    await captureBoth(id, title, route);
   };
 
-  await homeFlow('home-pay', '09-pay-light', 'Pay Flow', '/pay');
-  await homeFlow('home-swap', '10-swap-light', 'Swap Flow', '/swap');
-  await homeFlow('home-receive', '11-receive-light', 'Receive Flow', '/receive');
-  await homeFlow('home-move', '12-move-light', 'Move Funds', '/move');
-  await homeFlow('home-lend', '13-lend-light', 'Lending & Savings', '/lend');
+  await homeFlow('home-pay', '09-pay', 'Pay Flow', '/pay');
+  await homeFlow('home-swap', '10-swap', 'Swap Flow', '/swap');
+  await homeFlow('home-receive', '11-receive', 'Receive Flow', '/receive');
+  await homeFlow('home-move', '12-move', 'Move Funds', '/move');
+  await homeFlow('home-lend', '13-lend', 'Lending & Savings', '/lend');
 
   await page.getByTestId('nav-manage').locator('visible=true').first().click();
   await page.waitForTimeout(250);
-  await assertScreenAndCapture(page, auditDir, shots, { id: '14-manage-light', title: 'Manage Accounts', route: '/manage', theme: 'light', viewport: desktop });
+  await captureBoth('14-manage', 'Manage Accounts', '/manage');
 
   await page.getByTestId('nav-home').locator('visible=true').first().click();
   await expect(page.getByTestId('home-sovereignty')).toBeVisible({ timeout: 15_000 });
   await page.getByTestId('home-sovereignty').click();
   await page.waitForTimeout(250);
-  await assertScreenAndCapture(page, auditDir, shots, { id: '15-sovereignty-light', title: 'Sovereignty & Recovery', route: '/sovereignty', theme: 'light', viewport: desktop });
+  await captureBoth('15-sovereignty', 'Sovereignty & Recovery', '/sovereignty');
 
   await page.getByTestId('nav-activity').locator('visible=true').first().click();
   await page.waitForTimeout(250);
-  await assertScreenAndCapture(page, auditDir, shots, { id: '16-activity-light', title: 'Activity Ledger', route: '/activity', theme: 'light', viewport: desktop });
+  await captureBoth('16-activity', 'Activity Ledger', '/activity');
 
   await openSection(page, 'settings');
   await page.waitForTimeout(250);
-  await assertScreenAndCapture(page, auditDir, shots, { id: '17-settings-light', title: 'Settings', route: '/settings', theme: 'light', viewport: desktop });
+  await captureBoth('17-settings', 'Settings', '/settings');
 
   await page.getByTestId('settings-lock').click();
   await expect(page.getByTestId('gate-advanced')).toBeVisible({ timeout: 30_000 });

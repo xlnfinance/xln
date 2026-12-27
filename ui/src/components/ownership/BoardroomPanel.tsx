@@ -135,7 +135,7 @@ export function BoardroomPanel({
 					</p>
 				</>
 			) : (
-				<div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 8, marginTop: 10 }}>
+				<div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 8, marginTop: 12 }}>
 					<input
 						type="text"
 						value={resolutionText}
@@ -144,7 +144,7 @@ export function BoardroomPanel({
 						placeholder="What should the board decide?"
 						aria-label="Board resolution statement"
 						id="board-resolution" data-testid="boardroom-resolution-input"
-						style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--line-2)', background: 'var(--bg-2)', color: 'var(--ink)', fontSize: 13 }}
+						style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid var(--line-2)', background: 'var(--bg-2)', color: 'var(--ink)', fontSize: 13 }}
 					/>
 					<button
 						type="button"
@@ -171,14 +171,14 @@ export function BoardroomPanel({
 					</p>
 				) : (
 					proposals.map(proposal => (
-						<div key={proposal.id} style={{ padding: '10px 0', borderTop: '1px solid var(--line-2)' }} data-testid="boardroom-proposal-row">
+						<div key={proposal.id} style={{ padding: '12px 0', borderTop: '1px solid var(--line-2)' }} data-testid="boardroom-proposal-row">
 							<div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
 								<div style={{ display: 'grid', gap: 4, minWidth: 0, overflowWrap: 'anywhere' }} data-testid="boardroom-draft-text">
 									{proposal.steps.map((step, index) => <strong key={index} style={{ fontSize: 13 }}>{step}</strong>)}
 								</div>
 								<span className="mono faint" style={{ fontSize: 11 }}>{shortId(proposal.id, 6, 4)}</span>
 							</div>
-							<div aria-label="Proposal vote tally bar" style={{ display: 'flex', height: 6, borderRadius: 3, overflow: 'hidden', background: 'rgba(255,255,255,0.08)', margin: '6px 0' }}>
+							<div aria-label="Proposal vote tally bar" style={{ display: 'flex', height: 6, borderRadius: 2, overflow: 'hidden', background: 'rgba(255,255,255,0.08)', margin: '6px 0' }}>
 								<div style={{ width: `${proposal.yesPct}%`, background: 'var(--accent)' }} title={`Yes ${proposal.yesWeight.toString()}`} />
 								<div style={{ width: `${proposal.noPct}%`, background: 'var(--ink-3)' }} title={`No ${proposal.noWeight.toString()}`} />
 								<div style={{ width: `${proposal.abstainPct}%`, background: 'var(--line-2)' }} title={`Abstain ${proposal.abstainWeight.toString()}`} />
@@ -187,7 +187,7 @@ export function BoardroomPanel({
 								Yes {proposal.yesWeight.toString()} · No {proposal.noWeight.toString()} · Abstain {proposal.abstainWeight.toString()} · needed {proposal.threshold.toString()} of {proposal.totalWeight.toString()}
 							</div>
 							{proposal.votes.length > 0 ? (
-								<div style={{ display: 'grid', gap: 3, marginTop: 6 }}>
+								<div style={{ display: 'grid', gap: 4, marginTop: 6 }}>
 									{proposal.votes.map(vote => (
 										<div key={vote.voter} className="faint" style={{ fontSize: 11 }}>
 											<span className="mono">{shortId(vote.voter, 6, 4)}</span> ({vote.weight.toString()}) → <strong>{vote.choice.toUpperCase()}</strong>
@@ -211,7 +211,7 @@ export function BoardroomPanel({
 										onChange={event => setVoteComments(prev => ({ ...prev, [proposal.id]: event.target.value }))}
 										placeholder="Why you vote so · optional"
 										aria-label="Why you vote so"
-										style={{ padding: '6px 9px', borderRadius: 8, border: '1px solid var(--line-2)', background: 'var(--bg-2)', color: 'var(--ink)', fontSize: 12 }}
+										style={{ padding: '6px 8px', borderRadius: 8, border: '1px solid var(--line-2)', background: 'var(--bg-2)', color: 'var(--ink)', fontSize: 12 }}
 									/>
 									<div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
 										<button type="button" className="btn" disabled={!commandReady || !boardReady || busy !== null} onClick={() => castVote(proposal.id, 'yes')} data-testid="vote-yes">Approve</button>
@@ -236,7 +236,7 @@ export function BoardroomPanel({
 					onComplete={() => void onRun('complete-board', 'The new board takes over as soon as the network confirms it', () => completeBoardReplacement(entityId, signerId, entityId))}
 				/>
 			) : numbered && isDirector && config ? (
-				<div style={{ marginTop: 10 }}>
+				<div style={{ marginTop: 12 }}>
 					<button type="button" className="btn ghost" disabled={!boardReady} onClick={() => setRotationOpen(open => !open)} data-testid="boardroom-toggle-rotation">
 						{!boardReady ? 'Reading the board from the network…' : rotationOpen ? 'Hide the new board' : 'Replace the board'}
 					</button>

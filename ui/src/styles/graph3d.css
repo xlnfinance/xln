@@ -30,7 +30,7 @@
 	justify-content: space-between;
 	gap: 12px;
 	flex-wrap: wrap;
-	padding: 12px 18px;
+	padding: 12px 16px;
 	border-bottom: 1px solid var(--g-line);
 	background: var(--g-panel);
 }
@@ -43,7 +43,7 @@
 
 .g3d-kicker {
 	display: block;
-	font-size: 10px;
+	font-size: 11px;
 	letter-spacing: 0.14em;
 	color: var(--g-muted);
 }
@@ -70,10 +70,10 @@
 	border: 1px solid var(--g-line);
 	background: transparent;
 	color: var(--g-ink);
-	font: 600 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+	font: 600 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
 	letter-spacing: 0.08em;
 	text-transform: uppercase;
-	padding: 8px 10px;
+	padding: 8px 12px;
 	cursor: pointer;
 	border-radius: 2px;
 }
@@ -160,8 +160,8 @@
 	top: 14px;
 	left: 18px;
 	display: flex;
-	gap: 18px;
-	padding: 10px 14px;
+	gap: 16px;
+	padding: 12px 16px;
 	border: 1px solid var(--g-line);
 	background: var(--g-panel);
 	backdrop-filter: blur(8px);
@@ -170,7 +170,7 @@
 
 .g3d-telemetry span {
 	display: block;
-	font-size: 9px;
+	font-size: 11px;
 	letter-spacing: 0.14em;
 	color: var(--g-muted);
 }
@@ -189,7 +189,7 @@
 	width: 248px;
 	max-height: calc(100% - 28px);
 	overflow-y: auto;
-	padding: 14px;
+	padding: 16px;
 	border: 1px solid var(--g-line);
 	background: var(--g-panel);
 	backdrop-filter: blur(8px);
@@ -204,7 +204,7 @@
 }
 
 .g3d-drawer-head span {
-	font-size: 9px;
+	font-size: 11px;
 	letter-spacing: 0.14em;
 	color: var(--g-muted);
 }
@@ -214,7 +214,7 @@
 }
 
 .g3d-drawer-sub {
-	margin: 8px 0 10px;
+	margin: 8px 0 12px;
 	font-family: Inter, ui-sans-serif, -apple-system, sans-serif;
 	font-size: 12px;
 	line-height: 1.4;
@@ -259,7 +259,7 @@
 	border: 1px solid var(--g-line);
 	background: transparent;
 	color: var(--g-ink);
-	font: 500 10px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+	font: 500 11px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
 	cursor: pointer;
 }
 
@@ -272,17 +272,17 @@
 	grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
 	align-items: center;
 	gap: 20px;
-	padding: 14px 18px;
+	padding: 16px;
 	border-top: 1px solid var(--g-line);
 	background: var(--g-panel);
 }
 
 .g3d-chapter {
 	display: inline-block;
-	font-size: 10px;
+	font-size: 11px;
 	letter-spacing: 0.14em;
 	color: var(--g-muted);
-	margin-right: 10px;
+	margin-right: 8px;
 }
 
 .g3d-caption strong {
@@ -300,7 +300,7 @@
 
 .g3d-controls {
 	display: grid;
-	gap: 10px;
+	gap: 8px;
 }
 
 .g3d-transport {
@@ -312,7 +312,7 @@
 
 .g3d-scrub {
 	position: relative;
-	padding-bottom: 10px;
+	padding-bottom: 12px;
 }
 
 .g3d-scrub input[type='range'] {
@@ -353,7 +353,7 @@
 	}
 	.g3d-telemetry {
 		flex-wrap: wrap;
-		gap: 10px;
+		gap: 8px;
 	}
 	.g3d-transport {
 		justify-content: flex-start;

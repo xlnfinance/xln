@@ -8,7 +8,7 @@
 	overflow-wrap: anywhere;
 }
 .pay-subhead {
-	padding: 10px 10px 4px;
+	padding: 12px 12px 4px;
 }
 .pay-delivery {
 	min-width: 0;
@@ -32,7 +32,7 @@
 	display: flex;
 	align-items: center;
 	min-height: 60px;
-	padding: 10px var(--s3);
+	padding: 12px var(--s3);
 	border-radius: var(--radius-s);
 	background: var(--surface-3);
 	cursor: pointer;
@@ -75,7 +75,7 @@
 .pay-paths > .note,
 .pay-heading {
 	margin: 0;
-	padding: 10px var(--edge);
+	padding: 12px var(--edge);
 }
 .pay-heading {
 	display: flex;
@@ -123,7 +123,7 @@
 }
 .pay-paths .meta {
 	flex-wrap: wrap;
-	gap: 4px 10px;
+	gap: 4px 8px;
 	overflow-wrap: anywhere;
 }
 .pay-link-capacity {

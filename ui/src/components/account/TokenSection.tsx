@@ -67,7 +67,7 @@ export function TokenSection({
 			<div hidden={!expanded}>
 				{/* Preserve .kv/.v and exact line labels for E2E bilateral account assertions (e2e-collateral, e2e-production-wallet). */}
 				{/* The four figures and the exact ledger below them are all in this one unit. */}
-				<p className="note" style={{ margin: '14px 0 0' }}>In {meta.symbol}</p>
+				<p className="note" style={{ margin: '16px 0 0' }}>In {meta.symbol}</p>
 				<div className="anatomy-grid" style={{ marginTop: 8, marginBottom: 4 }}>
 					<Figure label="Collateral" value={money(d.collateral)} settled={d.collateral > 0n} act="Ask" onAct={act('collateral')} />
 					<Figure label="Their credit line to you" value={money(d.ownCreditLimit)} act="Ask" onAct={act('credit')} />
@@ -79,7 +79,7 @@ export function TokenSection({
 						</span>
 					</div>
 				</div>
-				<button type="button" className="btn quiet" style={{ marginTop: 10 }} onClick={() => setDetails(value => !value)}>
+				<button type="button" className="btn quiet" style={{ marginTop: 12 }} onClick={() => setDetails(value => !value)}>
 					Exact ledger <Icon name={details ? 'chevronDown' : 'chevronRight'} size={13} />
 				</button>
 				{details && (

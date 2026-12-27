@@ -27,7 +27,7 @@ export function PushNotifications({ seed, towers }: { seed: string | null | unde
     }
   };
   return (
-    <details style={{ marginTop: 18 }} data-testid="push-notifications">
+    <details style={{ marginTop: 20 }} data-testid="push-notifications">
       <summary className="caps">Dispute notifications</summary>
       <p className="note">
         Get a reminder to open your wallet when a dispute starts. It does not answer the dispute for you.

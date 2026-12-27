@@ -95,7 +95,7 @@
 	flex: 0 1000000 auto;
 	min-width: 0;
 	overflow: hidden;
-	font-size: 13.5px;
+	font-size: 14px;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
@@ -105,7 +105,7 @@
 	max-width: 50%;
 	overflow: hidden;
 	color: var(--ink-2);
-	font-size: 13.5px;
+	font-size: 14px;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
@@ -157,7 +157,7 @@
 	width: auto;
 	max-width: 236px;
 	min-height: 40px;
-	padding: 0 12px 0 7px;
+	padding: 0 12px 0 8px;
 	gap: 8px;
 	border-radius: var(--radius-s);
 	background: var(--surface-3);
@@ -188,7 +188,7 @@
 .picker-chip {
 	overflow: hidden;
 	color: var(--ink-2);
-	font-size: 12.5px;
+	font-size: 12px;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
@@ -196,9 +196,9 @@
 /* In a line of small boxed inputs, for example one seat of a board. */
 .picker.boxed {
 	min-height: 36px;
-	padding: 3px 9px 3px 4px;
+	padding: 4px 8px 4px 4px;
 	border: 1px solid var(--line-2);
-	border-radius: 10px;
+	border-radius: 12px;
 	background: var(--bg-2);
 }
 
@@ -210,7 +210,7 @@
 .picker-pair {
 	display: grid;
 	grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
-	gap: 14px;
+	gap: 12px;
 }
 
 /* ---------- open ---------- */
@@ -229,7 +229,7 @@
 	padding: 6px;
 	overflow: auto;
 	border: 1px solid var(--line-2);
-	border-radius: 20px;
+	border-radius: 16px;
 	background: var(--surface-solid);
 	box-shadow: var(--shadow-float);
 }
@@ -243,7 +243,7 @@
 	padding: 0;
 	overflow: hidden;
 	border: 1px solid var(--line-2);
-	border-radius: 20px;
+	border-radius: 16px;
 	background: var(--surface-solid);
 	color: var(--ink);
 	box-shadow:
@@ -271,7 +271,7 @@
 	flex: none;
 	display: flex;
 	align-items: center;
-	gap: 10px;
+	gap: 8px;
 	height: 50px;
 	padding: 0 16px;
 	border-bottom: 1px solid var(--line);
@@ -292,7 +292,7 @@
 	background: none;
 	color: var(--ink);
 	font: inherit;
-	font-size: 15px;
+	font-size: 16px;
 }
 
 .picker-search input::placeholder {
@@ -302,7 +302,7 @@
 .picker-list {
 	flex: 1;
 	min-height: 0;
-	padding: 6px 6px 18px;
+	padding: 6px 6px 20px;
 	overflow-y: auto;
 	overscroll-behavior: contain;
 	scrollbar-width: thin;
@@ -315,8 +315,8 @@
 	align-items: center;
 	gap: 12px;
 	min-height: 54px;
-	padding: 8px 12px 8px 10px;
-	border-radius: 14px;
+	padding: 8px 12px;
+	border-radius: 12px;
 	cursor: pointer;
 	content-visibility: auto;
 	contain-intrinsic-size: auto 54px;
@@ -367,23 +367,23 @@
 }
 
 .picker-row[data-nested] {
-	margin-left: 28px;
+	margin-left: 24px;
 	width: calc(100% - 28px);
 }
 
 .picker-also {
 	display: block;
 	color: var(--ink-2);
-	font-size: 12.5px;
+	font-size: 12px;
 	font-weight: 400;
 }
 
 .picker-hint {
 	margin: 0;
-	padding: 10px 16px;
+	padding: 12px 16px;
 	border-top: 1px solid var(--line);
 	color: var(--ink-2);
-	font-size: 12.5px;
+	font-size: 12px;
 }
 
 .picker-row > .picker-fact {
@@ -398,7 +398,7 @@
 }
 
 .picker-row .picker-name {
-	font-size: 15px;
+	font-size: 16px;
 }
 
 /* A choice of several is made by what each one offers, so its facts are read whole. */
@@ -420,7 +420,7 @@
 
 .picker-note {
 	color: var(--ink-2);
-	font-size: 12.5px;
+	font-size: 12px;
 	line-height: 1.35;
 	overflow-wrap: anywhere;
 }
@@ -433,7 +433,7 @@
 
 .picker-none {
 	margin: 0;
-	padding: 22px 12px;
+	padding: 24px 12px;
 	color: var(--ink-2);
 	text-align: center;
 	overflow-wrap: anywhere;
@@ -477,8 +477,8 @@
 
 	.picker-title {
 		display: block;
-		padding: 18px 20px 6px;
-		font-size: 17px;
+		padding: 20px 20px 6px;
+		font-size: 16px;
 		font-weight: 650;
 		letter-spacing: -0.015em;
 	}
@@ -502,7 +502,7 @@
 	}
 
 	.picker-list {
-		padding: 8px 10px 14px;
+		padding: 8px 12px 16px;
 	}
 
 	.picker-row {

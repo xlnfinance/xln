@@ -82,13 +82,13 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 						const expires = (pulls?.size ?? 0) + (locks?.size ?? 0) > 0;
 						return (
 							<>
-								<div className="field-head" style={{ marginBottom: 10 }}>
+								<div className="field-head" style={{ marginBottom: 12 }}>
 									<span className="note" style={{ margin: 0 }}>
 										Closes this account for good. Payments stop, your open orders here are withdrawn, and the contract pays. {PAYOUT_RULE}
 									</span>
 									<details className="ux-help">
 										<summary>?</summary>
-										<ol className="note" style={{ margin: '6px 0 0', paddingLeft: 18, display: 'grid', gap: 4 }} data-testid="dispute-window-note">
+										<ol className="note" style={{ margin: '6px 0 0', paddingLeft: 16, display: 'grid', gap: 4 }} data-testid="dispute-window-note">
 											<li>The last balance you both signed goes into your J-batch. {expires ? '' : ' Nothing is sent until you sign it there.'}</li>
 											<li>
 												Then {account.label} has <b>{formatDuration(safety.answerSeconds)}</b> to answer.

@@ -103,7 +103,7 @@ export function ScreenLock() {
             void unlock();
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Logo size={28} />
             <h2 style={{ margin: 0 }}>{t('lock.title')}</h2>
           </div>

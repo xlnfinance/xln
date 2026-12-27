@@ -391,7 +391,7 @@ export function DebtRows({
   const open = group.entries.filter(entry => entry.remainingAmount > 0n);
   const nameOf = (id: string): string => names.get(id.toLowerCase()) || shortId(id, 8, 4);
   return (
-    <div style={{ marginTop: 10 }} data-testid={`debt-group-${group.direction}-${meta.symbol}`}>
+    <div style={{ marginTop: 12 }} data-testid={`debt-group-${group.direction}-${meta.symbol}`}>
       <div className="kv">
         <span className="k">
           {group.direction === 'out' ? 'You owe' : 'Owed to you'} · {meta.symbol}

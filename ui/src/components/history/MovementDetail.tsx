@@ -99,7 +99,7 @@ export function MovementDetail({ movement, names, entityId }: { movement: Moveme
 				<div className="caps">
 					{movement.title} · <span className={stateClass(movement.tone)}>{stateWord(movement)}</span>
 				</div>
-				<div className="a num" style={{ fontSize: 30, marginTop: 10, overflowWrap: 'anywhere' }}>{amount ?? movement.title}</div>
+				<div className="a num" style={{ fontSize: 32, marginTop: 12, overflowWrap: 'anywhere' }}>{amount ?? movement.title}</div>
 			</div>
 			<div>
 				{failureOf(movement) ? (
@@ -155,7 +155,7 @@ export function MovementDetail({ movement, names, entityId }: { movement: Moveme
 				) : null}
 				{proMode ? <ProofRows movement={movement} /> : null}
 			</div>
-			<div className="actions" style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+			<div className="actions" style={{ display: 'flex', gap: 8, marginTop: 12 }}>
 				<button type="button" className="btn quiet" style={{ flex: 1 }} data-testid="movement-copy" onClick={() => copyText(movement, party, amount, fee)}>Copy</button>
 				<button type="button" className="btn quiet" style={{ flex: 1 }} data-testid="movement-download" title="This entry with its proof and every committed event, as a file for the books" onClick={() => downloadJson(`xln-activity-frame-${movement.height}.json`, movement)}>
 					Download record

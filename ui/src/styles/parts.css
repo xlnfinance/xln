@@ -20,10 +20,10 @@
 .ledger-brand {
 	display: flex;
 	align-items: center;
-	gap: 10px;
+	gap: 8px;
 	padding: 4px 8px;
 	color: var(--ink);
-	font-size: 18px;
+	font-size: 20px;
 	font-weight: 600;
 	text-decoration: none;
 }
@@ -47,7 +47,7 @@
 .place {
 	display: flex;
 	align-items: center;
-	gap: 10px;
+	gap: 8px;
 	min-height: 36px;
 	padding: 0 8px;
 	border-radius: var(--radius-s);
@@ -80,10 +80,10 @@
 .network-button {
 	display: flex;
 	align-items: center;
-	gap: 10px;
+	gap: 8px;
 	width: 100%;
 	min-height: 40px;
-	padding: 0 13px;
+	padding: 0 12px;
 	border-radius: var(--radius-s);
 	font-size: 14px;
 	font-weight: 500;
@@ -457,5 +457,5 @@
 .tower-receipt > summary { display: flex; align-items: center; gap: 12px; }
 .tower-receipt > summary > span:last-child { display: grid; min-width: 0; }
 .tower-receipt > summary b { font-size: 14px; font-weight: 600; }
-.tower-receipt > summary .note { margin: 0; font-size: 12.5px; }
+.tower-receipt > summary .note { margin: 0; font-size: 13px; }
 .tower-receipt > dl { overflow-wrap: anywhere; }

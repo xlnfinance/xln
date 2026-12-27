@@ -125,7 +125,7 @@ export function Receive() {
 					{copyRefused && link ? (
 						<input className="input mono" readOnly aria-label="Payment link, copy it by hand" value={link} onFocus={event => event.currentTarget.select()} data-testid="receive-link-text" />
 					) : null}
-					<p className="note" style={{ marginTop: 10 }}>
+					<p className="note" style={{ marginTop: 12 }}>
 						Ask the payer to scan this QR code or open the link. {getExtension() ? EXTENSION_PAYMENT_HINT : getDesktopBridge() ? DESKTOP_WALLET_PAYMENT_HINT : WALLET_PAYMENT_HINT}
 					</p>
 				</div>

@@ -11,7 +11,7 @@
 	width: var(--side-w);
 	display: flex;
 	flex-direction: column;
-	padding: 20px 14px 18px;
+	padding: 20px 16px 20px;
 	gap: 2px;
 	border-right: 1px solid var(--line);
 	z-index: 40;
@@ -19,7 +19,7 @@
 }
 
 .rail-brand {
-	margin: 4px 10px 22px;
+	margin: 4px 8px 24px;
 	color: var(--display);
 	flex: none;
 }
@@ -27,9 +27,9 @@
 .rail-item {
 	display: flex;
 	align-items: center;
-	gap: 11px;
+	gap: 12px;
 	height: 36px;
-	padding: 0 10px;
+	padding: 0 12px;
 	border-radius: 8px;
 	color: var(--ink-2);
 	font-size: 14px;
@@ -61,8 +61,8 @@
 .rail-foot {
 	display: flex;
 	flex-direction: column;
-	gap: 10px;
-	padding: 12px 10px 0;
+	gap: 8px;
+	padding: 12px 12px 0;
 	border-top: 1px solid var(--line);
 	font-size: 12px;
 	color: var(--ink-3);
@@ -77,7 +77,7 @@
 	border-radius: var(--radius-pill);
 	background: var(--secondary-dim);
 	color: var(--secondary);
-	font-size: 11.5px;
+	font-size: 11px;
 	font-weight: 600;
 	white-space: nowrap;
 	width: fit-content;
@@ -95,12 +95,12 @@
 	.rail {
 		width: var(--rail-w);
 		align-items: center;
-		padding: 22px 0;
+		padding: 24px 0;
 		gap: 6px;
 	}
 
 	.rail-brand {
-		margin: 0 0 18px;
+		margin: 0 0 20px;
 	}
 
 	.rail-foot {
@@ -113,13 +113,13 @@
 		min-height: 56px;
 		flex-direction: column;
 		justify-content: center;
-		gap: 5px;
+		gap: 4px;
 		padding: 0;
 		border-radius: 12px;
 	}
 
 	.rail-label {
-		font-size: 10px;
+		font-size: 11px;
 	}
 }
 
@@ -155,13 +155,13 @@
 	display: flex;
 	justify-content: space-between;
 	align-items: center;
-	margin-bottom: 28px;
+	margin-bottom: 32px;
 	gap: 16px;
 	min-height: 36px;
 }
 
 .screen-title {
-	font-size: 26px;
+	font-size: 24px;
 	font-weight: 700;
 	letter-spacing: -0.02em;
 	color: var(--display);
@@ -220,7 +220,7 @@
 	position: fixed;
 	inset: auto 0 0 0;
 	height: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px));
-	padding: 8px 6px calc(env(safe-area-inset-bottom, 0px) + 14px);
+	padding: 8px 6px calc(env(safe-area-inset-bottom, 0px) + 16px);
 	border-top: 1px solid var(--line);
 	background: var(--bg);
 	z-index: 40;
@@ -235,7 +235,7 @@
 	justify-content: center;
 	gap: 4px;
 	color: var(--ink-3);
-	font-size: 10.5px;
+	font-size: 11px;
 	letter-spacing: 0.02em;
 	transition: color var(--dur-fast) var(--ease);
 }
@@ -261,7 +261,7 @@
 /* ---------- hero ---------- */
 
 .hero {
-	padding: 14px 0 6px;
+	padding: 16px 0 6px;
 }
 
 .hero-label {
@@ -273,10 +273,10 @@
 .tiers {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 6px 18px;
+	gap: 6px 16px;
 	font-size: 14px;
 	color: var(--ink-2);
-	margin-top: 10px;
+	margin-top: 12px;
 	align-items: center;
 }
 
@@ -348,7 +348,7 @@
 .bk-cols {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 64px;
-	gap: 10px;
+	gap: 8px;
 	padding: 0 0 4px;
 	border-bottom: 1px solid var(--line);
 }
@@ -361,13 +361,13 @@
 .bk-row {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 64px;
-	gap: 10px;
+	gap: 8px;
 	align-items: center;
 	height: 26px;
 	padding: 0;
 	background: none;
 	border: 0;
-	border-radius: 6px;
+	border-radius: 4px;
 	font: inherit;
 	color: var(--ink);
 	text-align: left;
@@ -439,7 +439,7 @@ button.row:hover,
 .row > button:first-child:hover,
 .row.sel > button:first-child {
 	background: var(--surface-2);
-	border-radius: 10px;
+	border-radius: 12px;
 	box-shadow: -12px 0 var(--surface-2), 12px 0 var(--surface-2);
 }
 
@@ -449,7 +449,7 @@ button.row:hover,
 	gap: 12px;
 }
 .row > .rt + * {
-	margin-top: 10px;
+	margin-top: 12px;
 }
 
 .rt .tx {
@@ -492,7 +492,7 @@ button.row:hover,
 
 .rt .r .u {
 	display: block;
-	font-size: 12.5px;
+	font-size: 13px;
 	color: var(--ink-2);
 	margin-top: 2px;
 }
@@ -503,20 +503,20 @@ button.row:hover,
 
 .rb {
 	display: block;
-	margin-top: 9px;
+	margin-top: 8px;
 }
 
 .sub {
-	padding: 9px 0 9px 46px;
+	padding: 8px 0 8px 46px;
 	border-top: 1px dashed var(--line);
 }
 
 .sub .t {
-	font-size: 13.5px;
+	font-size: 14px;
 }
 
 .sub .v {
-	font-size: 13.5px;
+	font-size: 14px;
 }
 
 .chip {
@@ -575,19 +575,19 @@ button.more:hover {
 }
 
 .card h3 {
-	margin: 0 0 10px;
+	margin: 0 0 12px;
 }
 
 .card.tight {
-	padding: 6px 18px;
+	padding: 6px 16px;
 }
 
 .kv {
 	display: flex;
 	justify-content: space-between;
 	gap: 12px;
-	padding: 10px 0;
-	font-size: 13.5px;
+	padding: 12px 0;
+	font-size: 14px;
 	align-items: center;
 }
 
@@ -634,7 +634,7 @@ button.more:hover {
 	justify-content: space-between;
 	font-size: 12px;
 	color: var(--ink-2);
-	gap: 10px;
+	gap: 8px;
 	align-items: center;
 }
 
@@ -658,7 +658,7 @@ button.more:hover {
 	outline: none;
 	padding: 0;
 	color: var(--ink);
-	font-size: 15px;
+	font-size: 16px;
 }
 
 .input::placeholder {
@@ -666,7 +666,7 @@ button.more:hover {
 }
 
 .input.big {
-	font-size: 30px;
+	font-size: 32px;
 	font-weight: 600;
 	letter-spacing: -0.02em;
 	color: var(--display);
@@ -691,7 +691,7 @@ textarea.input.boxed {
 .flip {
 	display: flex;
 	justify-content: center;
-	margin: -17px 0;
+	margin: -16px 0;
 	position: relative;
 	z-index: 1;
 }
@@ -746,7 +746,7 @@ textarea.input.boxed {
 .entity-switch .n {
 	display: flex;
 	align-items: center;
-	gap: 7px;
+	gap: 8px;
 	max-width: 100%;
 	white-space: nowrap;
 }
@@ -779,10 +779,10 @@ textarea.input.boxed {
 
 .hop {
 	height: 26px;
-	padding: 0 9px;
+	padding: 0 8px;
 	border-radius: 8px;
 	background: var(--surface-2);
-	font-size: 12.5px;
+	font-size: 13px;
 	font-weight: 500;
 	display: inline-flex;
 	align-items: center;
@@ -798,10 +798,10 @@ textarea.input.boxed {
 
 .check {
 	display: flex;
-	gap: 10px;
+	gap: 8px;
 	align-items: flex-start;
 	font-size: 13px;
-	padding: 5px 0;
+	padding: 4px 0;
 }
 
 .check .ck {
@@ -826,14 +826,14 @@ textarea.input.boxed {
 	display: grid;
 	grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
 	gap: 8px;
-	margin: 14px 0 4px;
+	margin: 16px 0 4px;
 }
 
 /* Action pills: icon and label on one line, quiet grey, one accent pill for the money move. */
 .actions.pills {
 	display: flex;
 	flex-wrap: wrap;
-	margin: 18px 0 6px;
+	margin: 20px 0 6px;
 }
 
 /* ---------- sheet / modal ---------- */
@@ -883,23 +883,23 @@ textarea.input.boxed {
 	display: flex;
 	justify-content: space-between;
 	align-items: center;
-	padding: 10px 22px 0;
+	padding: 12px 20px 0;
 }
 
 .sheet-body {
-	padding: 10px 22px 26px;
+	padding: 12px 20px 24px;
 	overflow: auto;
 	display: flex;
 	flex-direction: column;
-	gap: 14px;
+	gap: 12px;
 }
 
 /* The action of a long list stays in view; the list scrolls away under it. */
 .sheet-footer {
 	position: sticky;
-	bottom: -26px;
-	margin: 0 -22px -26px;
-	padding: 12px 22px 26px;
+	bottom: -24px;
+	margin: 0 -20px -24px;
+	padding: 12px 20px 24px;
 	background: var(--surface-solid, var(--surface));
 }
 
@@ -920,7 +920,7 @@ textarea.input.boxed {
 	}
 
 	.sheet-header {
-		padding-top: 18px;
+		padding-top: 20px;
 	}
 
 	@keyframes sheet-pop {
@@ -935,7 +935,7 @@ textarea.input.boxed {
 	.sheet {
 		inset: auto 0 0 0;
 		max-height: 88vh;
-		border-radius: 28px 28px 0 0;
+		border-radius: 24px 24px 0 0;
 		padding-bottom: env(safe-area-inset-bottom, 0px);
 		animation: sheet-up var(--dur-slow) var(--ease);
 	}
@@ -963,7 +963,7 @@ textarea.input.boxed {
 	color: var(--accent);
 	display: grid;
 	place-items: center;
-	margin: 0 auto 14px;
+	margin: 0 auto 16px;
 	animation: rcpt-pop 420ms cubic-bezier(0.2, 0.9, 0.25, 1.15);
 }
 
@@ -988,7 +988,7 @@ textarea.input.boxed {
 }
 
 .rcpt .a {
-	font-size: 36px;
+	font-size: 32px;
 	font-weight: 600;
 	letter-spacing: -0.03em;
 	margin: 8px 0 4px;
@@ -1012,7 +1012,7 @@ textarea.input.boxed {
 
 .tl {
 	position: relative;
-	padding-left: 22px;
+	padding-left: 20px;
 }
 
 .tl::before {
@@ -1033,7 +1033,7 @@ textarea.input.boxed {
 .tl .ev::before {
 	content: '';
 	position: absolute;
-	left: -22px;
+	left: -20px;
 	top: 11px;
 	width: 11px;
 	height: 11px;
@@ -1043,7 +1043,7 @@ textarea.input.boxed {
 }
 
 .tl .ev .t {
-	font-size: 13.5px;
+	font-size: 14px;
 	font-weight: 500;
 	display: flex;
 	align-items: center;
@@ -1065,7 +1065,7 @@ textarea.input.boxed {
 /* ---------- activity ---------- */
 
 .day {
-	margin: 18px 0 2px;
+	margin: 20px 0 2px;
 }
 
 .ev-ic {
@@ -1095,7 +1095,7 @@ textarea.input.boxed {
 	align-items: center;
 	gap: 16px;
 	min-height: 44px;
-	padding: 14px 0;
+	padding: 16px 0;
 }
 .setting + .setting {
 	border-top: 1px solid var(--line);
@@ -1122,7 +1122,7 @@ textarea.input.boxed {
 .switch {
 	width: 42px;
 	height: 26px;
-	border-radius: 13px;
+	border-radius: 999px;
 	background: var(--surface-3);
 	position: relative;
 	flex: none;
@@ -1155,7 +1155,7 @@ textarea.input.boxed {
 .scale-row {
 	display: flex;
 	align-items: center;
-	gap: 14px;
+	gap: 12px;
 }
 
 .scale-row input[type='range'] {
@@ -1187,7 +1187,7 @@ textarea.input.boxed {
 .toast {
 	display: flex;
 	align-items: center;
-	gap: 10px;
+	gap: 8px;
 	background: var(--surface-2);
 	border-radius: 12px;
 	padding: 12px 16px;
@@ -1219,14 +1219,14 @@ textarea.input.boxed {
 	align-items: center;
 	justify-content: center;
 	padding: 48px 24px 80px;
-	gap: 14px;
+	gap: 12px;
 	text-align: center;
 }
 
 .gate-sub {
-	font-size: 15px;
+	font-size: 16px;
 	max-width: 44ch;
-	margin-bottom: 18px;
+	margin-bottom: 20px;
 }
 
 .gate-error {
@@ -1243,10 +1243,10 @@ textarea.input.boxed {
 .gate-card {
 	display: flex;
 	align-items: center;
-	gap: 14px;
+	gap: 12px;
 	text-align: left;
-	padding: 14px 16px;
-	border-radius: 14px;
+	padding: 16px;
+	border-radius: 12px;
 	background: var(--surface);
 	transition: border-color var(--dur-fast) var(--ease);
 	width: 100%;
@@ -1274,25 +1274,25 @@ textarea.input.boxed {
 
 .gate-card-title {
 	display: block;
-	font-size: 14.5px;
+	font-size: 14px;
 	font-weight: 600;
 }
 
 .gate-card-sub {
 	display: block;
-	font-size: 12.5px;
+	font-size: 13px;
 	margin-top: 2px;
 }
 
 .gate-sandbox {
-	margin-top: 10px;
+	margin-top: 12px;
 	color: var(--ink-2);
 }
 
 .gate-form {
 	display: flex;
 	flex-direction: column;
-	gap: 14px;
+	gap: 12px;
 	width: min(440px, 100%);
 	text-align: left;
 }
@@ -1303,7 +1303,7 @@ textarea.input.boxed {
 
 .gate-form-actions {
 	display: flex;
-	gap: 10px;
+	gap: 8px;
 	justify-content: flex-end;
 	align-items: center;
 	margin-top: 6px;
@@ -1312,7 +1312,7 @@ textarea.input.boxed {
 .check-row {
 	display: flex;
 	align-items: center;
-	gap: 10px;
+	gap: 8px;
 }
 
 .gate-busy {
@@ -1381,7 +1381,7 @@ textarea.input.boxed {
 	.two-col.pay,
 	.two-col.activity {
 		grid-template-columns: minmax(0, 1fr);
-		gap: 22px;
+		gap: 20px;
 	}
 }
 
@@ -1400,7 +1400,7 @@ textarea.input.boxed {
 	}
 
 	.screen-header {
-		margin-bottom: 14px;
+		margin-bottom: 16px;
 		min-height: 52px;
 	}
 
@@ -1459,7 +1459,7 @@ textarea.input.boxed {
 }
 
 .mode-card .d {
-	font-size: 12.5px;
+	font-size: 13px;
 	color: var(--ink-2);
 }
 
@@ -1482,7 +1482,7 @@ textarea.input.boxed {
 	position: absolute;
 	inset: 14%;
 	container-type: size;
-	border-radius: 14px;
+	border-radius: 12px;
 	pointer-events: none;
 	box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.34);
 	background:
@@ -1566,8 +1566,8 @@ textarea.input.boxed {
 .palette-input {
 	display: flex;
 	align-items: center;
-	gap: 10px;
-	padding: 10px 14px;
+	gap: 8px;
+	padding: 12px 16px;
 	border-bottom: 1px solid var(--line);
 	color: var(--ink-2);
 }
@@ -1580,15 +1580,15 @@ textarea.input.boxed {
 .palette-list {
 	max-height: min(56dvh, 420px);
 	overflow-y: auto;
-	padding: 6px 6px 18px;
+	padding: 6px 6px 20px;
 	mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent);
 }
 .palette-item {
 	display: flex;
 	align-items: center;
-	gap: 10px;
+	gap: 8px;
 	width: 100%;
-	padding: 9px 10px;
+	padding: 8px 12px;
 	border-radius: 8px;
 	text-align: left;
 	color: var(--ink);
@@ -1621,9 +1621,9 @@ textarea.input.boxed {
 .desk-table th {
 	text-align: right;
 	font-weight: 600;
-	font-size: 12.5px;
+	font-size: 13px;
 	color: var(--ink-2);
-	padding: 8px 10px;
+	padding: 8px 12px;
 	border-bottom: 1px solid var(--line-2);
 	white-space: nowrap;
 }
@@ -1634,7 +1634,7 @@ textarea.input.boxed {
 .desk-table td {
 	font-variant-numeric: tabular-nums;
 	text-align: right;
-	padding: 8px 10px;
+	padding: 8px 12px;
 	border-bottom: 1px solid var(--line);
 	white-space: nowrap;
 	color: var(--ink);
@@ -1655,20 +1655,20 @@ textarea.input.boxed {
 .desk-stat {
 	display: grid;
 	grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-	gap: 10px;
+	gap: 8px;
 	margin-bottom: 16px;
 }
 .desk-stat .card {
-	padding: 12px 14px;
+	padding: 12px 16px;
 	margin: 0;
 }
 .desk-stat .k {
-	font-size: 12.5px;
+	font-size: 13px;
 	font-weight: 500;
 	color: var(--ink-2);
 }
 .desk-stat .v {
-	font-size: 22px;
+	font-size: 24px;
 	font-weight: 600;
 	margin-top: 2px;
 }
@@ -1676,7 +1676,7 @@ textarea.input.boxed {
 	font-family: var(--font-mono);
 	font-size: 11px;
 	padding: 1px 6px;
-	border-radius: 5px;
+	border-radius: 4px;
 	color: var(--ink-2);
 }
 .desk-grid .card {
@@ -1693,7 +1693,7 @@ textarea.input.boxed {
 
 /* Settings: design sample + swatches inside segmented controls */
 .design-sample {
-	margin: 12px 0 14px;
+	margin: 12px 0 16px;
 	--fade: var(--surface);
 }
 .segc button .sw {
@@ -1706,17 +1706,17 @@ textarea.input.boxed {
 }
 .gate-stack {
 	font-size: 12px;
-	margin: -6px 0 18px;
+	margin: -6px 0 20px;
 	font-variant-numeric: tabular-nums;
 }
 .receive-spectrum {
 	width: 100%;
-	padding: 18px;
+	padding: 16px;
 	border-radius: var(--radius-l);
 	background: var(--surface);
 }
 .receive-spectrum .field-head { flex-wrap: wrap; gap: 6px; }
-.receive-spectrum .note { margin: 10px 0; }
+.receive-spectrum .note { margin: 12px 0; }
 .receive-spectrum input[type='range'] {
 	appearance: none; width: 100%; height: 44px; margin: 0;
 	background: linear-gradient(90deg, var(--coll), var(--risk)) center / 100% 5px no-repeat;
@@ -1762,14 +1762,14 @@ textarea.input.boxed {
 }
 
 /* Wallet overview: one headline, actions, then assets and activity. */
-.wallet-pending { display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; color: var(--hold); font-size: 13px; font-weight: 500; }
+.wallet-pending { display: inline-flex; align-items: center; gap: 6px; margin-top: 12px; color: var(--hold); font-size: 13px; font-weight: 500; }
 .wallet-sections { display: flex; flex-direction: column; }
-.wallet-empty { padding: 18px 0; }
-.wallet-show-assets { margin-top: 14px; }
+.wallet-empty { padding: 20px 0; }
+.wallet-show-assets { margin-top: 16px; }
 .wallet-breakdown { margin-top: 4px; }
 .wallet-breakdown > .sect { flex-wrap: wrap; }
-.wallet-breakdown-note { display: flex; align-items: center; gap: 7px; margin-top: 10px; font-size: 12px; }
-.wallet-overview .hero-label { display: block; margin: 14px 0 6px; }
+.wallet-breakdown-note { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 12px; }
+.wallet-overview .hero-label { display: block; margin: 16px 0 6px; }
 
 /* Entry has one primary action; saved identities stay distinct even with equal names. */
 .wallet-scale-note {
@@ -1784,7 +1784,7 @@ textarea.input.boxed {
 }
 .wallet-home .wallet-account {
   padding: 16px;
-  margin-top: 10px;
+  margin-top: 12px;
   border-radius: 12px;
   border-top: 0;
   background: var(--surface);
@@ -1811,7 +1811,7 @@ textarea.input.boxed {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 3px;
+  gap: 4px;
 }
 .account-backing b {
   font-weight: 500;
@@ -1824,7 +1824,7 @@ textarea.input.boxed {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
   border-top: 1px solid var(--line);
-  margin-top: 14px;
+  margin-top: 16px;
   padding-top: 12px;
 }
 .account-limits > span {
@@ -1929,9 +1929,9 @@ textarea.input.boxed {
 .batch-more > summary {
 	display: flex;
 	align-items: center;
-	gap: 18px;
+	gap: 16px;
 	min-height: 48px;
-	padding-left: 10px;
+	padding-left: 12px;
 	font-weight: 600;
 	list-style: none;
 	cursor: pointer;
@@ -1947,7 +1947,7 @@ textarea.input.boxed {
 	grid-template-columns: minmax(0, 1fr) auto;
 	align-items: center;
 	column-gap: 12px;
-	padding: 10px 0;
+	padding: 12px 0;
 	border-top: 1px solid var(--line);
 }
 .batch-starts span {
@@ -2020,7 +2020,7 @@ textarea.input.boxed {
 }
 .batch-speed-confirm {
 	display: grid;
-	gap: 10px;
+	gap: 8px;
 	padding: 12px;
 	border-radius: var(--radius-s);
 	background: var(--surface-2);
@@ -2057,7 +2057,7 @@ textarea.input.boxed {
 /* What the J-batch waits for, on the menu entry that opens it. */
 .nav-count {
 	padding: 0 8px;
-	border-radius: 6px;
+	border-radius: 4px;
 	background: var(--surface-3);
 	color: var(--ink);
 	font-size: 12px;
@@ -2078,7 +2078,7 @@ textarea.input.boxed {
 	bottom: calc(var(--tabbar-h, 64px) + env(safe-area-inset-bottom));
 	left: 0;
 	align-items: center;
-	gap: 10px;
+	gap: 8px;
 	min-height: 44px;
 	padding: 0 16px;
 	background: var(--batch);

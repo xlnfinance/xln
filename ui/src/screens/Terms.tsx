@@ -43,12 +43,12 @@ export function Terms() {
         </button>
         <Logo size={24} />
       </header>
-      <h1 style={{ margin: '0 0 10px', fontSize: 28 }}>{t('terms.title')}</h1>
-      <p className="note" style={{ margin: '0 0 24px', fontSize: 15, lineHeight: 1.55 }}>{t('terms.intro')}</p>
+      <h1 style={{ margin: '0 0 12px', fontSize: 24 }}>{t('terms.title')}</h1>
+      <p className="note" style={{ margin: '0 0 24px', fontSize: 16, lineHeight: 1.55 }}>{t('terms.intro')}</p>
       <div style={{ display: 'grid', gap: 16 }}>
         {sections.map(section => (
-          <section key={section.title} className="card" style={{ padding: 20, display: 'grid', gap: 10 }}>
-            <h2 style={{ margin: 0, fontSize: 17 }}>{section.title}</h2>
+          <section key={section.title} className="card" style={{ padding: 20, display: 'grid', gap: 8 }}>
+            <h2 style={{ margin: 0, fontSize: 16 }}>{section.title}</h2>
             {section.body.map(paragraph => (
               <p key={paragraph} style={{ margin: 0, fontSize: 14, lineHeight: 1.6, color: 'var(--ink-2)' }}>
                 {paragraph}

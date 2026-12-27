@@ -492,7 +492,7 @@ export function Pay() {
 								hidden={checkout}
 								style={{
 									fontFamily: query.startsWith('0x') || query.startsWith('@') || looksLikeInvoice(query) ? 'var(--font-mono)' : 'var(--font-ui)',
-									fontSize: 15,
+									fontSize: 16,
 								}}
 								aria-label={t('pay.payTo')}
 								placeholder={local ? 'Choose a saved profile or enter an ID' : 'Name, payment link or ID'}

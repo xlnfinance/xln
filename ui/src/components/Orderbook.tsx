@@ -107,7 +107,7 @@ export function Orderbook({
         <span />
       </div>
       {empty && book.status === 'syncing' && !book.error ? <Loading rows={3} label={t('swap.waitingForBook')} /> : empty ? (
-        <p className="note" style={{ padding: '14px 0' }}>
+        <p className="note" style={{ padding: '16px 0' }}>
           {book.status === 'live'
             ? 'No orders yet. Yours would be the first.'
             : book.status === 'no-market'
@@ -159,7 +159,7 @@ export function Orderbook({
           </div>
         </>
       )}
-      <p className="note" style={{ marginTop: 10 }}>
+      <p className="note" style={{ marginTop: 12 }}>
         Tap a price to use it as your limit. Price step {formatMoney(1n, PRICE_DECIMALS, 4)} {quoteMeta.symbol}.
       </p>
     </div>

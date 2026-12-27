@@ -19,7 +19,7 @@ export function DemoVpn({ onClose }: { onClose: () => void }) {
 				<>
 					<p role="status">Sample configuration only. No money was sent and no VPN connection was created.</p>
 					<pre className="mono" data-testid="demo-vpn-config"
-						style={{ whiteSpace: 'pre-wrap', padding: 14, borderRadius: 12, background: 'var(--surface-2)' }}>{sample}</pre>
+						style={{ whiteSpace: 'pre-wrap', padding: 16, borderRadius: 12, background: 'var(--surface-2)' }}>{sample}</pre>
 					<a className="btn primary" data-testid="demo-vpn-download" download="xln-vpn-demo.txt"
 						href={`data:text/plain;charset=utf-8,${encodeURIComponent(sample)}`}>
 						<Icon name="download" size={16} /> Download sample (.txt)

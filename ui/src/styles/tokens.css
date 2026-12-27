@@ -17,7 +17,8 @@
 	--side-w: 244px;
 	--tabbar-h: 82px;
 
-	/* The one scale of distances. A rule takes the name of what it separates, never a number. */
+	/* The one scale of distances: the names below, and the small steps 2, 6, 20 and 32 between them.
+	   Prefer the name of what a rule separates. scale.test.ts holds every size in the wallet to the scale. */
 	--s1: 4px;
 	--s2: 8px;
 	--s3: 12px;

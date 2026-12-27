@@ -149,7 +149,7 @@ export function ReplicaInspector() {
               <div><span className="caps">Waiting transactions</span><strong className="num">{activeJ.mempool.length}</strong></div>
             </div>
             {bytecode.length > 0 ? (
-              <div style={{ marginTop: 10 }}>
+              <div style={{ marginTop: 12 }}>
                 {bytecode.map(row => (
                   <div key={row.name} className="kv">
                     <span className="k">{row.name} · <code className="mono">{shortId(row.address)}</code></span>
@@ -190,7 +190,7 @@ export function ReplicaInspector() {
             note: `E${replica.state.height}`,
             find: replica.entityId,
           }))} />
-        {rawDump ? <pre className="inspector-pre" style={{ marginTop: 10 }}>{rawDump}</pre> : <p className="note" style={{ marginTop: 8 }}>Choose an entity to see its full state.</p>}
+        {rawDump ? <pre className="inspector-pre" style={{ marginTop: 12 }}>{rawDump}</pre> : <p className="note" style={{ marginTop: 8 }}>Choose an entity to see its full state.</p>}
       </div>
     </div>
   );

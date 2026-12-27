@@ -214,7 +214,7 @@ export function PostQuantumShield() {
           {result ? (
             <p
               className={`note${result.ok ? '' : ' issue'}`}
-              style={{ marginTop: 10 }}
+              style={{ marginTop: 12 }}
               data-testid="pq-verify-result"
             >
               {result.ok

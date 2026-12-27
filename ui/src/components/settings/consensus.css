@@ -22,10 +22,10 @@
 .consensus-summary article {
   display: grid;
   align-content: start;
-  gap: 5px;
+  gap: 4px;
 }
 .consensus-summary strong {
-  font: 700 18px var(--font-mono);
+  font: 700 20px var(--font-mono);
 }
 .consensus-settings h3 {
   font-size: 13px;
@@ -44,7 +44,7 @@
   margin: 0;
 }
 .consensus-settings dd {
-  margin: 3px 0 0;
+  margin: 4px 0 0;
   font-size: 13px;
   overflow-wrap: anywhere;
 }
@@ -59,7 +59,7 @@
 }
 .consensus-rows {
   display: grid;
-  gap: 10px;
+  gap: 8px;
   margin-top: 12px;
 }
 .consensus-row {
@@ -83,7 +83,7 @@
   border-radius: var(--radius-m);
 }
 .consensus-payment dl {
-  margin-top: 10px;
+  margin-top: 12px;
   grid-template-columns: minmax(0, 1fr);
 }
 .consensus-table {
@@ -97,7 +97,7 @@
 .consensus-table th,
 .consensus-table td {
   border-top: 1px solid var(--line);
-  padding: 10px 8px;
+  padding: 12px 8px;
   text-align: left;
   white-space: nowrap;
 }

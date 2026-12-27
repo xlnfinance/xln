@@ -4,7 +4,7 @@
   --rc-rule: light-dark(#e6eaf1, #2d3543);
   container-type: inline-size;
   font-variant-numeric: tabular-nums;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
   min-width: 0;
 }
 .rc-top {
@@ -36,17 +36,17 @@
 }
 .rc-estimate,
 .rc-options {
-  padding: 14px;
+  padding: 16px;
   background: var(--rc-soft);
-  border-radius: 14px;
+  border-radius: 12px;
   display: grid;
-  gap: 7px;
+  gap: 8px;
   font-size: 13px;
   color: var(--ink-2);
   margin: 2px 0 12px;
 }
 .rc-estimate > div:first-child {
-  font-size: 15px;
+  font-size: 16px;
   color: var(--ink);
   font-weight: 550;
   margin-bottom: 4px;
@@ -97,8 +97,8 @@
 .rc-usage > span { flex: 1; min-width: 0; }
 .rc-usage > b { white-space: nowrap; }
 .rc-usage > .note { flex-basis: 100%; margin: 0; }
-.rc-caps { margin: 14px 0; font-size: 14px }
-.rc-caps summary { cursor: pointer; color: var(--ink-2); padding: 8px 0 }
+.rc-caps { margin: 16px 0; font-size: 14px }
+.rc-caps summary { cursor: pointer; color: var(--ink-2); padding: 8px 0}
 .rc-caps .field-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px }
 .rc-caps .field-row .note { flex-basis: 100% }
 .rc-caps .input { min-width: 0; flex: 1; text-align: right }

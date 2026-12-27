@@ -38,7 +38,7 @@
 }
 
 .bs-cell {
-	padding: 10px 12px;
+	padding: 12px;
 	min-width: 0;
 	overflow: hidden;
 	background: var(--surface-2);
@@ -47,8 +47,8 @@
 .bs-k {
 	display: flex;
 	align-items: center;
-	gap: 5px;
-	font-size: 10.5px;
+	gap: 4px;
+	font-size: 11px;
 	font-weight: 600;
 	letter-spacing: 0.02em;
 	line-height: 1.25;
@@ -71,13 +71,13 @@
 
 /* Tactile institutional action bar */
 .wallet-actions {
-	margin-top: 18px;
+	margin-top: 20px;
 }
 
 /* Institutional RCPAN Bilateral Scale */
 .unified-capacity.rcpan-panel {
 	margin: 16px 0 4px;
-	padding: 13px 15px;
+	padding: 12px 16px;
 	border-radius: var(--radius-m);
 	background: var(--surface-2);
 }
@@ -86,11 +86,11 @@
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 10px;
+	gap: 8px;
 	flex-wrap: wrap;
 	font-size: 12px;
 	color: var(--ink-2);
-	margin-bottom: 9px;
+	margin-bottom: 8px;
 }
 
 .unified-capacity-metric {
@@ -177,7 +177,7 @@
 .rcpan-notch {
 	flex: 0 0 2px;
 	height: 16px;
-	margin: 0 3px;
+	margin: 0 4px;
 	border-radius: 2px;
 	background: var(--display);
 }
@@ -186,17 +186,17 @@
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: 7px;
-	margin-top: 10px;
+	gap: 8px;
+	margin-top: 12px;
 }
 
 .sec-chip {
 	display: inline-flex;
 	align-items: center;
-	gap: 5px;
+	gap: 4px;
 	font-size: 11px;
 	color: var(--ink-2);
-	padding: 3px 9px;
+	padding: 4px 8px;
 	border-radius: var(--radius-pill);
 	background: var(--surface);
 }
@@ -218,7 +218,7 @@
 /* Watchtower & Protection Card */
 .recovery-coverage-card .side-box {
 	border-radius: 12px;
-	padding: 12px 14px;
+	padding: 12px 16px;
 	background: var(--surface);
 }
 
@@ -232,7 +232,7 @@
 
 .sec-k {
 	display: block;
-	font-size: 10px;
+	font-size: 11px;
 	font-weight: 600;
 	letter-spacing: 0.04em;
 	text-transform: uppercase;
@@ -241,25 +241,25 @@
 
 .sec-v {
 	display: block;
-	margin-top: 3px;
+	margin-top: 4px;
 	font-size: 13px;
 	font-weight: 650;
 	color: var(--display);
 }
 
-.security-foot { margin: 0; font-size: 11.5px; }
+.security-foot { margin: 0; font-size: 11px; }
 
 /* Account bilateral anatomy 4-metric strip & Sovereignty quorum bar */
 .anatomy-grid {
 	display: grid;
 	grid-template-columns: repeat(4, minmax(0, 1fr));
 	gap: 8px;
-	margin-bottom: 14px;
+	margin-bottom: 16px;
 }
 
 .anatomy-cell {
-	padding: 10px 12px;
-	border-radius: 10px;
+	padding: 12px;
+	border-radius: 12px;
 	background: var(--surface);
 }
 
@@ -283,13 +283,13 @@
 }
 
 .anatomy-cell .sec-v {
-	font-size: 15px;
+	font-size: 16px;
 }
 
 .shell-switcher { display: flex; flex-direction: column; gap: 6px; padding: 8px 0 4px; }
 .shell-switcher.compact { flex-direction: row; align-items: center; padding: 0; }
 .shell-switcher-meta {
-	font-size: 10px;
+	font-size: 11px;
 	font-weight: 600;
 	letter-spacing: 0.05em;
 	text-transform: uppercase;
@@ -301,7 +301,7 @@
 	color: var(--ink-2);
 	font-size: 11px;
 	font-weight: 600;
-	padding: 4px 9px;
+	padding: 4px 8px;
 	border-radius: var(--radius-pill);
 	cursor: pointer;
 }
@@ -310,7 +310,7 @@
 .shell-switcher.compact .shell-pill { padding: 4px 6px; font-weight: 500; color: var(--ink-3); }
 .shell-switcher.compact .shell-pill.active { background: none; box-shadow: none; color: var(--ink-2); }
 
-.pro-flow-strip { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 18px; }
+.pro-flow-strip { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 20px; }
 .pro-flow-chip {
 	display: inline-flex;
 	align-items: center;
@@ -346,13 +346,13 @@
 	.bs-cell:nth-child(odd) { border-left: 0; }
 	.bs-cell:nth-child(n + 3) { border-top: 1px solid var(--line); }
 	.anatomy-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-	.panel.wallet-overview .panel-card { padding: 18px 16px 16px; }
-	.panel.wallet-overview .panel-foot { padding: 10px 16px; }
+	.panel.wallet-overview .panel-card { padding: 20px 16px 16px; }
+	.panel.wallet-overview .panel-foot { padding: 12px 16px; }
 }
 
 /* Inline Inspector, What-If Strip & Minimal Help Pills */
 .inspector-card {
-	margin-bottom: 14px;
+	margin-bottom: 16px;
 	border-color: color-mix(in srgb, var(--accent) 32%, var(--line-2));
 }
 .inspector-head {
@@ -467,9 +467,9 @@
 .recipient-stamp {
 	display: flex;
 	align-items: center;
-	gap: 10px;
+	gap: 8px;
 	margin-top: 8px;
-	padding: 9px 11px;
+	padding: 8px 12px;
 	border-radius: var(--radius-m);
 	background: var(--surface);
 }
@@ -558,7 +558,7 @@
 	align-items: center;
 	gap: 6px;
 	margin: 2px 0;
-	padding: 8px 10px;
+	padding: 8px 12px;
 	border-radius: var(--radius-m);
 	background: var(--surface-2);
 }

@@ -113,7 +113,7 @@ export function AccountDetail() {
 
 			<div className="two-col">
 			<div>
-			<div className="actions pills" style={{ margin: '0 0 18px' }}>
+			<div className="actions pills" style={{ margin: '0 0 20px' }}>
 				<button type="button" className="btn primary" disabled={paymentsFrozen} onClick={() => navigate(`/pay?to=${counterpartyId.toLowerCase()}`)}>
 					<Icon name="pay" size={18} />
 					Pay
@@ -147,24 +147,24 @@ export function AccountDetail() {
 
 			{!account && (wallet.loading ? <Loading size="page" rows={5} label="Loading the account…" /> : <p className="note">You have no account here yet.</p>)}
 			{disputePhase === 'closed' ? (
-				<p role="status" className="note" style={{ marginBottom: 14 }} data-testid="account-dispute-state">
+				<p role="status" className="note" style={{ marginBottom: 16 }} data-testid="account-dispute-state">
 					Dispute finalized. This account is permanently closed.
 				</p>
 			) : disputePhase === 'active' ? (
 				<DisputeInProgress board={board?.entityId?.toLowerCase() === wallet.entityId ? board.config : undefined} signerId={wallet.signerId} />
 			) : disputePhase === 'queued' ? (
-				<div className="note st-dispute" style={{ marginBottom: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }} data-testid="account-dispute-state">
+				<div className="note st-dispute" style={{ marginBottom: 16, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }} data-testid="account-dispute-state">
 					<span role="status">The dispute waits in your J-batch until you sign it. Sending and receiving are paused.</span>
 					<button type="button" className="btn sm" onClick={() => navigate('/batch')}>
 						Open the J-batch
 					</button>
 				</div>
 			) : disputePhase === 'sent' ? (
-				<p role="status" className="note st-dispute" style={{ marginBottom: 14 }} data-testid="account-dispute-state">
+				<p role="status" className="note st-dispute" style={{ marginBottom: 16 }} data-testid="account-dispute-state">
 					The dispute is sent and waits for the Jurisdiction to confirm it. Sending and receiving are paused.
 				</p>
 			) : disputePhase === 'preparing' ? (
-				<p role="status" className="note st-dispute" style={{ marginBottom: 14 }} data-testid="account-dispute-state">
+				<p role="status" className="note st-dispute" style={{ marginBottom: 16 }} data-testid="account-dispute-state">
 					Sending and receiving are paused. The dispute joins your J-batch once your open orders are withdrawn.
 				</p>
 			) : null}

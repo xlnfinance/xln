@@ -93,7 +93,7 @@ export function LoadNewerState() {
   });
   if (!local) return null;
   return (
-      <div className="setting" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }} data-testid="load-newer-state">
+      <div className="setting" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }} data-testid="load-newer-state">
         <div>
           <div className="t">Load a newer state</div>
           <div className="s">When this wallet was used on another device since. Your keys stay the same.</div>

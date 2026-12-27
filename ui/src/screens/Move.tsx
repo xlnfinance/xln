@@ -453,7 +453,7 @@ export function Move() {
 						</div>
 					) : null}
 					{to === 'reserve' || (to === 'account' && !funding) ? (
-						<details key={to} className="disclosure" style={{ marginBottom: 10 }}>
+						<details key={to} className="disclosure" style={{ marginBottom: 12 }}>
 							<summary data-testid="move-recipient-summary">
 								{destination !== wallet.entityId
 									? `Recipient · ${displayEntityName(wallet.names, destination)}`

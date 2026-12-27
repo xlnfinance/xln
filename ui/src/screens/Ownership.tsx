@@ -59,7 +59,7 @@ function CorporatePassportCard({ passport, canDiscuss }: { passport: CorporatePa
 				</span>
 			</div>
 
-			<div className="kv" style={{ marginTop: 10 }}>
+			<div className="kv" style={{ marginTop: 12 }}>
 				<span className="k">Who holds CONTROL</span>
 			</div>
 			<div
@@ -279,7 +279,7 @@ export function Ownership() {
 								</span>
 							</div>
 						))}
-						<p className="note" style={{ marginTop: 10 }}>
+						<p className="note" style={{ marginTop: 12 }}>
 							{numbered
 								? 'This organization has a number on the network. Its CONTROL shares decide who is on the board. Its DIVIDEND shares carry the economic rights.'
 								: 'This is a personal wallet: its board is fixed. To issue shares or change owners, create an organization above.'}
@@ -334,7 +334,7 @@ export function Ownership() {
 							<button
 								type="button"
 								className="btn"
-								style={{ marginTop: 10 }}
+								style={{ marginTop: 12 }}
 								disabled={
 									busy !== null ||
 									!commandReady ||
@@ -404,7 +404,7 @@ export function Ownership() {
 																: 'Observer'}
 											</span>
 										</div>
-										<div aria-label="Your voting share" style={{ display: 'flex', height: 6, borderRadius: 3, overflow: 'hidden', background: 'rgba(255,255,255,0.08)', margin: '6px 0 8px' }}>
+										<div aria-label="Your voting share" style={{ display: 'flex', height: 6, borderRadius: 2, overflow: 'hidden', background: 'rgba(255,255,255,0.08)', margin: '6px 0 8px' }}>
 											<div
 												style={{
 													width: `${Math.min(100, statusVotingBps / 100)}%`,
@@ -431,7 +431,7 @@ export function Ownership() {
 									</>
 								) : null}
 								{customTakeoverOpen ? null : <p className="note" style={{ marginTop: 8 }}>{BOARD_CHANGE_IS_FINAL}</p>}
-								<div style={{ display: 'grid', gap: 8, marginTop: 10 }}>
+								<div style={{ display: 'grid', gap: 8, marginTop: 12 }}>
 									<button type="button" className="btn ghost" data-testid="takeover-check" disabled={!targetId || busy !== null} onClick={() => void run('status', 'This is its newest state', refreshTakeover)}>
 										{busy === 'status' ? 'Reading…' : 'Read its state again'}
 									</button>

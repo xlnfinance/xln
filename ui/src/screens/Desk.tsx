@@ -132,25 +132,25 @@ export function Desk() {
         </div>
         <div className="card">
           <div className="k">Can send</div>
-          <div className="v num" style={{ fontSize: 18 }}>
+          <div className="v num" style={{ fontSize: 20 }}>
             {formatUsdLimit(wallet.usd.sendCapacity)}
           </div>
         </div>
         <div className="card">
           <div className="k">Can receive</div>
-          <div className="v num" style={{ fontSize: 18 }}>
+          <div className="v num" style={{ fontSize: 20 }}>
             {formatUsdLimit(wallet.usd.receiveCapacity)}
           </div>
         </div>
         <div className="card" data-testid="desk-revenue">
           <div className="k">Direct balances (MML)</div>
-          <div className="v num" style={{ fontSize: 18 }}>
+          <div className="v num" style={{ fontSize: 20 }}>
             {formatUsd(wallet.usd.mmlExposure)}
           </div>
         </div>
         <div className="card" data-testid="desk-fees-earned">
           <div className="k">Routing fees</div>
-          <div className="v num" style={{ fontSize: 18 }}>
+          <div className="v num" style={{ fontSize: 20 }}>
             {formatUsd(wallet.usd.feesEarned)}
           </div>
         </div>
@@ -284,7 +284,7 @@ export function Desk() {
               </tfoot>
             </table>
           </div>
-          <div style={{ margin: '10px 0 0' }}>
+          <div style={{ margin: '12px 0 0' }}>
             <ValueKey />
           </div>
           <div className="desk-grid">

@@ -27,7 +27,7 @@
 section > .hold-card:last-child { margin-bottom: 0; }
 /* A logo stands under the middle of the picture of its Account. */
 .hold-card > div + div > :is(.vv, article), .hold-card > article + article, article + .hold-add, .own-address > div + div > .vv { border-top: 1px solid var(--line); }
-.hold-tag { padding: 0 6px; border-radius: 6px; background: var(--surface-3); color: var(--ink-2); font-size: 12px; font-weight: 400; line-height: 16px; }
+.hold-tag { padding: 0 6px; border-radius: 4px; background: var(--surface-3); color: var(--ink-2); font-size: 12px; font-weight: 400; line-height: 16px; }
 .hold-card .vv-sub { display: flex; align-items: center; gap: var(--gap-label); }
 /* The dot makes "Open" the state of the Account. Without it the word reads as a button. */
 .hold-state { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ink-2); }
@@ -66,7 +66,7 @@ section > .hold-card:last-child { margin-bottom: 0; }
 .balance-frame { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap-mark); }
 .ledger-app .balance-frame .btn { width: auto; margin-left: auto; }
 
-.credit-share { display: block; height: 8px; border-radius: 3px; overflow: hidden; background: var(--surface-3); }
+.credit-share { display: block; height: 8px; border-radius: 2px; overflow: hidden; background: var(--surface-3); }
 .credit-share i { display: block; height: 100%; }
 
 /* The journal of Home: rows edge to edge in one card, and the way to all of them as the last row. */

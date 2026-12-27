@@ -90,7 +90,7 @@ export function XlnLogin({ hash, onClose }: { hash: string; onClose: () => void 
               >
                 Return to xln Bridge
               </a>
-              <div className="card" style={{ textAlign: 'center', padding: 18 }}>
+              <div className="card" style={{ textAlign: 'center', padding: 16 }}>
                 <span className="caps">Or enter this code on the device where you started</span>
                 <div
                   className="mono"

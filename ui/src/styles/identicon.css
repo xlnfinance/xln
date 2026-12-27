@@ -5,14 +5,14 @@
 	display: inline-block;
 	flex: none;
 	box-sizing: border-box;
-	padding: 2.4px;
+	padding: calc(20px * 0.12);
 	border-radius: 50%;
 	background: var(--picture);
 	vertical-align: middle;
 }
-.identicon[data-size='field'] { padding: 2.9px; }
-.identicon[data-size='row'] { padding: 3.8px; }
-.identicon[data-size='title'] { padding: 4.8px; }
+.identicon[data-size='field'] { padding: calc(24px * 0.12); }
+.identicon[data-size='row'] { padding: calc(32px * 0.12); }
+.identicon[data-size='title'] { padding: calc(40px * 0.12); }
 
 /* A name with its picture in a running line: the middle of the picture is the middle of the first line of the name. */
 .identity { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }

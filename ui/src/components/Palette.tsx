@@ -154,7 +154,7 @@ function OpenPalette({ onClose }: { onClose: () => void }) {
 							{command.hint ? <span className="s">{command.hint}</span> : null}
 						</button>
 					))}
-					{matches.length === 0 ? <p className="note" style={{ padding: '10px 14px' }}>Nothing matches.</p> : null}
+					{matches.length === 0 ? <p className="note" style={{ padding: '12px 16px' }}>Nothing matches.</p> : null}
 				</div>
 			</div>
 		</div>
