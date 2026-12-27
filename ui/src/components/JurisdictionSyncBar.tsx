@@ -104,8 +104,10 @@ export function JurisdictionSyncBar({
   testId,
 }: JurisdictionSyncBarProps) {
   const { pct, rootPct, toRoot, aheadOfRoot } = computeSyncMetrics(through, target, startBlock, finalizedRoot);
+  const isErrorState = state === 'history-conflict' || state === 'silent' || state === 'halted';
+  const fillPct = isErrorState ? 0 : pct;
   const statusLabel = state === 'synced'
-    ? 'Synced'
+    ? 'Watching'
     : state === 'stalled'
       ? 'Stalled'
       : state === 'silent'
@@ -128,25 +130,27 @@ export function JurisdictionSyncBar({
         aria-label={`${name} sync progress`}
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={pct}
+        aria-valuenow={fillPct}
       >
-        <i className="jsync-fill" style={{ width: `${pct}%` }} />
-        {rootPct !== null && rootPct > 0 && rootPct < 100 ? (
-          <b className="jsync-root-mark" style={{ left: `${rootPct}%` }} title={`J-root #${finalizedRoot?.toLocaleString('en-US')}`} />
+        <i className="jsync-fill" style={{ width: `${fillPct}%` }} />
+        {!isErrorState && rootPct !== null && rootPct > 0 && rootPct < 100 ? (
+          <b className="jsync-root-mark" style={{ left: `${rootPct}%` }} title={`Confirmed #${finalizedRoot?.toLocaleString('en-US')}`} />
         ) : null}
       </div>
       <div className="jsync-meta num">
         <span>
           {finalizedRoot !== undefined ? `Confirmed #${finalizedRoot.toLocaleString('en-US')} · ` : ''}
           {state === 'synced'
-            ? `Head #${target.toLocaleString('en-US')}`
-            : `Scanned #${through.toLocaleString('en-US')} / Head #${target.toLocaleString('en-US')}`}
+            ? `Watched #${through.toLocaleString('en-US')}`
+            : `Scanned #${through.toLocaleString('en-US')} / Target #${target.toLocaleString('en-US')}`}
         </span>
         <span>
           {state === 'synced'
-            ? 'At head'
-            : toRoot > 0 ? `${toRoot.toLocaleString('en-US')} blocks left` : 'At head'}
-          {state !== 'synced' && aheadOfRoot > 0 ? ` · ${aheadOfRoot.toLocaleString('en-US')} ahead of confirmed` : ''}
+            ? 'No active catch-up'
+            : isErrorState
+              ? statusLabel
+              : toRoot > 0 ? `${toRoot.toLocaleString('en-US')} blocks left` : 'Catch-up complete'}
+          {!isErrorState && state !== 'synced' && aheadOfRoot > 0 ? ` · ${aheadOfRoot.toLocaleString('en-US')} ahead of confirmed` : ''}
         </span>
       </div>
       {detail ? <p className="jsync-detail">{detail}</p> : null}

@@ -1,3 +1,4 @@
+import { compareWithCopy } from '@xln/core/node/storage/recovery/bundle/compare';
 import { madeOn } from '../../runtime/recovery';
 import type { RuntimeRecoveryCandidate } from '../../runtime/restore';
 import { ErrorText } from '../ErrorText';
@@ -22,7 +23,14 @@ const shortId = (value: string): string => (value.length > 18 ? `${value.slice(0
 
 /** The same keys already have a wallet somewhere, or nobody can say. Its owner decides before anything opens here. */
 export function CopyChoice({ copies, entityId, signerId, doubt, beforeReset, answer, onBack }: CopyQuestion & { onBack: () => void }) {
-  const sorted = [...copies].sort((a, b) => (b.runtimeHeight - a.runtimeHeight) || (b.createdAt - a.createdAt));
+  const sorted = [...copies].sort((a, b) => {
+    const relation = compareWithCopy(a.tipBundle, b.tipBundle);
+    if (relation === 'covered') return 1;
+    if (relation === 'newer') return -1;
+    return (b.runtimeHeight - a.runtimeHeight) || (b.createdAt - a.createdAt);
+  });
+  const first = sorted[0];
+  const diverged = first !== undefined && sorted.some((copy, i) => i > 0 && compareWithCopy(first.tipBundle, copy.tipBundle) === 'split');
   if (beforeReset) return (
     <div className="gate">
       <div className="gate-sheet">
@@ -46,7 +54,7 @@ export function CopyChoice({ copies, entityId, signerId, doubt, beforeReset, ans
     <div className="gate">
       <div className="gate-sheet">
         <div className="gate-form fade-in" data-testid="copy-choice">
-          <h1>{doubt ? 'The tower gave no clear answer' : file ? 'The tower keeps a newer copy' : 'Existing backup found'}</h1>
+          <h1>{doubt ? 'The tower gave no clear answer' : diverged ? 'Choose which backup to restore' : file ? 'The tower keeps a newer copy' : 'Existing backup found'}</h1>
           {entityId ? (
             <div className="gate-identity-preview" data-testid="derived-entity-id">
               <span>Derived Entity ID</span>

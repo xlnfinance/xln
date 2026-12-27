@@ -65,28 +65,28 @@ export function Graph3D() {
 			const tokenRows: GraphAccountTokenRow[] = [];
 			for (const token of acc.tokens) {
 				const d = token.derived;
-				const left = acc.isLeft;
-				const leftCol = usdOf(token.tokenId, left ? d.outCollateral : d.inCollateral) ?? 0;
-				const rightCol = usdOf(token.tokenId, left ? d.inCollateral : d.outCollateral) ?? 0;
-				const rightOwesLeft = usdOf(token.tokenId, left ? d.outPeerCredit : d.inOwnCredit) ?? 0;
-				const leftOwesRight = usdOf(token.tokenId, left ? d.inOwnCredit : d.outPeerCredit) ?? 0;
-				const leftCredit = usdOf(token.tokenId, left ? d.outOwnCredit : d.inPeerCredit) ?? 0;
-				const rightCredit = usdOf(token.tokenId, left ? d.inPeerCredit : d.outOwnCredit) ?? 0;
-				const leftHold = usdOf(token.tokenId, token.delta.leftHold) ?? 0;
-				const rightHold = usdOf(token.tokenId, token.delta.rightHold) ?? 0;
-				collateralUsd += leftCol + rightCol;
-				creditLimitUsd += leftCredit + rightCredit;
+				// `leftId` in the 3D scene is always 'SELF', so map own side -> left and peer side -> right.
+				const selfCol = usdOf(token.tokenId, d.outCollateral) ?? 0;
+				const peerCol = usdOf(token.tokenId, d.inCollateral) ?? 0;
+				const peerOwesSelf = usdOf(token.tokenId, d.outPeerCredit) ?? 0;
+				const selfOwesPeer = usdOf(token.tokenId, d.inOwnCredit) ?? 0;
+				const selfCredit = usdOf(token.tokenId, d.outOwnCredit) ?? 0;
+				const peerCredit = usdOf(token.tokenId, d.inPeerCredit) ?? 0;
+				const selfHold = usdOf(token.tokenId, acc.isLeft ? token.delta.leftHold : token.delta.rightHold) ?? 0;
+				const peerHold = usdOf(token.tokenId, acc.isLeft ? token.delta.rightHold : token.delta.leftHold) ?? 0;
+				collateralUsd += selfCol + peerCol;
+				creditLimitUsd += selfCredit + peerCredit;
 				deltaUsd += usdOf(token.tokenId, token.signed) ?? 0;
 				tokenRows.push({
 					symbol: getTokenMeta(token.tokenId).symbol,
-					leftCreditUnusedUsd: leftCredit,
-					leftCollateralUsd: leftCol,
-					rightOwesLeftUsd: rightOwesLeft,
-					leftOwesRightUsd: leftOwesRight,
-					rightCollateralUsd: rightCol,
-					rightCreditUnusedUsd: rightCredit,
-					leftHoldUsd: leftHold,
-					rightHoldUsd: rightHold,
+					leftCreditUnusedUsd: selfCredit,
+					leftCollateralUsd: selfCol,
+					rightOwesLeftUsd: peerOwesSelf,
+					leftOwesRightUsd: selfOwesPeer,
+					rightCollateralUsd: peerCol,
+					rightCreditUnusedUsd: peerCredit,
+					leftHoldUsd: selfHold,
+					rightHoldUsd: peerHold,
 				});
 			}
 			return { acc, collateralUsd, creditLimitUsd, deltaUsd, tokenRows };

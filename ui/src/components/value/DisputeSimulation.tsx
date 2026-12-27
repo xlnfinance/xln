@@ -118,8 +118,12 @@ export function caption(rows: readonly Pick<Row, 'lane'>[], step: number): strin
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-function notesOf(readings: readonly DisputeReading[], unsure: readonly string[]): string[] {
-  const sum = (read: (preview: DisputeReading['preview']) => number) => readings.reduce((total, { preview }) => total + read(preview), 0);
+function notesOf(
+  readings: readonly DisputeReading[],
+  previews: readonly DisputeReading['preview'][],
+  unsure: readonly string[],
+): string[] {
+  const sum = (read: (preview: DisputeReading['preview']) => number) => previews.reduce((total, preview) => total + read(preview), 0);
   const [payments, orders, pulls, custom] = [sum(p => p.open.payments), sum(p => p.open.orders), sum(p => p.open.pulls), sum(p => p.custom)];
   const blocks = [...new Set(readings.map(({ block }) => block))];
   return [
@@ -132,15 +136,17 @@ function notesOf(readings: readonly DisputeReading[], unsure: readonly string[])
   ].filter(Boolean);
 }
 
-function formatClauseSummary(
+export function formatClauseSummary(
   clause: DisputeReading['preview']['clauses'][number],
   catalog: readonly TokenCatalogEntry[],
+  isLeft: boolean,
 ): string {
   const tokenText = (tokenId: number | undefined, raw: bigint | undefined): string => {
     if (tokenId === undefined || raw === undefined) return '';
+    const oriented = isLeft ? raw : -raw;
     const meta = getTokenMeta(tokenId, catalog);
-    const abs = raw < 0n ? -raw : raw;
-    const sign = raw < 0n ? '−' : '+';
+    const abs = oriented < 0n ? -oriented : oriented;
+    const sign = oriented < 0n ? '−' : '+';
     if (meta.verified !== true) return `${sign}${abs} raw`;
     return `${sign}${formatAmount(abs, meta.decimals, meta.decimals)} ${meta.symbol}`;
   };
@@ -180,10 +186,15 @@ function Scene({ scope, readings }: { scope: DisputeScope; readings: readonly Re
     (activePreviewOf(reading).clauses ?? []).map((clause, index) => ({
       key: `${account.counterpartyId}:${index}`,
       accountLabel: account.label,
+      isLeft: account.isLeft,
       clause,
     })),
   );
-  const notes = notesOf(known.map(({ reading }) => reading), [...unsure]);
+  const notes = notesOf(
+    known.map(({ reading }) => reading),
+    known.map(({ reading }) => activePreviewOf(reading)),
+    [...unsure],
+  );
   if (known.length === 0) return null;
   const step = Math.ceil(clock.time);
   return (
@@ -217,14 +228,14 @@ function Scene({ scope, readings }: { scope: DisputeScope; readings: readonly Re
         <div className="ds-clauses" data-testid="dispute-simulation-clauses">
           <h4>Clauses in this Account ({clauseEntries.length})</h4>
           <ul>
-            {clauseEntries.map(({ key, accountLabel, clause }) => (
+            {clauseEntries.map(({ key, accountLabel, isLeft, clause }) => (
               <li key={key} data-status={clause.status}>
                 <span className="ds-clause-badge">
                   {clause.status === 'applied' ? 'Applied' : clause.status === 'open' ? 'Open' : 'On-chain'}
                 </span>
                 <span>
                   {scope.accounts.length > 1 ? `${accountLabel} · ` : ''}
-                  {formatClauseSummary(clause, catalog)}
+                  {formatClauseSummary(clause, catalog, isLeft)}
                 </span>
               </li>
             ))}

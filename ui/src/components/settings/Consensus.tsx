@@ -8,7 +8,7 @@ import { getAdapter, getEmbeddedEnv } from '../../runtime/adapter';
 import { useApp } from '../../runtime/store';
 import { useWallet } from '../../runtime/views';
 import './consensus.css';
-import { JurisdictionSyncBar } from '../JurisdictionSyncBar';
+import { JurisdictionSyncBar, resolveJurisdictionSync } from '../JurisdictionSyncBar';
 import { Loading } from '../Loading';
 
 const short = (value: string | null) => (value ? `${value.slice(0, 12)}…${value.slice(-6)}` : '—');
@@ -30,6 +30,7 @@ export function Consensus() {
   const height = useApp(s => s.height);
   const status = useApp(s => s.adapterStatus);
   const tokens = useApp(s => s.tokenCatalog);
+  const syncViews = useApp(s => s.chainSync);
   const wallet = useWallet(activeEntityId);
   const [revision, setRevision] = useState(0);
   useEffect(() => getAdapter()?.onChange(() => setRevision(value => value + 1)), [status, activeEntityId, vaultId]);
@@ -78,14 +79,20 @@ export function Consensus() {
   const syncEnv = getEmbeddedEnv();
   const jurisdictionName = wallet.jurisdiction || 'Jurisdiction';
   const jHead = Number(syncEnv?.state.jReplicas.get(jurisdictionName)?.blockNumber ?? view.scannedJHeight ?? view.lastFinalizedJHeight);
+  const resolvedSync = resolveJurisdictionSync(
+    jurisdictionName,
+    Math.max(jHead, view.scannedJHeight ?? 0),
+    view.lastFinalizedJHeight,
+    syncViews,
+  );
+  const consensusSync = view.scannedJHeight === null && resolvedSync.state === 'synced'
+    ? { ...resolvedSync, state: 'silent' as const }
+    : resolvedSync;
   return (
     <section className="consensus-settings" data-testid="settings-consensus-panel" aria-label="Consensus">
       <JurisdictionSyncBar
         name={jurisdictionName}
-        through={view.scannedJHeight ?? view.lastFinalizedJHeight}
-        target={Math.max(jHead, view.scannedJHeight ?? view.lastFinalizedJHeight, view.lastFinalizedJHeight)}
-        finalizedRoot={view.lastFinalizedJHeight}
-        state={view.scannedJHeight === null ? 'silent' : (view.scannedJHeight >= jHead ? 'synced' : 'syncing')}
+        {...consensusSync}
         testId="consensus-sync-bar"
       />
       <div className="consensus-summary">

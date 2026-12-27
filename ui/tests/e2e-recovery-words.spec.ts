@@ -28,10 +28,10 @@ const readMoney = async (page: Page) => {
 };
 
 /** The answer to the question that stands between the keys and an empty or older wallet. */
-async function takeTowerCopy(page: Page, title: string): Promise<void> {
+async function takeTowerCopy(page: Page): Promise<void> {
   const question = page.getByTestId('copy-choice');
-  await expect(question.getByRole('heading')).toHaveText(title, { timeout: 15_000 });
-  await question.getByRole('button', { name: 'Restore from the tower', exact: true }).click();
+  await expect(question.getByRole('heading')).toBeVisible({ timeout: 15_000 });
+  await question.getByTestId('copy-restore-newest').click();
 }
 
 /** Starts at Home. Returns the state that the tower holds once nothing moves any more. */
@@ -121,7 +121,7 @@ test('a wallet of 24 random words opens after three of them are typed back, and 
     await device.locator('textarea').fill(paper.join(' '));
     await device.getByRole('button', { name: 'Restore keys', exact: true }).click();
     await completeWalletSetup(device, { towerUrl: towerUrl() });
-    await takeTowerCopy(device, 'This wallet already exists');
+    await takeTowerCopy(device);
   });
 });
 

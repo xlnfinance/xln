@@ -119,7 +119,7 @@
     "restoreFromTower": "Restaurar desde la torre",
     "brainWallet": "Brain Wallet",
     "mnemonic": "Mnemónica",
-    "brainWalletPro": "Memorable en la mente: nada que guardar en papel o disco, recuperable en cualquier dispositivo.",
+    "brainWalletPro": "Memorable en la mente: nada que guardar en papel o disco; las claves se recuperan en cualquier dispositivo (los saldos requieren tu copia o pares).",
     "brainWalletCon": "La seguridad depende de la entropía de la contraseña (mínimo 8 caracteres; frases débiles son vulnerables).",
     "mnemonicPro": "Alta entropía criptográfica (128 o 256 bits) generada localmente en tu dispositivo.",
     "mnemonicCon": "Es fácil perder el papel o filtrarla digitalmente mediante capturas, nube o malware."

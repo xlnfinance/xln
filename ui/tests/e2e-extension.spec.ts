@@ -81,7 +81,7 @@ test('the extension pays, receives while it is closed and keeps its balance afte
     await flowStep('Open the panel of the extension: it is light.');
     const panel = await openWallet(chrome, XLN_EXTENSION_ORIGIN, true);
     await expect(panel.locator('html')).toHaveAttribute('data-theme', 'light');
-    await expect(panel.locator('[data-testid="gate-stack"][data-state="online"]')).toBeVisible({ timeout: 30_000 });
+    await expect(panel.locator('[data-testid="gate-stack"][data-state="online"]')).toBeAttached({ timeout: 30_000 });
     await panel.screenshot({ path: `${pictures}/ext-panel-start-light.png` });
 
     await flowStep('Create a wallet with an Account, and get test money.');

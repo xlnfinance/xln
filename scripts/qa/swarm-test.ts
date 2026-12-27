@@ -152,7 +152,7 @@ const openGateOnPage = async (page: Page, url: string, name: string, passphrase:
     if (await err.isVisible().catch(() => false)) throw new Error(`GATE_ERROR:${(await err.textContent())?.trim()}`);
     const copy = page.getByTestId('copy-choice');
     if (!copyDone && (await copy.isVisible().catch(() => false))) {
-      const restoreBtn = copy.getByRole('button', { name: /Restore from the tower/i }).first();
+      const restoreBtn = copy.getByTestId('copy-restore-newest').or(copy.getByRole('button', { name: /Restore/i })).first();
       if (await restoreBtn.isVisible().catch(() => false)) {
         await restoreBtn.click();
         copyDone = true;

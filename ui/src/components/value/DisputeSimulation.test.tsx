@@ -50,3 +50,37 @@ test('applyProofClauses reports applied and open clauses in exact evaluation ord
   expect(clauses).toHaveLength(1);
   expect(clauses[0]).toMatchObject({ kind: 'payment', status: 'applied', tokenId: 1, deltaApplied: 25n });
 });
+
+test('formatClauseSummary flips signs for the right side and unfilled swaps carry canonical sign', async () => {
+  prepareDom();
+  const { formatClauseSummary } = await import('./DisputeSimulation');
+  const { applyProofClauses } = await import('@xln/core/protocol/dispute/preview');
+  const secretHash = `0x${'cd'.repeat(32)}`;
+  const leftSummary = formatClauseSummary(
+    { kind: 'payment', status: 'applied', tokenId: 1, deltaApplied: -25_000_000n, detail: 'HTLC paid' },
+    catalog,
+    true,
+  );
+  const rightSummary = formatClauseSummary(
+    { kind: 'payment', status: 'applied', tokenId: 1, deltaApplied: -25_000_000n, detail: 'HTLC paid' },
+    catalog,
+    false,
+  );
+  expect(leftSummary).toContain('−25 USDC');
+  expect(rightSummary).toContain('+25 USDC');
+
+  const { clauses } = applyProofClauses(
+    [0n, 0n],
+    [{
+      payments: [{ deltaIndex: 0, amount: 10n, revealedUntilTimestamp: 100, hash: secretHash }],
+      swaps: [{ addDeltaIndex: 0, subDeltaIndex: 1, addAmount: 50n, subAmount: 20n, flags: 1 }],
+      pulls: [],
+      loans: [],
+    }],
+    { left: [], right: [] },
+    { revealedAt: new Map([[secretHash, 150n]]), ladderFill: new Map(), startedAtMs: 0 },
+    [1, 2],
+  );
+  expect(clauses[0]?.detail).toContain('expired');
+  expect(clauses[1]).toMatchObject({ kind: 'swap', status: 'open', potentialAmount: -50n });
+});

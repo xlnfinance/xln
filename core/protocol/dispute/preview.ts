@@ -103,13 +103,16 @@ export function applyProofClauses(
         });
       } else {
         open.payments += 1;
+        const lateReveal = revealed > BigInt(payment.revealedUntilTimestamp);
         clauses.push({
           kind: 'payment',
           status: 'open',
           tokenId,
           potentialAmount: payment.amount,
           deadlineMs,
-          detail: `HTLC ${shortHash} awaiting secret reveal`,
+          detail: lateReveal
+            ? `HTLC ${shortHash} revealed after deadline (expired)`
+            : `HTLC ${shortHash} awaiting secret reveal`,
         });
       }
     }
@@ -126,7 +129,7 @@ export function applyProofClauses(
           status: 'open',
           tokenId: addTokenId,
           secondaryTokenId: subTokenId,
-          potentialAmount: swap.addAmount,
+          potentialAmount: makerIsLeft ? -swap.addAmount : swap.addAmount,
           detail: (swap.flags & 2) !== 0 ? 'Fill-or-kill swap order (unfilled)' : 'Swap order (unfilled)',
         });
         continue;

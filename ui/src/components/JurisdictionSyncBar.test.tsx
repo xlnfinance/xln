@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { computeSyncMetrics, resolveJurisdictionSync } from './JurisdictionSyncBar';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { JurisdictionSyncBar, computeSyncMetrics, resolveJurisdictionSync } from './JurisdictionSyncBar';
 
 test('computeSyncMetrics reports remaining blocks, progress percentage, and blocks ahead of J-root', () => {
   expect(computeSyncMetrics(500, 1000, 0, 400)).toEqual({
@@ -47,4 +48,21 @@ test('resolveJurisdictionSync surfaces stopped, history-conflict, silent, and sy
   ]);
   expect(silent.state).toBe('silent');
   expect(silent.detail).toBe('RPC timeout');
+});
+
+test('JurisdictionSyncBar reports honest watcher cursor and never renders 100% on error states', () => {
+  const watching = renderToStaticMarkup(
+    <JurisdictionSyncBar name="Ethereum" through={120} target={120} finalizedRoot={100} state="synced" />,
+  );
+  expect(watching).toContain('Watching');
+  expect(watching).toContain('Watched #120');
+  expect(watching).not.toContain('At head');
+
+  for (const state of ['history-conflict', 'silent', 'halted'] as const) {
+    const html = renderToStaticMarkup(
+      <JurisdictionSyncBar name="Ethereum" through={120} target={120} finalizedRoot={100} state={state} />,
+    );
+    expect(html).toContain('aria-valuenow="0"');
+    expect(html).not.toContain('At head');
+  }
 });

@@ -69,7 +69,7 @@
     <section class="block site-wide" aria-labelledby="scale-title">
       <h2 id="scale-title">Scales per hub, not per block</h2>
       <dl class="facts">
-        <div><dt>Parallel payment capacity</dt><dd>Payments update only the accounts on the route, with no global block ceiling. Deposits, rebalances, and forced exits (~0.5M gas) still settle on-chain.</dd></div>
+        <div><dt>Parallel payment capacity</dt><dd>Payments update only the accounts on the route, with no global block ceiling. Deposits, rebalances, and forced exits (~1.6M gas) still settle on-chain.</dd></div>
         <div><dt>{LOAD.rate}</dt><dd>{LOAD.conditions}</dd></div>
         <div><dt>48-hour challenge exit up to collateral</dt><dd>State updates are ordered by nonce. If a hub goes silent or posts an older state, you (or a watchtower) have 48 hours to submit your newer co-signed state on-chain. Your account's locked collateral pays out first, then any unallocated hub reserves in the contract (first-to-settle); any shortfall stays an uncollateralized claim.</dd></div>
       </dl>
