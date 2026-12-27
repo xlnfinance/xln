@@ -119,6 +119,23 @@ const buildRebroadcastJTx = (
   };
 };
 
+const assertExpectedBatchHash = (
+  expectedBatchHash: string | undefined,
+  actualBatchHash: string,
+  label: 'actual' | 'computed',
+): string | undefined => {
+  if (expectedBatchHash === undefined) return undefined;
+  const normalizedExpected = expectedBatchHash.trim().toLowerCase();
+  const normalizedActual = actualBatchHash.trim().toLowerCase();
+  if (!normalizedExpected || normalizedActual !== normalizedExpected) {
+    throw rejectFailure(
+      'J_REBROADCAST_BATCH_HASH_MISMATCH',
+      `J_REBROADCAST_BATCH_HASH_MISMATCH:expected=${normalizedExpected || '<empty>'}:${label}=${normalizedActual}`,
+    );
+  }
+  return normalizedExpected;
+};
+
 export async function handleJRebroadcast(
   entityState: EntityState,
   entityTx: Extract<EntityTx, { type: 'j_rebroadcast' }>,
@@ -136,15 +153,7 @@ export async function handleJRebroadcast(
   }
 
   const sent = newState.jBatchState.sentBatch;
-  const expectedBatchHash = entityTx.data.expectedBatchHash;
-  const normalizedExpected = expectedBatchHash === undefined ? undefined : expectedBatchHash.trim().toLowerCase();
-  if (normalizedExpected !== undefined) {
-    const normalizedSent = sent.batchHash.trim().toLowerCase();
-    if (!normalizedExpected || normalizedSent !== normalizedExpected) {
-      const msg = `J_REBROADCAST_BATCH_HASH_MISMATCH:expected=${normalizedExpected || '<empty>'}:actual=${normalizedSent}`;
-      throw rejectFailure('J_REBROADCAST_BATCH_HASH_MISMATCH', msg);
-    }
-  }
+  const normalizedExpected = assertExpectedBatchHash(entityTx.data.expectedBatchHash, sent.batchHash, 'actual');
   if (sent.terminalFailure) {
     const msg =
       `❌ Cannot rebroadcast quarantined jBatch nonce=${sent.entityNonce}: ${sent.terminalFailure.message}`;
@@ -181,10 +190,7 @@ export async function handleJRebroadcast(
     encodedBatch,
     BigInt(sent.entityNonce),
   );
-  if (normalizedExpected !== undefined && batchHash.trim().toLowerCase() !== normalizedExpected) {
-    const msg = `J_REBROADCAST_BATCH_HASH_MISMATCH:expected=${normalizedExpected}:computed=${batchHash.trim().toLowerCase()}`;
-    throw rejectFailure('J_REBROADCAST_BATCH_HASH_MISMATCH', msg);
-  }
+  assertExpectedBatchHash(normalizedExpected, batchHash, 'computed');
   // Without a new approval the price that the person signed stays. An earlier raise is not repeated.
   const approved = sent.feeOverrides?.maxFeePerGasWei ? sent.feeOverrides : undefined;
   const feeOverrides = gasBumpBps === undefined ? approved : { gasBumpBps };
