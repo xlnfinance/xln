@@ -544,6 +544,12 @@ export class RemoteRuntimeAdapter implements RuntimeAdapter {
     if (!Number.isSafeInteger(nextCommandSequence) || nextCommandSequence <= 0) {
       throw new RuntimeAdapterError('E_UNAUTHORIZED', 'runtime adapter server returned an invalid command frontier');
     }
+    if (
+      response.currentHeight !== undefined
+      && (typeof response.currentHeight !== 'number' || !Number.isSafeInteger(response.currentHeight) || response.currentHeight < 0)
+    ) {
+      throw new RuntimeAdapterError('E_UNAUTHORIZED', 'runtime adapter server returned an invalid height');
+    }
     const readiness = parseCommandReadiness(response);
     if (!this.isCurrentSocket(context)) {
       throw new RuntimeAdapterError('E_INTERNAL', 'runtime adapter auth became stale before commit', true);

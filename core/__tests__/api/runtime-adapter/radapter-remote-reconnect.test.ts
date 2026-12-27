@@ -370,6 +370,10 @@ test('heightFromPayload and runtimeHeightFromReply isolate canonical Runtime hei
   expect(runtimeHeightFromReply({ op: 'read', path: 'head' }, { latestHeight: 0 })).toBeNull();
   expect(runtimeHeightFromReply({ op: 'read', path: 'head' }, { latestHeight: 42.5 })).toBeNull();
   expect(runtimeHeightFromReply({ op: 'read', path: 'head' }, { latestHeight: '42' })).toBeNull();
+  expect(runtimeHeightFromReply({ op: 'read', path: 'entity//queued-payment' }, { height: 42 })).toBeNull();
+  expect(runtimeHeightFromReply({ op: 'read', path: 'entity//lending' }, { atHeight: 42 })).toBeNull();
+  expect(runtimeHeightFromReply({ op: 'read', path: 'entity/ /lending' }, { atHeight: 42 })).toBeNull();
+  expect(runtimeHeightFromReply({ op: 'read', path: 'entity//cross-order/ord-1' }, { runtimeHeight: 42 })).toBeNull();
 });
 
 test('remote adapter ignores Entity height replies so the next tick never looks like a rollback', async () => {
@@ -457,10 +461,73 @@ test('remote adapter ignores Entity height replies so the next tick never looks 
     expect(adapter.currentHeight).toBe(11);
     expect(heights).toEqual([11]);
 
-    // Malformed fractional tick height must be ignored without corrupting the frontier.
-    pushTick(socket, 11.5);
+    // The wire schema rejects a fractional tick height before it can reach noteHeight.
+    expect(() => pushTick(socket, 11.5)).toThrow('RADAPTER_PUSH_HEIGHT_INVALID:11.5');
     expect(adapter.currentHeight).toBe(11);
     expect(heights).toEqual([11]);
+  } finally {
+    adapter.disconnect();
+    (globalThis as unknown as { WebSocket: typeof WebSocket }).WebSocket = previousWebSocket;
+  }
+});
+
+test('remote adapter rejects auth reply with non-integer currentHeight', async () => {
+  const previousWebSocket = globalThis.WebSocket;
+
+  class BadAuthHeightWebSocket {
+    static readonly OPEN = 1;
+    binaryType = 'arraybuffer';
+    readyState = 0;
+    onopen: (() => void) | null = null;
+    onmessage: ((event: { data: unknown }) => void) | null = null;
+    onerror: (() => void) | null = null;
+    onclose: ((event?: { code: number; reason: string }) => void) | null = null;
+
+    constructor(_url: string) {
+      setTimeout(() => {
+        this.readyState = BadAuthHeightWebSocket.OPEN;
+        this.onopen?.();
+      }, 0);
+    }
+
+    send(raw: unknown): void {
+      const request = decodeTestRuntimeAdapterMessage<{ id: string; op: string; challenge?: string }>(raw);
+      if (request.op !== 'auth') return;
+      const identity = signRuntimeAdapterServerIdentity(identityEnv, request.challenge || '');
+      setTimeout(() => this.onmessage?.({ data: encodeRuntimeAdapterMessage({
+        v: XLN_PROTOCOL_VERSION,
+        inReplyTo: request.id,
+        ok: true,
+        payload: {
+          authLevel: 'inspect',
+          commandLaneKind: 'capability',
+          currentHeight: 10.5,
+          nextCommandSequence: 1,
+          commandReady: true,
+          commandReadyReason: null,
+          ...identity,
+        },
+      }) }), 0);
+    }
+
+    close(): void {
+      this.readyState = 3;
+      this.onclose?.();
+    }
+  }
+
+  (globalThis as unknown as { WebSocket: typeof WebSocket }).WebSocket =
+    BadAuthHeightWebSocket as unknown as typeof WebSocket;
+  const adapter = new RemoteRuntimeAdapter();
+  try {
+    await expect(adapter.connect({
+      mode: 'remote',
+      wsUrl: 'ws://localhost/rpc',
+      authKey: 'token',
+      reconnectMaxMs: 1_000,
+      requestTimeoutMs: 1_000,
+    })).rejects.toMatchObject({ code: 'E_UNAUTHORIZED' });
+    expect(adapter.currentHeight).toBe(0);
   } finally {
     adapter.disconnect();
     (globalThis as unknown as { WebSocket: typeof WebSocket }).WebSocket = previousWebSocket;
