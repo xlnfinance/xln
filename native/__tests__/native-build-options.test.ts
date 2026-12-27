@@ -7,6 +7,7 @@ import { runtimeDigest } from '../../ui/tools/offline-copy';
 import {
 	assertDesktopWallets,
 	assertMobileWallet,
+	assertSyncedMobileWallet,
 	desktopExecutable,
 	expandTargets,
 	parseNativeBuildOptions,
@@ -93,6 +94,65 @@ describe('native build pipeline options', () => {
 		expect(workflow).toContain('working-directory: ui');
 		expect(workflow).toContain('bun scripts/native/build-platforms.ts android --package');
 		expect(workflow).not.toContain('build-platforms.ts android --package --no-build');
+	});
+
+	test('supports native:sync android and Capacitor --deployment/--inline flags', () => {
+		const androidSync = parseNativeBuildOptions(['--no-build', 'android']);
+		expect(androidSync.targets).toEqual(['android']);
+		expect(androidSync.flags.has('--no-build')).toBe(true);
+		const withFlags = parseNativeBuildOptions(['--no-build', 'android', '--deployment', '--inline']);
+		expect(withFlags.targets).toEqual(['android']);
+		expect(withFlags.flags.has('--deployment')).toBe(true);
+		expect(withFlags.flags.has('--inline')).toBe(true);
+		expect(() => parseNativeBuildOptions(['desktop', '--deployment'])).toThrow('require ios or android');
+		expect(() => parseNativeBuildOptions(['extension', '--inline'])).toThrow('require ios or android');
+	});
+
+	test('assertSyncedMobileWallet catches missing, mismatched, and stale Capacitor output files', () => {
+		const src = mkdtempSync(join(tmpdir(), 'xln-sync-src-'));
+		const dst = mkdtempSync(join(tmpdir(), 'xln-sync-dst-'));
+		try {
+			const writeFixture = (dir: string) => {
+				mkdirSync(join(dir, 'assets'), { recursive: true });
+				writeFileSync(join(dir, 'runtime.js'), 'runtime-bytes');
+				writeFileSync(join(dir, 'account-worker.js'), 'worker-bytes');
+				const digest = runtimeDigest(dir);
+				writeFileSync(join(dir, 'assets', `runtime-${digest}.js`), 'runtime-bytes');
+				writeFileSync(join(dir, 'assets', `account-worker-${digest}.js`), 'worker-bytes');
+				writeFileSync(join(dir, 'assets', 'main.js'), 'console.log("ok");');
+				const html = '<meta name="xln-site" content="https://xln.finance"><script src="/assets/main.js"></script>';
+				writeFileSync(join(dir, 'index.html'), html);
+				const sha = createHash('sha256').update(html).digest('base64');
+				writeFileSync(join(dir, 'offline-worker.js'), `const M={"index.html":"${sha}"};`);
+			};
+			writeFixture(src);
+			writeFixture(dst);
+			writeFileSync(join(dst, 'cordova.js'), '// cap');
+			writeFileSync(join(dst, 'cordova_plugins.js'), '// cap');
+			assertSyncedMobileWallet(src, dst, 'https://xln.finance');
+
+			rmSync(join(dst, 'assets', 'main.js'));
+			expect(() => assertSyncedMobileWallet(src, dst, 'https://xln.finance')).toThrow('MOBILE_WALLET_ASSET_MISSING:assets/main.js');
+			writeFileSync(join(dst, 'assets', 'main.js'), 'console.log("ok");');
+
+			writeFileSync(join(src, 'extra.txt'), 'v1');
+			expect(() => assertSyncedMobileWallet(src, dst, 'https://xln.finance')).toThrow('MOBILE_WALLET_SYNC_MISSING:extra.txt');
+			writeFileSync(join(dst, 'extra.txt'), 'v2');
+			expect(() => assertSyncedMobileWallet(src, dst, 'https://xln.finance')).toThrow('MOBILE_WALLET_SYNC_MISMATCH:extra.txt');
+			writeFileSync(join(dst, 'extra.txt'), 'v1');
+
+			writeFileSync(join(dst, 'stale.js'), 'old');
+			expect(() => assertSyncedMobileWallet(src, dst, 'https://xln.finance')).toThrow('MOBILE_WALLET_SYNC_STALE:stale.js');
+			rmSync(join(dst, 'stale.js'));
+			assertSyncedMobileWallet(src, dst, 'https://xln.finance');
+
+			writeFileSync(join(src, 'assets', 'main.js.map'), '{}');
+			expect(() => assertSyncedMobileWallet(src, dst, 'https://xln.finance', true)).not.toThrow();
+			expect(() => assertSyncedMobileWallet(src, dst, 'https://xln.finance', false)).toThrow('MOBILE_WALLET_SYNC_MISSING:assets/main.js.map');
+		} finally {
+			rmSync(src, { recursive: true, force: true });
+			rmSync(dst, { recursive: true, force: true });
+		}
 	});
 
 	test('defaults to both mobile shells from the shared frontend build', () => {

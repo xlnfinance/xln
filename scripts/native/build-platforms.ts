@@ -189,12 +189,20 @@ export function expandTargets(input: string[]): Platform[] {
 
 export function parseNativeBuildOptions(argv: string[]): NativeBuildOptions {
 	const flags = new Set(argv.filter(arg => arg.startsWith('--')));
-	const allowedFlags = new Set(['--help', '-h', '--no-build', '--open', '--smoke', '--package', '--local-app', '--portable']);
+	const allowedFlags = new Set(['--help', '-h', '--no-build', '--open', '--smoke', '--package', '--local-app', '--portable', '--deployment', '--inline']);
 	for (const flag of flags) {
 		if (!allowedFlags.has(flag)) throw new Error(`Unknown native flag: ${flag}`);
 	}
 	const tokens = argv.filter(arg => !arg.startsWith('--'));
 	const targets = expandTargets(tokens);
+	if (flags.has('--deployment') || flags.has('--inline')) {
+		if (!targets.includes('ios') && !targets.includes('android')) {
+			throw new Error('--deployment and --inline require ios or android');
+		}
+		if (flags.has('--local-app') || flags.has('--portable')) {
+			throw new Error('--deployment and --inline cannot be combined with --local-app or --portable');
+		}
+	}
 	if (flags.has('--local-app') && (targets.length !== 1 || targets[0] !== 'desktop' || flags.has('--package'))) {
 		throw new Error('--local-app requires desktop alone and cannot be combined with --package');
 	}
@@ -424,20 +432,65 @@ function pruneGeneratedNoise(root: string): void {
 	}
 }
 
-function syncCapacitorPlatform(platform: 'ios' | 'android'): NativeArtifact {
-	const platformDir = path.join(FRONTEND, platform);
-	if (existsSync(platformDir)) {
-		run('bunx', ['cap', 'sync', platform], FRONTEND);
-		pruneGeneratedNoise(platform === 'ios'
-			? path.join(FRONTEND, 'ios/App/App/public')
-			: path.join(FRONTEND, 'android/app/src/main/assets/public'));
-		return { target: platform, kind: 'capacitor-sync', status: 'synced', path: platformDir };
+const CAPACITOR_SYNC_EXTRA_FILES = new Set(['cordova.js', 'cordova_plugins.js']);
+
+/** Verify Capacitor copied the full mobile wallet intact (cap sync swallows copy errors). */
+export function assertSyncedMobileWallet(
+	sourceDir: string,
+	syncedDir: string,
+	expectedSite?: string,
+	inline = false,
+): void {
+	assertMobileWallet(syncedDir, expectedSite);
+	const expected = new Set<string>();
+	for (const full of walkFiles(sourceDir)) {
+		const rel = path.relative(sourceDir, full).split(path.sep).join('/');
+		if (path.basename(rel) === '.DS_Store') continue;
+		if (inline && rel.endsWith('.map')) continue;
+		expected.add(rel);
+		const target = path.join(syncedDir, rel);
+		if (!existsSync(target)) {
+			throw new Error(`MOBILE_WALLET_SYNC_MISSING:${rel}`);
+		}
+		if (!inline || !rel.endsWith('.js')) {
+			if (fileSha256(target) !== fileSha256(full)) {
+				throw new Error(`MOBILE_WALLET_SYNC_MISMATCH:${rel}`);
+			}
+		}
 	}
-	run('bunx', ['cap', 'add', platform], FRONTEND);
-	pruneGeneratedNoise(platform === 'ios'
+	for (const full of walkFiles(syncedDir)) {
+		const rel = path.relative(syncedDir, full).split(path.sep).join('/');
+		if (path.basename(rel) === '.DS_Store') continue;
+		if (CAPACITOR_SYNC_EXTRA_FILES.has(rel)) continue;
+		if (!expected.has(rel)) {
+			throw new Error(`MOBILE_WALLET_SYNC_STALE:${rel}`);
+		}
+	}
+}
+
+function syncCapacitorPlatform(platform: 'ios' | 'android', flags: Set<string>, mobileSite: string): NativeArtifact {
+	const platformDir = path.join(FRONTEND, platform);
+	const syncedPublic = platform === 'ios'
 		? path.join(FRONTEND, 'ios/App/App/public')
-		: path.join(FRONTEND, 'android/app/src/main/assets/public'));
-	return { target: platform, kind: 'capacitor-add', status: 'synced', path: platformDir };
+		: path.join(FRONTEND, 'android/app/src/main/assets/public');
+	const syncFlags = [
+		...(flags.has('--deployment') ? ['--deployment'] : []),
+		...(flags.has('--inline') ? ['--inline'] : []),
+	];
+	let kind: NativeArtifact['kind'];
+	if (existsSync(platformDir)) {
+		run('bunx', ['cap', 'sync', platform, ...syncFlags], FRONTEND);
+		kind = 'capacitor-sync';
+	} else {
+		run('bunx', ['cap', 'add', platform], FRONTEND);
+		if (syncFlags.length > 0) {
+			run('bunx', ['cap', 'sync', platform, ...syncFlags], FRONTEND);
+		}
+		kind = 'capacitor-add';
+	}
+	pruneGeneratedNoise(syncedPublic);
+	assertSyncedMobileWallet(MOBILE_WALLET_DIST, syncedPublic, mobileSite, flags.has('--inline'));
+	return { target: platform, kind, status: 'synced', path: platformDir };
 }
 
 export function resolveIosXcodebuildProjectArgs(iosAppDir = path.join(FRONTEND, 'ios/App')): string[] {
@@ -973,7 +1026,7 @@ async function main(): Promise<void> {
 
 	for (const target of targets) {
 		if (target === 'ios' || target === 'android') {
-			artifacts.push(syncCapacitorPlatform(target));
+			artifacts.push(syncCapacitorPlatform(target, flags, resolveMobileSiteOrigin()));
 			if (target === 'ios') {
 				buildIosRuntime(flags.has('--no-build'));
 				const iosPublic = path.join(FRONTEND, 'ios/App/App/public');
