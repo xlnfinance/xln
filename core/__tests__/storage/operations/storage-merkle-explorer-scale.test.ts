@@ -20,9 +20,7 @@ import {
   MerkleExplorerError,
   readMerkleExplorerNode,
 } from '../../../node/storage/read/merkle-explorer';
-import { createBook, commitBookOverlay, applyCommand } from '../../../books/swap';
-import { prepareStorageBookGraphWrite } from '../../../node/storage/commit/book-graph';
-import { writeBatch } from '../../../node/storage/codec/codec';
+import { createBook, commitBookOverlay, applyCommand, replaceOrderbookPair } from '../../../books/swap';
 import type { RuntimeDbLike } from '../../../node/storage/types';
 import type { EntityTx } from '../../../types/entity-tx';
 
@@ -50,6 +48,7 @@ afterEach(async () => {
 async function seedPersistedRuntime() {
   const seed = 'merkle explorer scale test alpha beta gamma';
   const env = createEmptyEnv(seed, 1);
+  env.dbNamespace = `merkle-explorer-${Date.now()}-${Math.random().toString(16).slice(2)}`;
   env.quietRuntimeLogs = true;
   env.runtimeConfig = { ...env.runtimeConfig, storage: { enabled: false } };
   const signer = deriveSignerAddressSync(seed, '1');
@@ -93,6 +92,33 @@ async function seedPersistedRuntime() {
   });
   await processRuntime(env, []);
 
+  const replica = [...env.state.eReplicas.values()][0];
+  if (!replica) throw new Error('TEST_ENTITY_REPLICA_MISSING');
+
+  // Attach a real orderbook onto EntityState before save(1) so snapshot R1 and live R2 both persist it canonically.
+  let book = createBook({ bucketWidthTicks: 10n, maxOrders: 100, stpPolicy: 1 });
+  for (let i = 0; i < 6; i += 1) {
+    book = commitBookOverlay(applyCommand(book, {
+      kind: 0,
+      ownerId: entityId,
+      orderId: `bid-${i}`,
+      side: 0,
+      tif: 0,
+      postOnly: true,
+      priceTicks: 100n + BigInt(i),
+      qtyLots: 5n,
+    }).state);
+  }
+  const orderbookExt = {
+    books: new Map(),
+    orderPairs: new Map(),
+    pairDimensions: new Map(),
+    referrals: new Map(),
+    hubProfile: {},
+  };
+  replaceOrderbookPair(orderbookExt as never, '1/2', book);
+  replica.state = { ...replica.state, orderbookExt: orderbookExt as never };
+
   env.runtimeConfig = {
     ...env.runtimeConfig,
     storage: {
@@ -120,33 +146,7 @@ async function seedPersistedRuntime() {
   };
   await save(1);
 
-  // Seed a live orderbook graph under the entity to verify bid/ask page decoding in the explorer.
-  let book = createBook({ bucketWidthTicks: 10n, maxOrders: 100, stpPolicy: 1 });
-  for (let i = 0; i < 6; i += 1) {
-    book = commitBookOverlay(applyCommand(book, {
-      kind: 0,
-      ownerId: entityId,
-      orderId: `bid-${i}`,
-      side: 0,
-      tif: 0,
-      postOnly: true,
-      priceTicks: 100n + BigInt(i),
-      qtyLots: 5n,
-    }).state);
-  }
-  const bookWrite = await prepareStorageBookGraphWrite({
-    db: wal as unknown as RuntimeDbLike,
-    entityId,
-    pairId: '1/2',
-    next: book,
-  });
-  const batch = wal.batch();
-  for (const row of bookWrite.puts) batch.put(row.key, row.value);
-  await writeBatch(batch);
-
   // Advance height 2 with an entity profile update so snapshot height 1 and live height 2 diverge.
-  const replica = [...env.state.eReplicas.values()][0];
-  if (!replica) throw new Error('TEST_ENTITY_REPLICA_MISSING');
   replica.state = {
     ...replica.state,
     profile: { ...replica.state.profile, name: 'ExplorerEntityV2' },
@@ -199,9 +199,12 @@ test('Merkle explorer walks root -> entities -> entity -> field/tree -> book/sid
   expect(snapProfile.height).toBe(1);
   expect(JSON.stringify(snapProfile.decoded)).not.toContain('ExplorerEntityV2');
 
-  // Orderbook traversal: book -> side:0 (Bids) -> leaf with decoded priceTicks & page slots.
+  // Orderbook traversal: book -> side:0 (Bids) -> leaf with decoded priceTicks & page slots (live & snapshot R1).
   const booksNode = await readMerkleExplorerNode(db, { nodeId: `entity:${entityId}:books` });
   expect(booksNode.children[0]?.nodeId).toBe(`book:${entityId}:${encodeURIComponent('1/2')}`);
+  const snapBookNode = await readMerkleExplorerNode(db, { nodeId: booksNode.children[0]?.nodeId, atHeight: 1 });
+  expect(snapBookNode.source).toBe('snapshot');
+  expect(snapBookNode.height).toBe(1);
   const bookNode = await readMerkleExplorerNode(db, { nodeId: booksNode.children[0]?.nodeId });
   const bidsChild = bookNode.children.find(c => c.nodeId.endsWith(':side:0'));
   expect(bidsChild).toBeDefined();
