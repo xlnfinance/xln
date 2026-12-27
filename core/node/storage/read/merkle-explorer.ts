@@ -83,7 +83,10 @@ import {
   decodeStorageValueGraphBranch,
   decodeStorageValueGraphLeaf,
 } from '../wal/runtime-machine-graph';
-import { validateStorageFrameRecordValue } from '../schema/authoritative-schema';
+import {
+  validatePersistedCertifiedBoardPathNode,
+  validateStorageFrameRecordValue,
+} from '../schema/authoritative-schema';
 import type { RuntimeDbLike, StorageHead } from '../types';
 import { readStorageHead } from './read';
 import {
@@ -147,9 +150,12 @@ const readFieldRowStats = async (
     ? [fieldKey(tag)]
     : Array.from({ length: chunkCount }, (_, index) => chunkKey(tag, index));
   const parts = await Promise.all(keys.map(key => readRawOrNull(viewDb, key)));
-  const missingIndex = parts.indexOf(null);
-  if (missingIndex !== -1) throw new MerkleExplorerError('E_NOT_FOUND', `field row missing: tag=${tag} index=${missingIndex}`);
-  const buffers = parts as Buffer[];
+  const buffers: Buffer[] = [];
+  for (let index = 0; index < parts.length; index += 1) {
+    const part = parts[index];
+    if (!part) throw new MerkleExplorerError('E_NOT_FOUND', `field row missing: tag=${tag} index=${index}`);
+    buffers.push(part);
+  }
   const maxPhysicalBytes = buffers.reduce((max, buf) => Math.max(max, buf.byteLength), 0);
   const rawBytes = Buffer.concat(buffers);
   return { rawBytes, maxPhysicalBytes, logicalBytes: rawBytes.byteLength };
@@ -545,14 +551,14 @@ const readEntityBoardNode = async (
     const dbKey = ctx.source === 'live' ? liveKey : keySnapshotGraph(ctx.height, liveKey);
     const raw = await readRawOrNull(ctx.db, dbKey);
     if (!raw) throw new MerkleExplorerError('E_NOT_FOUND', 'certified board node not found');
-    const decoded = decodeBuffer(raw) as { version?: number; hash?: string; node?: { type?: string } };
+    const decoded = validatePersistedCertifiedBoardPathNode(decodeBuffer(raw));
     const isBranch = binaryPath.kind === 'branch';
     return makeBaseResponse(ctx, {
       nodeId: `${boardNodeId}:n:${rest[1] ?? ''}`,
       kind: isBranch ? 'binary-branch' : 'binary-leaf',
       label: isBranch ? `Board branch (bit ${binaryPath.bit})` : `Board leaf ${shortHex(binaryPath.key)}`,
-      breadcrumbs: [...boardCrumbs, { nodeId: `${boardNodeId}:n:${rest[1] ?? ''}`, label: isBranch ? `bit ${binaryPath.bit}` : 'leaf', kind: isBranch ? 'binary-branch' : 'binary-leaf', hash: decoded.hash ?? null }],
-      hash: typeof decoded.hash === 'string' ? decoded.hash : null,
+      breadcrumbs: [...boardCrumbs, { nodeId: `${boardNodeId}:n:${rest[1] ?? ''}`, label: isBranch ? `bit ${binaryPath.bit}` : 'leaf', kind: isBranch ? 'binary-branch' : 'binary-leaf', hash: decoded.hash }],
+      hash: decoded.hash,
       tag: KEY_CERTIFIED_BOARD_NODE,
       physicalKeyHex: `0x${dbKey.toString('hex')}`,
       physicalBytes: raw.byteLength,
