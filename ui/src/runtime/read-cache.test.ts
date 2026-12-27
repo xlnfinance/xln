@@ -69,8 +69,9 @@ test('resets cache and fences in-flight reads on height rollback (H10 -> H2 -> H
   const oldFlight = deferred<string>();
   const pendingOld = cache.read('claims', 10, 'connected', () => oldFlight.promise);
 
-  // Height rolls back on remote reconnect: get() misses on height mismatch, read() resets cache & generation.
+  // Height rolls back on remote reconnect: get() misses on height mismatch, observeHeight() resets cache & generation.
   expect(cache.get<string>('balance', 2)).toEqual({ hit: false });
+  cache.observeHeight(2);
   expect(await cache.read('balance', 2, 'connected', async () => 'v2').promise).toBe('v2');
   expect(cache.size()).toBe(1);
   expect(cache.get<string>('balance', 2)).toEqual({ hit: true, value: 'v2' });
@@ -202,4 +203,21 @@ test('rejected coalesced read clears inFlight so catch-up read at newer height s
   const catchUp = cache.read('entity', 2, 'connected', async () => 'H2_READY');
   expect(catchUp.height).toBe(2);
   expect(await catchUp.promise).toBe('H2_READY');
+});
+
+test('read() at a lower height never triggers a false rollback wipe or generation bump', async () => {
+  const cache = createAdapterReadCache(8);
+  await cache.read('live', 10, 'connected', async () => 'v10').promise;
+  cache.observeHeight(10);
+  const genBefore = cache.generation();
+
+  expect(await cache.read('stale-effect', 9, 'connected', async () => 'v9').promise).toBe('v9');
+  expect(cache.generation()).toBe(genBefore);
+  expect(cache.get<string>('live', 10)).toEqual({ hit: true, value: 'v10' });
+});
+
+test('cache generations are globally unique across separate adapter caches', () => {
+  const first = createAdapterReadCache(4);
+  const second = createAdapterReadCache(4);
+  expect(second.generation()).not.toBe(first.generation());
 });

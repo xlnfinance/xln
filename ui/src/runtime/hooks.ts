@@ -71,18 +71,23 @@ export function useAdapterRead<T>(path: string | null, query?: RuntimeAdapterRea
   const [manualTick, setManualTick] = useState(0);
   const [catchUpTick, setCatchUpTick] = useState(0);
   const generation = useRef(0);
-  const localInFlight = useRef<{ adapter: RuntimeAdapter; key: string; height: number; promise: Promise<T> } | null>(null);
+  const localInFlight = useRef<{ adapter: RuntimeAdapter; key: string; gen: number; height: number; promise: Promise<T> } | null>(null);
 
   const activityReader = useMemo(
     () => (path === 'activity' ? createActivityPageReader(query) : null),
-    // A new query or explicit refresh starts a fresh authoritative page.
+    // A new query, explicit refresh, or cache generation starts a fresh authoritative page.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [readKey, manualTick, status],
+    [readKey, manualTick, status, sharedGen],
   );
 
   useEffect(() => {
     const adapter = getAdapter();
     if (!path || !adapter || status !== 'connected') {
+      return;
+    }
+    // Deferred effects from an earlier committed height must never touch the
+    // cache or start a read after the store has already moved ahead.
+    if (useApp.getState().height !== height) {
       return;
     }
     const gen = ++generation.current;
@@ -92,8 +97,8 @@ export function useAdapterRead<T>(path: string | null, query?: RuntimeAdapterRea
     // height- and epoch-keyed LRU cache and in-flight read.
     if (!activityReader) {
       // Defensive sync so standalone hook usage outside `adapter.ts` attach()
-      // also fences stale hits after a height rollback; skip stale effects.
-      if (useApp.getState().height === height) shared.observeHeight(height);
+      // also fences stale hits after a height rollback.
+      shared.observeHeight(height);
       const cacheGen = shared.generation();
       const cached = shared.get<T>(readKey, height);
       if (cached.hit) {
@@ -126,14 +131,14 @@ export function useAdapterRead<T>(path: string | null, query?: RuntimeAdapterRea
     const cacheGen = shared.generation();
     // The incremental activity page reader mutates page state and must
     // serialize overlapping height ticks rather than racing concurrently.
-    const requestKey = JSON.stringify([readKey, manualTick, status]);
-    let request: { key: string; height: number; promise: Promise<T> };
+    const requestKey = JSON.stringify([readKey, cacheGen, manualTick, status]);
+    let request: { key: string; gen: number; height: number; promise: Promise<T> };
     const existing = localInFlight.current;
-    if (existing && existing.adapter === adapter && existing.key === requestKey) {
+    if (existing && existing.adapter === adapter && existing.key === requestKey && existing.gen === cacheGen) {
       request = existing;
     } else {
       const promise = activityReader(adapter, height) as Promise<T>;
-      const next = { adapter, key: requestKey, height, promise };
+      const next = { adapter, key: requestKey, gen: cacheGen, height, promise };
       localInFlight.current = next;
       const release = () => {
         if (localInFlight.current === next) localInFlight.current = null;
@@ -161,7 +166,7 @@ export function useAdapterRead<T>(path: string | null, query?: RuntimeAdapterRea
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, queryKey, readKey, height, status, manualTick, catchUpTick]);
+  }, [path, queryKey, readKey, height, status, manualTick, catchUpTick, sharedGen]);
 
   const refresh = useCallback(() => {
     const adapter = getAdapter();

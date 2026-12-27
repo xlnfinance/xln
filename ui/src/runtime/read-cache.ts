@@ -37,6 +37,8 @@ type InFlightEntry = {
  * refresh epoch fencing, height-rollback / reconnect generation reset, and
  * bounded LRU eviction.
  */
+let nextCacheGeneration = 0;
+
 export function createAdapterReadCache(maxEntries = MAX_ADAPTER_READ_CACHE_ENTRIES): AdapterReadCache {
   if (!Number.isSafeInteger(maxEntries) || maxEntries <= 0) {
     throw new Error(`ADAPTER_READ_CACHE_SIZE_INVALID:${String(maxEntries)}`);
@@ -44,13 +46,13 @@ export function createAdapterReadCache(maxEntries = MAX_ADAPTER_READ_CACHE_ENTRI
   const cache = new Map<string, CacheEntry>();
   const inFlight = new Map<string, InFlightEntry>();
   const epochs = new Map<string, number>();
-  let generation = 0;
+  let generation = ++nextCacheGeneration;
   let highestObservedHeight = -1;
 
   const currentEpoch = (readKey: string): number => epochs.get(readKey) ?? 0;
 
   const clearAll = (nextHighest: number): void => {
-    generation += 1;
+    generation = ++nextCacheGeneration;
     cache.clear();
     epochs.clear();
     inFlight.clear();
@@ -120,7 +122,9 @@ export function createAdapterReadCache(maxEntries = MAX_ADAPTER_READ_CACHE_ENTRI
     generation: () => generation,
 
     read<T>(readKey: string, height: number, status: string, load: () => Promise<T>): AdapterReadFlight<T> {
-      syncObservedHeight(height);
+      // Only observeHeight() declares a rollback; read() only raises the high-water
+      // mark so a deferred lower-height effect can never trigger a false wipe.
+      if (height > highestObservedHeight) highestObservedHeight = height;
       const gen = generation;
       const epoch = currentEpoch(readKey);
       // Omit `height` from in-flight deduplication so rapid 100ms frame ticks share
