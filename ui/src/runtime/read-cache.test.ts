@@ -5,6 +5,7 @@ import {
   getAdapterReadCache,
   syncAdapterReadCache,
 } from './read-cache';
+import { isAdapterReadEffectCurrent } from './hooks';
 
 type Deferred<T> = {
   promise: Promise<T>;
@@ -220,4 +221,19 @@ test('cache generations are globally unique across separate adapter caches', () 
   const first = createAdapterReadCache(4);
   const second = createAdapterReadCache(4);
   expect(second.generation()).not.toBe(first.generation());
+});
+
+test('isAdapterReadEffectCurrent rejects null, replaced, disconnected, status-mismatched, and stale-height effects', () => {
+  const active = { status: 'connected' as const };
+  const other = { status: 'connected' as const };
+  const disconnected = { status: 'error' as const };
+  const live = { height: 10, adapterStatus: 'connected' };
+  const expected = { height: 10, status: 'connected' };
+
+  expect(isAdapterReadEffectCurrent(live, expected, null, active)).toBe(false);
+  expect(isAdapterReadEffectCurrent(live, expected, other, active)).toBe(false);
+  expect(isAdapterReadEffectCurrent(live, expected, disconnected, disconnected)).toBe(false);
+  expect(isAdapterReadEffectCurrent({ height: 10, adapterStatus: 'connecting' }, expected, active, active)).toBe(false);
+  expect(isAdapterReadEffectCurrent({ height: 11, adapterStatus: 'connected' }, expected, active, active)).toBe(false);
+  expect(isAdapterReadEffectCurrent(live, expected, active, active)).toBe(true);
 });

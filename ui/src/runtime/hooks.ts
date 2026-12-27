@@ -42,6 +42,22 @@ export function useSubmission<Action extends string>(onError?: (message: string)
 }
 
 /**
+ * True only when a deferred read effect still matches the live store height,
+ * connection status, and adapter instance.
+ */
+export const isAdapterReadEffectCurrent = (
+  live: { height: number; adapterStatus: string },
+  expected: { height: number; status: string },
+  adapter: Pick<RuntimeAdapter, 'status'> | null,
+  expectedAdapter: Pick<RuntimeAdapter, 'status'> | null,
+): boolean =>
+  adapter !== null
+  && adapter === expectedAdapter
+  && adapter.status === 'connected'
+  && live.adapterStatus === expected.status
+  && live.height === expected.height;
+
+/**
  * Adapter read that refreshes on every committed runtime frame. Activity
  * retains its page and reads only new frames instead of rescanning history.
  *
@@ -58,16 +74,20 @@ export function useAdapterRead<T>(path: string | null, query?: RuntimeAdapterRea
   const readKey = JSON.stringify([vaultId, path, queryKey]);
   const activeAdapter = getAdapter();
   const sharedGen = activeAdapter && status === 'connected' ? getAdapterReadCache(activeAdapter).generation() : -1;
-  const readCached = (): { hit: boolean; value: T | null; gen: number } => {
-    if (!path || path === 'activity' || !activeAdapter || status !== 'connected') return { hit: false, value: null, gen: -1 };
+  const [state, setState] = useState<{
+    resolved: { key: string; gen: number } | null;
+    data: T | null;
+    error: string | null;
+  }>(() => {
+    if (!path || path === 'activity' || !activeAdapter || status !== 'connected') {
+      return { resolved: null, data: null, error: null };
+    }
     const cache = getAdapterReadCache(activeAdapter);
     const cached = cache.get<T>(readKey, height);
-    return cached.hit ? { hit: true, value: cached.value, gen: cache.generation() } : { hit: false, value: null, gen: -1 };
-  };
-  const initial = readCached();
-  const [resolved, setResolved] = useState<{ key: string; gen: number } | null>(() => (initial.hit ? { key: readKey, gen: initial.gen } : null));
-  const [data, setData] = useState<T | null>(() => initial.value);
-  const [error, setError] = useState<string | null>(null);
+    return cached.hit
+      ? { resolved: { key: readKey, gen: cache.generation() }, data: cached.value, error: null }
+      : { resolved: null, data: null, error: null };
+  });
   const [manualTick, setManualTick] = useState(0);
   const [catchUpTick, setCatchUpTick] = useState(0);
   const generation = useRef(0);
@@ -85,26 +105,30 @@ export function useAdapterRead<T>(path: string | null, query?: RuntimeAdapterRea
     if (!path || !adapter || status !== 'connected') {
       return;
     }
-    // Deferred effects from an earlier committed height must never touch the
-    // cache or start a read after the store has already moved ahead.
-    if (useApp.getState().height !== height) {
+    // Deferred effects from an earlier committed height, status, or adapter
+    // instance must never touch the cache or start a read.
+    if (!isAdapterReadEffectCurrent(useApp.getState(), { height, status }, adapter, activeAdapter)) {
       return;
     }
     const gen = ++generation.current;
     let cancelled = false;
     const shared = getAdapterReadCache(adapter);
+    // Defensive sync so standalone hook usage outside `adapter.ts` attach()
+    // also fences stale hits after a height rollback (including activity reads).
+    shared.observeHeight(height);
+    const cacheGen = shared.generation();
+    if (cacheGen !== sharedGen) {
+      // Standalone rollback bumped generation inside this effect; re-render so
+      // sharedGen and activityReader refresh before issuing a read.
+      setCatchUpTick(t => t + 1);
+      return;
+    }
     // Repeated effects, concurrent callers, and route switches join the same
     // height- and epoch-keyed LRU cache and in-flight read.
     if (!activityReader) {
-      // Defensive sync so standalone hook usage outside `adapter.ts` attach()
-      // also fences stale hits after a height rollback.
-      shared.observeHeight(height);
-      const cacheGen = shared.generation();
       const cached = shared.get<T>(readKey, height);
       if (cached.hit) {
-        setData(cached.value);
-        setResolved({ key: readKey, gen: cacheGen });
-        setError(null);
+        setState({ data: cached.value, resolved: { key: readKey, gen: cacheGen }, error: null });
         return;
       }
       const request = shared.read<T>(readKey, height, status, () => adapter.read<T>(path, query));
@@ -112,23 +136,22 @@ export function useAdapterRead<T>(path: string | null, query?: RuntimeAdapterRea
       request.promise
         .then(result => {
           if (cancelled || gen !== generation.current) return;
-          setData(result);
-          setResolved({ key: readKey, gen: requestGen });
-          setError(null);
+          setState({ data: result, resolved: { key: readKey, gen: requestGen }, error: null });
           if (request.height !== height) setCatchUpTick(t => t + 1);
         })
         .catch((readError: unknown) => {
           if (cancelled || gen !== generation.current) return;
-          setData(null);
-          setResolved({ key: readKey, gen: requestGen });
-          setError(readError instanceof Error ? readError.message : String(readError));
+          setState({
+            data: null,
+            resolved: { key: readKey, gen: requestGen },
+            error: readError instanceof Error ? readError.message : String(readError),
+          });
           if (request.height !== height) setCatchUpTick(t => t + 1);
         });
       return () => {
         cancelled = true;
       };
     }
-    const cacheGen = shared.generation();
     // The incremental activity page reader mutates page state and must
     // serialize overlapping height ticks rather than racing concurrently.
     const requestKey = JSON.stringify([readKey, cacheGen, manualTick, status]);
@@ -150,16 +173,16 @@ export function useAdapterRead<T>(path: string | null, query?: RuntimeAdapterRea
     request.promise
       .then(result => {
         if (cancelled || gen !== generation.current) return;
-        setData(result);
-        setResolved({ key: readKey, gen: cacheGen });
-        setError(null);
+        setState({ data: result, resolved: { key: readKey, gen: cacheGen }, error: null });
         if (requestedHeight !== height) setCatchUpTick(t => t + 1);
       })
       .catch((readError: unknown) => {
         if (cancelled || gen !== generation.current) return;
-        setData(null);
-        setResolved({ key: readKey, gen: cacheGen });
-        setError(readError instanceof Error ? readError.message : String(readError));
+        setState({
+          data: null,
+          resolved: { key: readKey, gen: cacheGen },
+          error: readError instanceof Error ? readError.message : String(readError),
+        });
         if (requestedHeight !== height) setCatchUpTick(t => t + 1);
       });
     return () => {
@@ -175,6 +198,6 @@ export function useAdapterRead<T>(path: string | null, query?: RuntimeAdapterRea
   }, [path, readKey]);
 
   const active = Boolean(path) && status === 'connected';
-  const current = active && resolved !== null && resolved.key === readKey && resolved.gen === sharedGen;
-  return { data: current ? data : null, error: current ? error : null, loading: active && !current, refresh };
+  const current = active && state.resolved !== null && state.resolved.key === readKey && state.resolved.gen === sharedGen;
+  return { data: current ? state.data : null, error: current ? state.error : null, loading: active && !current, refresh };
 }

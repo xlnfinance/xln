@@ -31,14 +31,14 @@ type InFlightEntry = {
   promise: Promise<unknown>;
 };
 
+let nextCacheGeneration = 0;
+
 /**
  * Per-adapter read cache keyed by `readKey`, with single-flight coalescing
  * across rapid height ticks (so slow reads never cancel and flood the server),
  * refresh epoch fencing, height-rollback / reconnect generation reset, and
  * bounded LRU eviction.
  */
-let nextCacheGeneration = 0;
-
 export function createAdapterReadCache(maxEntries = MAX_ADAPTER_READ_CACHE_ENTRIES): AdapterReadCache {
   if (!Number.isSafeInteger(maxEntries) || maxEntries <= 0) {
     throw new Error(`ADAPTER_READ_CACHE_SIZE_INVALID:${String(maxEntries)}`);
