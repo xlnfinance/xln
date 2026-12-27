@@ -9,6 +9,15 @@ import { catalogForDepository, getTokenMeta } from '../runtime/token-meta';
 import { counterpartyFeePolicy } from '../runtime/financial/manage';
 import { ReceiveCapacity } from './ReceiveCapacity';
 
+/** True when closing would forfeit interest that was not warned about at render time. */
+export const shouldRequireEarlyCloseReconfirm = (
+  shownWarning: { endsAt: number; interest: bigint } | null,
+  submitWarning: { endsAt: number; interest: bigint } | null,
+): boolean =>
+  (shownWarning === null || shownWarning.interest <= 0n) &&
+  submitWarning !== null &&
+  submitWarning.interest > 0n;
+
 /** The bank pays the saver claim through the same bilateral Account. */
 export function LendingClose({
   pool,
@@ -23,6 +32,7 @@ export function LendingClose({
 }) {
   const [busy, setBusy] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [reconfirmEarly, setReconfirmEarly] = useState<{ positionId: string; endsAt: number; interest: bigint } | null>(null);
   const toast = useApp(s => s.toast);
   const commandReady = useApp(s => s.commandReady);
   const externalWallet = useApp(s => s.externalWallet);
@@ -56,9 +66,18 @@ export function LendingClose({
   const formatCloseAmount = (value: bigint) =>
     tokenMetadataVerified ? `${formatMoney(value, meta.decimals)} ${meta.symbol}` : `${value.toString()} base units (Token #${pool.tokenId})`;
   const tariff = counterpartyFeePolicy(account.doc, account.isLeft, pool.tokenId, Date.now());
-  const early = queued || account.disputed ? null : earlyCloseLoss(pool, lendingCloseEvaluationNow(Date.now(), bankAheadMs));
+  const renderEarly = queued || account.disputed ? null : earlyCloseLoss(pool, lendingCloseEvaluationNow(Date.now(), bankAheadMs));
+  const pendingReconfirm = reconfirmEarly?.positionId === pool.positionId
+    ? { endsAt: reconfirmEarly.endsAt, interest: reconfirmEarly.interest }
+    : null;
+  const early = renderEarly ?? pendingReconfirm;
   const close = async () => {
     if (queued || busy || account.disputed || !wallet.signerId || !commandReady) return;
+    const submitEarly = earlyCloseLoss(pool, lendingCloseEvaluationNow(Date.now(), bankAheadMs));
+    if (shouldRequireEarlyCloseReconfirm(early, submitEarly) && submitEarly !== null) {
+      setReconfirmEarly({ positionId: pool.positionId, ...submitEarly });
+      return;
+    }
     const capturedAdapter = getAdapter();
     if (!capturedAdapter) return;
     setBusy(true);
@@ -70,6 +89,7 @@ export function LendingClose({
       await sendEntityTxs(wallet.entityId, wallet.signerId, [
         buildLendingCloseTx(pool),
       ], { expectedAdapter: capturedAdapter });
+      setReconfirmEarly(null);
       setSubmitted(true);
       onSubmitted();
     } catch (error) {

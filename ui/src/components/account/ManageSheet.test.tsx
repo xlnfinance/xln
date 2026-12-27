@@ -79,7 +79,11 @@ test('every tab names assets by the list of its own network, and nobody waits fo
 
 test('savings say what an early close costs and what a dispute does to them', async () => {
   ensureDom();
-  const { LendingClose } = await import('../LendingClose');
+  const { LendingClose, shouldRequireEarlyCloseReconfirm } = await import('../LendingClose');
+  expect(shouldRequireEarlyCloseReconfirm(null, { endsAt: 1, interest: 50n })).toBe(true);
+  expect(shouldRequireEarlyCloseReconfirm({ endsAt: 1, interest: 50n }, { endsAt: 1, interest: 50n })).toBe(false);
+  expect(shouldRequireEarlyCloseReconfirm(null, null)).toBe(false);
+  expect(shouldRequireEarlyCloseReconfirm(null, { endsAt: 1, interest: 0n })).toBe(false);
   const hub = hubOn(31337);
   const pool = {
     positionId: 'lend-1111111111111111', hubEntityId: hub.counterpartyId, lenderEntityId: wallet.entityId, tokenId: 1,
