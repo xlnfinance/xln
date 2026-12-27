@@ -130,7 +130,7 @@ evidence never authorizes real-funds activation.
 
 - [ ] Keep React web, desktop, Android and iOS aligned on receiving, QR payment, test funds, swaps, company setup, recovery and accessible appearance controls. Test narrow screens with transparency disabled.
 - [ ] Recheck the browser extension, CLI install and Windows and Linux builds on their target systems.
-- [ ] After v1, verify mobile packaging. Capacitor mobile now builds the canonical React wallet in `native/dist/mobile-wallet` (`xln-site` meta injected before `offlineCopy` hash). Remaining: call `initializeNativeShell` from the React entry for deep links/push, build a signed Android APK with JDK 21 and Android SDK 36, replace sample Android assertions and install on a phone. Build the SwiftUI client with full Xcode and a valid development profile, install on an iPhone, and test the same flows including background and cold restart. Browser emulation and simulator receipts cover only their own environments.
+- [ ] After v1, verify mobile packaging. Capacitor mobile now builds the canonical React wallet in `native/dist/mobile-wallet` (`xln-site` meta injected before `offlineCopy` hash), and `initializeNativeShell` is wired in `ui/src/bootstrap.tsx` / `ui/src/native/shell.ts` with deep-link routing in `ui/src/App.tsx`. Remaining: build a signed Android APK with JDK 21 and Android SDK 36, replace sample Android assertions and install on a phone. Build the SwiftUI client with full Xcode and a valid development profile, install on an iPhone, and test the same flows including background and cold restart. Browser emulation and simulator receipts cover only their own environments.
 
 ## Release evidence
 
