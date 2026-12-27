@@ -90,4 +90,4 @@ console.log(safeStringify({
   updateP95Ms: p(0.95),
   updateP99Ms: p(0.99),
   peakRssMiB: Number((process.memoryUsage.rss() / 1024 / 1024).toFixed(1)),
-}, null, 2));
+}, 2));
