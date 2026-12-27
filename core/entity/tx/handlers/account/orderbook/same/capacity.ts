@@ -68,6 +68,19 @@ const initSubcontractObligations = (
   return { nonOfferQueued, offerObligations, offersTotal };
 };
 
+const isSubcontractCreationTx = (tx: AccountTx): boolean =>
+  tx.type === 'lending_fund' || tx.type === 'lending_disburse';
+
+const accountHasOrCreatesSubcontracts = (
+  pass: SameOrderbookPass,
+  accountId: string,
+  account: AccountReplica,
+): boolean =>
+  (account.state.subcontracts?.size ?? 0) > 0
+  || Boolean(account.pendingFrame?.accountTxs.some(isSubcontractCreationTx))
+  || account.mempool.some(isSubcontractCreationTx)
+  || pass.stagedAccountTxs(accountId).some(isSubcontractCreationTx);
+
 const syncPassQueuedDebits = (
   pass: SameOrderbookPass,
   ensureBaseQueued: (account: AccountReplica, accountId: string, tokenId: number, payerIsLeft: boolean) => bigint,
@@ -85,7 +98,7 @@ const syncPassQueuedDebits = (
     const key = `${accountId}:${queuedOffer.wantTokenId}:${payerIsLeft ? 'L' : 'R'}`;
     const queued = ensureBaseQueued(account, accountId, queuedOffer.wantTokenId, payerIsLeft);
     pass.queuedDebits.set(key, queued + tx.data.wantAmount);
-    if ((account.state.subcontracts?.size ?? 0) === 0) continue;
+    if (!accountHasOrCreatesSubcontracts(pass, accountId, account)) continue;
     const sub = ensureSubObligations(account, accountId, queuedOffer.wantTokenId, payerIsLeft);
     const prev = sub.offerObligations.get(tx.data.offerId) ?? 0n;
     const next = postResolveOfferObligation(queuedOffer, tx.data.giveAmount, tx.data.wantAmount, tx.data.cancelRemainder);
@@ -134,7 +147,7 @@ const evaluateLegCapacity = (
       - (reserve ? scratch.consumedBase.get(key) ?? 0n : 0n)
       - (sameKeyPrior ? sameKeyPrior.wantAmount : 0n);
 
-  const hasSubcontracts = (account.state.subcontracts?.size ?? 0) > 0;
+  const hasSubcontracts = accountHasOrCreatesSubcontracts(pass, offer.accountId, account);
   if (!hasSubcontracts) {
     return { key, offerKey, giveAmount, wantAmount, baseAvailable, hasSubcontracts, subDelta: 0n, nextObl: 0n, subRemaining: 0n };
   }

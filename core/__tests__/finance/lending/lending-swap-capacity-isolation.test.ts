@@ -655,4 +655,70 @@ describe('Lending + Swapbooks capacity isolation', () => {
     } as unknown as EntityState;
     expect(localAvailableOutboundCapacity(hubState, USER, 1)).toBe(100n);
   });
+
+  test('C1.1: queued first lending_disburse enables subcontract obligation check before subcontracts map is non-empty', async () => {
+    const account = makeAccount(USER, HUB);
+    putTestAccountDelta(account, {
+      tokenId: 1, collateral: 1_000n, ondelta: 0n, offdelta: 0n,
+      leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
+    });
+    putTestAccountDelta(account, {
+      tokenId: 2, collateral: 2_000_000n, ondelta: 2_000_000n, offdelta: 0n,
+      leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
+    });
+    const placed = await applyAccountTxToMutableReplica(
+      account,
+      {
+        type: 'swap_offer',
+        data: {
+          offerId: 'offer-first-sub', makerIsLeft: true,
+          giveTokenId: 2, giveTokenDecimals: 6, giveAmount: 2_000_000n,
+          wantTokenId: 1, wantTokenDecimals: 6, wantAmount: 1_000n,
+          maxFee: 0n, minNetReceive: 1_000n, priceTicks: 5n, timeInForce: 0, nonce: 1n,
+        },
+      },
+      true,
+      1_000,
+    );
+    expect(placed.ok).toBe(true);
+    expect(account.state.subcontracts?.size ?? 0).toBe(0);
+    // Queue a first lending_disburse on a different tokenId so baseOut(1) stays 1_000n while subcontracts will become non-empty.
+    const stagedDisburse = {
+      type: 'lending_disburse' as const,
+      data: {
+        loanId: 'loan-3333333333333333', requestId: 'borrow-3333333333333333',
+        hubEntityId: HUB, borrowerEntityId: USER,
+        tokenId: 99, amount: 1n, termId: '1d' as const, interestBps: 0, maxInterestBps: 100,
+        lateMs: 86_400_000, maxLateMs: 86_400_000, expiresAt: 10_000,
+      },
+    };
+    const other = makeAccount(entity('33'), HUB);
+    putTestAccountDelta(other, {
+      tokenId: 1, collateral: 5_000n, ondelta: 5_000n, offdelta: 0n,
+      leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
+    });
+    putTestAccountDelta(other, {
+      tokenId: 2, collateral: 5_000_000n, ondelta: 0n, offdelta: 0n,
+      leftCreditLimit: 0n, rightCreditLimit: 0n, leftAllowance: 0n, rightAllowance: 0n, leftHold: 0n, rightHold: 0n,
+    });
+    const pass = {
+      hubState: { accounts: new Map<string, AccountReplica>([[USER, account], [entity('33'), other]]) },
+      accountTxs: [], nextDebitTx: 0, queuedDebits: new Map(), subcontractObligations: new Map(),
+      stagedAccountTxs: (accountId: string) => (accountId === USER ? [stagedDisburse] : []),
+      orderbookOfferMeta: new Map([
+        ['bid-maker', {
+          offerId: 'bid-maker', accountId: entity('33'), makerIsLeft: true,
+          giveTokenId: 1, giveTokenDecimals: 6, giveAmount: 600n,
+          wantTokenId: 2, wantTokenDecimals: 6, wantAmount: 1_000_000n, priceTicks: 6n, timeInForce: 0,
+        }],
+        ['offer-first-sub', {
+          offerId: 'offer-first-sub', accountId: USER, makerIsLeft: true,
+          giveTokenId: 2, giveTokenDecimals: 6, giveAmount: 2_000_000n,
+          wantTokenId: 1, wantTokenDecimals: 6, wantAmount: 1_000n, priceTicks: 5n, timeInForce: 0,
+        }],
+      ]),
+    } as unknown as SameOrderbookPass;
+    // Price improvement wants 600n now + 500n remainder = 1_100n > 1_000n room -> cancel-taker.
+    expect(sameMatchCapacity(pass)({ orderId: 'bid-maker' } as never, 'offer-first-sub', 6n, 1_000_000n)).toBe('cancel-taker');
+  });
 });

@@ -363,7 +363,7 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 						return sendEntityTxs(
 							approvedSnapshot.entityId,
 							approvedSnapshot.signerId,
-							[{ type: 'j_rebroadcast', data: { gasBumpBps } }],
+							[{ type: 'j_rebroadcast', data: { gasBumpBps, expectedBatchHash: approvedSnapshot.batchHash } }],
 							{ expectedAdapter: capturedAdapter },
 						);
 					},

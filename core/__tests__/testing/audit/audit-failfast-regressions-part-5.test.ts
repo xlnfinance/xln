@@ -1057,6 +1057,85 @@ describe('audit fail-fast regressions', () => {
     expect(result.newState.jBatchState?.sentBatch?.batch.disputeFinalizations.length).toBe(1);
   });
 
+  test('j_rebroadcast rejects mismatched expectedBatchHash without emitting jOutputs or mutating sentBatch', async () => {
+    const entityId = `0x${'ab'.repeat(32)}`;
+    const state = makeEntityState(entityId);
+    state.config = {
+      ...state.config,
+      jurisdiction: {
+        name: 'Testnet',
+        depositoryAddress: hex20('1'),
+        entityRegistryAddress: hex20('2'),
+        chainId: 31337,
+      },
+    } as EntityState['config'];
+    const batch = {
+      ...createEmptyBatch(),
+      reserveToReserve: [{ receivingEntity: `0x${'ef'.repeat(32)}`, tokenId: 1, amount: 10n }],
+    };
+    const encodedBatch = encodeJBatch(batch);
+    const env = createEmptyEnv('j-rebroadcast-expected-hash-seed');
+    env.activeJurisdiction = 'Testnet';
+    env.state.jReplicas.set('Testnet', {
+      name: 'Testnet',
+      blockNumber: 0n,
+      stateRoot: new Uint8Array(32),
+      mempool: [],
+      blockDelayMs: 0,
+      lastBlockTimestamp: 0,
+      watcherConfirmationDepth: 0,
+      position: { x: 0, y: 0, z: 0 },
+      depositoryAddress: hex20('1'),
+      entityRegistryAddress: hex20('2'),
+      contracts: {
+        account: hex20('3'),
+        depository: hex20('1'),
+        entityRegistry: hex20('2'),
+        clauseEvaluator: hex20('4'),
+      },
+      rpcs: ['http://localhost:8545'],
+      chainId: 31337,
+    });
+    const actualHash = `0x${'44'.repeat(32)}`;
+    state.jBatchState = {
+      batch: createEmptyBatch(),
+      jurisdiction: null,
+      lastBroadcast: 0,
+      broadcastCount: 1,
+      failedAttempts: 0,
+      status: 'sent',
+      sentBatch: {
+        batch,
+        batchHash: actualHash,
+        encodedBatch,
+        entityNonce: 9,
+        firstSubmittedAt: 1000,
+        lastSubmittedAt: 1000,
+        submitAttempts: 1,
+      },
+      entityNonce: 8,
+    } as EntityState['jBatchState'];
+
+    await expect(
+      handleJRebroadcast(
+        state,
+        { type: 'j_rebroadcast', data: { gasBumpBps: 1250, expectedBatchHash: `0x${'33'.repeat(32)}` } },
+        env,
+      ),
+    ).rejects.toThrow('J_REBROADCAST_BATCH_HASH_MISMATCH');
+    expect(state.jBatchState.sentBatch?.batchHash).toBe(actualHash);
+    expect(state.jBatchState.broadcastCount).toBe(1);
+
+    await expect(
+      handleJRebroadcast(
+        state,
+        { type: 'j_rebroadcast', data: { gasBumpBps: 1250, expectedBatchHash: '   ' } },
+        env,
+      ),
+    ).rejects.toThrow('J_REBROADCAST_BATCH_HASH_MISMATCH');
+    expect(state.jBatchState.sentBatch?.batchHash).toBe(actualHash);
+  });
+
   test('j_rebroadcast refuses a terminally failed sent batch instead of retrying the same bad tx', async () => {
     const entityId = `0x${'ae'.repeat(32)}`;
     const state = makeEntityState(entityId);

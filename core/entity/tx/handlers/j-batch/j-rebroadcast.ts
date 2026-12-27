@@ -135,6 +135,16 @@ export async function handleJRebroadcast(
   }
 
   const sent = newState.jBatchState.sentBatch;
+  const expectedBatchHash = entityTx.data.expectedBatchHash;
+  const normalizedExpected = expectedBatchHash === undefined ? undefined : expectedBatchHash.trim().toLowerCase();
+  if (normalizedExpected !== undefined) {
+    const normalizedSent = sent.batchHash.trim().toLowerCase();
+    if (!normalizedExpected || normalizedSent !== normalizedExpected) {
+      const msg = `J_REBROADCAST_BATCH_HASH_MISMATCH:expected=${normalizedExpected || '<empty>'}:actual=${normalizedSent}`;
+      addMessage(newState, `❌ ${msg}`);
+      throw new Error(msg);
+    }
+  }
   if (sent.terminalFailure) {
     const msg =
       `❌ Cannot rebroadcast quarantined jBatch nonce=${sent.entityNonce}: ${sent.terminalFailure.message}`;
@@ -171,6 +181,11 @@ export async function handleJRebroadcast(
     encodedBatch,
     BigInt(sent.entityNonce),
   );
+  if (normalizedExpected !== undefined && batchHash.trim().toLowerCase() !== normalizedExpected) {
+    const msg = `J_REBROADCAST_BATCH_HASH_MISMATCH:expected=${normalizedExpected}:computed=${batchHash.trim().toLowerCase()}`;
+    addMessage(newState, `❌ ${msg}`);
+    throw new Error(msg);
+  }
   // Without a new approval the price that the person signed stays. An earlier raise is not repeated.
   const approved = sent.feeOverrides?.maxFeePerGasWei ? sent.feeOverrides : undefined;
   const feeOverrides = gasBumpBps === undefined ? approved : { gasBumpBps };

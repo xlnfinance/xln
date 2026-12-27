@@ -499,6 +499,7 @@ type EntityTxPayload =
       type: 'j_rebroadcast';
       data: {
         gasBumpBps?: number; // Optional EIP-1559 bump in basis points (e.g. 1250 = +12.5%)
+        expectedBatchHash?: string; // Optional guard rejecting rebroadcast if sentBatch was replaced at the same nonce
       };
     }
   | {

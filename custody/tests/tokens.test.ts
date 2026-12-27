@@ -244,16 +244,23 @@ describe('resolveCustodyTokens & unified catalog', () => {
     try {
       const dbPath = join(dir, 'custody.sqlite');
       claimCustodyStoreIdentity(dbPath, custodyEntityPin('tempo-moderato', '0x' + '11'.repeat(32), '0x' + '22'.repeat(20)));
-      const store = new CustodyStore(dbPath);
-      new Bridge(store, { mode: 'custody', dbPath, enabled: [] }, 'http://localhost:8080/ui/');
-      const userId = 'usr_tempo_reconcile';
-      // On tempo-moderato, tokenId 1 is USDT (not USDC!).
-      store.db.run(
-        "INSERT INTO deposits(event_key,user_id,from_entity_id,hashlock,token_id,amount_minor,description,frame_height,created_at,credited) VALUES('ev1',?,'0xaa','0xbb',1,'10000000','test',1,1,1)",
-        [userId],
+      const bridgeUrl = join(import.meta.dir, '..', 'bridge', 'bridge-api.ts');
+      const storeUrl = join(import.meta.dir, '..', 'store.ts');
+      const init = Bun.spawnSync(
+        [
+          process.execPath,
+          '-e',
+          `import { Bridge } from ${JSON.stringify(bridgeUrl)}; import { CustodyStore } from ${JSON.stringify(storeUrl)}; ` +
+          `const store = new CustodyStore(${JSON.stringify(dbPath)}); ` +
+          `new Bridge(store, { mode: 'custody', dbPath: ${JSON.stringify(dbPath)}, enabled: [] }, 'http://localhost:8080/ui/'); ` +
+          `const userId = 'usr_tempo_reconcile'; ` +
+          `store.db.run("INSERT INTO deposits(event_key,user_id,from_entity_id,hashlock,token_id,amount_minor,description,frame_height,created_at,credited) VALUES('ev1',?,'0xaa','0xbb',1,'10000000','test',1,1,1)", [userId]); ` +
+          `store.db.run("INSERT INTO balances(user_id,token_id,amount_minor,updated_at) VALUES(?,1,'10000000',1)", [userId]); ` +
+          `store.close();`,
+        ],
+        { env: { PATH: process.env['PATH'] ?? '', CUSTODY_JURISDICTION_ID: 'tempo-moderato' }, stdout: 'pipe', stderr: 'pipe' },
       );
-      store.db.run("INSERT INTO balances(user_id,token_id,amount_minor,updated_at) VALUES(?,1,'10000000',1)", [userId]);
-      store.close();
+      expect(init.exitCode).toBe(0);
 
       const reconcileScript = join(import.meta.dir, '..', 'reconcile.ts');
       const noEnv = Bun.spawnSync(
@@ -272,6 +279,74 @@ describe('resolveCustodyTokens & unified catalog', () => {
       );
       expect(mismatch.exitCode).not.toBe(0);
       expect(mismatch.stderr.toString()).toContain('RECONCILE_JURISDICTION_MISMATCH');
+
+      // Whitespace-only XLN_JURISDICTIONS_PATH falls back to sibling jurisdictions.json.
+      writeFileSync(
+        join(dir, 'jurisdictions.json'),
+        JSON.stringify({
+          jurisdictions: {
+            'tempo-moderato': {
+              tokens: {
+                USDT: { tokenId: 1, decimals: 6 },
+                WETH: { tokenId: 2, decimals: 18 },
+                USDC: { tokenId: 3, decimals: 6 },
+              },
+            },
+          },
+        }),
+      );
+      const whitespaceEnv = Bun.spawnSync(
+        [process.execPath, reconcileScript, dbPath],
+        { env: { PATH: process.env['PATH'] ?? '', XLN_JURISDICTIONS_PATH: '   ' }, stdout: 'pipe', stderr: 'pipe' },
+      );
+      expect(whitespaceEnv.exitCode).toBe(0);
+
+      // Tampered exchange_markets.grid must fail loudly.
+      const tampered = new CustodyStore(dbPath);
+      tampered.db.run("UPDATE exchange_markets SET grid = 'tampered' WHERE market = 'BTC-USDT'");
+      tampered.close();
+      const badGrid = Bun.spawnSync(
+        [process.execPath, reconcileScript, dbPath],
+        { env: { PATH: process.env['PATH'] ?? '' }, stdout: 'pipe', stderr: 'pipe' },
+      );
+      expect(badGrid.exitCode).not.toBe(0);
+      expect(badGrid.stderr.toString()).toContain('EXCHANGE_MARKET_GRID_MISMATCH:BTC-USDT');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('C1.1: malformed override JSON and empty-string custody_entity pin fail loudly', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'xln-custody-c1-'));
+    try {
+      const marketsUrl = join(import.meta.dir, '..', 'bridge', 'markets.ts');
+      for (const payload of ['null', '{"jurisdictions": null}', '[]', '{"jurisdictions": []}']) {
+        const overridePath = join(dir, 'bad-jurisdictions.json');
+        writeFileSync(overridePath, payload);
+        const bad = Bun.spawnSync(
+          [process.execPath, '-e', `import ${JSON.stringify(marketsUrl)};`],
+          {
+            env: { PATH: process.env['PATH'] ?? '', CUSTODY_JURISDICTION_ID: 'testnet', XLN_JURISDICTIONS_PATH: overridePath },
+            stdout: 'pipe',
+            stderr: 'pipe',
+          },
+        );
+        expect(bad.exitCode).not.toBe(0);
+        expect(bad.stderr.toString()).toContain('CUSTODY_JURISDICTIONS_FILE_INVALID');
+      }
+
+      const dbPath = join(dir, 'empty-pin.sqlite');
+      const store = new CustodyStore(dbPath);
+      new Bridge(store, { mode: 'custody', dbPath, enabled: [] }, 'http://localhost:8080/ui/');
+      store.db.run("INSERT OR REPLACE INTO service_state(key, value) VALUES('custody_entity', '')");
+      store.close();
+      const reconcileScript = join(import.meta.dir, '..', 'reconcile.ts');
+      const emptyPin = Bun.spawnSync(
+        [process.execPath, reconcileScript, dbPath],
+        { env: { PATH: process.env['PATH'] ?? '' }, stdout: 'pipe', stderr: 'pipe' },
+      );
+      expect(emptyPin.exitCode).not.toBe(0);
+      expect(emptyPin.stderr.toString()).toContain('INVALID_CUSTODY_ENTITY_PIN');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

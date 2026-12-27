@@ -496,7 +496,7 @@ function resolveReconcileCatalog(db: Database, mode: 'simulation' | 'custody', r
   const pin = db
     .query<{ value: string }, [string]>('SELECT value FROM service_state WHERE key=?')
     .get(CUSTODY_ENTITY_PIN_KEY)?.value;
-  if (!pin) return DEFAULT_CATALOG;
+  if (pin === undefined) return DEFAULT_CATALOG;
   check(PUBLIC_PIN.test(pin), 'INVALID_CUSTODY_ENTITY_PIN');
   const pinnedJurisdiction = pin.split(':')[0]!;
   if (ACTIVE_JURISDICTION_KEY && ACTIVE_JURISDICTION_KEY !== pinnedJurisdiction) {
@@ -515,6 +515,20 @@ export function reconcile(db: Database, registryPathOverride?: string) {
         .get()?.value;
       check(mode === 'simulation' || mode === 'custody', 'UNKNOWN_BRIDGE_MODE');
       const catalog = resolveReconcileCatalog(db, mode, registryPathOverride);
+      for (const row of db.query<{ market: string; grid: string }, []>('SELECT market, grid FROM exchange_markets').iterate()) {
+        const market = catalog.getMarket(row.market);
+        const expectedGrid = [
+          market.base.tokenId,
+          market.base.network,
+          market.base.decimals,
+          market.quote.tokenId,
+          market.quote.network,
+          market.quote.decimals,
+          market.tick,
+          market.lot,
+        ].join('|');
+        check(row.grid === expectedGrid, `EXCHANGE_MARKET_GRID_MISMATCH:${row.market}`);
+      }
       const balances = new Map(catalog.assets.map(asset => [asset.tokenId, totals()]));
       const bucket = (id: number) => {
         const entry = balances.get(id);
@@ -590,7 +604,7 @@ export function reconcileFile(path: string) {
   try {
     db.exec('PRAGMA query_only = ON; PRAGMA busy_timeout = 5000;');
     const siblingRegistry = join(dirname(path), 'jurisdictions.json');
-    const registryOverride = !process.env['XLN_JURISDICTIONS_PATH'] && existsSync(siblingRegistry)
+    const registryOverride = !process.env['XLN_JURISDICTIONS_PATH']?.trim() && existsSync(siblingRegistry)
       ? siblingRegistry
       : undefined;
     return reconcile(db, registryOverride);

@@ -137,6 +137,24 @@ export const postResolveOfferObligation = (
   return total > offer.wantAmount ? total : offer.wantAmount;
 };
 
+const computeProjectedOutRoom = (
+  account: AccountReplica,
+  deltas: ReadonlyMap<number, Delta>,
+  tokenId: number,
+  isLeft: boolean,
+  options: ProjectedRiskOptions,
+): bigint => {
+  const delta = deltas.get(tokenId) ?? createDefaultDelta(tokenId);
+  const hasSubcontracts = (account.state.subcontracts?.size ?? 0) > 0;
+  const includeSwapOffers = options.includeSwapOffers ?? hasSubcontracts;
+  if (!hasSubcontracts && !includeSwapOffers) return deriveDelta(delta, isLeft).outCapacity;
+  const projected = projectedRisk(account.state, delta, isLeft, {
+    includeSwapOffers,
+    ...(options.excludeOfferId !== undefined ? { excludeOfferId: options.excludeOfferId } : {}),
+  });
+  return projected.couponCapacity > 0n ? projected.couponCapacity : 0n;
+};
+
 /**
  * Unclamped projected outbound room after committed TermLoan liabilities and
  * (when TermLoans exist) resting swapOffer want legs. Used independently from
@@ -148,18 +166,7 @@ export const accountProjectedOutRoom = (
   tokenId: number,
   isLeft: boolean,
   options: ProjectedRiskOptions = {},
-): bigint => {
-  const deltas = effectiveDeltasWithSubmittedSettlement(account);
-  const delta = deltas.get(tokenId) ?? createDefaultDelta(tokenId);
-  const hasSubcontracts = (account.state.subcontracts?.size ?? 0) > 0;
-  const includeSwapOffers = options.includeSwapOffers ?? hasSubcontracts;
-  if (!hasSubcontracts && !includeSwapOffers) return deriveDelta(delta, isLeft).outCapacity;
-  const projected = projectedRisk(account.state, delta, isLeft, {
-    includeSwapOffers,
-    ...(options.excludeOfferId !== undefined ? { excludeOfferId: options.excludeOfferId } : {}),
-  });
-  return projected.couponCapacity > 0n ? projected.couponCapacity : 0n;
-};
+): bigint => computeProjectedOutRoom(account, effectiveDeltasWithSubmittedSettlement(account), tokenId, isLeft, options);
 
 /**
  * Canonical spendable outbound capacity accounting for committed TermLoan
@@ -173,8 +180,9 @@ export const effectiveAccountOutCapacity = (
   isLeft: boolean,
   options: ProjectedRiskOptions = {},
 ): bigint => {
-  const baseOut = accountBaseOutCapacity(account, tokenId, isLeft);
-  const room = accountProjectedOutRoom(account, tokenId, isLeft, options);
+  const deltas = effectiveDeltasWithSubmittedSettlement(account);
+  const baseOut = deriveDelta(deltas.get(tokenId) ?? createDefaultDelta(tokenId), isLeft).outCapacity;
+  const room = computeProjectedOutRoom(account, deltas, tokenId, isLeft, options);
   return room < baseOut ? room : baseOut;
 };
 

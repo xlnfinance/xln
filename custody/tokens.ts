@@ -28,21 +28,43 @@ export type JurisdictionTokenRegistry = Readonly<{
 
 const ACCENTS = ['#0f766e', '#2563eb', '#b45309'] as const;
 
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const validateRegistryObject = (parsed: unknown, sourcePath: string): JurisdictionTokenRegistry => {
+  if (!isPlainRecord(parsed)) {
+    throw new Error(`CUSTODY_JURISDICTIONS_FILE_INVALID:${sourcePath}`);
+  }
+  const jurisdictions = parsed['jurisdictions'];
+  if (jurisdictions !== undefined && !isPlainRecord(jurisdictions)) {
+    throw new Error(`CUSTODY_JURISDICTIONS_FILE_INVALID:${sourcePath}`);
+  }
+  return parsed as JurisdictionTokenRegistry;
+};
+
 export const loadJurisdictionRegistry = (explicitPath?: string): JurisdictionTokenRegistry | undefined => {
   const overridePath = (explicitPath ?? process.env['XLN_JURISDICTIONS_PATH'] ?? '').trim();
   if (overridePath) {
     if (!existsSync(overridePath)) {
       throw new Error(`CUSTODY_JURISDICTIONS_FILE_MISSING:${overridePath}`);
     }
+    let parsed: unknown;
     try {
-      return JSON.parse(readFileSync(overridePath, 'utf8')) as JurisdictionTokenRegistry;
+      parsed = JSON.parse(readFileSync(overridePath, 'utf8'));
     } catch {
       throw new Error(`CUSTODY_JURISDICTIONS_FILE_INVALID:${overridePath}`);
     }
+    return validateRegistryObject(parsed, overridePath);
   }
   const registryPath = join(dirname(fileURLToPath(import.meta.url)), '..', 'jurisdictions', 'jurisdictions.json');
   if (!existsSync(registryPath)) return undefined;
-  return JSON.parse(readFileSync(registryPath, 'utf8')) as JurisdictionTokenRegistry;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(registryPath, 'utf8'));
+  } catch {
+    throw new Error(`CUSTODY_JURISDICTIONS_FILE_INVALID:${registryPath}`);
+  }
+  return validateRegistryObject(parsed, registryPath);
 };
 
 const requireValidXlnTokenId = (value: unknown, context: string): number => {

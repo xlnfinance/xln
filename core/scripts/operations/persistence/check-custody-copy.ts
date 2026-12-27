@@ -4,6 +4,8 @@
  * that store, private stdin holds the daemon's seed. Opening a database can change its files, so this must never run on
  * the live ones.
  */
+import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { assertLedgerFitsDaemon, journalHeight } from '../../../../custody/journal';
 import { reconcile } from '../../../../custody/reconcile';
 import { CustodyStore } from '../../../../custody/store';
@@ -50,7 +52,11 @@ const main = async (): Promise<void> => {
   }
   const store = new CustodyStore(ledger, { create: false });
   try {
-    const { ok, mode } = reconcile(store.db);
+    const siblingRegistry = join(dirname(ledger), 'jurisdictions.json');
+    const registryOverride = !process.env['XLN_JURISDICTIONS_PATH']?.trim() && existsSync(siblingRegistry)
+      ? siblingRegistry
+      : undefined;
+    const { ok, mode } = reconcile(store.db, registryOverride);
     const cursor = journalHeight(store);
     const { height, logs } = await readLogs(runtimeId, seed, cursor);
     assertLedgerFitsDaemon(store, height, logs);
