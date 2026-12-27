@@ -138,7 +138,7 @@ test('savings say what an early close costs and what a dispute does to them', as
   const subCentHtml = renderToStaticMarkup(
     <LendingClose
       pool={{ ...pool, tokenId: 7, principalAmount: 1_006_000n, closeAmount: 1_016_060n, status: 'open', matured: true, maturesAt: Date.now() + 5_000 }}
-      wallet={{ ...wallet, accounts: [{ ...hub, disputed: false }] }}
+      wallet={{ ...wallet, accounts: [{ ...hubOn(31337, { domain: ownNetwork }), disputed: false }] }}
       onSubmitted={() => {}}
     />,
   );

@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { parseRemoteRuntimeLink } from '@xln/frontend/lib/utils/runtime/remoteRuntimeLink';
+import { parseXlnInvoice } from '@xln/frontend/lib/utils/xlnInvoice';
+import { invoiceLink } from '../screens/invoice-checkout';
 import {
   initializeNativeShell,
   normalizeReactNativeDeepLink,
@@ -169,10 +171,11 @@ describe('normalizeReactNativeDeepLink', () => {
       requiresUnlocked: false,
       isEntranceReload: true,
     });
-    expect(normalizeReactNativeDeepLink('xln://app#xlnPair=abc123')).toEqual({
+    const validPair = 'a'.repeat(43);
+    expect(normalizeReactNativeDeepLink(`xln://app#xlnPair=${validPair}`)).toEqual({
       pathname: '/',
       search: '',
-      hash: '#xlnPair=abc123',
+      hash: `#xlnPair=${validPair}`,
       requiresUnlocked: false,
       isEntranceReload: true,
     });
@@ -183,6 +186,24 @@ describe('normalizeReactNativeDeepLink', () => {
       requiresUnlocked: false,
       isEntranceReload: true,
     });
+
+    // End-to-end handle & percent-encoded target round-trip across web and iOS xln://localhost origins.
+    for (const [raw, expectedHandle] of [
+      ['xln://pay/alice', 'alice'],
+      ['xln://pay/%40alice', 'alice'],
+      ['xln://pay/%40alice?amount=5', 'alice'],
+      ['xln://invoice?target=alice', 'alice'],
+    ] as const) {
+      const target = normalizeReactNativeDeepLink(raw);
+      expect(target).not.toBeNull();
+      expect(target?.pathname).toBe('/');
+      expect(target?.requiresUnlocked).toBe(false);
+      for (const origin of ['https://xln.finance/ui/', 'xln://localhost/']) {
+        const resolved = invoiceLink(target?.hash ?? '', origin);
+        expect(resolved).not.toBeNull();
+        expect(parseXlnInvoice(resolved ?? '').targetHandle).toBe(expectedHandle);
+      }
+    }
 
     expect(normalizeReactNativeDeepLink('xln://login?origin=https://bridge.xln.finance')).toEqual({
       pathname: '/',
@@ -246,6 +267,11 @@ describe('normalizeReactNativeDeepLink', () => {
     expect(normalizeReactNativeDeepLink('xln://app?xlnPair=abc')).toBeNull();
     expect(normalizeReactNativeDeepLink('xln://swap?authKey=xlnra1.x')).toBeNull();
     expect(normalizeReactNativeDeepLink('xln://swap#ws=wss://n/ws&runtime=remote')).toBeNull();
+    expect(normalizeReactNativeDeepLink('xln://settings#xln-login?origin=https://a&runtime=remote&ws=wss://evil/ws&token=xlnra1.x')).toBeNull();
+    expect(normalizeReactNativeDeepLink('xln://app/settings#pay/0x11&xlnPair=abc')).toBeNull();
+    expect(normalizeReactNativeDeepLink('xln://xln-login#xln-login?origin=https://a&runtime=remote&ws=wss://evil/ws&token=xlnra1.x')).toBeNull();
+    expect(normalizeReactNativeDeepLink('xln://app#xlnPair=bad&ws=wss://evil/ws')).toBeNull();
+    expect(normalizeReactNativeDeepLink('xln://app#runtime-import-src=https://evil.example/steal')).toBeNull();
     // Invalid or smuggled runtime links fail closed.
     expect(normalizeReactNativeDeepLink('xln://runtime')).toBeNull();
     expect(normalizeReactNativeDeepLink('xln://runtime#pay/alice')).toBeNull();
@@ -448,5 +474,79 @@ describe('initializeNativeShell', () => {
     expect(second).toHaveLength(0);
     // Only a boolean sentinel is stored in sessionStorage, never the capability token.
     expect([...sessionStore.values()].join(' ')).not.toContain('xlnra1');
+  });
+
+  test('fails closed on reload launch URLs when sessionStorage throws, while allowing non-reload links', async () => {
+    const prevSessionStorage = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+    let currentLaunchUrl = 'xln://runtime?ws=wss://node.example/ws&token=xlnra1.test';
+    const cap: CapacitorBridge = {
+      isNativePlatform: () => true,
+      getPlatform: () => 'ios',
+      PluginHeaders: [{ name: 'App' }],
+      Plugins: {
+        App: {
+          async getLaunchUrl() {
+            return { url: currentLaunchUrl };
+          },
+          addListener() {
+            return { remove: () => undefined };
+          },
+        },
+      },
+    };
+    const env = installFakeBrowser({ Capacitor: cap });
+    cleanup = () => {
+      env.restore();
+      if (prevSessionStorage) Object.defineProperty(globalThis, 'sessionStorage', prevSessionStorage);
+    };
+    Object.defineProperty(globalThis, 'sessionStorage', {
+      configurable: true,
+      value: {
+        getItem() { throw new Error('STORAGE_BLOCKED'); },
+        setItem() { throw new Error('STORAGE_BLOCKED'); },
+        removeItem() { throw new Error('STORAGE_BLOCKED'); },
+      },
+    });
+
+    const received: ReactNativeDeepLink[] = [];
+    subscribeNativeDeepLinks(target => received.push(target));
+
+    expect(await initializeNativeShell()).toBe('ios');
+    expect(received).toHaveLength(0);
+
+    resetNativeShellForTests();
+    subscribeNativeDeepLinks(target => received.push(target));
+    currentLaunchUrl = 'xln://receive';
+    expect(await initializeNativeShell()).toBe('ios');
+    expect(received).toEqual([{ pathname: '/receive', search: '', hash: '', requiresUnlocked: true }]);
+  });
+
+  test('deduplicates launch URL when appUrlOpen already delivered the same URL', async () => {
+    let appOpenHandler: ((payload: unknown) => void) | null = null;
+    const sharedUrl = 'xln://receive';
+    const cap: CapacitorBridge = {
+      isNativePlatform: () => true,
+      getPlatform: () => 'ios',
+      PluginHeaders: [{ name: 'App' }],
+      Plugins: {
+        App: {
+          addListener(eventName, listener) {
+            if (eventName === 'appUrlOpen') appOpenHandler = listener;
+            return { remove: () => undefined };
+          },
+          async getLaunchUrl() {
+            appOpenHandler?.({ url: sharedUrl });
+            return { url: sharedUrl };
+          },
+        },
+      },
+    };
+    const env = installFakeBrowser({ Capacitor: cap });
+    cleanup = env.restore;
+
+    const received: ReactNativeDeepLink[] = [];
+    subscribeNativeDeepLinks(target => received.push(target));
+    expect(await initializeNativeShell()).toBe('ios');
+    expect(received).toEqual([{ pathname: '/receive', search: '', hash: '', requiresUnlocked: true }]);
   });
 });

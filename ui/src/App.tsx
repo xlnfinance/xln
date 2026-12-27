@@ -70,13 +70,20 @@ function useEntranceLinks(): void {
 function useNativeDeepLink(connected: boolean): void {
   const navigate = useNavigate();
   const [pendingRoute, setPendingRoute] = useState<ReactNativeDeepLink | null>(null);
+  const hasOpenSession = useApp(s => Boolean(s.activeEntityId) && !s.booting);
   const connectedRef = useRef(connected);
+  const hasOpenSessionRef = useRef(hasOpenSession);
   connectedRef.current = connected;
+  hasOpenSessionRef.current = hasOpenSession;
   useEffect(() => subscribeNativeDeepLinks(target => {
     if (!target.requiresUnlocked) {
       // Drop any earlier gated route so a stale unlock target never overwrites a newer link.
       setPendingRoute(null);
-      if (target.isEntranceReload && connectedRef.current && !window.confirm('Switch to a different node? Your open wallet will reload.')) {
+      if (
+        target.isEntranceReload
+        && (connectedRef.current || hasOpenSessionRef.current)
+        && !window.confirm('Switch to a different node? Your open wallet will reload.')
+      ) {
         return;
       }
       navigate({ pathname: target.pathname, search: target.search, hash: target.hash }, { replace: true });
@@ -141,7 +148,7 @@ function BridgeConsent() {
   const location = useLocation();
   const navigate = useNavigate();
   const loginRequest = location.hash;
-  if (!connected || !loginRequest.startsWith('#xln-login?')) return null;
+  if (!connected || !/^#xln-login\?/i.test(loginRequest)) return null;
   const closeLogin = () => {
     navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: location.state });
   };
