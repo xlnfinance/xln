@@ -21,8 +21,8 @@ import {
   readMerkleExplorerNode,
 } from '../../../node/storage/read/merkle-explorer';
 import { createBook, commitBookOverlay, applyCommand, replaceOrderbookPair } from '../../../books/swap';
+import { mergeOverlayRecordsIntoEnv } from '../../../node/storage/schema/overlay-docs';
 import type { RuntimeDbLike } from '../../../node/storage/types';
-import type { EntityTx } from '../../../types/entity-tx';
 
 const openDb = async (dir: string): Promise<Level<Buffer, Buffer>> => {
   const level = new Level<Buffer, Buffer>(dir, { keyEncoding: 'buffer', valueEncoding: 'buffer' });
@@ -131,6 +131,10 @@ async function seedPersistedRuntime() {
   };
   replaceOrderbookPair(orderbookExt as never, '1/2', book);
   replica.state = { ...replica.state, orderbookExt: orderbookExt as never };
+  mergeOverlayRecordsIntoEnv(env, [
+    { family: 'entity', entityId },
+    { family: 'book', entityId, pairId: '1/2' },
+  ]);
 
   env.runtimeConfig = {
     ...env.runtimeConfig,
@@ -164,14 +168,7 @@ async function seedPersistedRuntime() {
     ...replica.state,
     profile: { ...replica.state.profile, name: 'ExplorerEntityV2' },
   };
-  const tx: EntityTx = {
-    type: 'profile-update',
-    data: { profile: { entityId, name: 'ExplorerEntityV2' } },
-  };
-  enqueueRuntimeInput(env, {
-    runtimeTxs: [],
-    entityInputs: [{ entityId, signerId: signer, entityTxs: [tx] }],
-  });
+  mergeOverlayRecordsIntoEnv(env, [{ family: 'entity', entityId }]);
   await save(2);
 
   return { entityId, signer };
