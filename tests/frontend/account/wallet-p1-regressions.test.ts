@@ -284,7 +284,7 @@ describe('wallet P1 regressions', () => {
     expect(reactLending).toContain('meta.verified === true');
     expect(lendingSubmit).toContain('liveState.tokenCatalog');
     expect(lendingSubmit).toContain('liveAccount.domain.depositoryAddress,\n      liveAccount.domain.chainId');
-    expect(lendingSubmit).toContain('Bank lending terms changed before submission');
+    expect(lendingSubmit).toContain('Hub lending terms changed before submission');
     expect(lendingSubmit).toContain('latestCommittedState = await deps.fetchLendingState(');
     expect(reactLendingRepay).toContain('getTokenMeta(loan.tokenId, tokenCatalog)');
     expect(reactLendingRepay).toContain('meta.verified === true');
