@@ -1,16 +1,15 @@
 import type { RuntimeReplica } from '../../../../runtime/types';
 import { summarizeLendingState } from '../../../../books/lend/state';
 import { safeStringify } from '../../../../protocol/serialization';
+import { isTokenId } from '../../../../protocol/units';
 import { getWallClockMs } from '../../../../support/time';
 import { isEntityId32 } from '../utils';
 import { getEntityReplicaById } from './lookup';
 
 const parseTokenId = (value: string | null): number | null => {
-  if (value === null) return null;
-  const trimmed = value.trim();
-  if (!/^[1-9]\d*$/.test(trimmed)) return null;
-  const tokenId = Number(trimmed);
-  return Number.isSafeInteger(tokenId) ? tokenId : null;
+  if (value === null || !/^[1-9]\d*$/.test(value)) return null;
+  const tokenId = Number(value);
+  return isTokenId(tokenId) && tokenId > 0 ? tokenId : null;
 };
 
 const bigintFieldsToStrings = <T>(value: T): unknown => {

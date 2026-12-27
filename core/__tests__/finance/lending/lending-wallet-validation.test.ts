@@ -170,7 +170,7 @@ describe('lending wallet tx builders validate inputs loudly', () => {
       lateMs: 0,
       status: 'active',
     };
-    for (const badTokenId of [undefined, null, 0, -1, 1.5, '1', Number.MAX_SAFE_INTEGER + 1]) {
+    for (const badTokenId of [undefined, null, 0, -1, 1.5, '1', 65_536, Number.MAX_SAFE_INTEGER + 1]) {
       expect(() => decodeLendingState({ ...base, savings: [{ ...pool, tokenId: badTokenId }] }, { hubEntityId: HUB }))
         .toThrow('LENDING_TOKEN_ID_INVALID:pool.tokenId');
       expect(() => decodeLendingState({ ...base, loans: [{ ...loan, tokenId: badTokenId }] }, { hubEntityId: HUB }))

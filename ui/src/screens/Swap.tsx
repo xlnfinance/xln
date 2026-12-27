@@ -591,7 +591,7 @@ export function Swap() {
       setGiveText('');
       setWantText('');
     } catch (error) {
-      toast(explainWalletError(error instanceof Error ? error.message : String(error)), 'danger');
+      toast(error instanceof Error ? error.message : String(error), 'danger');
     } finally {
       placing.current = false;
       setSubmitting(false);
@@ -608,7 +608,7 @@ export function Swap() {
       useCancelRequests.getState().ask(offerId);
       toast('Cancellation requested', 'info', orderNoticeKey(offerId));
     } catch (error) {
-      toast(explainWalletError(error instanceof Error ? error.message : String(error)), 'danger');
+      toast(error instanceof Error ? error.message : String(error), 'danger');
     } finally {
       setCancelingId(null);
     }

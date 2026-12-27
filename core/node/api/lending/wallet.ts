@@ -3,6 +3,7 @@ import type { EntityTx } from '../../../types/entity-tx';
 import type { LendingBankTerms, LendingFacility, LendingLoanStatus, LendingRequest, LendingTermId } from '../../../types/finance/lending';
 import { decodeLendingBankTerms, decodeLendingFacility } from '../../../books/lend/policy';
 import { decodeLendingRequest } from '../../../books/lend/requests';
+import { isTokenId } from '../../../protocol/units';
 import { computeLendingInterest, LENDING_TERM_MS, lendingLoanMaximumAmount, normalizeInterestBps, normalizeLendingTerm } from '../../../books/lend/state';
 
 /**
@@ -120,7 +121,7 @@ const interest = (value: unknown): number => {
 };
 
 const positiveTokenId = (value: unknown, field: string): number => {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0)
+  if (!isTokenId(value) || value <= 0)
     throw new Error(`LENDING_TOKEN_ID_INVALID:${field}`);
   return value;
 };

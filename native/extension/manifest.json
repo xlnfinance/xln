@@ -3,7 +3,7 @@
   "name": "xln wallet",
   "short_name": "xln",
   "version": "0.1.31",
-  "description": "The xln wallet in the side panel of the browser.",
+  "description": "The xln wallet in the side panel of the browser. Test network only.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtoyYjr5VXalV5EaPTQDASfBA97W7DccPUyazKcjImZMHK1o1XRqh836f/uyvE5hcBs2QBLyOJJq21iDo1XtCkNKT3avqzulQ5NO8+oR7oF6LzHDE6rU23sd1DXfTUQVslxsF9y4SO9YjTiU+JhmxqCB4szRwS14cc7U3oA9kWMk7a+Mh7x9IXzNsnuQw8HoNXIaBKFqbpzh+HSrPjc1v6khfZYSLSucOBnzuXunAzjo3/iY22YmJy9UTz1tXhVXHRelXrVRTi92lc9RIucNQMFGvk0qj20rw8abU44LBZ+fh0C8duX8EflsfZH2BgVsaJyEw9JPJvUsiCF6Gby/l1wIDAQAB",
   "minimum_chrome_version": "116",
   "action": { "default_title": "Open xln" },

@@ -47,7 +47,7 @@ describe('lending API boundary', () => {
         }]]),
       },
     } as unknown as RuntimeReplica;
-    for (const rawTokenId of ['', '0', '-1', '1.9', '1e2', '01', '9007199254740993']) {
+    for (const rawTokenId of ['', '0', '-1', '1.9', '1e2', '01', ' 1', '+1', '65536', '9007199254740993']) {
       const request = new Request(
         `http://xln.local/api/lending/state?hubEntityId=${HUB}&userEntityId=${USER}&tokenId=${encodeURIComponent(rawTokenId)}`,
       );

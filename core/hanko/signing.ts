@@ -662,10 +662,11 @@ export async function assertEntityConfigBoardAuthority(
 const isPreviousBoardGraceAllowed = (
   record: Readonly<Pick<CertifiedBoardRecord, 'previousBoardHash' | 'previousBoardValidUntil' | 'previousBoardHash2' | 'previousBoardValidUntil2'>>,
   reconstructedBoardHash: string,
-  entityTimestampSeconds: number,
+  entityTimestampSeconds: number | null,
   allowPreviousBoard: boolean | undefined,
 ): boolean =>
   allowPreviousBoard !== false &&
+  entityTimestampSeconds !== null &&
   (
     (
       record.previousBoardHash !== ethers.ZeroHash &&
@@ -762,13 +763,13 @@ export function verifyHankoForHashSync(
         );
       }
     }
-    const entityTimestampSeconds = authority?.observerState
+    const entityTimestampSeconds: number | null = authority?.observerState
       ? unixMsToUnixSFloor(toUnixMs(authority.observerState.timestamp))
       : authority?.observerTimestamp !== undefined
         ? unixMsToUnixSFloor(toUnixMs(authority.observerTimestamp))
       : env?.state
         ? unixMsToUnixSFloor(toUnixMs(env.state.timestamp))
-        : 0;
+        : null;
     let usedPreviousBoard = false;
     const verified = verifyCanonicalHanko({
       hanko: hankoBytes,
