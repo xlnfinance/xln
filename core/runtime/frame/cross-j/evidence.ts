@@ -94,6 +94,18 @@ export const summarizeAtomicCrossJAccountInput = (
           routeHash: accountTx.data.route.routeHash,
         }];
       }) ?? [];
+    const crossCloses =
+      proposal?.frame.accountTxs.flatMap(accountTx => {
+        if (accountTx.type !== 'cross_pull_close') return [];
+        const binary = typeof accountTx.data.binary === 'string' ? accountTx.data.binary.toLowerCase() : '';
+        return [{
+          leg: accountTx.data.crossJurisdiction.leg,
+          orderId: accountTx.data.crossJurisdiction.orderId,
+          pullId: accountTx.data.pullId,
+          binaryHash: binary ? keccak256(toUtf8Bytes(binary)).toLowerCase() : null,
+          executionAmount: accountTx.data.executionAmount !== undefined ? accountTx.data.executionAmount.toString() : null,
+        }];
+      }) ?? [];
     return [{
       kind: tx.data.kind,
       fromEntityId: tx.data.fromEntityId,
@@ -102,6 +114,7 @@ export const summarizeAtomicCrossJAccountInput = (
       ackFrameHash: typeof ack?.frameHash === 'string' && ack.frameHash ? ack.frameHash.toLowerCase() : null,
       proposalHeight: proposal?.frame.height ?? null,
       crossPulls,
+      crossCloses,
     }];
   }),
 });

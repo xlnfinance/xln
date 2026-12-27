@@ -230,6 +230,9 @@ export const formatRejectedCrossJAccountInputs = (
     const pulls = entry.crossPulls.length === 0
       ? 'pulls=0'
       : `pulls=${entry.crossPulls.length}[${entry.crossPulls.slice(0, 2).map(pull => `${pull.leg}:${shortHex(pull.orderId)}`).join(',')}]`;
+    const closes = entry.crossCloses.length === 0
+      ? 'closes=0'
+      : `closes=${entry.crossCloses.length}[${entry.crossCloses.slice(0, 2).map(close => `${close.leg}:${shortHex(close.orderId)}:${shortHex(close.pullId)}`).join(',')}]`;
     const heights = replica
       ? (() => {
           const account = replica.state.accounts.get(entry.fromEntityId.toLowerCase());
@@ -238,7 +241,7 @@ export const formatRejectedCrossJAccountInputs = (
           return `liveH=${liveCurrent ?? '-'} pendH=${livePending ?? '-'}`;
         })()
       : 'replica=missing';
-    return `${entry.kind} from=${shortHex(entry.fromEntityId)} to=${shortHex(entry.toEntityId)} ackH=${entry.ackHeight ?? '-'} propH=${entry.proposalHeight ?? '-'} ${heights} ${pulls}`;
+    return `${entry.kind} from=${shortHex(entry.fromEntityId)} to=${shortHex(entry.toEntityId)} ackH=${entry.ackHeight ?? '-'} propH=${entry.proposalHeight ?? '-'} ${heights} ${pulls} ${closes}`;
   });
 };
 

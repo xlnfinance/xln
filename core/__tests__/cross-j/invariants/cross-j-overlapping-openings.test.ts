@@ -1351,13 +1351,87 @@ test('formatRejectedCrossJAccountInputs flattens ACK/proposal heights and live h
     fromEntityId: counterpartyId,
     toEntityId: entityId,
     ackHeight: 12,
+    ackFrameHash: `0x${'b'.repeat(64)}`,
     proposalHeight: null,
     crossPulls: [{ leg: 'source' as const, orderId: 'o1', routeHash: `0x${'a'.repeat(64)}` }],
+    crossCloses: [{
+      leg: 'source' as const,
+      orderId: 'o1',
+      pullId: 'p1',
+      binaryHash: `0x${'c'.repeat(64)}`,
+      executionAmount: '50',
+    }],
   };
   expect(formatRejectedCrossJAccountInputs(env, { entityId, signerId: '0xsigner' }, [entry])).toEqual([
-    'ack from=0x222222..2222 to=0x111111..1111 ackH=12 propH=- liveH=14 pendH=15 pulls=1[source:o1]',
+    'ack from=0x222222..2222 to=0x111111..1111 ackH=12 propH=- liveH=14 pendH=15 pulls=1[source:o1] closes=1[source:o1:p1]',
   ]);
   expect(formatRejectedCrossJAccountInputs(env, { entityId, signerId: '0xother' }, [entry])).toEqual([
-    'ack from=0x222222..2222 to=0x111111..1111 ackH=12 propH=- replica=missing pulls=1[source:o1]',
+    'ack from=0x222222..2222 to=0x111111..1111 ackH=12 propH=- replica=missing pulls=1[source:o1] closes=1[source:o1:p1]',
   ]);
+});
+
+test('summarizeAtomicCrossJAccountInput distinguishes cross_pull_close payloads and ack frame hashes', async () => {
+  const { keccak256, toUtf8Bytes } = await import('ethers');
+  const { safeStringify } = await import('../../../protocol/serialization');
+  const { summarizeAtomicCrossJAccountInput } = await import('../../../runtime/frame/cross-j/evidence');
+  const entityId = `0x${'1'.repeat(64)}`;
+  const counterpartyId = `0x${'2'.repeat(64)}`;
+  const hashOf = (input: Parameters<typeof summarizeAtomicCrossJAccountInput>[0]): string =>
+    keccak256(toUtf8Bytes(safeStringify(summarizeAtomicCrossJAccountInput(input, 0))));
+  const closeInput = (overrides: { pullId?: string; binary?: string; executionAmount?: bigint }) => ({
+    entityId,
+    signerId: '0xsigner',
+    entityTxs: [{
+      type: 'accountInput' as const,
+      data: {
+        kind: 'frame' as const,
+        fromEntityId: counterpartyId,
+        toEntityId: entityId,
+        proposal: {
+          frame: {
+            height: 7,
+            accountTxs: [{
+              type: 'cross_pull_close' as const,
+              data: {
+                pullId: overrides.pullId ?? 'pull-1',
+                crossJurisdiction: {
+                  orderId: 'order-1',
+                  leg: 'source' as const,
+                  routeHash: `0x${'d'.repeat(64)}`,
+                },
+                binary: overrides.binary ?? '0x01',
+                ...(overrides.executionAmount !== undefined ? { executionAmount: overrides.executionAmount } : {}),
+              },
+            }],
+          },
+        },
+      },
+    }],
+  } as unknown as Parameters<typeof summarizeAtomicCrossJAccountInput>[0]);
+  const baseClose = closeInput({});
+  expect(summarizeAtomicCrossJAccountInput(baseClose, 0).accountInputs[0]?.crossCloses).toEqual([{
+    leg: 'source',
+    orderId: 'order-1',
+    pullId: 'pull-1',
+    binaryHash: keccak256(toUtf8Bytes('0x01')).toLowerCase(),
+    executionAmount: null,
+  }]);
+  expect(hashOf(baseClose)).not.toBe(hashOf(closeInput({ binary: '0x02' })));
+  expect(hashOf(baseClose)).not.toBe(hashOf(closeInput({ pullId: 'pull-2' })));
+  expect(hashOf(baseClose)).not.toBe(hashOf(closeInput({ executionAmount: 42n })));
+
+  const ackInput = (frameHash: string) => ({
+    entityId,
+    signerId: '0xsigner',
+    entityTxs: [{
+      type: 'accountInput' as const,
+      data: {
+        kind: 'ack' as const,
+        fromEntityId: counterpartyId,
+        toEntityId: entityId,
+        ack: { height: 7, frameHash },
+      },
+    }],
+  } as unknown as Parameters<typeof summarizeAtomicCrossJAccountInput>[0]);
+  expect(hashOf(ackInput(`0x${'a'.repeat(64)}`))).not.toBe(hashOf(ackInput(`0x${'b'.repeat(64)}`)));
 });
