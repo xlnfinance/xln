@@ -83,14 +83,24 @@ jobs:
             curl -fsS --max-time 10 'http://127.0.0.1:8080/app?observer=1' | cmp - ../frontend/build/app.html
           )
           echo "archive=$archive" >> "$GITHUB_OUTPUT"
-      - name: Pack the console launcher
+      - name: Pack the console launcher and Chrome extension
         if: runner.os == 'Linux'
-        run: bun scripts/release/build-xlnfinance-package.ts --skip-build --pack --github
+        run: |
+          bun scripts/release/build-xlnfinance-package.ts --skip-build --pack --github
+          bun -e 'import { packExtension, zipExtension } from "./scripts/native/extension.ts"; const dir = packExtension({ shell: "native/extension", wallet: "ui/dist", out: "native/dist/chrome/unpacked", site: "https://xln.finance" }); zipExtension(dir, "native/dist/chrome/xln-wallet-chrome.zip");'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: runner.os == 'Linux'
         with:
           name: xlnfinance-launcher-${{ github.sha }}
           path: packages/npm/xlnfinance/xlnfinance-*.tgz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: runner.os == 'Linux'
+        with:
+          name: xln-wallet-chrome-${{ github.sha }}
+          path: native/dist/chrome/xln-wallet-chrome.zip
           compression-level: 0
           if-no-files-found: error
           retention-days: 7
@@ -102,9 +112,50 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '26.13.1'
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.3
+      - uses: actions/setup-java@d7793b545071e98d581d3bf084a51c3213318a07 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+      - name: Build Android testnet APK
+        run: |
+          for dir in . frontend jurisdictions ui; do
+            (cd "$dir" && bun install --frozen-lockfile)
+          done
+          (cd jurisdictions && bun run compile)
+          bash scripts/build-runtime.sh
+          bun run native android
+          version=$(tr -d '\r\n' < VERSION)
+          (cd frontend/android && XLN_ANDROID_VERSION_NAME="$version" ./gradlew assembleDebug)
+          mkdir -p native/dist/android
+          cp frontend/android/app/build/outputs/apk/debug/app-debug.apk native/dist/android/xln-wallet-android-testnet.apk
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: xln-wallet-android-${{ github.sha }}
+          path: native/dist/android/xln-wallet-android-testnet.apk
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
   publish:
     if: github.event_name == 'push'
-    needs: desktop
+    needs: [desktop, android]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:

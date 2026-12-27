@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { Puzzle, QrCode, Smartphone } from 'lucide-svelte';
+  import { Download, Puzzle, QrCode, Smartphone } from 'lucide-svelte';
   import SiteFooter from '#lib/components/Landing/SiteFooter.svelte';
   import SiteHeader from '#lib/components/Landing/SiteHeader.svelte';
   import type { SiteTheme } from '#lib/components/Landing/theme.ts';
@@ -61,15 +61,47 @@
           {#each MORE_CHANNELS as channel}
             <article class="site-card" id={channel.id} data-testid={`install-channel-${channel.id}`}>
               {#if channel.id === 'mobile'}<Smartphone size={22} />{:else}<Puzzle size={22} />{/if}
-              <h3>{channel.title} <small>soon</small></h3>
+              <h3>
+                {channel.title}
+                {#if channel.id === 'mobile' && !release.android}<small>soon</small>{/if}
+                {#if channel.id === 'extension' && !release.chrome}<small>soon</small>{/if}
+              </h3>
               <p>{channel.summary}</p>
               <p>{channel.benefit}</p>
               <p>{channel.tradeoff}</p>
+              {#if channel.id === 'extension' && release.chrome}
+                <div class="download-box">
+                  <a class="site-button" href={release.chrome.url} download data-testid="chrome-download">
+                    <Download size={16} /> Download Chrome extension ({Math.round(release.chrome.bytes / 1e6)} MB)
+                  </a>
+                  <details>
+                    <summary>How to load in Chrome or Brave</summary>
+                    <ol>
+                      <li>Unpack the downloaded zip file.</li>
+                      <li>Open <code>chrome://extensions</code> and enable <strong>Developer mode</strong>.</li>
+                      <li>Click <strong>Load unpacked</strong> and choose the unpacked folder.</li>
+                    </ol>
+                    <p>SHA-256 <code class="sum">{release.chrome.sha256}</code></p>
+                  </details>
+                </div>
+              {/if}
+              {#if channel.id === 'mobile' && release.android}
+                <div class="download-box">
+                  <a class="site-button" href={release.android.url} download data-testid="android-download">
+                    <Download size={16} /> Download Android APK ({Math.round(release.android.bytes / 1e6)} MB)
+                  </a>
+                  <details>
+                    <summary>Testnet APK checksum and install note</summary>
+                    <p>Unsigned testnet build for manual Android install. iOS TestFlight and store releases come later.</p>
+                    <p>SHA-256 <code class="sum">{release.android.sha256}</code></p>
+                  </details>
+                </div>
+              {/if}
               <div class="actions">
                 {#if channel.id === 'mobile'}
                   <button type="button" class="site-quiet" onclick={() => { qrModalOpen = true; }}><QrCode size={16} /> Web wallet by QR code</button>
                 {/if}
-                <a class="site-link" href={GITHUB_RELEASES_URL} target="_blank" rel="noreferrer">Older builds on GitHub</a>
+                <a class="site-link" href={GITHUB_RELEASES_URL} target="_blank" rel="noreferrer">All builds on GitHub</a>
               </div>
             </article>
           {/each}
@@ -172,6 +204,39 @@
     color: var(--ink-2);
     text-decoration: underline;
     text-underline-offset: 3px;
+  }
+
+  .download-box {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    padding-top: 4px;
+  }
+
+  .download-box details {
+    width: 100%;
+    font-size: 14px;
+    color: var(--ink-2);
+  }
+
+  .download-box summary {
+    cursor: pointer;
+    color: var(--ink);
+    font-weight: 550;
+  }
+
+  .download-box ol {
+    display: grid;
+    gap: 6px;
+    margin: 8px 0;
+    padding-left: 18px;
+  }
+
+  .download-box .sum {
+    font-size: 12px;
+    overflow-wrap: anywhere;
+    user-select: all;
   }
 
   @media (max-width: 900px) {

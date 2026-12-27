@@ -84,6 +84,22 @@ case "$mode" in
     [ -d frontend/build ] && mv frontend/build "$prev/frontend-build"
     mv "$stage/frontend/build" frontend/build
     frontend_moved=1
+    # Preserve published installer artifacts across ordinary web deploys when the new build only ships empty stubs.
+    if [ -d "$prev/frontend-build/downloads" ] && [ ! -L "$prev/frontend-build/downloads" ] && [ ! -e frontend/build/downloads ]; then
+      dl_links="$(find "$prev/frontend-build/downloads" -type l -print -quit)" || exit 1
+      [ -z "$dl_links" ] || { echo 'WEB_ARTIFACT_SYMLINK_FORBIDDEN' >&2; exit 1; }
+      cp -Rp "$prev/frontend-build/downloads" frontend/build/downloads
+      find frontend/build/downloads -type d -exec chmod 755 {} +
+      find frontend/build/downloads -type f -exec chmod 644 {} +
+    fi
+    for manifest in macos-release.json testnet-release.json; do
+      if [ -f "$prev/frontend-build/$manifest" ] && [ ! -L "$prev/frontend-build/$manifest" ] && grep -q '"sha"' "$prev/frontend-build/$manifest"; then
+        if [ ! -f "frontend/build/$manifest" ] || ! grep -q '"sha"' "frontend/build/$manifest"; then
+          cp -p "$prev/frontend-build/$manifest" "frontend/build/$manifest"
+          chmod 644 "frontend/build/$manifest"
+        fi
+      fi
+    done
     [ -d ui/dist ] && mv ui/dist "$prev/ui-dist"
     mv "$stage/ui/dist" ui/dist
     ui_moved=1

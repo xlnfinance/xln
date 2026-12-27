@@ -8,6 +8,8 @@ export const RELEASE_FILES = {
   macos: 'xln-wallet-mac-arm64.zip',
   windows: 'xln-wallet-windows-x64.zip',
   linux: 'xln-wallet-linux-x64.tar.gz',
+  chrome: 'xln-wallet-chrome.zip',
+  android: 'xln-wallet-android-testnet.apk',
 } as const;
 
 export type ReleaseFile = Readonly<{ url: string; sha256: string; bytes: number }>;
@@ -22,7 +24,7 @@ export function readTestnetRelease(value: unknown): TestnetRelease {
   const { sha, files } = value as Record<string, unknown>;
   if (typeof sha !== 'string' || !/^[\da-f]{40}$/.test(sha) || !files || typeof files !== 'object') return {};
   const release: Partial<Record<keyof typeof RELEASE_FILES, ReleaseFile>> = {};
-  for (const id of ['launcher', 'macos', 'windows', 'linux'] as const) {
+  for (const id of ['launcher', 'macos', 'windows', 'linux', 'chrome', 'android'] as const) {
     const file = (files as Record<string, unknown>)[id];
     if (!file || typeof file !== 'object') continue;
     const { sha256, bytes } = file as Record<string, unknown>;

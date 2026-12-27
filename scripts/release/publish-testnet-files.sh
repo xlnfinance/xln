@@ -10,10 +10,10 @@
 set -euo pipefail
 run=${1:?run id of desktop-testnet.yml}
 repo=xlnfinance/xln
-read -r sha builds workflow < <(gh run view "$run" -R "$repo" --json headSha,jobs,workflowName \
-  -q '[.headSha,([.jobs[]|select(.name|startswith("desktop "))|.conclusion]|join(",")),.workflowName]|join(" ")')
-[[ $sha =~ ^[0-9a-f]{40}$ && $builds == success,success,success && $workflow == 'Xln Wallet desktop test builds' ]] ||
-  { echo "Run $run is not a successful desktop test build: $sha $builds $workflow" >&2; exit 1; }
+read -r sha builds android_build workflow < <(gh run view "$run" -R "$repo" --json headSha,jobs,workflowName \
+  -q '[.headSha,([.jobs[]|select(.name|startswith("desktop "))|.conclusion]|sort|join(",")),([.jobs[]|select(.name=="android")|.conclusion]|join(",")),.workflowName]|join(" ")')
+[[ $sha =~ ^[0-9a-f]{40}$ && $builds == success,success,success && $android_build == success && $workflow == 'Xln Wallet desktop test builds' ]] ||
+  { echo "Run $run is not a successful testnet build: $sha $builds android=$android_build $workflow" >&2; exit 1; }
 tag="testnet-${sha:0:9}"
 main=$(gh api "repos/$repo/compare/$sha...main" -q .status)
 [[ $main == ahead || $main == identical ]] || { echo "$sha is not on main: $main" >&2; exit 1; }
@@ -33,6 +33,8 @@ take() {
 take 'xlnfinance-*.tgz' xlnfinance.tgz
 take 'xln-wallet-*-win32-x64.zip' xln-wallet-windows-x64.zip
 take 'xln-wallet-*-linux-x64.tar.gz' xln-wallet-linux-x64.tar.gz
+take 'xln-wallet-chrome.zip' xln-wallet-chrome.zip
+take 'xln-wallet-android-testnet.apk' xln-wallet-android-testnet.apk
 grep -Fq "/$tag/xlnfinance.tgz" <(tar -xzOf "$out/files/xlnfinance.tgz" package/dist/source.json) ||
   { echo 'The launcher was packed for another commit' >&2; exit 1; }
 curl -fsS --max-time 900 -o "$out/files/xln-wallet-mac-arm64.zip" "https://xln.finance$path"
@@ -40,9 +42,10 @@ curl -fsS --max-time 900 -o "$out/files/xln-wallet-mac-arm64.zip" "https://xln.f
   { echo 'The Mac build differs from the checksum on the site' >&2; exit 1; }
 cd "$out/files"
 entry() { printf '"%s":{"sha256":"%s","bytes":%s}' "$1" "$(shasum -a 256 "$2" | cut -d ' ' -f 1)" "$(wc -c < "$2" | tr -d ' ')"; }
-printf '{"sha":"%s","files":{%s,%s,%s,%s}}\n' "$sha" "$(entry launcher xlnfinance.tgz)" \
+printf '{"sha":"%s","files":{%s,%s,%s,%s,%s,%s}}\n' "$sha" "$(entry launcher xlnfinance.tgz)" \
   "$(entry macos xln-wallet-mac-arm64.zip)" \
-  "$(entry windows xln-wallet-windows-x64.zip)" "$(entry linux xln-wallet-linux-x64.tar.gz)" > testnet-release.json
+  "$(entry windows xln-wallet-windows-x64.zip)" "$(entry linux xln-wallet-linux-x64.tar.gz)" \
+  "$(entry chrome xln-wallet-chrome.zip)" "$(entry android xln-wallet-android-testnet.apk)" > testnet-release.json
 shasum -a 256 -- * > SHA256SUMS
 cat SHA256SUMS testnet-release.json
 echo "The files: $out/files"

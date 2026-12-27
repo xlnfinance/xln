@@ -188,3 +188,29 @@ test('a full install replaces the agentic page and everything that an older vers
   expect(readFileSync(join(target, 'index.html'))).toEqual(readFileSync(join(project, 'frontend/static/agentic/index.html')));
   expect(existsSync(join(target, 'evidence-v1.json'))).toBe(false);
 }, 30000);
+
+test('preserves published downloads and release manifests across web installs', () => {
+  const root = site();
+  const downloads = join(root, 'frontend/build/downloads');
+  mkdirSync(downloads, { recursive: true });
+  writeFileSync(join(downloads, 'xln-testnet-mac-arm64.zip'), 'zip-bytes');
+  const macJson = JSON.stringify({ channel: 'testnet', sha: 'a'.repeat(40), url: '/downloads/xln-testnet-mac-arm64.zip' });
+  const testnetJson = JSON.stringify({ sha: 'a'.repeat(40), files: {} });
+  writeFileSync(join(root, 'frontend/build/macos-release.json'), macJson);
+  writeFileSync(join(root, 'frontend/build/testnet-release.json'), testnetJson);
+  expect(run(root, ['bash', script, 'install', archive]).exitCode).toBe(0);
+  expect(readFileSync(join(root, 'frontend/build/downloads/xln-testnet-mac-arm64.zip'), 'utf8')).toBe('zip-bytes');
+  expect(readFileSync(join(root, 'frontend/build/macos-release.json'), 'utf8')).toBe(macJson);
+  expect(readFileSync(join(root, 'frontend/build/testnet-release.json'), 'utf8')).toBe(testnetJson);
+  expect(statSync(join(root, 'frontend/build/downloads/xln-testnet-mac-arm64.zip')).mode & 0o777).toBe(0o644);
+}, 30000);
+
+test('rejects symlink inside preserved downloads directory before completing install', () => {
+  const root = site();
+  const downloads = join(root, 'frontend/build/downloads');
+  mkdirSync(downloads, { recursive: true });
+  symlinkSync(join(project, 'ui/dist/runtime.js'), join(downloads, 'evil.zip'));
+  const result = run(root, ['bash', script, 'install', archive]);
+  expect(result.exitCode).not.toBe(0);
+  expect(result.stderr.toString()).toContain('WEB_ARTIFACT_SYMLINK_FORBIDDEN');
+}, 30000);
