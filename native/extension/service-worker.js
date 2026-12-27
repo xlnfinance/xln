@@ -70,22 +70,28 @@ function normalizeExternalPayHash(raw) {
   if (/[\u0000-\u001f\u007f\s\\]/.test(raw) || raw.indexOf('#', 1) !== -1) return null;
   if (!/^#pay\//i.test(raw)) return null;
   const payload = raw.slice(5);
-  let decoded;
+  let targetPart;
+  let queryPart;
   try {
     const onceDecoded = decodeURIComponent(payload);
     if (!onceDecoded || /[\u0000-\u001f\u007f]/.test(onceDecoded)) return null;
-    // Reject unencoded query links carrying percent-encoded delimiters (`%26`/`%3D`/`%3F`/`%23`)
-    // that downstream `decodeURIComponent` would turn into extra invoice parameters.
-    if (payload.includes('?') && /%(?:26|3[df]|23)/i.test(payload)) return null;
-    decoded = (payload.includes('?') ? payload : onceDecoded).trim();
+    if (payload.includes('?')) {
+      // Reject unencoded query links carrying percent-encoded delimiters (`%26`/`%3D`/`%3F`/`%23`)
+      // that downstream `decodeURIComponent` would turn into extra invoice parameters.
+      if (/%(?:26|3[df]|23)/i.test(payload)) return null;
+      const queryIndex = payload.indexOf('?');
+      targetPart = decodeURIComponent(payload.slice(0, queryIndex)).trim();
+      queryPart = payload.slice(queryIndex + 1);
+    } else {
+      const decoded = onceDecoded.trim();
+      const queryIndex = decoded.indexOf('?');
+      targetPart = (queryIndex === -1 ? decoded : decoded.slice(0, queryIndex)).trim();
+      queryPart = queryIndex === -1 ? '' : decoded.slice(queryIndex + 1);
+    }
   } catch {
     return null;
   }
-  if (!decoded || /[\u0000-\u001f\u007f#]/.test(decoded)) return null;
-  const queryIndex = decoded.indexOf('?');
-  const targetPart = (queryIndex === -1 ? decoded : decoded.slice(0, queryIndex)).trim();
-  const queryPart = queryIndex === -1 ? '' : decoded.slice(queryIndex + 1);
-  if (!targetPart || targetPart === '.' || targetPart === '..' || /[?&#/\\\s]/.test(targetPart)) {
+  if (!targetPart || targetPart === '.' || targetPart === '..' || /[\u0000-\u001f\u007f?&#/\\\s]/.test(targetPart)) {
     return null;
   }
   if (queryPart.includes('?') || queryPart.includes('#')) return null;
@@ -93,9 +99,10 @@ function normalizeExternalPayHash(raw) {
     const params = new URLSearchParams(queryPart);
     const seen = new Map();
     for (const [rawKey, rawValue] of params.entries()) {
+      if (/[\u0000-\u001f\u007f]/.test(rawKey) || /[\u0000-\u001f\u007f]/.test(rawValue)) return null;
       const key = rawKey.toLowerCase();
       if (FORBIDDEN_PAY_QUERY_KEYS.has(key) || key === 'target') return null;
-      if (key === 'token' && /^xlnra1\./i.test(rawValue)) return null;
+      if (key === 'token' && /^xlnra1\./i.test(rawValue.trim())) return null;
       const count = (seen.get(key) ?? 0) + 1;
       if (SINGLE_VALUE_PAY_QUERY_KEYS.has(key) && count > 1) return null;
       seen.set(key, count);

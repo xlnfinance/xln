@@ -232,21 +232,29 @@ test('service worker validates badge counts and external pay links against smugg
 	const replies: unknown[] = [];
 	const send = (message: unknown) => h.listeners.external[0]?.(message, {}, reply => replies.push(reply));
 	const sdkLink = createInvoiceLink({
-		recipient: `0x${'11'.repeat(32)}`,
+		recipientEntityId: `0x${'11'.repeat(32)}`,
 		tokenId: 1,
 		amount: '5',
-		description: 'coffee',
+		description: 'coffee & tea',
 		baseUrl: 'https://xln.finance',
 	});
 	const sdkHash = new URL(sdkLink).hash;
 	send({ type: 'hello' });
 	send({ type: 'pay', hash: sdkHash });
 	send({ type: 'pay', hash: '#PAY/alice?amount=5&token=1' });
+	send({ type: 'pay', hash: '#pay/%40alice?amount=5' });
 	send({ type: 'pay', hash: '#pay/bob' });
-	expect(replies).toEqual([{ version: '0.1.31' }, { opened: true }, { opened: true }, { opened: true }]);
+	expect(replies).toEqual([
+		{ version: '0.1.31' },
+		{ opened: true },
+		{ opened: true },
+		{ opened: true },
+		{ opened: true },
+	]);
 	expect(h.calls.tabs).toEqual([
 		{ url: `${h.origin}/ui/index.html${sdkHash}` },
 		{ url: `${h.origin}/ui/index.html#pay/${encodeURIComponent('alice?amount=5&token=1')}` },
+		{ url: `${h.origin}/ui/index.html#pay/${encodeURIComponent('@alice?amount=5')}` },
 		{ url: `${h.origin}/ui/index.html#pay/${encodeURIComponent('@bob')}` },
 	]);
 
@@ -257,9 +265,15 @@ test('service worker validates badge counts and external pay links against smugg
 		'#pay/.',
 		'#pay/a/b',
 		'#pay/alice%2fbob',
+		'#pay/alice%2fbob?amount=5',
+		'#pay/%2e%2e?amount=5',
+		'#pay/alice%5cbob?amount=5',
+		'#pay/alice%20bob?amount=5',
 		'#pay/alice%23frag',
 		'#pay/alice%00',
 		'#pay/alice%0a',
+		`#pay/${encodeURIComponent('0x' + '11'.repeat(32) + '?token=1&amount=5&desc=a%00b')}`,
+		`#pay/${encodeURIComponent('0x' + '11'.repeat(32) + '?token=1&amount=5&desc=a%0ab')}`,
 		`#pay/${encodeURIComponent('0x' + '11'.repeat(32) + '?desc=hi&amount=1&amount=9')}`,
 		`#pay/${encodeURIComponent('0x' + '11'.repeat(32) + '?token=xlnra1.cap')}`,
 		`#pay/${encodeURIComponent('0x' + '11'.repeat(32) + '?desc=a&desc=b')}`,
@@ -286,6 +300,6 @@ test('service worker validates badge counts and external pay links against smugg
 	]) {
 		send({ type: 'pay', hash: badHash });
 	}
-	expect(h.calls.tabs).toHaveLength(3);
-	expect(replies).toHaveLength(4);
+	expect(h.calls.tabs).toHaveLength(4);
+	expect(replies).toHaveLength(5);
 });
