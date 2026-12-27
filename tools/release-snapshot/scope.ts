@@ -36,7 +36,6 @@ export const XLN_RELEASE_PATHS = [
   'rscore',
   'rust-toolchain.toml',
   'scripts',
-  'stryker.fints.config.mjs',
   'tests',
   'tools',
   'tsconfig.fints-negative.json',

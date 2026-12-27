@@ -60,7 +60,6 @@
     "@typescript/native",
     "@tsconfig/node20",
     "@types/minimatch",
-    "@stryker-mutator/command-runner",
     "three"
   ]
 }
