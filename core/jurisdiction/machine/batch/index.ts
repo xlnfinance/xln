@@ -29,8 +29,10 @@ import type {
   SentJBatch,
   SettlementBatchOp,
 } from './types';
+import { createEmptyBatch } from './partition';
 import { abiEncodeJBatch } from './codec';
 
+export { createEmptyBatch } from './partition';
 export type {
   HashLadderRegistration,
   JBatch,
@@ -60,25 +62,6 @@ export {
 
 const jBatchLog = createStructuredLogger('j.batch');
 const PROOF_BODY_PARAM = ethers.ParamType.from(PROOF_BODY_ABI);
-
-/**
- * Create empty batch (2019src.txt line 3368)
- */
-export function createEmptyBatch(): JBatch {
-  return {
-    reserveToReserve: [],
-    reserveToCollateral: [],
-    collateralToReserve: [],
-    settlements: [],
-    disputeStarts: [],
-    counterDisputes: [],
-    disputeFinalizations: [], // Match Solidity: FinalDisputeProof[]
-    externalTokenToReserve: [],
-    reserveToExternalToken: [],
-    revealSecrets: [],
-    hashLadderRegistrations: [],
-  };
-}
 
 /**
  * J batches contain only plain objects, arrays, strings, booleans and BigInts.

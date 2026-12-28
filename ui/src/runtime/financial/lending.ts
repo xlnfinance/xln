@@ -11,9 +11,8 @@ import type { DerivedDelta } from '@xln/core/types/account';
 import { formatLimit, parseAmount } from '../format';
 import type { LendingTermId, LendingBankTerms } from '@xln/core/types/finance/lending';
 
-export { bpsFromPercent };
 export {
-  BORROW_REQUEST_MS, bankOfferFor, buildLendingBorrowTx, buildLendingCloseTx, buildLendingOfferTx, buildLendingRepayTx, decodeLendingState,
+  BORROW_REQUEST_MS, bankOfferFor, bpsFromPercent, buildLendingBorrowTx, buildLendingCloseTx, buildLendingOfferTx, buildLendingRepayTx, decodeLendingState,
   earlyCloseLoss, isLendingLoanRepayable, lendingCloseEvaluationNow, percentOf, type HubClockAnchor, type LendingLoan, type LendingSavings, type LendingState,
 } from '@xln/core/node/api/lending/wallet';
 

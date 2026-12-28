@@ -68,22 +68,32 @@ async function createWallet(page: Page): Promise<void> {
   const create = page.getByRole('button', { name: 'Open', exact: true });
   await expect(page.getByLabel('Repeat passphrase')).toHaveCount(0);
   await expect(create).toBeDisabled();
-  await page.getByLabel('Passphrase', { exact: true }).fill(PASSPHRASE);
+  const passphrase = page.getByLabel('Passphrase', { exact: true });
+  await passphrase.fill(PASSPHRASE);
   await expect(create).toBeEnabled();
-  await flowStep('Start creating the wallet and cancel.');
-  // Cancelling before the first progress update must also stop the derivation.
+  await flowStep('Cancel key creation before setup and keep the entered details.');
   await create.click();
-  await completeWalletSetup(page);
-  await page.getByTestId('gate-busy').getByRole('button', { name: 'Cancel' }).click();
-  await expect(page.getByTestId('setup-accept')).toBeChecked();
-  await expect(page.getByRole('alert')).toHaveCount(0);
-  await flowStep('Go back to the name and the passphrase, and create the wallet with one shard.');
-  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  const busy = page.getByTestId('gate-busy');
+  // The progress bar is present even before the first shard finishes.
+  await expect(busy.getByRole('progressbar', { name: 'Creating your keys' })).toBeVisible();
+  await busy.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('entry wallet');
+  await expect(passphrase).toHaveValue(PASSPHRASE);
+  await expect(level).toHaveText('Quick · 1,000 shards');
   await expect(create).toBeEnabled();
+  await expect(page.getByTestId('wallet-setup')).toHaveCount(0);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await flowStep('Create the wallet with one shard and review the setup before accepting the rules.');
   await page.getByTestId('create-advanced').locator('summary').click();
   await page.getByLabel('Exact shards', { exact: true }).fill('1');
+  await expect(level).toHaveText('Test · 1 shard');
   await expect(page.getByTestId('create-wallet')).toContainText('Do not put money in this wallet');
   await create.click();
+  await expect(page.getByTestId('wallet-setup')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('setup-entity-id')).toBeVisible();
+  await expect(page.getByTestId('setup-name')).toHaveValue('entry wallet');
+  await expect(page.getByTestId('setup-accept')).not.toBeChecked();
+  await expect(page.getByTestId('setup-open')).toBeDisabled();
   await completeWalletSetup(page);
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 30_000 });
 }

@@ -251,3 +251,21 @@ test('the Foundation quote shows exact net amounts only on its own draft', async
   expect(renderToStaticMarkup(<FoundationFee catalog={catalog} fee="unavailable" />)).toContain('unconfirmed');
   expect(renderToStaticMarkup(<FoundationFee catalog={catalog} fee={null} />)).toBe('');
 });
+
+test('the local preview closes flash credit at the call boundary even without a current gas response', async () => {
+  const { projectPendingBatchReserves } = await import('@xln/frontend/lib/components/Entity/move/pending-batch');
+  const entityId = '0x' + '11'.repeat(32);
+  const peer = '0x' + '22'.repeat(32);
+  const batch = createEmptyBatch();
+  batch.reserveToReserve = Array.from({ length: 50 }, () => ({ receivingEntity: peer, amount: 1n, tokenId: 1 }));
+  batch.collateralToReserve.push({ counterparty: peer, amount: 1n, tokenId: 1, nonce: 1, sig: '0x' });
+  const preview = (balance: bigint) => projectPendingBatchReserves({
+    entityId, batch, onchainReserves: new Map([[1, balance]]), openDebtByToken: new Map(),
+  });
+  expect(preview(49n).issue).toMatchObject({ tokenId: 1, failureMode: 'batchRevert' });
+  expect(preview(50n).issue).toBeNull();
+  expect(preview(50n).reserveDelta(1)).toBe(-49n);
+  expect(batch.reserveToReserve).toHaveLength(50);
+  batch.reserveToReserve.pop();
+  expect(preview(48n).issue).toBeNull();
+});

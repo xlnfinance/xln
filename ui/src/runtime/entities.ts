@@ -33,6 +33,12 @@ function servedByRuntime(summary: RuntimeAdapterEntitySummary, runtimeId: string
 	return !owner || !runtimeId || owner === runtimeId;
 }
 
+/** Opening a remote wallet requires a confirmed owner, even before the local switcher is mounted. */
+export function ownedRemoteEntities(summaries: readonly RuntimeAdapterEntitySummary[], runtimeId: string): RuntimeAdapterEntitySummary[] {
+	if (!runtimeId) return [];
+	return summaries.filter(summary => summary.signerId?.trim() && summary.runtimeId?.toLowerCase() === runtimeId.toLowerCase());
+}
+
 /**
  * Every entity this runtime can sign for, best first: hubs, then by label.
  *

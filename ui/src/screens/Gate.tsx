@@ -57,7 +57,8 @@ import {
 import { walletErrorParts } from '@xln/frontend/lib/utils/ui/walletError';
 import { isValidMnemonic, primaryEntityIdForSeed, runtimeIdForSeed } from '../runtime/keys';
 import { useI18n } from '../i18n/useI18n';
-import { connectRemote, disconnectAdapter, getAdapter, requireAdapter } from '../runtime/adapter';
+import { connectRemote, disconnectAdapter, getAdapter } from '../runtime/adapter';
+import { ownedRemoteEntities } from '../runtime/entities';
 import { OPEN_AGAIN, consumeLocalPairingLink, hasLocalPairingDaemon, hasLocalPairingLink, isLocalWalletOrigin, readLaunchStage, stripLocalPairingLink } from '../runtime/local-pairing';
 import type { RuntimeAdapterEntitySummary } from '@xln/core/node/api/public/runtime-module';
 import { OpenInExtension } from '../components/OpenInExtension';
@@ -338,7 +339,8 @@ export function Gate() {
           pairedAdapter.current = adapter;
           if (adapter.authLevel !== 'admin') throw new Error('The local node did not authorize this wallet.');
           const summaries = await adapter.read<RuntimeAdapterEntitySummary[]>('entities');
-          const owned = summaries.filter(entity => entity.signerId && entity.runtimeId?.toLowerCase() === adapter.runtimeId);
+          signal.throwIfAborted();
+          const owned = ownedRemoteEntities(summaries, adapter.runtimeId);
           const [first] = owned;
           const stage = readLaunchStage(url);
           if (stage === 'create' && !first) {
@@ -989,22 +991,24 @@ export function Gate() {
     const endpoint = wsUrl.trim();
     void run(async signal => {
       show('Connecting to runtime', signal);
-      await connectRemote(endpoint, authKey.trim() || undefined);
+      const adapter = await connectRemote(endpoint, authKey.trim() || undefined);
       // Connecting is not opening a wallet: the app stays on this screen until
       // an entity is chosen, so a runtime that offers none has to say so.
       show('Reading its entities', signal);
-      const summaries = await requireAdapter().read<RuntimeAdapterEntitySummary[]>('entities');
+      const entries = await adapter.read<RuntimeAdapterEntitySummary[]>('entities');
       signal.throwIfAborted();
+      setRemoteChoice(null);
+      if (adapter !== getAdapter() || adapter.status !== 'connected') throw new Error(OPEN_AGAIN);
+      const summaries = ownedRemoteEntities(entries, adapter.runtimeId);
       if (!summaries.length) throw new Error('This key opens no entity there.');
       const chosen = entityId ? summaries.find(entry => entry.entityId === entityId) : summaries[0];
-      if (summaries.length > 1 && !entityId) {
+      if (entries.length > 1 && !entityId) {
         setRemoteChoice({ endpoint, entities: summaries });
         setBusyStep(null);
         return;
       }
       if (!chosen) throw new Error('That entity is no longer there. Choose another one.');
       openRemoteEntity(endpoint, chosen);
-      setRemoteChoice(null);
       setBusyStep(null);
     });
   };
@@ -1444,7 +1448,7 @@ export function Gate() {
 
         {(mode === 'remote' || isPairing) && remoteEntities && (
           <div className="gate-cards fade-in">
-            <p className="muted">That runtime serves more than one entity. Pick the one to open.</p>
+            {remoteEntities.length > 1 && <p className="muted">That runtime serves more than one entity. Pick the one to open.</p>}
             {remoteEntities.map((entry, index) => (
               <button
                 key={entry.entityId}

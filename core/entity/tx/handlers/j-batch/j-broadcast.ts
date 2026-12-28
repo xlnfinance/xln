@@ -19,6 +19,7 @@ import type { JInput } from '../../../../jurisdiction/machine/input';
 import type { EntityTx } from '../../../../types/entity-tx';
 import type { JTx } from '../../../../types/jurisdiction-runtime';
 import { requireUsableContractAddress } from '../../../../jurisdiction/machine/contract-address';
+import { ORDINARY_FAMILIES, cutOrdinaryToContractLimits, moveOps } from '../../../../jurisdiction/machine/batch/partition';
 import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
 import {
@@ -82,18 +83,6 @@ type PreparedBroadcast = {
   opCount: number;
 };
 
-/** In the order in which the contract carries them out. */
-const ORDINARY_FAMILIES = [
-  'externalTokenToReserve', 'reserveToReserve', 'collateralToReserve', 'settlements', 'reserveToCollateral',
-  'reserveToExternalToken',
-] as const satisfies readonly (keyof JBatch)[];
-
-/** Move every op of one family after the first `keep` to the front of `to`. */
-const moveOps = <F extends keyof JBatch>(from: JBatch, to: JBatch, family: F, keep: number): void => {
-  const moved = (from[family] as JBatch[F][number][]).splice(keep);
-  to[family] = [...moved, ...to[family]] as JBatch[F];
-};
-
 /**
  * Peers decide how many disputes run at once and how large their proofs are, so
  * the draft is a queue that can exceed one contract batch. The newest ops wait
@@ -112,27 +101,6 @@ const cutToContractLimits = (selected: JBatch, remainder: JBatch): void => {
       && encodedJBatchBytes(selected) > limits.maxEncodedBatchBytes) {
       moveOps(selected, remainder, family, selected[family].length - 1);
     }
-  }
-};
-
-/**
- * Moves that came back to a full draft can exceed one contract batch. After the first one that does not fit all others
- * wait too, so that money comes in before it is spent.
- */
-const cutOrdinaryToContractLimits = (selected: JBatch, remainder: JBatch): void => {
-  const limits = J_BATCH_CONTRACT_LIMITS;
-  let pairs = 0;
-  const overflow = selected.reserveToCollateral.findIndex(
-    op => (pairs += op.pairs.length) > limits.maxReserveToCollateralPairsTotal,
-  );
-  let room: number = limits.maxTotalOps;
-  for (const family of ORDINARY_FAMILIES) {
-    const count = selected[family].length;
-    const most = family === 'settlements' ? limits.maxSettlements
-      : family === 'reserveToCollateral' && overflow >= 0 ? overflow : count;
-    const keep = Math.min(room, most);
-    moveOps(selected, remainder, family, keep);
-    room = keep < count ? 0 : room - count;
   }
 };
 

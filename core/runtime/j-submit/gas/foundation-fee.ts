@@ -1,5 +1,5 @@
 import type { EntityState } from '../../../entity/types';
-import { nextBroadcast } from '../../../entity/tx/handlers/j-batch/j-broadcast';
+import { ordinaryCalls } from '../../../jurisdiction/machine/batch/partition';
 import type { JAdapter } from '../../../jurisdiction/adapter/types';
 import {
   getOpenOutgoingDebtTotals,
@@ -32,19 +32,6 @@ const FOUNDATION = '0x' + '0'.repeat(63) + '1';
 const feeOperations = (batch: JBatch) =>
   batch.reserveToReserve.length + batch.reserveToCollateral.length +
   batch.collateralToReserve.length + batch.settlements.length;
-
-/** Use the same partition as submission. Deadline and dispute calls never pay this fee. */
-const ordinaryCalls = (batch: JBatch): JBatch[] => {
-  const calls: JBatch[] = [];
-  let queue: Parameters<typeof nextBroadcast>[0] = { batch };
-  for (;;) {
-    // nowSec controls only dispute finalizations. They never share slots with ordinary rows.
-    const next = nextBroadcast(queue, Number.MAX_SAFE_INTEGER, false);
-    if (!next) return calls;
-    if (next.batchClass === 'ordinary') calls.push(next.selected);
-    queue = { batch: next.draft, recoveryBatches: next.recoveryBatches };
-  }
-};
 
 const chargeable = (batch: JBatch) => feeOperations(batch) >= MIN_BATCH_FEE_OPS;
 

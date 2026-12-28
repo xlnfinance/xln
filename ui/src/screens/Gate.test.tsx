@@ -64,3 +64,18 @@ test('an open form is a step of the history, so a reload comes back to it', asyn
   expect(savedImport).not.toContain('<textarea');
   expect(savedImport).toContain('data-testid="gate-advanced"');
 });
+
+test('remote wallet selection excludes known peers and rechecks ownership when reopening', async () => {
+  const { ownedRemoteEntities } = await import('../runtime/entities');
+  const runtimeId = '0x' + 'ab'.repeat(20);
+  const signerId = '0x' + 'cd'.repeat(20);
+  const local = { entityId: '0x' + '11'.repeat(32), label: 'Local', height: 3, runtimeId, signerId };
+  const peer = { entityId: '0x' + '22'.repeat(32), label: 'Peer', height: 4, runtimeId: signerId };
+  const next = { ...peer, runtimeId, signerId };
+  const previous = { ...local, runtimeId: signerId };
+  expect(ownedRemoteEntities([peer, local], runtimeId)).toEqual([local]);
+  expect(ownedRemoteEntities([previous, next], runtimeId)).toEqual([next]);
+  expect(ownedRemoteEntities([local, next], runtimeId)).toEqual([local, next]);
+  expect(ownedRemoteEntities([peer, { ...local, signerId: ' ' }, { ...local, runtimeId: '' }], runtimeId)).toEqual([]);
+  expect(ownedRemoteEntities([local], '')).toEqual([]);
+});

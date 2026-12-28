@@ -1,5 +1,6 @@
 import type { JBatch } from '@xln/core/node/api/public/runtime-module';
-import { simulateDraftBatchReserveAvailability, type DraftBatchReserveIssue } from '@xln/core/jurisdiction/machine/batch/reserve-simulation';
+import { ordinaryCalls } from '@xln/core/jurisdiction/machine/batch/partition';
+import { simulateReserveSequence, type DraftBatchReserveIssue } from '@xln/core/jurisdiction/machine/batch/reserve-simulation';
 
 export type PendingBatchMode = 'draft' | 'sent' | null;
 
@@ -57,16 +58,16 @@ type PendingBatchReserveOptions = {
   batch: JBatch | null | undefined;
   onchainReserves: Map<number, bigint>;
   openDebtByToken: Map<number, bigint>;
-  outDebtsByToken?: Parameters<typeof simulateDraftBatchReserveAvailability>[4];
+  outDebtsByToken?: Parameters<typeof simulateReserveSequence>[4];
 };
 
 /** Broadcast and Move share one projection, including debt already paid or forgiven by the draft. */
 export function projectPendingBatchReserves(options: PendingBatchReserveOptions) {
   const entityId = String(options.entityId || '').trim().toLowerCase();
-  const simulation = entityId && options.batch ? simulateDraftBatchReserveAvailability(
+  const simulation = entityId && options.batch ? simulateReserveSequence(
     entityId,
     options.onchainReserves,
-    options.batch,
+    ordinaryCalls(options.batch),
     options.openDebtByToken,
     options.outDebtsByToken,
   ) : null;
