@@ -20,13 +20,12 @@ export const filterEntityFrameBroadcastContinuations = (
   accumulated: readonly EntityOutput[],
   candidates: readonly EntityOutput[],
   { entityId, jBatchState }: Pick<EntityState, 'entityId' | 'jBatchState'>,
-  manualBroadcastInInput: boolean,
+  broadcastOwned: boolean,
 ): EntityOutput[] => {
-  const requests = new Set(candidates.filter(output => isPureSelfJBroadcast(output, entityId)));
-  if (requests.size === 0) return [...candidates];
+  const first = candidates.findIndex(output => isPureSelfJBroadcast(output, entityId));
+  if (first < 0) return [...candidates];
   if (jBatchState?.sentBatch && hasAutomaticWork(jBatchState)) jBatchState.autoBroadcastDraft = true;
-  const owned = manualBroadcastInInput || jBatchState?.sentBatch !== undefined
+  const owned = broadcastOwned || jBatchState?.sentBatch !== undefined
     || accumulated.some(output => isPureSelfJBroadcast(output, entityId));
-  const [continuation] = owned ? [] : requests;
-  return candidates.filter(output => !requests.has(output) || output === continuation);
+  return candidates.filter((output, index) => (!owned && index === first) || !isPureSelfJBroadcast(output, entityId));
 };

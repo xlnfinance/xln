@@ -111,6 +111,11 @@ const install = (account: AccountReplica, id: string, tx: EntityTx) => {
   return offer;
 };
 
+const workingOffer = (id: string, account: AccountReplica, offer: SwapOffer) => {
+  const { leftEntity: fromEntity, rightEntity: toEntity } = account.state;
+  return markWorkingOrderbookOffer(normalizeSwapOfferForOrderbook({ ...offer, fromEntity, toEntity }, id));
+};
+
 /** `spareCredit` caps what the Hub can still send the maker once the pending fill commits. */
 const crossed = async (spareCredit?: (ask: SwapOffer) => bigint) => {
   const { env, hub, j, maker, taker, certify } = setup();
@@ -149,9 +154,7 @@ const crossed = async (spareCredit?: (ask: SwapOffer) => bigint) => {
   accounts.set(maker.id, a);
   accounts.set(taker.id, b);
   const add = (id: string, account: AccountReplica, offer: SwapOffer) => {
-    const { leftEntity: fromEntity, rightEntity: toEntity } = account.state;
-    const normalized = normalizeSwapOfferForOrderbook({ ...offer, fromEntity, toEntity }, id);
-    const working = markWorkingOrderbookOffer(normalized);
+    const working = workingOffer(id, account, offer);
     const result = processOrderbookSwaps(before, [working], { tokenRegistry: catalogTokenRegistry });
     expect(result.accountTxs).toHaveLength(0);
     for (const { pairId, book } of result.bookUpdates) replaceOrderbookPair(ext, pairId, book);
@@ -206,6 +209,80 @@ const matchedBook = (state: EntityState) => {
   assert(updated, 'Missing 1/2 book after ACK');
   return { ext, updated };
 };
+
+test('a signed partial fill ACK keeps the subminimum row and rejects a new ask of the same size', async () => {
+  const { env, hub, j, maker, taker, certify } = setup();
+  const plan = (label: string, quote: bigint) => buildIndependentMakerTakerPlan(hub.id, label, 1, 1, quote, price, price);
+  const sell = plan('ask', 30_000_000n).makerPlans[0]?.offers[0];
+  const buy = plan('bid', 20_000_000n).takerPlans[0]?.offers[0];
+  const small = plan('small', 10_000_000n).makerPlans[0]?.offers[0];
+  const nextBuy = plan('next', 20_000_000n).takerPlans[0]?.offers[0];
+  assert(sell && buy && small && nextBuy);
+  const seller = makeAccount(hub.id, maker.id);
+  const peer = makeAccount(maker.id, hub.id);
+  const buyer = makeAccount(hub.id, taker.id);
+  const ask = install(seller, maker.id, sell);
+  install(peer, maker.id, sell);
+  const bid = install(buyer, taker.id, buy);
+  const before = makeState(hub.id, hub.signer, j);
+  const ext = createOrderbookExtState({
+    entityId: hub.id,
+    name: 'Hub',
+    usdQuoteAuthorityEntityId: hub.id,
+    minTradeSize: 20_000_000n,
+    spreadDistribution: DEFAULT_SPREAD_DISTRIBUTION,
+    referenceTokenId: 2,
+  });
+  before.orderbookExt = ext;
+  const accounts = openWritableEntityAccounts(before);
+  accounts.set(maker.id, seller);
+  accounts.set(taker.id, buyer);
+  const options = { tokenRegistry: catalogTokenRegistry };
+  const initial = processOrderbookSwaps(before, [
+    workingOffer(maker.id, seller, ask),
+    workingOffer(taker.id, buyer, bid),
+  ], options);
+  for (const { pairId, book } of initial.bookUpdates) replaceOrderbookPair(ext, pairId, book);
+  const prior = matchedBook(before).updated;
+  expect(prior.tradeCount).toBe(1);
+  expect(prior.orders.size).toBe(1);
+  seller.mempool = initial.accountTxs.filter(item => item.accountId === maker.id).map(item => item.tx);
+  const context = () => createAccountConsensusContext(env);
+  const proposal = await proposeAccountFrame(context(), seller, 10000, 0);
+  assert(isProposedAccountFrame(proposal));
+  const received = await applyAccountInput(context(), peer, await certify(hub, proposal.accountInput));
+  assert(received.ok && received.response?.kind === 'ack');
+  const { newState } = await applyEntityFrameWithMaterializedTestInfraContext(env, before, [
+    { type: 'accountInput', data: await certify(maker, received.response) },
+  ]);
+  const committed = newState.accounts.get(maker.id);
+  assert(committed);
+  expect(committed.currentHeight).toBe(1);
+  expect(committed.state.swapOffers.get(ask.offerId)?.wantAmount).toBe(10_000_000n);
+  expect(committed.pendingFrame).toBeUndefined();
+  expect(committed.mempool).toEqual([]);
+  const { updated } = matchedBook(newState);
+  expect([...updated.orders]).toEqual([...prior.orders]);
+  expect(updated.eventHash).toBe(prior.eventHash);
+
+  const next = createEntityFrameCandidateState(newState);
+  const makerAccount = getTestAccountForWrite(next, maker.id);
+  const fresh = install(makerAccount, maker.id, small);
+  const rejected = processOrderbookSwaps(next, [workingOffer(maker.id, makerAccount, fresh)], options);
+  expect(rejected.accountTxs).toMatchObject([{
+    accountId: maker.id,
+    tx: { type: 'swap_resolve', data: {
+      offerId: fresh.offerId, cancelRemainder: true, comment: 'below-minTradeSize:10000000',
+    } },
+  }]);
+  const takerAccount = getTestAccountForWrite(next, taker.id);
+  const incoming = install(takerAccount, taker.id, nextBuy);
+  const filled = processOrderbookSwaps(next, [workingOffer(taker.id, takerAccount, incoming)], options);
+  expect(filled.accountTxs.filter(item => item.accountId === maker.id)).toMatchObject([{
+    tx: { type: 'swap_resolve', data: { offerId: ask.offerId, wantAmount: 10_000_000n } },
+  }]);
+  expect(filled.bookUpdates[0]?.book.tradeCount).toBe(2);
+});
 
 test.each(['ack', 'ack_frame', 'duplicate'])('signed %s releases the next crossed offer exactly once', async kind => {
   const { env, before, book, maker, taker, prior, ask, bid, input } = await crossed();

@@ -34,9 +34,10 @@ describe('Entity-frame j_broadcast continuation ownership', () => {
       entityId: `0x${'33'.repeat(32)}`,
       entityTxs: [{ type: 'chat', data: { message: 'preserve me' } }],
     };
+    const request = broadcast();
     expect(filterEntityFrameBroadcastContinuations(
       [],
-      [broadcast(), unrelated, broadcast()],
+      [request, unrelated, request, broadcast()],
       { entityId: self },
       false,
     )).toEqual([broadcast(), unrelated]);

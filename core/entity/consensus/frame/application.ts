@@ -22,7 +22,6 @@ import {
 import { shortHash, shortId, shortOrder } from '../../../support/logger';
 import { cumulativeMarksToPhases } from '../../../support/performance/profile';
 import { countOp } from '../../../support/performance/op-counters';
-import { hasAutomaticWork } from '../../../jurisdiction/machine/batch';
 import { getEntityFrameJRangeBudgetError } from '../../../jurisdiction/machine/range-budget';
 import {
   entityTokenUsdAnchors,
@@ -306,6 +305,9 @@ const assertEntityTxAuthorization = (context: ApplyEntityTxsInOrderContext, tx: 
 const alreadyCarriesAck = (owed: AccountInput | undefined, response: AccountInput): boolean =>
   owed?.kind === 'ack_frame' && response.kind === 'ack' && owed.ack?.height === response.ack.height;
 
+// assertEntityJBroadcastOrder runs before the list executes. Both automatic and manual sends own the draft.
+const endsWithBroadcast = (txs: readonly EntityTx[]): boolean => txs.at(-1)?.type === 'j_broadcast';
+
 const collectEntityTxResult = (context: ApplyEntityTxsInOrderContext, result: ApplyEntityTxResult): void => {
   context.storageChanges.push(...result.storageChanges);
   context.candidateEffects.push(...result.candidateEffects);
@@ -334,14 +336,14 @@ const collectEntityTxResult = (context: ApplyEntityTxsInOrderContext, result: Ap
       traceAccountFlushHop('entity-response-required', result.newState.entityId, accountId, account, undefined);
     }
   }
-  context.allOutputs.push(
-    ...filterEntityFrameBroadcastContinuations(
+  if (result.outputs.length > 0) {
+    context.allOutputs.push(...filterEntityFrameBroadcastContinuations(
       context.allOutputs,
       result.outputs,
       result.newState,
-      context.entityTxs.some(tx => tx.type === 'j_broadcast'),
-    ),
-  );
+      endsWithBroadcast(context.entityTxs),
+    ));
+  }
   if (result.jOutputs) context.allJOutputs.push(...result.jOutputs);
   if (result.hashesToSign?.length) {
     for (const hashInfo of result.hashesToSign) {
@@ -572,19 +574,17 @@ const commitStagedContinuationEffects = (
  * A second frame would need every signature again, and by then a signer can be away: an answer to a dispute, already
  * agreed, would miss its day. The board that signs this frame signs the batch hash with it.
  */
-const broadcastSharedBoardDraft = async (
+const resolveFrameBroadcast = async (
   context: ApplyEntityTxsInOrderContext,
   state: EntityState,
 ): Promise<EntityState> => {
-  if (isSingleSignerBoard(state.config)) return state;
-  const others = context.allOutputs.filter(output => !isPureSelfJBroadcast(output, state.entityId));
-  if (others.length === context.allOutputs.length) return state;
-  context.allOutputs.splice(0, context.allOutputs.length, ...others);
-  if (state.jBatchState?.sentBatch) {
-    // A later step of this frame has sent a batch. What is left goes out when that one ends.
-    if (hasAutomaticWork(state.jBatchState)) state.jBatchState.autoBroadcastDraft = true;
-    return state;
-  }
+  if (!context.allOutputs.some(output => isPureSelfJBroadcast(output, state.entityId))) return state;
+  // Atomic commands publish independent queues. Only now are all the requests and any later send visible.
+  const singleSigner = isSingleSignerBoard(state.config);
+  context.allOutputs = filterEntityFrameBroadcastContinuations(
+    [], context.allOutputs, state, !singleSigner || endsWithBroadcast(context.entityTxs),
+  );
+  if (singleSigner || state.jBatchState?.sentBatch) return state;
   return applyEntityTxsInOrder({
     ...context,
     entityTxs: [automaticBroadcast()],
@@ -1935,7 +1935,7 @@ const applyEntityFrameWithIsolation = async (
   working.currentEntityState = await applyEntityTxsInOrder(working.context);
   markRuntimeEntityFramePhase(env, 'apply.entity.frame.settlement');
   working.currentEntityState = await materializeSettlementContinuation(working.context, working.currentEntityState);
-  working.currentEntityState = await broadcastSharedBoardDraft(working.context, working.currentEntityState);
+  working.currentEntityState = await resolveFrameBroadcast(working.context, working.currentEntityState);
   working.markFrameProfile('entityTxLoop');
   markRuntimeEntityFramePhase(env, 'apply.entity.frame.books');
   const accountStage = working.context.env.accountAuthorityEntityStage;

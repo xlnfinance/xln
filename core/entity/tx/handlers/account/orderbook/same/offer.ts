@@ -1,11 +1,10 @@
 import type { SameJurisdictionWorkingOrderbookOffer } from '../../../../../../books/swap/swap-execution';
-import { commitBookOverlayInto, getBookOrders } from '../../../../../../books/swap';
+import { commitBookOverlayInto, findBookOrderBySequence } from '../../../../../../books/swap';
 import { markWorkingOrderbookOffer } from '../../../../../../books/swap/swap-execution';
 import { haltRuntimeFailure } from '../../../../../../protocol/errors/failure-taxonomy';
 import { SwapNetAuthorizationError } from '../../../../../../account/swap/swap-net-authorization';
 import { deriveSameOrderbookMaterialization } from '../helpers';
 import {
-  keepIdenticalRestingOrder,
   materializeSameOffer,
   openSweptSameBook,
   prepareSameOffer,
@@ -117,7 +116,7 @@ export const resumeCrossedSameOrderbookPair = (
 ): void => {
   const book = pass.bookCache.get(pairId) ?? pass.ext.books.get(pairId);
   if (!book) return;
-  const seed = getBookOrders(book).find(order => classifySameBookMaker(pass, pairId, order) === 'eligible');
+  const seed = findBookOrderBySequence(book, order => classifySameBookMaker(pass, pairId, order) === 'eligible');
   if (seed) drainCrossedSameBook(pass, prepareRestingOrder(pass, pairId, seed.orderId));
 };
 
@@ -129,7 +128,7 @@ export const processSameOrderbookOffer = (
   if (!materialized) return;
   const prepared = prepareSameOffer(pass, materialized);
   if (!prepared) return;
-  if (keepIdenticalRestingOrder(pass, prepared)) {
+  if (materialized.resting) {
     drainCrossedSameBook(pass, prepared);
     return;
   }

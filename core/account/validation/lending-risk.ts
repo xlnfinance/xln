@@ -3,7 +3,7 @@ import { deriveTransferOffdeltaChange } from '../../protocol/transform/delta-mov
 import { compileOps } from '../../protocol/settlement/operations';
 import { deriveSide, requantizeRemainingSwapBaseAtPriceForDimensions } from '../../books/swap/types';
 import { createDefaultDelta } from '../state/delta';
-import { createSettlementDeltaValue } from '../settlement/settlement-projection';
+import { createSettlementDeltaValue, settlementHoldForDiff } from '../settlement/settlement-projection';
 import { deriveDelta } from '../utils';
 import { lendingMaximumAmount } from '../../protocol/dispute/lending-covenant';
 
@@ -64,10 +64,9 @@ const effectiveDeltasWithSubmittedSettlement = (account: AccountReplica): Map<nu
       // keep reserving c2r collateral reductions without crediting unconfirmed r2c inflows.
       const base = deltas.get(diff.tokenId);
       if (!base) continue;
-      const leftReduction = diff.ondeltaDiff < 0n ? -diff.ondeltaDiff : 0n;
-      const rightReduction = diff.collateralDiff < diff.ondeltaDiff ? diff.ondeltaDiff - diff.collateralDiff : 0n;
-      if (leftReduction === 0n && rightReduction === 0n) continue;
-      deltas.set(diff.tokenId, { ...base, leftHold: base.leftHold + leftReduction, rightHold: base.rightHold + rightReduction });
+      const { left, right } = settlementHoldForDiff(diff);
+      if (left === 0n && right === 0n) continue;
+      deltas.set(diff.tokenId, { ...base, leftHold: base.leftHold + left, rightHold: base.rightHold + right });
     }
     for (const forgive of forgiveDebts) {
       if (!deltas.has(forgive.tokenId)) deltas.set(forgive.tokenId, createSettlementDeltaValue(account, forgive.tokenId));

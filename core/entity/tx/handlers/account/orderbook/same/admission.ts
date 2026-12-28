@@ -1,6 +1,8 @@
 import { haltRuntimeFailure } from '../../../../../../protocol/errors/failure-taxonomy';
 
 import {
+  type BookOrderState,
+  canonicalPair,
   equalSwapPairDimensions,
   forkBookState,
   getBestAsk,
@@ -8,7 +10,7 @@ import {
   getBookOrder,
 } from '../../../../../../books/swap';
 import { createStructuredLogger, shortId, shortOrder } from '../../../../../../support/logger';
-import type { SameJurisdictionWorkingOrderbookOffer } from '../../../../../../books/swap/swap-execution';
+import { swapKey, type SameJurisdictionWorkingOrderbookOffer } from '../../../../../../books/swap/swap-execution';
 import { createEmptyPairBook, deriveSameOrderbookMaterialization, evaluateSameOrderbookPriceBand } from '../helpers';
 import { hasQueuedSwapResolveForEntityState } from '../queue';
 import {
@@ -22,10 +24,12 @@ import type { MaterializedSameOffer, PreparedSameOffer } from './offer-types';
 
 const orderbookSameLog = createStructuredLogger('orderbook.same');
 
+type SameOfferCandidate = MaterializedSameOffer & { resting: boolean };
+
 export const materializeSameOffer = (
   pass: SameOrderbookPass,
   offer: SameJurisdictionWorkingOrderbookOffer,
-): MaterializedSameOffer | null => {
+): SameOfferCandidate | null => {
   const accountId = offer.accountId;
   if (hasQueuedSwapResolveForEntityState(pass.hubState, pass.queuedSwapResolutions, accountId, offer.offerId)) {
     return null;
@@ -46,7 +50,11 @@ export const materializeSameOffer = (
     cancelSameOffer(pass, offer, 'token-decimals-mismatch');
     return null;
   }
-  const materialized = deriveSameOrderbookMaterialization(offer, pass.minTradeSize, pass.anchoredTokenIds);
+  // The ACK of a partial fill upserts the remainder. Only a matching live row has passed entry already.
+  const { pairId } = canonicalPair(offer.giveTokenId, offer.wantTokenId);
+  const book = pass.bookCache.get(pairId) ?? pass.ext.books.get(pairId);
+  const existing = book && getBookOrder(book, swapKey(accountId, offer.offerId));
+  const materialized = deriveSameOrderbookMaterialization(offer, existing ? 0n : pass.minTradeSize, pass.anchoredTokenIds);
   if (materialized.kind === 'reject') {
     orderbookSameLog.debug('offer.reject_materialization', {
       offer: shortOrder(offer.offerId, 8),
@@ -67,9 +75,10 @@ export const materializeSameOffer = (
     cancelSameOffer(pass, offer, 'pair-decimals-mismatch');
     return null;
   }
-  return {
+  const candidate = {
     offer,
     accountId,
+    resting: Boolean(existing),
     bookKey: order.pairId,
     baseTokenDecimals: order.baseTokenDecimals,
     quoteTokenDecimals: order.quoteTokenDecimals,
@@ -82,6 +91,8 @@ export const materializeSameOffer = (
     hasExplicitPairPolicy: order.hasExplicitPairPolicy,
     bucketWidthTicks: order.bucketWidthTicks,
   };
+  if (existing) assertIdenticalRestingOrder(existing, candidate);
+  return candidate;
 };
 
 /** Working book for the pair, swept of out-of-band rows once per pass. */
@@ -123,20 +134,16 @@ export const openSweptSameBook = (
   };
 };
 
-export const prepareSameOffer = (pass: SameOrderbookPass, offer: MaterializedSameOffer): PreparedSameOffer | null => {
+export const prepareSameOffer = (pass: SameOrderbookPass, offer: SameOfferCandidate): PreparedSameOffer | null => {
   const opened = openSweptSameBook(pass, offer);
   // Sweeping an older out-of-band order of the same Account may have consumed its last headroom slot.
   if (pass.hubState.accounts.has(offer.accountId) && remainingSameAccountHeadroom(pass, offer.accountId) <= 0) {
     return null;
   }
-  const band = evaluateSameOrderbookPriceBand({
-    priceTicks: offer.priceTicks,
-    side: offer.side,
-    bestBid: opened.bestBid,
-    bestAsk: opened.bestAsk,
-    pairPolicy: offer.pairPolicy,
-    hasExplicitPairPolicy: offer.hasExplicitPairPolicy,
-  });
+  const prepared = { ...offer, ...opened };
+  // A sweep can retire this row. Never recreate it or change its FIFO position on an ACK.
+  if (offer.resting) return opened.book.orders.has(offer.namespacedOrderId) ? prepared : null;
+  const band = evaluateSameOrderbookPriceBand(prepared);
   if (band.rejectReason) {
     orderbookSameLog.debug('offer.reject_price_band', {
       offer: shortOrder(offer.offer.offerId, 8),
@@ -159,12 +166,10 @@ export const prepareSameOffer = (pass: SameOrderbookPass, offer: MaterializedSam
     accountId: offer.accountId,
     priceTicks: offer.priceTicks,
   });
-  return { ...offer, ...opened };
+  return prepared;
 };
 
-export const keepIdenticalRestingOrder = (pass: SameOrderbookPass, prepared: PreparedSameOffer): boolean => {
-  const existing = getBookOrder(prepared.book, prepared.namespacedOrderId);
-  if (!existing) return false;
+const assertIdenticalRestingOrder = (existing: BookOrderState, prepared: MaterializedSameOffer): void => {
   if (
     existing.ownerId !== prepared.makerId ||
     existing.side !== prepared.side ||
@@ -190,6 +195,4 @@ export const keepIdenticalRestingOrder = (pass: SameOrderbookPass, prepared: Pre
     price: prepared.priceTicks.toString(),
     qty: prepared.qtyLots.toString(),
   });
-  pass.bookCache.set(prepared.bookKey, prepared.book);
-  return true;
 };

@@ -12,6 +12,13 @@ import { INT512_MAX, INT512_MIN, UINT256_MAX } from '../../protocol/boundary/int
 import { assertSettlementTokenId, compileOps } from '../../protocol/settlement/operations';
 import { assertAccountDeltaCapacity, createDefaultDelta } from '../state/delta';
 
+/** Hold only each side's decrease in collateral. Reserve transfers consume no Account capacity. */
+export const settlementHoldForDiff = ({ tokenId, ondeltaDiff, collateralDiff }: SettlementDiff) => ({
+  tokenId,
+  left: ondeltaDiff < 0n ? -ondeltaDiff : 0n,
+  right: collateralDiff < ondeltaDiff ? ondeltaDiff - collateralDiff : 0n,
+});
+
 export const createSettlementDeltaValue = (account: AccountReplica, tokenId: number): Delta => {
   assertSettlementTokenId(tokenId, 'delta');
   const existing = account.state.deltas.get(tokenId);
@@ -33,8 +40,7 @@ export const projectSettlementDeltaOverrides = (
   const workspaceHolds = new Map<number, { left: bigint; right: bigint }>();
   if (workspace && workspace.status !== 'submitted') {
     for (const diff of compileOps(workspace.ops, workspace.lastModifiedByLeft).diffs) {
-      const left = diff.ondeltaDiff < 0n ? -diff.ondeltaDiff : 0n;
-      const right = diff.collateralDiff < diff.ondeltaDiff ? diff.ondeltaDiff - diff.collateralDiff : 0n;
+      const { left, right } = settlementHoldForDiff(diff);
       if (left === 0n && right === 0n) continue;
       const existing = workspaceHolds.get(diff.tokenId);
       workspaceHolds.set(diff.tokenId, {

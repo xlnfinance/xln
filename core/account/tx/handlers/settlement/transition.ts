@@ -1,6 +1,6 @@
 import { ethers } from 'ethers';
 
-import type { AccountReplica, AccountState, AccountTx, Delta, SettlementDiff, SettlementOp, SettlementWorkspace } from '../../../../types/account';
+import type { AccountReplica, AccountState, AccountTx, Delta, SettlementOp, SettlementWorkspace } from '../../../../types/account';
 import { computeCanonicalKeccakLeafRoot } from '../../../commitment/state-root';
 import { deriveDelta } from '../../../utils';
 import {
@@ -8,16 +8,21 @@ import {
   compileOps,
   getMinimumSafeSettlementNonce,
 } from '../../../../protocol/settlement/operations';
-import { haltRuntimeFailure } from '../../../../protocol/errors/failure-taxonomy';
+import { FailureDispositionError, haltRuntimeFailure } from '../../../../protocol/errors/failure-taxonomy';
 import { createStructuredLogger } from '../../../../support/logger';
 import { addHold, releaseHold } from '../../hold-utils';
 import {
+  buildAccountProofBody,
   createDisputeProofHashWithNonce,
   createSettlementHashWithNonce,
 } from '../../../../protocol/dispute/proof-builder';
-import { buildAccountProofBodyFromJurisdictions, getAccountStateDomain } from '../../../consensus/helpers';
+import { getAccountStateDomain, requireAccountClauseEvaluatorAddress } from '../../../consensus/helpers';
 import type { AccountConsensusContext } from '../../../consensus/context';
-import { createSettlementDeltaValue, projectSettlementDeltaOverrides } from '../../../settlement/settlement-projection';
+import {
+  createSettlementDeltaValue,
+  projectSettlementDeltaOverrides,
+  settlementHoldForDiff,
+} from '../../../settlement/settlement-projection';
 import { ACCOUNT_TX_REJECTION_CODES, type AccountTxRejection, type ApplyAccountTxResult } from '../../apply-types';
 import {
   accountTxApplied,
@@ -48,12 +53,6 @@ export const hasPendingSettlementTransition = (
   account.mempool.some((tx) => tx.type === 'settle_transition') ||
   stagedTxs.some((tx) => tx.type === 'settle_transition') ||
   Boolean(account.pendingFrame?.accountTxs.some((tx) => tx.type === 'settle_transition'));
-
-type HoldPlan = Readonly<{
-  tokenId: number;
-  left: bigint;
-  right: bigint;
-}>;
 
 const transitionLog = createStructuredLogger('account.settle');
 const WORKSPACE_DOMAIN = 'xln:settlement-workspace:v1';
@@ -166,16 +165,6 @@ export const assertCanonicalSettlementWorkspace = (
   return expected;
 };
 
-// Reserve movements do not spend Account capacity. Hold only the decrease in
-// each side's collateral share, or a c2r can spend that share twice while a
-// harmless r2c/r2r incorrectly freezes existing off-chain purchasing power.
-const holdPlan = (diffs: readonly SettlementDiff[]): HoldPlan[] =>
-  diffs.map(diff => ({
-    tokenId: diff.tokenId,
-    left: diff.ondeltaDiff < 0n ? -diff.ondeltaDiff : 0n,
-    right: diff.collateralDiff < diff.ondeltaDiff ? diff.ondeltaDiff - diff.collateralDiff : 0n,
-  }));
-
 type SettlementDeltaPlan = Map<number, Delta>;
 
 const deltaForPlan = (
@@ -206,7 +195,8 @@ const planWorkspaceHoldRelease = (
   planned: SettlementDeltaPlan,
 ): void => {
   const { diffs } = compileOps(workspace.ops, workspace.lastModifiedByLeft);
-  for (const plan of holdPlan(diffs)) {
+  for (const diff of diffs) {
+    const plan = settlementHoldForDiff(diff);
     if (plan.left === 0n && plan.right === 0n) continue;
     const delta = deltaForPlan(draft, planned, plan.tokenId, 'release');
     const leftError = releaseHold(
@@ -232,11 +222,8 @@ const planWorkspaceHoldAdd = (
   planned: SettlementDeltaPlan,
 ): void => {
   const { diffs } = compileOps(workspace.ops, workspace.lastModifiedByLeft);
-  const plans = holdPlan(diffs);
-  for (let i = 0; i < diffs.length; i++) {
-    const diff = diffs[i];
-    const plan = plans[i];
-    if (!diff || !plan) continue;
+  for (const diff of diffs) {
+    const plan = settlementHoldForDiff(diff);
     if (plan.left === 0n && plan.right === 0n && diff.collateralDiff >= 0n) continue;
     const delta = deltaForPlan(draft, planned, plan.tokenId, 'add');
     if (delta.collateral + diff.collateralDiff < 0n) {
@@ -416,6 +403,19 @@ const prepareSettlementHanko = (
   };
 };
 
+/** A missing or ambiguous local contract record says nothing about the peer's signed frame. */
+const settlementClauseEvaluator = (context: AccountConsensusContext, state: AccountState): string => {
+  try {
+    return requireAccountClauseEvaluatorAddress(context, state);
+  } catch (error) {
+    throw haltRuntimeFailure(
+      'SETTLEMENT_LOCAL_JURISDICTION_INVALID',
+      error instanceof Error ? error.message : String(error),
+      error,
+    );
+  }
+};
+
 /** The post-settlement dispute proof a settlement Hanko pins, rebuilt locally. */
 const assertPostSettlementProof = (
   draft: AccountReplica,
@@ -447,9 +447,9 @@ const assertPostSettlementProof = (
     diffs,
     forgiveDebts,
   );
-  const { proofBodyHash } = buildAccountProofBodyFromJurisdictions(
-    context,
+  const { proofBodyHash } = buildAccountProofBody(
     draft,
+    settlementClauseEvaluator(context, draft.state),
     projectedDeltas,
   );
   if (transition.postProof.proofBodyHash.toLowerCase() !== proofBodyHash.toLowerCase()) {
@@ -792,6 +792,7 @@ export async function handleSettleTransition(
     delete account.state.settlementWorkspace;
     return accountTxApplied([`Settlement workspace v${workspace.revision} cleared`]);
   } catch (error) {
+    if (error instanceof FailureDispositionError && error.disposition !== 'reject') throw error;
     const message = error instanceof Error ? error.message : String(error);
     transitionLog.warn('workspace.transition_rejected', { kind: tx.data.kind, error: message });
     return accountTxRejected(

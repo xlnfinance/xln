@@ -545,8 +545,30 @@ export const getBestAsk = (
     : (getBestBookPricePage(state.askPages, 'lowest')?.[0].priceTicks ?? null);
 export const getBookOrder = (state: BookState, orderId: string): BookOrderState | null =>
   state.orders.get(orderId) ?? null;
+const bySequence = (left: BookOrderState, right: BookOrderState): number => left.seq - right.seq;
 export const getBookOrders = (state: BookState): BookOrderState[] =>
-  Array.from(state.orders.values()).sort((left, right) => left.seq - right.seq);
+  Array.from(state.orders.values()).sort(bySequence);
+
+/** Try the oldest row before sorting. Eligibility reads Account state once per row, strictly in seq order. */
+export const findBookOrderBySequence = (
+  state: BookState,
+  accepts: (order: BookOrderState) => boolean,
+): BookOrderState | undefined => {
+  const rows = Array.from(state.orders.values());
+  let oldest = rows[0];
+  if (!oldest) return undefined;
+  let index = 0;
+  for (let i = 1; i < rows.length; i++) {
+    const row = rows[i];
+    if (row && row.seq < oldest.seq) {
+      index = i;
+      oldest = row;
+    }
+  }
+  if (accepts(oldest)) return oldest;
+  rows.splice(index, 1);
+  return rows.sort(bySequence).find(accepts);
+};
 
 /** Visit only Patricia tails outside the accepted price interval. */
 export function* bookOrdersOutsidePriceRange(
