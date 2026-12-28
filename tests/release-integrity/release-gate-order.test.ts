@@ -78,8 +78,9 @@ describe('release gate ordering', () => {
     expect(on).toEqual({ workflow_dispatch: null, push: { tags: ['testnet-*'] } });
     expect(permissions).toEqual({ contents: 'read' });
     expect(jobs['desktop']?.permissions).toBeUndefined();
+    expect(jobs['android']?.permissions).toBeUndefined();
     expect(jobs['publish']).toMatchObject({
-      if: "github.event_name == 'push'", needs: 'desktop', permissions: { contents: 'write', actions: 'read' },
+      if: "github.event_name == 'push'", needs: ['desktop', 'android'], permissions: { contents: 'write', actions: 'read' },
     });
   });
 
