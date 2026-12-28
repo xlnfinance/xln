@@ -361,6 +361,8 @@ export const getDebugEntityEntries = (input: {
       && (child.proc?.signalCode ?? null) === null
       && (child.consecutiveHealthFailures ?? 0) < 3
       && Boolean(child.lastHealth);
+    // A hub that fails its health polls can still hold its relay socket: the operator's verdict wins.
+    const refusedByOperator = (child.consecutiveHealthFailures ?? 0) >= 3;
     for (const entry of hubEntities) {
       const entityId = String(entry?.entityId || '').trim();
       if (!entityId) continue;
@@ -372,7 +374,7 @@ export const getDebugEntityEntries = (input: {
         runtimeId: normalizedRuntimeId || runtimeId || existing?.runtimeId,
         name: String(entry?.name || existing?.name || child.name || entityId).trim(),
         isHub: entryIsHub,
-        online: existing?.online === true || online,
+        online: online || (existing?.online === true && !refusedByOperator),
         lastUpdated: Math.max(existing?.lastUpdated || 0, serverTime),
         accounts: existing?.accounts || [],
         publicAccounts: existing?.publicAccounts || [],

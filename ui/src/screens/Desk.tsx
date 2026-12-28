@@ -151,7 +151,7 @@ export function Desk() {
         <div className="card" data-testid="desk-fees-earned">
           <div className="k">Routing fees</div>
           <div className="v num" style={{ fontSize: 20 }}>
-            {wallet.usd.feesEarned === null ? '—' : formatUsd(wallet.usd.feesEarned)}
+            {wallet.usd.feesEarned === null ? 'Earned, not priced' : formatUsd(wallet.usd.feesEarned)}
           </div>
         </div>
       </div>

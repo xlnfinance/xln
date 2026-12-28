@@ -872,7 +872,9 @@ describe('external wallet snapshot admission bounds', () => {
     });
     await withFaucetWalletLock(context, adapter, async wallet => {
       expect(resetCalls).toBeGreaterThanOrEqual(1);
-      expect((wallet as unknown as { _deltaNonce?: number })._deltaNonce ?? 0).toBe(0);
+      // The chain says 7; an increment left over from the first action would make it 8.
+      provider.getTransactionCount = async () => 7;
+      expect(await wallet.getNonce('pending')).toBe(7);
     });
   });
 });

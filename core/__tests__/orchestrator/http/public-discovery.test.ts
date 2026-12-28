@@ -258,6 +258,25 @@ describe('public discovery', () => {
     ]);
   });
 
+  test('a hub that fails its health polls is offline although its relay socket is still open', () => {
+    const relayStore = createRelayStore('debug-failed-hub-test');
+    relayStore.gossipProfiles.set(TESTNET_HUB_ID, {
+      profile: { entityId: TESTNET_HUB_ID, runtimeId: RUNTIME_ID, name: 'H1' } as unknown as Profile, timestamp: 1,
+    });
+    relayStore.clients.set(RUNTIME_ID, {
+      ws: {}, runtimeId: RUNTIME_ID, lastSeen: 1, topics: new Set<string>(),
+    } as unknown as NonNullable<ReturnType<typeof relayStore.clients.get>>);
+    const online = (consecutiveHealthFailures: number): string[] => getDebugEntityEntries({
+      requestUrl: new URL('http://localhost/api/debug/entities?online=true'),
+      relayStore,
+      hubChildren: [{ ...makeHubChild(), consecutiveHealthFailures }],
+      limit: 100,
+      serverTime: 1234,
+    }).map(({ entityId }) => entityId);
+    expect(online(0)).toContain(TESTNET_HUB_ID);
+    expect(online(3)).toEqual([]);
+  });
+
   test('debug entities reject a malformed limit instead of returning an empty list', () => {
     const relayStore = createRelayStore('debug-limit-test');
     const hubChildren = [makeHubChild()];
