@@ -1,9 +1,21 @@
 <script lang="ts">
   import { DEMO_ACCOUNTS } from '#lib/config/demo-accounts.ts';
   import { resetEverything } from '#lib/utils/control/resetEverything.ts';
+  import { walletErrorParts } from '#lib/utils/ui/walletError.ts';
+
+  let resetting = false;
+  let resetFailure: ReturnType<typeof walletErrorParts> | null = null;
 
   async function resetTestnet(): Promise<void> {
-    await resetEverything({ reason: 'testnet-tools' });
+    resetting = true;
+    resetFailure = null;
+    try {
+      await resetEverything({ reason: 'testnet-tools' });
+    } catch (error) {
+      resetFailure = walletErrorParts(error instanceof Error ? error.message : String(error));
+    } finally {
+      resetting = false;
+    }
   }
 
   const cards = [
@@ -82,13 +94,19 @@
         </a>
       {/each}
     </div>
-    <button class="reset-button" type="button" on:click={resetTestnet}>Delete local testnet data</button>
+    <button class="reset-button" type="button" disabled={resetting} on:click={resetTestnet}>Delete local testnet data</button>
+    {#if resetFailure}
+      <div class="reset-failure" role="alert">
+        <p>{resetFailure.sentence}</p>
+        {#if resetFailure.details}<code>{resetFailure.details}</code>{/if}
+      </div>
+    {/if}
   </section>
 
   <footer class="footer">
     <p>Built with bilateral consensus. Every payment is a cryptographic proof.</p>
     <div class="footer-links">
-      <a href="https://github.com/xln-finance" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/xlnfinance/xln" target="_blank" rel="noopener">GitHub</a>
       <a href="https://x.com/xlnfinance" target="_blank" rel="noopener">Twitter</a>
       <a href="/docs">Docs</a>
     </div>
@@ -267,6 +285,10 @@
     background: rgba(127, 29, 29, .16);
     cursor: pointer;
   }
+
+  .reset-button:disabled { opacity: .6; cursor: progress; }
+  .reset-failure p { color: #fca5a5; }
+  .reset-failure code { color: #71717a; font-size: 11px; overflow-wrap: anywhere; }
 
   .footer p {
     margin: 0 0 12px;

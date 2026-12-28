@@ -167,21 +167,34 @@
     return true;
   }
 
+  let requestSequence = 0;
+  let shownSequence = 0;
+
+  /** Reads the Entity of this address. A refresh leaves the shown Entity in place until its answer arrives. */
   async function fetchExplorer(): Promise<void> {
     if (!validEntityId) {
       loading = false;
       error = 'Invalid entity id format. Expected 0x + 64 hex chars.';
       return;
     }
-    loading = true;
-    error = null;
+    const requested = normalized;
+    const requestedKey = routeKey;
+    const sequence = ++requestSequence;
+    // Heights can advance faster than a read ends, so an answer is dropped only when a newer one is already shown.
+    const finish = (found: ExplorerEntity | null, problem: string | null): void => {
+      if (requestedKey !== routeKey || sequence < shownSequence) return;
+      shownSequence = sequence;
+      entity = found;
+      error = problem;
+      loading = false;
+    };
     try {
       await ensureProjectionRuntimeConnected();
       const selectedExplicitRuntime = await selectRequestedRuntime(requestedRuntimeId);
-      if (selectedExplicitRuntime || await selectEntityRuntimeFromDirectory(normalized)) {
+      if (selectedExplicitRuntime || await selectEntityRuntimeFromDirectory(requested)) {
         await ensureProjectionRuntimeConnected();
       }
-      const summaryEntity = await fetchSummaryExplorerEntity(normalized);
+      const summaryEntity = await fetchSummaryExplorerEntity(requested);
       const summaryRuntime = normalizeRuntimeId(summaryEntity?.runtimeId);
       if (
         summaryEntity &&
@@ -189,41 +202,35 @@
         summaryRuntime &&
         summaryRuntime !== currentRuntimeId()
       ) {
-        entity = summaryEntity;
+        finish(summaryEntity, null);
         return;
       }
-      let projectionError: unknown = null;
-      try {
-        const view = await refreshRuntimeView({
-          entityId: normalized,
-          accountsLimit: 8,
-          booksLimit: 8,
-        });
-        const frame = view.frame;
-        if (!frame) throw new Error('Runtime projection frame is not available.');
-        entity = buildExplorerEntity(frame, normalized);
-      } catch (err) {
-        projectionError = err;
-        entity = null;
-      }
-      if (!entity) entity = summaryEntity;
-      if (projectionError) throw projectionError;
-      if (!entity) error = 'Entity not found in runtime projection.';
+      const view = await refreshRuntimeView({
+        entityId: requested,
+        accountsLimit: 8,
+        booksLimit: 8,
+      });
+      if (!view.frame) throw new Error('Runtime projection frame is not available.');
+      const found = buildExplorerEntity(view.frame, requested) ?? summaryEntity;
+      finish(found, found ? null : 'Entity not found in runtime projection.');
     } catch (err) {
-      errorLog.log('Entity explorer projection read failed', 'Entity Explorer', { entityId: normalized, err });
-      error = err instanceof Error ? err.message : 'Failed to load entity explorer';
-      entity = null;
-    } finally {
-      loading = false;
+      errorLog.log('Entity explorer projection read failed', 'Entity Explorer', { entityId: requested, err });
+      finish(entity, err instanceof Error ? err.message : 'Failed to load entity explorer');
     }
   }
 
+  function openRoute(): void {
+    lastLoadedRouteKey = routeKey;
+    entity = null;
+    error = null;
+    loading = true;
+    void fetchExplorer();
+  }
 
   onMount(() => {
     mounted = true;
     if (entityId && routeKey !== lastLoadedRouteKey) {
-      lastLoadedRouteKey = routeKey;
-      void fetchExplorer();
+      openRoute();
     }
     const unsubscribeHeight = runtimeAdapterHeight.subscribe(() => {
       if (!mounted || !entityId || routeKey !== lastLoadedRouteKey) return;
@@ -241,8 +248,7 @@
   let validEntityId = $derived(/^0x[0-9a-f]{64}$/.test(normalized));
   $effect(() => {
     if (browser && mounted && entityId && routeKey !== lastLoadedRouteKey) {
-      lastLoadedRouteKey = routeKey;
-      fetchExplorer();
+      openRoute();
     }
   });
 </script>
