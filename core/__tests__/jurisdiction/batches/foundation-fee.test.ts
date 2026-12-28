@@ -130,3 +130,21 @@ test('a later collateral release cannot pay a fee owed in an earlier call', () =
   expect(quote(9n)).toMatchObject({ amount: 10n, insufficient: true });
   expect(quote(10n)).toMatchObject({ amount: 10n, insufficient: false });
 });
+
+test('a debt in another token blocks the operation before the fee and changes no reserves', () => {
+  const debt = {
+    tokenId: 2, debtId: 'd1', debtor: payer, creditor: first, counterparty: first, direction: 'out',
+    createdAmount: 1n, paidAmount: 0n, remainingAmount: 1n, status: 'open',
+    createdDebtIndex: 0, currentDebtIndex: 0, createdAtBlock: 1, createdSeq: 1n, createdTxHash: entity(40),
+    lastUpdatedBlock: 1, lastUpdatedTxHash: entity(40), lastEventType: 'DebtCreated',
+  } as const;
+  const draft = foundationDraft({
+    entityId: payer, height: 11, reserves: new Map([[1, 500_000n]]),
+    outDebtsByToken: new Map([[2, new Map([['d1', debt]])]]),
+    jBatchState: { ...initJBatch(), batch: draftWithTransfers(6) },
+  })!;
+  const config = { feeTokenId: 1n, feeAmount: 10n, pendingTokenId: 0n, pendingAmount: 0n, effectiveAt: 0n };
+  expect(estimateFoundationFee(draft, config, 500n)).toMatchObject({
+    blocked: 'active-debt', insufficient: false, changes: [],
+  });
+});

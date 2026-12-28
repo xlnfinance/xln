@@ -1,13 +1,30 @@
-import { expect, flowStep, test, type Page } from './test';
+import { fileURLToPath } from 'node:url';
+import { expect, flowStep, test as base, type Page } from './test';
 import { deriveRuntimeRecoveryLookupKey } from '../../core/node/storage/recovery/bundle/crypto';
+import { startWatchtower, stopWatchtower } from '../../tests/utils/tour/watchtower-daemon';
 import { enterStack, fundFromHub, readWalletCheckpoint } from './stack';
 
-/** The stand runs its own watchtower; a deployed stack names its own. */
-const TOWER_URL = process.env['UI_E2E_TOWER_URL'] || 'http://127.0.0.1:9100';
+/** Only the isolated runner leases a port. A configured or shared tower belongs to the stand. */
+const test = base.extend<{ towerUrl: string }>({
+  towerUrl: async ({}, use) => {
+    const configured = process.env['UI_E2E_TOWER_URL'];
+    if (configured || !process.env['E2E_WATCHTOWER_PORT']) {
+      await use(configured || 'http://127.0.0.1:9100');
+      return;
+    }
+
+    const child = await startWatchtower(fileURLToPath(new URL('../../', import.meta.url)));
+    try {
+      await use(child.baseUrl);
+    } finally {
+      await stopWatchtower(child);
+    }
+  },
+});
 
 /** The tower's own answer, asked from outside the browser: it must hold a bundle under our blind lookup key. */
-async function towerHolds(lookupKey: string): Promise<{ available: boolean; height: number; storedBytes: number }> {
-  const response = await fetch(`${TOWER_URL}/api/recovery/discover`, {
+async function towerHolds(towerUrl: string, lookupKey: string): Promise<{ available: boolean; height: number; storedBytes: number }> {
+  const response = await fetch(`${towerUrl}/api/recovery/discover`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ lookupKey }),
@@ -51,7 +68,7 @@ const NOT_BACKED_UP = 'Not backed up: your balance is on this device only';
 test(
   'shows signed Account protection and tower receipts, then opens Desk and Pay through the palette',
   { tag: '@functional' },
-  async ({ page }, testInfo) => {
+  async ({ page, towerUrl }, testInfo) => {
     test.setTimeout(90_000);
     const pageErrors: string[] = [];
     page.on('pageerror', error => pageErrors.push(error.message));
@@ -88,7 +105,7 @@ test(
     // The watchtower the tour promises: nobody is watching until the person names a tower,
     // and "protecting you" is the tower's own answer, not a saved preference.
     const lookupKey = deriveRuntimeRecoveryLookupKey(wallet.runtimeId, wallet.phrase);
-    expect(await towerHolds(lookupKey), 'a fresh wallet is not backed up anywhere').toMatchObject({ available: false });
+    expect(await towerHolds(towerUrl, lookupKey), 'a fresh wallet is not backed up anywhere').toMatchObject({ available: false });
     await expect(page.getByTestId('sovereignty-watchtower')).toHaveAttribute('data-covered', 'no');
     await expect(page.getByTestId('watchtower-state')).toHaveText(NOT_BACKED_UP);
     await expect(page.getByTestId('watchtower-coverage-lastresort')).toContainText(
@@ -102,7 +119,7 @@ test(
     }
     await page.setViewportSize(usual);
     await flowStep('Add a tower.');
-    await page.getByTestId('watchtower-url').fill(TOWER_URL);
+    await page.getByTestId('watchtower-url').fill(towerUrl);
     await page.getByTestId('watchtower-add').click();
     await expect(page.getByTestId('sovereignty-watchtower')).toHaveAttribute('data-covered', 'yes', {
       timeout: 30_000,
@@ -110,7 +127,7 @@ test(
     await expect(page.getByTestId('watchtower-row')).toHaveCount(1);
     await expect(page.getByTestId('watchtower-row')).toContainText('keeps your state #');
     await expect(page.getByTestId('watchtower-state')).toHaveText(/^Backed up .+ · Watchtower$/);
-    const stored = await towerHolds(lookupKey);
+    const stored = await towerHolds(towerUrl, lookupKey);
     expect(stored.available, 'the tower now holds this wallet under its blind lookup key').toBe(true);
     expect(stored.height).toBeGreaterThanOrEqual(before.frame.height);
     expect(stored.storedBytes).toBeGreaterThan(0);
@@ -118,7 +135,7 @@ test(
       `#${stored.height.toLocaleString('en-US')}`,
     );
     await expect(page.getByTestId('watchtower-coverage-accounts')).toContainText(String(before.accounts.length));
-    console.log(`WATCHTOWER_BACKUP tower=${TOWER_URL} height=${stored.height} storedBytes=${stored.storedBytes}`);
+    console.log(`WATCHTOWER_BACKUP tower=${towerUrl} height=${stored.height} storedBytes=${stored.storedBytes}`);
     const appointmentResponse = page.waitForResponse(
       response =>
         response.request().method() === 'PUT' &&

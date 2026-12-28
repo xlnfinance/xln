@@ -63,6 +63,8 @@ export async function requestCreditFacility(
   notice('Credit officer is checking committed account history…');
   const decision = await transport.postJson('/api/credit-officer/approve', proof);
   transport.assertCurrent?.();
+  // The signed request still goes to the bank for a person to decide. No automatic grant will arrive.
+  if (decision['success'] === true && decision['approved'] === false && decision['reason'] === 'FACILITY_REVOKED') return false;
   if (decision['approved'] !== true) throw new Error(`Credit officer denied: ${String(decision['reason'])}`);
   notice('Credit officer submitted approval. Waiting for hub commitment…');
   return true;

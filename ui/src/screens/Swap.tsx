@@ -344,7 +344,7 @@ export function Swap() {
       : null,
     [parsedGive, limit, sameToken, giveTokenId, wantTokenId, dimensions],
   );
-  const wantText = limitText === null ? typedWantText : atLimit ? amountInputText(atLimit.effectiveWant, wantMeta.decimals) : '';
+  const wantText = limit.kind === 'empty' ? typedWantText : atLimit ? amountInputText(atLimit.effectiveWant, wantMeta.decimals) : '';
   // Cross amounts require an explicit minimum or an explicit price.
   const impliedWantText = useMemo(() => {
     if (!assetsReady || mode === 'cross' || !book || limit.kind !== 'empty' || wantText.trim() || !giveText.trim()) return '';

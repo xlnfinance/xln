@@ -55,6 +55,9 @@ export const useReceipts = create<ReceiptState>((set, get) => ({
 				{ id, atMs: now, ambiguous: overlaps },
 			];
 			return {
+				// Retire the previous notice before the first await. Only a committed event
+				// can offer another receipt. Leave any document already open untouched.
+				latest: null,
 				pendingSubmissions: {
 					...state.pendingSubmissions,
 					[key]: nextList,

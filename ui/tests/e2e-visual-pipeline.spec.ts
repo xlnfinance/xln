@@ -133,8 +133,9 @@ function writeGallery(auditDir: string, shots: ShotRecord[], baseUrl: string): v
   writeFileSync(join(auditDir, 'index.html'), html);
 }
 
-test('entry-to-exit visual audit captures all screens in light, dark, and mobile without errors or overflow', { tag: '@functional' }, async ({ page }, info) => {
-  const baseUrl = (process.env['UI_E2E_BASE_URL'] || 'http://localhost:8080/ui/').replace(/\/?$/, '/');
+test('entry-to-exit visual audit captures all screens in light, dark, and mobile without errors or overflow', { tag: '@functional' }, async ({ page, baseURL }, info) => {
+  if (!baseURL) throw new Error('VISUAL_AUDIT_BASE_URL_REQUIRED');
+  const baseUrl = baseURL.replace(/\/?$/, '/');
   const auditDir = process.env['XLN_VISUAL_AUDIT_DIR'] || join(info.outputDir, 'visual-audit');
   mkdirSync(auditDir, { recursive: true });
 

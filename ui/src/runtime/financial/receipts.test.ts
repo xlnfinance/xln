@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
+import { directPaymentReceipts } from '@xln/core/node/api/runtime-adapter/read/direct-payment-receipts';
 import { paymentSubmissionKey } from './payment-receipt-view';
 import { useReceipts } from './receipt-state';
 import { outcomeNotice } from './outcomes';
@@ -23,6 +24,50 @@ test('committed payments notify without opening a receipt or replacing one the u
   useReceipts.getState().close();
   expect(useReceipts.getState().latest?.height).toBe(11);
   expect(useReceipts.getState().opened).toBeNull();
+});
+
+test('starting a payment retires the previous credit notice until a new receipt commits', () => {
+  const payer = '0x' + '11'.repeat(32);
+  const hub = '0x' + '22'.repeat(32);
+  const [credit] = directPaymentReceipts({
+    message: 'AccountFrameReceived', id: 1, level: 'info', category: 'system', timestamp: 1234,
+    data: {
+      entityId: payer, counterpartyId: hub, accountFrameHash: '0x' + '33'.repeat(32),
+      accountTxs: [{ type: 'direct_payment', data: {
+        fromEntityId: hub, toEntityId: payer, tokenId: 1, amount: 100_000_000n, deliveryMode: 'direct', route: [payer],
+      } }],
+    },
+  });
+  expect(credit?.message).toBe('DirectPaymentReceived');
+  const receipts = useReceipts.getState;
+  receipts().show({ runtimeId: 'runtime', height: 10, name: 'DirectPaymentReceived', data: credit?.data ?? {} });
+  expect(receipts().latest?.data['amount']).toBe('100000000');
+
+  const key = paymentSubmissionKey(payer, hub, 1, '25000000');
+  receipts().markSubmitted(key);
+  expect(receipts().latest).toBeNull();
+  expect(receipts().opened).toBeNull();
+  expect(receipts().pendingSubmissions[key]).toHaveLength(1);
+
+  receipts().show({
+    runtimeId: 'runtime', height: 12, name: 'HtlcFinalized',
+    data: { fromEntity: payer, toEntity: hub, amount: '25000000', tokenId: 1, hashlock: '0x' + '44'.repeat(32) },
+  });
+  receipts().open();
+  expect(receipts().opened).toMatchObject({ name: 'HtlcFinalized', height: 12, data: { amount: '25000000' } });
+  expect(receipts().pendingSubmissions[key]).toBeUndefined();
+});
+
+test('starting another payment keeps the open receipt and allows fresh incoming notices', () => {
+  useReceipts.getState().show(event(10));
+  useReceipts.getState().open();
+  useReceipts.getState().show(event(11));
+  useReceipts.getState().markSubmitted(paymentSubmissionKey('alice', 'bob', 1, '25000000'));
+  expect(useReceipts.getState().opened?.height).toBe(10);
+  expect(useReceipts.getState().latest).toBeNull();
+  useReceipts.getState().show(event(12));
+  expect(useReceipts.getState().latest?.height).toBe(12);
+  expect(useReceipts.getState().opened?.height).toBe(10);
 });
 
 test('owner switch clears both the notification and an explicitly opened receipt', () => {

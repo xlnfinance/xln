@@ -22,6 +22,7 @@ export type CreditFacts = {
   repaid: number;
   adverse: boolean;
   epochChanged: boolean;
+  facilityRevoked: boolean;
   /** What the borrower may owe besides this request once it is approved. */
   exposureUsd: bigint;
 };
@@ -61,6 +62,8 @@ export function scoreCredit(request: CreditRequest, facts: CreditFacts, spentUsd
           ? 'BORROWER_LIMIT'
           : spentUsd + usd > CREDIT_POLICY.dailyCapUsd || hubSpentUsd + usd > CREDIT_POLICY.hubDailyCapUsd
             ? 'DAILY_LIMIT'
-            : null;
+            : facts.facilityRevoked
+              ? 'FACILITY_REVOKED'
+              : null;
   return { approved: reason === null, reason, usd, limitUsd, bits: creditDifficulty(usd) };
 }

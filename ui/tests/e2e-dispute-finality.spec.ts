@@ -306,7 +306,7 @@ for (const shortfall of [false, true])
         if (shortfall) {
           await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k');
           await page.getByTestId('palette-input').fill('desk');
-          await page.getByRole('option', { name: 'Desk all accounts in one table', exact: true }).click();
+          await page.getByRole('option', { name: 'Trading desk all accounts in one table', exact: true }).click();
           const row = page.getByTestId('desk-table').locator('tbody tr').filter({ hasText: 'USDC' }).filter({ hasText: 'closed' });
           await expect(row.getByRole('cell').nth(5)).toHaveText('0.00 · 0.00');
           await expect(row.getByRole('cell').nth(6)).toHaveText('—');

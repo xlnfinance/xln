@@ -108,6 +108,20 @@ test('scoring reads real committed account evidence, excludes bank funding, and 
     expect(settled.accountRoot).not.toBe(initial.accountRoot);
     // Client-supplied history is not among the reader's inputs.
     expect(initial.facts.volumeUsd).toBe(0n);
+    // The bank can stop automatic renewals for one term and later allow them again.
+    const decide = async () => scoreCredit(request, (await readCreditEvidence(adapter, request, now, ledger)).facts, 0n);
+    const setLimit = (termId: '1h' | '1d', maxPrincipal: bigint, expiresAt: number) => command(env, bank, {
+      type: 'lendingApprove',
+      data: { borrowerEntityId: saver.entityId, tokenId: request.tokenId, termId, maxPrincipal, expiresAt },
+    });
+    await setLimit('1d', 0n, 0);
+    expect((await decide()).approved).toBe(true);
+    for (const expiry of [0, now + 3_600_000]) {
+      await setLimit('1h', 0n, expiry);
+      expect(await decide()).toMatchObject({ approved: false, reason: 'FACILITY_REVOKED' });
+    }
+    await setLimit('1h', 1000n, now + 3_600_000);
+    expect((await decide()).approved).toBe(true);
     // A withdrawal by agreement keeps the borrower; only a dispute starts an epoch that a person must review.
     const hub = replica(env, bank);
     const account = hub.state.accounts.get(saver.entityId);

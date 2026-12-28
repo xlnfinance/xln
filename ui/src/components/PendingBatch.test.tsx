@@ -66,9 +66,13 @@ test('a stuck sent batch can be re-sent while a new draft waits behind it', asyn
     expect(quarantined).toContain('signing it again would move that part twice');
     expect(quarantined).toContain('Claim a locked payment');
     expect(quarantined).toContain('batch-sign-again');
+    expect(quarantined).toContain('Checking the Foundation fee');
+    expect(quarantined.match(/<button[^>]*data-testid="batch-sign-again"[^>]*>/)?.[0]).toContain('disabled');
     expect(quarantined).toContain('batch-remove-sent');
     expect(quarantined).not.toContain('Re-send');
   }
+  const editable = render({ batch: createEmptyBatch(), sentBatch: { ...priced, terminalFailure: replaced.terminalFailure } });
+  expect(editable).toContain('Return to draft');
   // Before signing, the person reads whom each dispute step is against.
   const [first, second, third] = ['11', '22', '33'].map(byte => `0x${byte.repeat(32)}`) as [string, string, string];
   const disputes = {
@@ -166,7 +170,13 @@ test('a J-batch that waits here is never called sent', async () => {
 
 test('the Foundation quote shows exact net amounts only on its own draft', async () => {
   installBrowser();
-  const { currentFoundationFee, FoundationFee } = await import('./PendingBatch');
+  const { currentFoundationFee, feeReserveWarning, FoundationFee } = await import('./PendingBatch');
+  const beforeSend: Pick<JGasCheck, 'foundationFee' | 'sentFoundationFee'> = {
+    foundationFee: { entityId: 'payer', height: 10, estimate: null },
+  };
+  expect(currentFoundationFee(beforeSend.sentFoundationFee, 'payer', 11)).toBe('pending');
+  expect(currentFoundationFee(beforeSend.foundationFee, 'payer', 11)).toBe('pending');
+  expect(currentFoundationFee({ entityId: 'payer', height: 9, estimate: null }, 'payer', 9)).toBeNull();
   const catalog = [
     { tokenId: asTokenId(1), symbol: 'USDC', name: 'USD Coin', decimals: asTokenDecimals(6) },
     { tokenId: asTokenId(3), symbol: 'USDT', name: 'Tether USD', decimals: asTokenDecimals(6) },
@@ -176,6 +186,8 @@ test('the Foundation quote shows exact net amounts only on its own draft', async
     changes: [{ tokenId: 3, delta: -1_000_000n }, { tokenId: 1, delta: -10_001n }],
   };
   const quote = { entityId: 'payer', height: 9, estimate };
+  expect(feeReserveWarning({ ...estimate, blocked: 'active-debt' })).toContain('unpaid debt');
+  expect(feeReserveWarning({ ...estimate, insufficient: true })).toContain('Foundation fee');
   const html = renderToStaticMarkup(<FoundationFee catalog={catalog} fee={currentFoundationFee(quote, 'payer', 9)} />);
   expect(html).toContain('0.010001 USDC');
   expect(html).toContain('1.00 USDT');

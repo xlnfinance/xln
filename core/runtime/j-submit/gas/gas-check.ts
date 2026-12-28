@@ -68,6 +68,7 @@ type CommittedGasFacts = Pick<JGasCheck, 'failure' | 'deadline' | 'failedReveals
   draft: ReturnType<typeof foundationDraft>;
   sentDraft: ReturnType<typeof foundationDraft>;
   draftIdentity: { entityId: string; height: number } | null;
+  sentIdentity: { entityId: string; height: number } | null;
   signerPays: boolean;
 };
 
@@ -138,6 +139,7 @@ export const collectGasFacts = (env: RuntimeReplica, replica: EntityReplica): Co
     gasUnits: gasOfEach(state),
     draft: foundationDraft(state),
     sentDraft: sent ? foundationDraft(state, sent) : null,
+    sentIdentity: sent ? { entityId: state.entityId, height: state.height } : null,
     draftIdentity: draft && !isBatchEmpty(draft) ? { entityId: state.entityId, height: state.height } : null,
     signerPays: ((sent ?? draft)?.externalTokenToReserve.length ?? 0) > 0,
     failure: failure && !onlyWaits ? {
@@ -188,11 +190,13 @@ const withinAnswerTime = async <T>(read: Promise<T>): Promise<T | null> => {
 };
 
 export const readGasCheck = async (
-  { adapter, signerId, leads, wires, gasUnits, signerPays, draft, sentDraft, draftIdentity, ...known }: CommittedGasFacts,
+  { adapter, signerId, leads, wires, gasUnits, signerPays, draft, sentDraft, draftIdentity, sentIdentity, ...known }: CommittedGasFacts,
 ): Promise<JGasCheck> => {
   const unknown = { ...known, native: null, needed: null, price: null, sponsored: false };
-  const readFee = async (projection: CommittedGasFacts['draft']): Promise<FoundationQuote | undefined> => {
-    if (!projection) return undefined;
+  const readFee = async (
+    projection: CommittedGasFacts['draft'], identity: CommittedGasFacts['draftIdentity'],
+  ): Promise<FoundationQuote | undefined> => {
+    if (!projection) return identity ? { ...identity, estimate: null } : undefined;
     const { entityId, height } = projection;
     if (adapter) {
       // A zero charge is a valid answer. A late or failed RPC leaves the charge unknown.
@@ -224,8 +228,8 @@ export const readGasCheck = async (
   };
   const [result, foundationFee, sentFoundationFee] = await Promise.all([
     gas().catch((error: unknown) => ({ ...unknown, chainError: error instanceof Error ? error.message : String(error) })),
-    draft ? readFee(draft) : draftIdentity ? { ...draftIdentity, estimate: null } : undefined,
-    readFee(sentDraft),
+    readFee(draft, draftIdentity),
+    readFee(sentDraft, sentIdentity),
   ]);
   return {
     ...result,

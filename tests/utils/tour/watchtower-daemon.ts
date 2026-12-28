@@ -28,8 +28,8 @@ async function waitForTowerHealth(baseUrl: string, timeoutMs = 20_000): Promise<
   throw new Error(`Watchtower did not become healthy at ${baseUrl}`);
 }
 
-export async function startWatchtower(): Promise<WatchtowerChild> {
-  const port = Number(process.env.E2E_WATCHTOWER_PORT);
+export async function startWatchtower(repoRoot = process.cwd()): Promise<WatchtowerChild> {
+  const port = Number(process.env['E2E_WATCHTOWER_PORT']);
   if (!Number.isSafeInteger(port) || port <= 0 || port > 65_535) throw new Error('RECOVERY_LEASED_TOWER_PORT_REQUIRED');
   const dbRoot = await mkdtemp(join(tmpdir(), 'xln-watchtower-e2e-'));
   const proc = spawn(
@@ -46,7 +46,7 @@ export async function startWatchtower(): Promise<WatchtowerChild> {
       String(4 * 1024 * 1024),
     ],
     {
-      cwd: process.cwd(),
+      cwd: repoRoot,
       // This leased loopback daemon uses Anvil and a disposable test database.
       env: { ...process.env, USE_ANVIL: 'true', XLN_WATCHTOWER_PRIVATE_KEY: '' },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -55,13 +55,14 @@ export async function startWatchtower(): Promise<WatchtowerChild> {
   proc.stdout?.on('data', chunk => process.stdout.write(`[watchtower] ${chunk.toString()}`));
   proc.stderr?.on('data', chunk => process.stderr.write(`[watchtower] ${chunk.toString()}`));
   const baseUrl = `http://127.0.0.1:${port}`;
+  const child = { process: proc, baseUrl, dbRoot };
   try {
     await waitForTowerHealth(baseUrl);
+    return child;
   } catch (error) {
-    proc.kill('SIGKILL');
+    await stopWatchtower(child);
     throw error;
   }
-  return { process: proc, baseUrl, dbRoot };
 }
 
 export async function stopWatchtower(child: WatchtowerChild | null): Promise<void> {

@@ -34,6 +34,7 @@ const facts: CreditFacts = {
   repaid: 0,
   adverse: false,
   epochChanged: false,
+  facilityRevoked: false,
   exposureUsd: 0n,
 };
 
@@ -61,6 +62,8 @@ test('mainnet, adverse history, outstanding exposure and daily cap deny explicit
   expect(scoreCredit(request, { ...facts, chainId: 1 }, 0n).reason).toBe('TESTNET_ONLY');
   expect(scoreCredit(request, { ...facts, epochChanged: true }, 0n).reason).toBe('ACCOUNT_EPOCH_REVIEW_REQUIRED');
   expect(scoreCredit(request, { ...facts, adverse: true }, 0n).reason).toBe('DEFAULT_OR_DISPUTE');
+  expect(scoreCredit(request, { ...facts, facilityRevoked: true }, 0n)).toMatchObject({ approved: false, reason: 'FACILITY_REVOKED' });
+  expect(scoreCredit(request, { ...facts, facilityRevoked: true }, CREDIT_POLICY.dailyCapUsd).reason).toBe('DAILY_LIMIT');
   expect(scoreCredit(request, { ...facts, exposureUsd: 1n }, 0n).reason).toBe('BORROWER_LIMIT');
   expect(scoreCredit(request, facts, CREDIT_POLICY.dailyCapUsd).reason).toBe('DAILY_LIMIT');
 });

@@ -109,6 +109,15 @@ function creditFacts(
     exposureUsd: creditExposureUsd(book, now, request, reservedUsd),
     repaid: loans.filter(row => row.status === 'repaid' && row.updatedAt <= row.dueAt).length,
     epochChanged: !sameDisputeEpoch(account.state.jNonce, 0),
+    // A zero limit stops new loans until the bank grants a new line, even when expiresAt is zero.
+    facilityRevoked: book.facilities.some(row =>
+      row.maxPrincipal === 0n &&
+      row.borrowerEntityId === request.borrowerEntityId &&
+      creditFacilityKey(row) === creditFacilityKey(request) &&
+      row.chainId === account.state.domain.chainId &&
+      row.depositoryAddress === account.state.domain.depositoryAddress &&
+      sameDisputeEpoch(row.jNonce, account.state.jNonce)
+    ),
     adverse:
       account.status !== 'active' ||
       Boolean(account.activeDispute) ||

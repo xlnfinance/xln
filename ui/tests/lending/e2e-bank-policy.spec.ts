@@ -98,7 +98,11 @@ test(
       await submitLoanRequest(page, '1 day', '2');
       await expect(page.getByTestId('bank-answer')).toHaveAttribute('data-status', 'open');
       await expect(page.getByTestId('lending-request-status')).toHaveCount(0);
-      await expect.poll(readPolicy).toMatchObject({ loans: [] });
+      await expect.poll(readPolicy).toMatchObject({
+        facilities: expect.arrayContaining([expect.objectContaining({ ...facility, maxPrincipal: '0' })]),
+        requests: expect.arrayContaining([expect.objectContaining({ ...facility, amount: '1000000', status: 'open' })]),
+        loans: [],
+      });
       await expect
         .poll(async () => {
           const account = await readAccount(page, ids);

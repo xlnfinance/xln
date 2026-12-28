@@ -100,17 +100,25 @@ export const currentFoundationFee = (quote: JGasCheck['foundationFee'], entity: 
  * A stale result never authorizes a price. The signer sees an explicit unconfirmed-fee action. */
 function useFoundationQuote(
 	quote: JGasCheck['foundationFee'], entity: string, height: number | undefined, error: string | null,
+	activeKey: string | null,
 ) {
-	const fee = error ? 'unavailable' : currentFoundationFee(quote, entity, height);
+	const fee = !activeKey ? null : error ? 'unavailable' : currentFoundationFee(quote, entity, height);
 	const pending = fee === 'pending';
 	const [expired, setExpired] = useState('');
 	useEffect(() => {
 		setExpired('');
-		if (!pending) return;
-		const timer = setTimeout(() => setExpired(entity), 5_000);
+		if (!pending || !activeKey) return;
+		const timer = setTimeout(() => setExpired(activeKey), 5_000);
 		return () => clearTimeout(timer);
-	}, [pending, entity]);
-	return pending && expired === entity ? 'unavailable' as const : fee;
+	}, [pending, activeKey]);
+	return pending && expired === activeKey ? 'unavailable' as const : fee;
+}
+
+export function feeReserveWarning(fee: ReturnType<typeof currentFoundationFee>): string | null {
+	if (!fee || typeof fee !== 'object') return null;
+	if (fee.blocked === 'active-debt') return 'An unpaid debt blocks this transfer. Check all tokens and settle the remaining debts before signing.';
+	if (fee.blocked) return 'Check the reserve operations before signing. This batch would revert.';
+	return fee.insufficient ? 'Your available Reserve after these operations cannot cover the Foundation fee.' : null;
 }
 
 export function FoundationFee({ fee, catalog }: { fee: ReturnType<typeof currentFoundationFee>; catalog: readonly TokenCatalogEntry[] }) {
@@ -284,9 +292,14 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 	const feeRead = useChainRead<JFeeQuote>('j-fee', sentCount > 0 && !replaced ? wallet.entityId : null);
 	const gasRead = useChainRead<JGasCheck>('j-gas', wallet.entityId);
 	const height = wallet.frame?.activeEntity?.core?.height;
-	const foundation = useFoundationQuote(gasRead.data?.foundationFee, wallet.entityId, height, gasRead.error);
-	const sentQuote = useFoundationQuote(gasRead.data?.sentFoundationFee, wallet.entityId, height, gasRead.error);
-	const sentFee = gasRead.data && !gasRead.data.sentFoundationFee && !gasRead.error ? null : sentQuote;
+	const foundation = useFoundationQuote(
+		gasRead.data?.foundationFee, wallet.entityId, height, gasRead.error,
+		draftCount ? `${wallet.entityId}:draft:${draftCount}` : null,
+	);
+	const sentFee = useFoundationQuote(
+		gasRead.data?.sentFoundationFee, wallet.entityId, height, gasRead.error,
+		sentCount ? `${wallet.entityId}:sent:${state?.sentBatch?.batchHash}` : null,
+	);
 	// The network said no, for good or at every attempt, so only the person can go on: sign it again or take it away.
 	const failure = gasRead.data?.failure;
 	const refused = sentCount > 0 && Boolean(failure?.final || failure?.refused);
@@ -332,10 +345,10 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 	const feeCatalog = catalogForDepository(externalWallet, tokenCatalog, jurisdiction?.depositoryAddress, chainId);
 	const speedUpCost = feeRead.data ? formatFee(BigInt(feeRead.data.ceilingFeeWei), nativeGasAsset(chainId)) : '';
 	const gasNow = gasRead.data;
-	const sentShort = sentFee && typeof sentFee === 'object' && sentFee.insufficient;
-	const short = foundation && typeof foundation === 'object' && foundation.insufficient;
+	const returnsToDraft = Boolean(sentBatch?.feeOverrides && !hasDisputeSteps(sentBatch.batch));
+	const sentWarning = feeReserveWarning(sentFee);
 	const warning = mode === 'draft'
-		? reserveWarning(reservePreview(wallet)) ?? (short ? 'Your available Reserve after these operations cannot cover the Foundation fee.' : null)
+		? reserveWarning(reservePreview(wallet)) ?? feeReserveWarning(foundation)
 		: null;
 	const price = sentCount === 0 ? gasNow?.price ?? null : null;
 	const fee = price && gasFee(price, pick);
@@ -443,7 +456,7 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 					: action === 'broadcast'
 						? 'Sent. Waiting for the Jurisdiction to confirm.'
 						: action === 'sign-again'
-							? sentBatch?.feeOverrides && !hasDisputeSteps(sentBatch.batch) ? 'Choose a price and sign it again' : 'Signed and sent again'
+							? returnsToDraft ? 'Choose a price and sign it again' : 'Signed and sent again'
 							: action === 'remove-sent'
 								? 'J-batch removed'
 								: 'Sent again with a higher fee',
@@ -470,7 +483,7 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 						</p>
 					) : gas}
 					<FoundationFee fee={sentFee} catalog={feeCatalog} />
-					{sentShort ? <p role="alert" className="note issue">Your available Reserve cannot cover this batch’s Foundation fee.</p> : null}
+					{sentWarning ? <p role="alert" className="note issue">{sentWarning}</p> : null}
 					<BatchFeeWarning read={feeRead} />
 					{activeSpeedUp ? (
 						<div className="batch-speed-confirm" role="alertdialog" aria-label="Confirm higher fee" data-testid="batch-speedup-confirm">
@@ -485,8 +498,9 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 					) : null}
 					<div className="batch-actions">
 						{replaced || refused || isHeld ? (
-							<button type="button" className="btn sign" disabled={busy !== null || !commandReady || sentFee === 'pending' || Boolean(sentShort)} onClick={() => void run('sign-again')} data-testid="batch-sign-again">
-								{busy === 'sign-again' ? 'Signing…' : sentFee === 'unavailable' ? 'Sign again with unconfirmed fee' : 'Sign again'}
+							<button type="button" className="btn sign" disabled={busy !== null || !commandReady || (!returnsToDraft && (sentFee === 'pending' || Boolean(sentWarning)))} onClick={() => void run('sign-again')} data-testid="batch-sign-again">
+								{returnsToDraft ? (busy === 'sign-again' ? 'Returning…' : 'Return to draft')
+									: busy === 'sign-again' ? 'Signing…' : sentFee === 'unavailable' ? 'Sign again with unconfirmed fee' : 'Sign again'}
 							</button>
 						) : null}
 						{replaced || refused ? (

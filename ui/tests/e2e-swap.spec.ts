@@ -153,6 +153,9 @@ async function swapAndLock(page: Page, screenshot: string) {
     await expect(submit).toBeEnabled();
     await want.fill('0.0125');
   }
+  await limit.fill('2500.5');
+  await limit.clear();
+  await expect(want).toHaveValue('0.0125');
   await limit.fill('0.0001');
   await expect(limit).toHaveAttribute('aria-invalid', 'false');
   await limit.fill('2500.5');

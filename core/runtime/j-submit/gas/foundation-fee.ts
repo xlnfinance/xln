@@ -21,6 +21,7 @@ type Draft = {
   height: number;
   charges: number;
   maxFeeByToken: Map<number, bigint>;
+  blocked?: 'active-debt' | 'reserve';
   reserveChanges: Map<number, bigint>;
 };
 
@@ -78,7 +79,8 @@ export const foundationDraft = (
       }
     },
   );
-  if (result.issues.length) maxFeeByToken.clear();
+  const issue = result.issues[0];
+  if (issue) return { ...draft, blocked: issue.blockedByActiveDebt ? 'active-debt' : 'reserve' };
   for (const id of new Set([...state.reserves.keys(), ...result.reservesByToken.keys()])) {
     const delta = (result.reservesByToken.get(id) ?? 0n) - (state.reserves.get(id) ?? 0n);
     if (delta) reserveChanges.set(id, delta);
@@ -99,9 +101,9 @@ export const estimateFoundationFee = (draft: Draft, config: FeeSchedule, blockTi
   } : undefined;
   if (!amount && !upcoming) return null;
   const changes = new Map(draft.reserveChanges);
-  if (amount) changes.set(tokenId, (changes.get(tokenId) ?? 0n) - amount);
-  const insufficient = (draft.maxFeeByToken.get(tokenId) ?? 0n) < unitFee;
-  return { tokenId, amount, insufficient, ...(upcoming ? { upcoming } : {}), changes: Array.from(changes, ([id, delta]) => ({ tokenId: id, delta })) };
+  if (amount && !draft.blocked) changes.set(tokenId, (changes.get(tokenId) ?? 0n) - amount);
+  const insufficient = !draft.blocked && (draft.maxFeeByToken.get(tokenId) ?? 0n) < unitFee;
+  return { tokenId, amount, insufficient, ...(draft.blocked ? { blocked: draft.blocked } : {}), ...(upcoming ? { upcoming } : {}), changes: Array.from(changes, ([id, delta]) => ({ tokenId: id, delta })) };
 };
 
 export const readFoundationFee = async (adapter: JAdapter, draft: Draft) => {

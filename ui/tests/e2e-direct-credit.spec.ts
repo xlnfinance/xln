@@ -234,7 +234,7 @@ test(
       // Check Desk MML exposure ($10.00 = 0.5 * $20 unsecured commercial obligation).
       await b.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k');
       await b.getByTestId('palette-input').fill('desk');
-      await b.getByRole('option', { name: 'Desk all accounts in one table', exact: true }).click();
+      await b.getByRole('option', { name: 'Trading desk all accounts in one table', exact: true }).click();
       await expect(b.getByTestId('desk-revenue')).toContainText('$10.00', WAIT);
 
       await flowStep('Both reload and unlock.');
