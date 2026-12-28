@@ -30,6 +30,9 @@ export const ownTransactions = (marks: BatchMarks): Set<string | undefined> =>
 
 type Outcome = Pick<Movement, 'tone' | 'state' | 'txHash'> & Partial<Pick<Movement, 'detail'>>;
 
+/** Never "not sent yet" here: a person would send the money a second time. */
+const UNKNOWN: Outcome = { tone: 'pending', state: 'result not loaded', txHash: null, detail: 'The record of its J-batch is not loaded on this page. Open Activity without a search to see how it ended.' };
+
 /**
  * Only one batch may be on its way at a time. A move drafted while another one travels
  * waits for that one to end; the next batch sent after it carries the move.
@@ -73,14 +76,14 @@ function externalAddress(value: string | null): string | null {
 const MOVE_TYPES = new Set(['e2r', 'r2c', 'r2r', 'r2e']);
 
 /** A deposit, withdrawal or reserve transfer with the fate of its batch; null for any other record. */
-export function reserveMove(movement: Movement, marks: BatchMarks): Movement | null {
+export function reserveMove(movement: Movement, marks: BatchMarks, marksKnown = true): Movement | null {
 	const rawType = movement.events[0]?.rawType ?? '';
 	const fromAccount = rawType === 'settle_propose' && movement.amount !== null;
 	if (!fromAccount && !MOVE_TYPES.has(rawType)) return null;
 	const address = externalAddress(movement.counterpartyId);
 	return {
 		...movement,
-		...((fromAccount ? refusal(movement, marks) : null) ?? outcome(movement.height, marks.filter(mark => !refused(mark)))),
+		...(marksKnown ? (fromAccount ? refusal(movement, marks) : null) ?? outcome(movement.height, marks.filter(mark => !refused(mark))) : UNKNOWN),
 		technical: false,
 		...(fromAccount ? { title: address ? 'Withdrew' : movement.direction === 'out' ? 'Sent from account' : 'Moved out of account', kind: 'onchain' as const } : {}),
 		...(address ? { counterpartyId: null, address } : {}),

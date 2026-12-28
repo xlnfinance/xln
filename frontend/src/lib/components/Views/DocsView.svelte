@@ -124,6 +124,8 @@
   let isLoadingDoc = $state(false);
   let currentDoc = $state<DocEntry | null>(null);
   let currentDocId = $state('');
+  /** The document whose last request failed. */
+  let failedDocId = $state('');
   let renderedHtml = $state('');
   let headings = $state<TocHeading[]>([]);
   let prevNav = $state<{ label: string; docId: string } | null>(null);
@@ -342,6 +344,7 @@
 
     isLoadingDoc = true;
     loadError = '';
+    failedDocId = '';
 
     try {
       const response = await fetch(`/docs-catalog/${doc.path}`, { cache: 'no-store' });
@@ -362,6 +365,7 @@
       renderedHtml = await renderMarkdown(doc, prepared.markdown);
     } catch (error) {
       loadError = `Failed to load document: ${errorMessage(error)}`;
+      failedDocId = docId;
       renderedHtml = '';
       headings = [];
     } finally {
@@ -435,7 +439,8 @@
   $effect(() => {
     if (!manifest || !browser) return;
     const nextDocId = getDocById(requestedDocId) ? requestedDocId : 'readme';
-    if (nextDocId !== currentDocId && !isLoadingDoc) {
+    // A failed document waits for the person: asked again at once, it would be asked without end.
+    if (nextDocId !== currentDocId && nextDocId !== failedDocId && !isLoadingDoc) {
       void loadDoc(nextDocId);
     }
   });
@@ -521,7 +526,10 @@
     </div>
 
     {#if loadError}
-      <div class="state-box error" data-testid="docs-error">{loadError}</div>
+      <div class="state-box error" data-testid="docs-error">
+        {loadError}
+        {#if failedDocId}<button type="button" data-testid="docs-retry" onclick={() => void loadDoc(failedDocId)}>Try again</button>{/if}
+      </div>
     {:else if isLoadingManifest || isLoadingDoc || !currentDoc}
       <div class="state-box loading" data-testid="docs-loading">Loading docs...</div>
     {:else}

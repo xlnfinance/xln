@@ -131,11 +131,12 @@
   <section class="panel">
     {#if loading}
       <div class="empty">Loading profiles...</div>
-    {:else if error}
+    {:else if error && entities.length === 0}
       <div class="empty error">{error}</div>
     {:else if visibleEntities.length === 0}
       <div class="empty">No profiles found.</div>
     {:else}
+      {#if error}<div class="empty error" role="status">{error}</div>{/if}
       <div class="list">
         {#each visibleEntities as entity}
           <article class="row">

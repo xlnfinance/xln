@@ -468,27 +468,33 @@ export function OpenAccountSheet({ wallet, invitation, onClose }: {
           {autoCollateral ? (
             <div className="fade-in">
               <div className="field-row" style={{ marginTop: 8 }}>
-                <input
-                  className="input"
-                  placeholder="Soft limit"
-                  inputMode="decimal"
-                  value={limits.soft}
-                  onChange={event => setEdited(current => ({ ...current, soft: event.target.value }))}
-                />
-                <input
-                  className="input"
-                  placeholder="Hard limit"
-                  inputMode="decimal"
-                  value={limits.hard}
-                  onChange={event => setEdited(current => ({ ...current, hard: event.target.value }))}
-                />
-                <input
-                  className="input"
-                  placeholder="Max fee"
-                  inputMode="decimal"
-                  value={limits.fee}
-                  onChange={event => setEdited(current => ({ ...current, fee: event.target.value }))}
-                />
+                <label className="field">
+                  <span className="field-label">Soft limit</span>
+                  <input
+                    className="input"
+                    inputMode="decimal"
+                    value={limits.soft}
+                    onChange={event => setEdited(current => ({ ...current, soft: event.target.value }))}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">Hard limit</span>
+                  <input
+                    className="input"
+                    inputMode="decimal"
+                    value={limits.hard}
+                    onChange={event => setEdited(current => ({ ...current, hard: event.target.value }))}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">Max fee</span>
+                  <input
+                    className="input"
+                    inputMode="decimal"
+                    value={limits.fee}
+                    onChange={event => setEdited(current => ({ ...current, fee: event.target.value }))}
+                  />
+                </label>
               </div>
               <p className="note">
                 The hub takes its fee for each automatic request without asking you again. The fee stays below 0.5% in

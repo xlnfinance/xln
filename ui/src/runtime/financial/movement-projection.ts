@@ -361,6 +361,8 @@ export function walletMovements(
 	events: RuntimeActivityEvent[],
 	entityId: string | null,
 	accountIds: readonly string[],
+	/** Batch records of the same Entity and the first height they cover, when `events` is a search, a time range or an older page. */
+	fates: { events: readonly RuntimeActivityEvent[]; fromHeight: number } = { events, fromHeight: 0 },
 ): Movement[] {
 	const self = normalizeId(entityId);
 	const accounts = new Set(accountIds.map(normalizeId));
@@ -368,7 +370,7 @@ export function walletMovements(
 	const groups = new Map<string, RuntimeActivityEvent[]>();
 	const order: string[] = [];
 	const singles = new Map<string, Movement>();
-	const marks = batchMarks(events.filter(event => !self || normalizeId(event.entityId) === self));
+	const marks = batchMarks(fates.events.filter(event => !self || normalizeId(event.entityId) === self));
 	const ownBatches = ownTransactions(marks);
 	const orders = new Map(events.filter(event => event.rawType === 'placeSwapOffer').map(event => [event.orderId, event]));
 	const directCommands = directPaymentCommands(events.filter(event => !self || normalizeId(event.entityId) === self));
@@ -398,7 +400,7 @@ export function walletMovements(
 			if ((kind !== 'onchain' && event.source !== 'runtime_input' && !logged) || PLUMBING_TYPES.has(rawType)) continue;
 			const key = recordKey(event);
 			const single = singleMovement(namedClose(event, orders), kind);
-			const move = event.status === 'refused' ? null : reserveMove(single, marks);
+			const move = event.status === 'refused' ? null : reserveMove(single, marks, event.height >= fates.fromHeight);
 			singles.set(key, mergeRecord(singles.get(key), { ...(move ?? single), id: key }));
 			continue;
 		}

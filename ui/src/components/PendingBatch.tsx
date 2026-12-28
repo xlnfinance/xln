@@ -10,7 +10,7 @@ import type { JBatch, JFeeQuote, JGasCheck, SentJBatch } from '@xln/core/node/ap
 import { Icon } from './Icons';
 import { useApp } from '../runtime/store';
 import { sendEntityTxs } from '../runtime/tx';
-import { formatExactMoney, formatFee, formatMoment, formatMoney } from '../runtime/format';
+import { formatExactMoney, formatFee, formatMoment } from '../runtime/format';
 import { catalogForDepository, getTokenMeta, type TokenCatalogEntry } from '../runtime/token-meta';
 import { buildPendingBatchState, canBroadcastPendingBatch, countBatchOps } from '@xln/frontend/lib/components/Entity/move/pending-batch';
 import { accountSafety, formatDuration } from '../runtime/financial/sovereignty';
@@ -32,7 +32,7 @@ const walletAddress = (value: unknown): string => {
 export function batchItems(batch: JBatch, { entityId: self, names, accounts }: Pick<WalletView, 'entityId' | 'names' | 'accounts'>): Item[] {
 	const money = (tokenId: number, amount: bigint): string => {
 		const meta = getTokenMeta(tokenId);
-		return `${formatMoney(amount < 0n ? -amount : amount, meta.decimals)} ${meta.symbol}`;
+		return `${formatExactMoney(amount < 0n ? -amount : amount, meta.decimals)} ${meta.symbol}`;
 	};
 	const known = (id: unknown): boolean => names.has(normalizeId(id));
 	// A shortened id can be imitated, so without a name the whole one is written.
