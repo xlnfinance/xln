@@ -167,7 +167,7 @@ flowchart TD
 | Entity mode | `EntityId` derivation | On-chain J witness | Board rotation |
 |---|---|---|---|
 | Lazy Entity (`0` gas) | `keccak256(abi.encode(Board))` | `65`-byte raw EOA signature (`1-of-1`) or `HankoBytes` ([hanko.md](../architecture/hanko.md)) | Static (`EntityId` commits to the board hash) |
-| Registered Entity (`EntityRegistry.sol`) | Sequential number (`#2, #3, ...`) | `HankoBytes` verified against `currentBoardHash` (plus two `7`-day grace slots on disputes) | Rotates `currentBoardHash` without changing `EntityId` |
+| Registered Entity (`EntityRegistry.sol`) | Sequential number (`#2, #3, ...`) | `HankoBytes` verified against `currentBoardHash` (plus one `7`-day grace slot on disputes; one rotation per grace window) | Rotates `currentBoardHash` without changing `EntityId` |
 
 Registered Entities separate daily signing (`Board`, weighted `uint16` quorum) from fixed-supply Class A voting shares (`Control`, `> 50%` circulating supply at `block.timestamp - 1` excluding treasury and self-held `Depository` reserves)[^10] and fixed-supply Class B economic shares (`Dividend`). Nonce lanes, preemption priority, and containment controls for the `7`-day retired-board grace window are specified in [contracts.md §3](../architecture/contracts.md#3-corporate-governance-board-control-dividend).
 
