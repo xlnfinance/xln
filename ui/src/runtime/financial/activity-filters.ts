@@ -1,5 +1,6 @@
 import type { RuntimeAdapterReadQuery } from '@xln/core/node/api/runtime-adapter/types';
 import { USER_ACTIVITY_TYPES, type Movement } from './movements';
+import { UNKNOWN_MOVE_STATE } from './movement-batch';
 import { usdOf } from './prices';
 
 type Kind = { id: string; label: string; types: readonly string[]; direction?: Movement['direction']; technical?: true };
@@ -82,12 +83,13 @@ export function timeRange({ time, from, until }: Pick<ActivityFilters, 'time' | 
   }
 }
 
-const stateOf = (movement: Movement): ActivityFilters['state'] =>
-  movement.tone === 'failed' ? 'failed'
-    : movement.kind === 'onchain' && movement.tone === 'pending' ? 'batch'
-      // A placed order is a finished record of an order that still stands.
-      : movement.tone === 'inflight' || movement.tone === 'pending' || movement.state === 'placed' ? 'open'
-        : 'done';
+const stateOf = (movement: Movement): ActivityFilters['state'] | null =>
+  movement.tone === 'neutral' && movement.state === UNKNOWN_MOVE_STATE ? null
+    : movement.tone === 'failed' ? 'failed'
+      : movement.kind === 'onchain' && movement.tone === 'pending' ? 'batch'
+        // A placed order is a finished record of an order that still stands.
+        : movement.tone === 'inflight' || movement.tone === 'pending' || movement.state === 'placed' ? 'open'
+          : 'done';
 
 /** The part of the filters that the stored history cannot answer by itself. */
 export function matches(movement: Movement, filters: ActivityFilters): boolean {

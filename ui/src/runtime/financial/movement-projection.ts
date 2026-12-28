@@ -5,6 +5,8 @@ export type ExternalBatchMarks = Readonly<{
 	marks: BatchMarks;
 	fromHeight: number;
 	toHeight: number;
+	/** True only when the page itself has no search/time filter and includes all mark types. */
+	allowOwnFallback?: boolean;
 }>;
 import { cancelledByOwner, closeReasonText, recordedReason, refusedTitle } from './outcomes';
 import type { RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
@@ -384,11 +386,18 @@ export function walletMovements(
 		: mergeBatchMarks(ownMarks, marksWindow ? marksWindow.marks : (externalMarks as BatchMarks));
 	const resolveMove = (single: Movement): Movement | null => {
 		if (externalMarks === undefined) return reserveMove(single, ownMarks);
-		const covered = externalMarks !== null
-			&& (!marksWindow || (single.height >= marksWindow.fromHeight && single.height <= marksWindow.toHeight));
-		if (covered) return reserveMove(single, marksForOwnBatches);
-		const ownOnly = reserveMove(single, ownMarks);
-		return ownOnly && (ownOnly.tone === 'settled' || ownOnly.tone === 'failed') ? ownOnly : reserveMove(single, null);
+		if (externalMarks !== null) {
+			if (!marksWindow) return reserveMove(single, externalMarks as BatchMarks);
+			if (single.height >= marksWindow.fromHeight && single.height <= marksWindow.toHeight) {
+				// Use only the contiguous head-anchored window so out-of-window search hits cannot skew outcome().
+				return reserveMove(single, marksWindow.marks);
+			}
+		}
+		if (marksWindow?.allowOwnFallback === true) {
+			const ownOnly = reserveMove(single, ownMarks);
+			if (ownOnly && (ownOnly.tone === 'settled' || ownOnly.tone === 'failed')) return ownOnly;
+		}
+		return reserveMove(single, null);
 	};
 	const ownBatches = ownTransactions(marksForOwnBatches);
 	const orders = new Map(events.filter(event => event.rawType === 'placeSwapOffer').map(event => [event.orderId, event]));

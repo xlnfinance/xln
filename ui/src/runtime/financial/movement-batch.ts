@@ -4,6 +4,8 @@ import type { Movement } from './movement-projection';
 /** Records that say what became of a drafted chain batch or of a move out of an account, oldest first. */
 export type BatchMarks = readonly RuntimeActivityEvent[];
 
+export const UNKNOWN_MOVE_STATE = 'state not known here';
+
 const processed = (mark: RuntimeActivityEvent): boolean => mark.rawType === 'HankoBatchProcessed';
 const refused = (mark: RuntimeActivityEvent): boolean => mark.rawType === 'SettlementRefused';
 const MARK_STATUS = new Set(['cleared', 'requeued']);
@@ -90,7 +92,7 @@ export function reserveMove(movement: Movement, marks: BatchMarks | null): Movem
 	if (!fromAccount && !MOVE_TYPES.has(rawType)) return null;
 	const address = externalAddress(movement.counterpartyId);
 	const resolved: Outcome = marks === null
-		? { tone: 'neutral', state: 'state not known here', txHash: null }
+		? { tone: 'neutral', state: UNKNOWN_MOVE_STATE, txHash: null }
 		: ((fromAccount ? refusal(movement, marks) : null) ?? outcome(movement.height, marks.filter(mark => !refused(mark))));
 	return {
 		...movement,

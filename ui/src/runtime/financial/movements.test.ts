@@ -457,8 +457,8 @@ test('an order across networks is a swap only after its close, with the amounts 
 });
 
 test('filtered or older activity pages resolve withdrawal fate from external batch marks (ui-2-001)', async () => {
-  const { buildMarksQuery } = await import('./movements');
-  const { mergeBatchMarks } = await import('./movement-batch');
+  const { buildMarksQuery, safeMarksSlice } = await import('./movements');
+  const { UNKNOWN_MOVE_STATE, mergeBatchMarks } = await import('./movement-batch');
   const r2e: RuntimeActivityEvent = {
     ...swap('swap'), id: 'r2e-7', height: 7, kind: 'onchain', type: 'j_batch',
     rawType: 'r2e', status: 'queued', title: 'Withdrew', entityId: 'self', amount: '5000000',
@@ -469,25 +469,59 @@ test('filtered or older activity pages resolve withdrawal fate from external bat
   const processed: RuntimeActivityEvent = {
     ...r2e, id: 'p-9', height: 9, rawType: 'HankoBatchProcessed', status: 'confirmed', title: 'Batch mined', txHash: '0xabc',
   };
-  // Query omits q/time cuts, caps limit at backend max 500, scans 1000 frames, and offsets older beforeHeight.
-  expect(buildMarksQuery('self', { q: 'withdrew', fromTimestamp: 1, toTimestamp: 2, beforeHeight: 7 })).toEqual({
+  // Head-anchored query has NO beforeHeight so older pages continue tracking newly mined batches.
+  expect(buildMarksQuery('self')).toEqual({
     entityId: 'self',
     types: ['j_event', 'j_batch', 'settlement'],
     limit: 500,
     scanLimit: 1000,
-    beforeHeight: 507,
+  });
+  // Full marks page trims the potentially truncated bottom frame and shifts fromHeight above it.
+  expect(safeMarksSlice({
+    events: [{ ...processed, height: 12 }, { ...queued, height: 10 }, { ...r2e, height: 10 }],
+    limit: 3,
+    fromHeight: 10,
+    toHeight: 12,
+    nextBeforeHeight: 9,
+  })).toEqual({
+    events: [{ ...processed, height: 12 }],
+    fromHeight: 11,
+    toHeight: 12,
+    nextBeforeHeight: 10,
   });
   // While external marks are loading or errored (null), show neutral unknown state (never pending "not sent yet").
   const pendingMarks = walletMovements([r2e], 'self', [], null);
-  expect(pendingMarks[0]).toMatchObject({ tone: 'neutral', state: 'state not known here', txHash: null });
+  expect(pendingMarks[0]).toMatchObject({ tone: 'neutral', state: UNKNOWN_MOVE_STATE, txHash: null });
   // When external marks window covers height 7..9, withdrawal resolves cleanly to "done".
   const covered = walletMovements([r2e], 'self', [], { marks: [queued, processed], fromHeight: 1, toHeight: 20 });
   expect(covered[0]).toMatchObject({ tone: 'settled', state: 'done', txHash: '0xabc' });
   // When withdrawal falls outside the external marks window, never attach a later batch txHash or say "not sent yet".
-  const uncovered = walletMovements([r2e], 'self', [], { marks: [queued, processed], fromHeight: 50, toHeight: 100 });
-  expect(uncovered[0]).toMatchObject({ tone: 'neutral', state: 'state not known here', txHash: null });
-  // Own-page marks still resolve a withdrawal even when external marks are unavailable.
-  const ownResolved = walletMovements([r2e, queued, processed], 'self', [], null);
+  const uncovered = walletMovements([r2e], 'self', [], { marks: [queued, processed], fromHeight: 50, toHeight: 100, allowOwnFallback: false });
+  expect(uncovered[0]).toMatchObject({ tone: 'neutral', state: UNKNOWN_MOVE_STATE, txHash: null });
+  // Search-filtered page with settle_propose + SettlementRefused (dropped JBatchQueued/HankoBatchProcessed)
+  // MUST NOT blame an earlier settled withdrawal as "not moved" when external marks do not cover it.
+  const settle: RuntimeActivityEvent = {
+    ...r2e, id: 'sp-7', height: 7, type: 'settlement', rawType: 'settle_propose', status: 'queued', subtitle: 'acct-1',
+  };
+  const refused: RuntimeActivityEvent = {
+    ...r2e, id: 'sr-12', height: 12, type: 'settlement', rawType: 'SettlementRefused', status: 'rejected', subtitle: 'acct-1',
+  };
+  const searchFiltered = walletMovements([settle, refused], 'self', [], {
+    marks: [], fromHeight: 50, toHeight: 100, allowOwnFallback: false,
+  });
+  expect(searchFiltered.find(row => row.id === 'sp-7')).toMatchObject({ tone: 'neutral', state: UNKNOWN_MOVE_STATE, txHash: null });
+  // Out-of-window JBatchQueued from a filtered page below fromHeight must NOT skew outcome() inside the window.
+  const staleQueuedBelow: RuntimeActivityEvent = {
+    ...r2e, id: 'q-4', height: 4, rawType: 'JBatchQueued', status: 'sent', title: 'Batch queued',
+  };
+  const isolatedWindow = walletMovements([staleQueuedBelow, r2e], 'self', [], {
+    marks: [queued, processed], fromHeight: 6, toHeight: 20, allowOwnFallback: false,
+  });
+  expect(isolatedWindow.find(row => row.id === 'r2e-7')).toMatchObject({ tone: 'settled', state: 'done', txHash: '0xabc' });
+  // Unfiltered own-page marks resolve a withdrawal when allowOwnFallback is explicitly true.
+  const ownResolved = walletMovements([r2e, queued, processed], 'self', [], {
+    marks: [], fromHeight: 50, toHeight: 100, allowOwnFallback: true,
+  });
   expect(ownResolved.find(row => row.id === 'r2e-7')).toMatchObject({ tone: 'settled', state: 'done', txHash: '0xabc' });
   // Merging duplicate marks keeps one copy sorted by height.
   expect(mergeBatchMarks([queued], [queued, processed])).toHaveLength(2);

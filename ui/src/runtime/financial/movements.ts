@@ -1,7 +1,9 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RuntimeAdapterReadQuery, RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
 import type { RuntimeAdapterActivityPage } from '@xln/core/node/api/runtime-adapter/types';
+import { getAdapter } from '../adapter';
 import { useAdapterRead } from '../hooks';
+import { useApp } from '../store';
 
 /** Record types read for this wallet; `movement.technical` separates money from protocol records. */
 export const USER_ACTIVITY_TYPES = ['payment', 'htlc', 'swap', 'cross_swap', 'lending', 'settlement', 'account', 'j_event', 'j_batch'];
@@ -9,24 +11,57 @@ export const USER_ACTIVITY_TYPES = ['payment', 'htlc', 'swap', 'cross_swap', 'le
 export { walletMovements } from './movement-projection';
 export type { Movement } from './movement-projection';
 import { walletMovements, type ExternalBatchMarks, type Movement } from './movement-projection';
-import { batchMarks } from './movement-batch';
+import { batchMarks, mergeBatchMarks } from './movement-batch';
 import { useDirectTransfers, withDirectTransfers } from './direct-transfers';
 
 type ActivityPage = RuntimeAdapterActivityPage & { availability: 'complete' | 'partial'; unavailableThroughHeight: number };
 type Cursored = { events: RuntimeActivityEvent[]; limit: number; nextBeforeHeight: number | null };
 
-/** Build the unfiltered batch/settlement marks query covering the target page height and frames after it (ui-2-001). */
-export function buildMarksQuery(
-	entityId: string | null,
-	filters: RuntimeAdapterReadQuery,
-): RuntimeAdapterReadQuery {
-	const scanLimit = Math.max(1000, Math.floor(Number(filters.scanLimit ?? 1000)));
+const MAX_BACKFILL_PAGES = 6;
+const RESERVE_MOVE_RAW_TYPES = new Set(['e2r', 'r2c', 'r2r', 'r2e', 'settle_propose']);
+
+/** Build the live head-anchored unfiltered batch/settlement marks query (no beforeHeight or time cut, ui-2-001). */
+export function buildMarksQuery(entityId: string | null): RuntimeAdapterReadQuery {
 	return {
 		...(entityId ? { entityId } : {}),
 		types: ['j_event', 'j_batch', 'settlement'],
 		limit: 500,
-		scanLimit,
-		...(filters.beforeHeight !== undefined ? { beforeHeight: filters.beforeHeight + 500 } : {}),
+		scanLimit: 1000,
+	};
+}
+
+/**
+ * Strip the potentially truncated lowest frame when a marks page hits its event limit
+ * so reserve moves inside that frame are never resolved against incomplete marks (ui-2-001).
+ */
+export function safeMarksSlice(page: Pick<ActivityPage, 'events' | 'limit' | 'fromHeight' | 'toHeight' | 'nextBeforeHeight'>): {
+	events: RuntimeActivityEvent[];
+	fromHeight: number;
+	toHeight: number;
+	nextBeforeHeight: number | null;
+} {
+	if (page.events.length < page.limit) {
+		return {
+			events: page.events,
+			fromHeight: page.fromHeight,
+			toHeight: page.toHeight,
+			nextBeforeHeight: page.nextBeforeHeight,
+		};
+	}
+	const cut = page.events.at(-1)?.height;
+	if (cut === undefined) {
+		return {
+			events: page.events,
+			fromHeight: page.fromHeight,
+			toHeight: page.toHeight,
+			nextBeforeHeight: page.nextBeforeHeight,
+		};
+	}
+	return {
+		events: page.events.filter(event => event.height > cut),
+		fromHeight: Math.max(page.fromHeight, cut + 1),
+		toHeight: page.toHeight,
+		nextBeforeHeight: cut,
 	};
 }
 
@@ -56,41 +91,128 @@ export function useMovements(
 	movements: Movement[];
 	loading: boolean;
 	error: string | null;
+	/** Separate from `error` so a marks-read failure never disables paging on a loaded activity page. */
+	marksError: string | null;
 	refresh: () => void;
 } {
+	const status = useApp(s => s.adapterStatus);
+	const [backfillTick, setBackfillTick] = useState(0);
 	const query = useMemo(() => ({ ...filters, limit, types: [...types], ...(entityId ? { entityId } : {}) }), [entityId, limit, types, filters]);
 	const page = useAdapterRead<ActivityPage>(entityId ? 'activity' : null, query);
-	const isFiltered = Boolean(
+	const data = useMemo(() => page.data && wholeFrames(page.data), [page.data]);
+	const hasSearchOrTimeCut = Boolean(
 		filters.q
 		|| filters.query
-		|| filters.beforeHeight !== undefined
 		|| filters.toTimestamp !== undefined
 		|| filters.fromTimestamp !== undefined
 		|| filters.toHeight !== undefined
 		|| filters.fromHeight !== undefined,
 	);
+	const isFiltered = hasSearchOrTimeCut || filters.beforeHeight !== undefined;
 	const needsExternalMarks = Boolean(entityId && isFiltered && (types.includes('j_batch') || types.includes('settlement')));
-	// Fetch batch/settlement marks without search or time cuts and wide enough to cover older pages (ui-2-001).
-	const marksQuery = useMemo<RuntimeAdapterReadQuery>(
-		() => buildMarksQuery(entityId, filters),
-		[entityId, filters],
-	);
-	const marksPage = useAdapterRead<ActivityPage>(needsExternalMarks ? 'activity' : null, marksQuery);
+	const allowOwnFallback = !hasSearchOrTimeCut && types.includes('j_event') && types.includes('j_batch') && types.includes('settlement');
+	// Head-anchored live marks query so older pages still follow newly settled batches (ui-2-001).
+	const marksQuery = useMemo<RuntimeAdapterReadQuery>(() => buildMarksQuery(entityId), [entityId]);
+	const marksHead = useAdapterRead<ActivityPage>(needsExternalMarks ? 'activity' : null, marksQuery);
+	const headSlice = useMemo(() => (marksHead.data ? safeMarksSlice(marksHead.data) : null), [marksHead.data]);
+	const minMoveHeight = useMemo(() => {
+		let min: number | null = null;
+		for (const event of data?.events ?? []) {
+			if (RESERVE_MOVE_RAW_TYPES.has(String(event.rawType || ''))) {
+				min = min === null ? event.height : Math.min(min, event.height);
+			}
+		}
+		return min;
+	}, [data]);
+	type OlderMarksState = {
+		key: string;
+		events: RuntimeActivityEvent[];
+		fromHeight: number;
+		toHeight: number;
+		error: string | null;
+	};
+	const backfillKey = `${entityId ?? ''}:${status}:${backfillTick}`;
+	const [older, setOlder] = useState<OlderMarksState | null>(null);
+	const olderRef = useRef<OlderMarksState | null>(null);
+	olderRef.current = older;
+
+	useEffect(() => {
+		if (!needsExternalMarks || !headSlice || minMoveHeight === null || status !== 'connected') return;
+		if (headSlice.fromHeight <= minMoveHeight || headSlice.nextBeforeHeight === null) return;
+		const existing = olderRef.current;
+		if (
+			existing
+			&& existing.key === backfillKey
+			&& existing.error === null
+			&& existing.toHeight >= headSlice.fromHeight - 1
+			&& existing.fromHeight <= minMoveHeight
+		) {
+			return;
+		}
+		const adapter = getAdapter();
+		if (!adapter) return;
+		let cancelled = false;
+		void (async () => {
+			try {
+				let cursor: number | null = headSlice.nextBeforeHeight;
+				let coveredFrom = headSlice.fromHeight;
+				let merged: RuntimeActivityEvent[] = [];
+				let topHeight = headSlice.fromHeight - 1;
+				for (let i = 0; i < MAX_BACKFILL_PAGES && cursor !== null && coveredFrom > minMoveHeight; i += 1) {
+					const raw = await adapter.read<ActivityPage>('activity', { ...marksQuery, beforeHeight: cursor });
+					if (cancelled) return;
+					const slice = safeMarksSlice(raw);
+					if (i === 0) topHeight = slice.toHeight;
+					merged = [...merged, ...slice.events];
+					if (slice.fromHeight >= coveredFrom) break;
+					coveredFrom = slice.fromHeight;
+					cursor = slice.nextBeforeHeight;
+				}
+				if (!cancelled) {
+					setOlder({ key: backfillKey, events: merged, fromHeight: coveredFrom, toHeight: topHeight, error: null });
+				}
+			} catch (cause) {
+				if (!cancelled) {
+					const message = cause instanceof Error ? cause.message : String(cause);
+					setOlder({ key: backfillKey, events: [], fromHeight: headSlice.fromHeight, toHeight: headSlice.toHeight, error: message });
+				}
+			}
+		})();
+		return () => {
+			cancelled = true;
+		};
+	}, [needsExternalMarks, headSlice, minMoveHeight, status, backfillKey, marksQuery]);
+
+	const activeOlder = older && older.key === backfillKey && headSlice && older.toHeight >= headSlice.fromHeight - 1
+		? older
+		: null;
 	const externalMarks = useMemo<ExternalBatchMarks | null | undefined>(() => {
 		if (!needsExternalMarks) return undefined;
-		if (marksPage.error || !marksPage.data) return null;
+		if (marksHead.error || !headSlice) return null;
 		const self = entityId?.toLowerCase();
+		const filterSelf = (events: readonly RuntimeActivityEvent[]) =>
+			events.filter(event => !self || (event.entityId?.toLowerCase() ?? '') === self);
+		const headMarks = batchMarks(filterSelf(headSlice.events));
+		const marks = activeOlder && !activeOlder.error
+			? mergeBatchMarks(headMarks, batchMarks(filterSelf(activeOlder.events)))
+			: headMarks;
+		const fromHeight = activeOlder && !activeOlder.error
+			? Math.min(headSlice.fromHeight, activeOlder.fromHeight)
+			: headSlice.fromHeight;
 		return {
-			marks: batchMarks(marksPage.data.events.filter(event => !self || (event.entityId?.toLowerCase() ?? '') === self)),
-			fromHeight: marksPage.data.fromHeight,
-			toHeight: marksPage.data.toHeight,
+			marks,
+			fromHeight,
+			toHeight: headSlice.toHeight,
+			allowOwnFallback,
 		};
-	}, [needsExternalMarks, marksPage.data, marksPage.error, entityId]);
+	}, [needsExternalMarks, marksHead.error, headSlice, activeOlder, entityId, allowOwnFallback]);
 	const refresh = useCallback(() => {
 		page.refresh();
-		if (needsExternalMarks) marksPage.refresh();
-	}, [page.refresh, needsExternalMarks, marksPage.refresh]);
-	const data = useMemo(() => page.data && wholeFrames(page.data), [page.data]);
+		if (needsExternalMarks) {
+			marksHead.refresh();
+			setBackfillTick(t => t + 1);
+		}
+	}, [page.refresh, needsExternalMarks, marksHead.refresh]);
 	const accountsKey = accountIds.join(',');
 	const recorded = useMemo(
 		() => walletMovements(data?.events ?? [], entityId, accountsKey ? accountsKey.split(',') : [], externalMarks),
@@ -104,7 +226,8 @@ export function useMovements(
 	return {
 		movements,
 		loading: page.loading,
-		error: page.error ?? (needsExternalMarks ? marksPage.error : null),
+		error: page.error,
+		marksError: needsExternalMarks ? (marksHead.error ?? activeOlder?.error ?? null) : null,
 		refresh,
 		nextBeforeHeight: data?.nextBeforeHeight ?? null,
 		unavailableThroughHeight: data?.unavailableThroughHeight ?? 0,

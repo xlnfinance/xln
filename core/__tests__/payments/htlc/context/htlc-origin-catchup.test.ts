@@ -30,6 +30,7 @@ import {
 import { quoteHtlcPaymentRoute } from '../../../../pathfinding/htlc-quote';
 import { expect, test } from 'bun:test';
 import {
+  expandEffectiveHtlcFrameTxsWithOwners,
   getEffectiveHtlcFrameTxs,
 } from '../../../../books/pay/materialize-context';
 import {
@@ -640,4 +641,8 @@ test('WAL replay wire-budget accepts cumulative yes-votes crossing quorum in one
   });
   expect(fitted.replayed).toBe(true);
   expect(fitted.txs).toEqual([voteB, voteC]);
+  // Verify owner attribution strictly lands on voteC (the vote crossing threshold 3/3), never voteB.
+  const expandedWithOwners = expandEffectiveHtlcFrameTxsWithOwners(proposer.replica.state, [voteB, voteC]);
+  expect(expandedWithOwners).toHaveLength(1);
+  expect(expandedWithOwners[0]?.owner).toBe(voteC);
 });
