@@ -9,7 +9,7 @@ import { handleScheduledWakeEntityTx } from '../../../entity/tx/handlers/system/
 import { initJBatch } from '../../../jurisdiction/machine/batch';
 import { buildAccountProofBodyFromJurisdictions } from '../../../account/consensus/helpers';
 import awaitedReveals from '../../../../rscore/fixtures/dispute-end-awaits-reveal-v1.json';
-import { addr, entity, installJurisdictions, makeJurisdiction, makeState, openWritableEntityAccounts } from '../../helpers/cross-j';
+import { addr, entity, installJurisdictions, makeJurisdiction, makeState, markPeerSigned, openWritableEntityAccounts } from '../../helpers/cross-j';
 
 // Mirrors scheduler_runtime::execute::tests::mixed_dispute_deadlines_*.
 // The ids, rather than Account iteration order, decide same-timestamp prepares.
@@ -31,6 +31,7 @@ async function runMixedWake(queuedStarts: number, hookAt = 1000, ackAt = 1000, {
   pullAccount.status = 'dispute_preparing';
   pullAccount.disputePrepare = { startedAt: 1, readyAfter: 1, reason: 'pull-retry' };
   const ackAccount = openWritableEntityAccounts(makeState(owner, signer, jurisdiction, ackPeer)).getForWrite(ackPeer)!;
+  markPeerSigned(ackAccount);
   ackAccount.state.locks = PersistentAccountStateMap.fromEntries('locks', [[hashlock, {
     lockId: hashlock, hashlock, tokenId: 1, amount: 1n, timelock: 300_000n,
     revealBeforeHeight: 1, senderIsLeft: true, createdHeight: 1, createdTimestamp: 1,
@@ -88,7 +89,8 @@ test('mixed dispute deadlines use (triggerAt, id) for one wake', async () => {
 });
 
 test('mixed dispute deadlines count the hook prepare before deferring a secret ACK', async () => {
-  expect(await runMixedWake(7)).toMatchObject({ peers: [pullPeer], deadline: 1001 });
+  // R2B-1: disputeStartsFull advances both secretAckStartedAt and secretAckDeadlineAt by 1_000 ms (timestamp 1000 -> 2000).
+  expect(await runMixedWake(7)).toMatchObject({ peers: [pullPeer], deadline: 2000 });
 });
 
 test('a start and a finalization due in one wake share one trailing broadcast', async () => {

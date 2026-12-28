@@ -175,6 +175,7 @@ type DirectWsSession = ProbedSession & {
   pendingInboundBytes: number;
   terminated: boolean;
   busyClosing?: boolean;
+  keysPendingClear?: boolean;
 };
 
 export type DirectRuntimeSessionState = Readonly<{
@@ -395,6 +396,7 @@ const ensureSession = (context: DirectRuntimeWsContext, ws: DirectWebSocket): Di
 };
 
 const clearSessionKeys = (session: DirectWsSession): void => {
+  delete session.keysPendingClear;
   if (!session.sessionKeys) return;
   session.sessionKeys.c2s.fill(0);
   session.sessionKeys.s2c.fill(0);
@@ -441,7 +443,11 @@ const forgetSession = (context: DirectRuntimeWsContext, ws: DirectWebSocket): vo
   context.helloChallenges.forget(ws);
   const session = context.sessions.get(ws);
   if (!session) return;
-  clearSessionKeys(session);
+  if (session.terminated || session.pendingInboundCount === 0) {
+    clearSessionKeys(session);
+  } else {
+    session.keysPendingClear = true;
+  }
   clearTimeout(session.helloTimer);
   releasePendingHelloIp(context, session);
   settleSessionProbe(session);
@@ -1208,6 +1214,9 @@ const enqueueDirectMessage = (
       slot?.release(frameBytes);
       session.pendingInboundCount = Math.max(0, session.pendingInboundCount - 1);
       session.pendingInboundBytes = Math.max(0, session.pendingInboundBytes - frameBytes);
+      if (session.pendingInboundCount === 0 && (session.keysPendingClear || session.terminated)) {
+        clearSessionKeys(session);
+      }
     });
   session.inboundQueue = next;
   return next;

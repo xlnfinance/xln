@@ -19,7 +19,7 @@ import { resolveEffectiveCounterpartyDisputeProof } from '../../account/tx/handl
 import { readEntityFrameEvents } from '../../entity/frame-events';
 import { buildBoardQuorumHanko } from '../../hanko/batch';
 import { hashHankoBoardClaim, resolveHankoBoardDelays, verifyCanonicalHanko } from '../../hanko/claims';
-import { requiresCounterDisputeRoute } from '../../entity/tx/handlers/dispute/start-hanko';
+import { classifyCounterProofRoute } from '../../entity/tx/handlers/dispute/start-hanko';
 import { ethers, Wallet } from 'ethers';
 import { handlePrepareDispute } from '../../entity/tx/handlers/dispute';
 import { createEmptyEnv } from '../../runtime';
@@ -250,7 +250,7 @@ test('resolveEffectiveCounterpartyDisputeProof prefers higher-nonce postSettleme
   expect(effective.proofBodyHash).toBe(`0x${'cc'.repeat(32)}`);
 });
 
-test('requiresCounterDisputeRoute sends stale reveal-free counter-proof through counterDisputes', () => {
+test('classifyCounterProofRoute sends stale reveal-free counter-proof through counterDisputes', () => {
   const seed = 'wave4b2-counter-route-test';
   const env = createEmptyEnv(seed);
   const entityId = `0x${'11'.repeat(32)}`;
@@ -282,6 +282,6 @@ test('requiresCounterDisputeRoute sends stale reveal-free counter-proof through 
     },
     finalProofbodyHash: `0x${'55'.repeat(32)}`,
     finalizeSig: `0x${'66'.repeat(65)}`,
-  } as unknown as Parameters<typeof requiresCounterDisputeRoute>[3];
-  expect(requiresCounterDisputeRoute(state, account, counterpartyId, selection, env, clauseEvaluator)).toBe(true);
+  } as unknown as Parameters<typeof classifyCounterProofRoute>[3];
+  expect(classifyCounterProofRoute(state, account, counterpartyId, selection, env, clauseEvaluator).needsCounterLockBeforeT).toBe(true);
 });

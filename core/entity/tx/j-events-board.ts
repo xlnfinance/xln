@@ -67,6 +67,7 @@ const scheduleBoardHankoRefreshHooks = (
         data: { accountId: counterpartyId },
       });
     }
+    if (account.status === 'disputed' || account.activeDispute !== undefined) return;
     scheduleHook(newState.crontabState, {
       id: counterpartyBoardHankoRefreshDeadlineHookId(
         counterpartyId,

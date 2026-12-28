@@ -4,6 +4,7 @@ import type { EntityTx } from '../../../../types/entity-tx';
 import { executeCrontab } from '../../../scheduler';
 import { assertScheduledWakeMatchesState } from '../../../scheduler/wake/scheduled-wake-validation';
 import { isExplicitBroadcast } from '../j-batch/automatic-broadcast';
+import { hasRefusedSentBatchOps } from '../../dispute-finalize-guards';
 import { isCollectiveEntityActionTx } from '../../../auth/authorization';
 import type { BookIntentSlotWriter } from '../../../books/book-intents';
 import type { AccountTxTarget } from '../account/orderbook/queue';
@@ -59,8 +60,11 @@ export const handleScheduledWakeEntityTx = async (
   // never fire, and a peer that times two deadlines together blocks every later
   // dispute start and finalization of this Entity.
   if (broadcast && !manualBroadcastInInput) {
-    if (state.jBatchState?.sentBatch) state.jBatchState.autoBroadcastDraft = true;
-    else approvedEntityTxs.push(broadcast);
+    if (state.jBatchState?.sentBatch && !hasRefusedSentBatchOps(state, state.jBatchState)) {
+      state.jBatchState.autoBroadcastDraft = true;
+    } else {
+      approvedEntityTxs.push(broadcast);
+    }
   }
   return {
     newState: transition.state,

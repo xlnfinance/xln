@@ -184,25 +184,15 @@ export const resolveDepositoryHankoDomain = (entityState: EntityState): Deposito
   return { chainId, depositoryAddress: address };
 };
 
-const hasQueuedDisputeOperation = (
-  state: EntityState,
-  counterpartyEntityId: string,
-  kind: 'disputeStarts' | 'disputeFinalizations',
-): boolean => {
+export const hasQueuedDisputeStart = (state: EntityState, counterpartyEntityId: string): boolean => {
   const target = String(counterpartyEntityId || '').toLowerCase();
   if (!target) return false;
-  const draft = state.jBatchState?.batch?.[kind] || [];
-  const sent = state.jBatchState?.sentBatch?.batch?.[kind] || [];
+  const draft = state.jBatchState?.batch?.disputeStarts || [];
+  const sent = state.jBatchState?.sentBatch?.batch?.disputeStarts || [];
   const matches = (operation: { counterentity: string }): boolean =>
     String(operation.counterentity || '').toLowerCase() === target;
   return draft.some(matches) || sent.some(matches);
 };
-
-export const hasQueuedDisputeStart = (state: EntityState, counterpartyEntityId: string): boolean =>
-  hasQueuedDisputeOperation(state, counterpartyEntityId, 'disputeStarts');
-
-export const hasQueuedDisputeFinalize = (state: EntityState, counterpartyEntityId: string): boolean =>
-  hasQueuedDisputeOperation(state, counterpartyEntityId, 'disputeFinalizations');
 
 export const collectDisputeEvidenceReadinessIssues = (state: EntityState, account: AccountReplica): string[] => {
   const issues: string[] = [];

@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { AbiCoder, ethers } from 'ethers';
+import { AbiCoder, Wallet, ethers } from 'ethers';
+import { buildBoardQuorumHanko } from '../../../hanko/batch';
+import { hashHankoBoardClaim, resolveHankoBoardDelays } from '../../../hanko/claims';
+import {
+  applyCertifiedBoardRegistryEvent,
+  cacheCertifiedBoardNodes,
+  getCertifiedBoardNodeStore,
+} from '../../../jurisdiction/machine/board-registry';
 import { findExactSignedProofBodyPull } from '../../../account/pull-registry-settlement';
 import { executeCrontab, initCrontab, scheduleHook } from '../../../entity/scheduler';
 import { earliestDerivedDeadline } from '../../../entity/scheduler/derived-deadlines';
@@ -30,6 +37,7 @@ import {
   installJurisdictions,
   makeJurisdiction,
   makeState,
+  markPeerSigned,
   openWritableEntityAccounts,
   registerTestSigner,
   secret,
@@ -189,6 +197,7 @@ describe('audit dispute and HTLC regressions', () => {
     const hashlock = hashHtlcSecret(preimage);
     const account = openWritableEntityAccounts(state).getForWrite(auditPeerId);
     if (!account) throw new Error('TEST_ACCOUNT_MISSING');
+    markPeerSigned(account);
     account.state.locks = account.state.locks.updated(hashlock, {
       lockId: hashlock,
       hashlock,
@@ -255,6 +264,7 @@ describe('audit dispute and HTLC regressions', () => {
     });
     const account = openWritableEntityAccounts(state).getForWrite(auditPeerId);
     if (!account) throw new Error('TEST_ACCOUNT_MISSING');
+    markPeerSigned(account);
     account.state.locks = account.state.locks.updated(hashlock, {
       lockId: hashlock,
       hashlock,
@@ -384,6 +394,73 @@ describe('audit dispute and HTLC regressions', () => {
     expect(state.jBatchState?.batch.reserveToCollateral ?? []).toHaveLength(0);
   });
 
+  const signRegisteredPeerDisputeHanko = (
+    env: ReturnType<typeof createEmptyEnv>,
+    state: ReturnType<typeof makeState>,
+    account: NonNullable<ReturnType<ReturnType<typeof openWritableEntityAccounts>['getForWrite']>>,
+    proofBodyHash: string,
+    nonce: number,
+    proposerIsLeft: boolean,
+  ) => {
+    const peerWallet = new Wallet(`0x${'22'.repeat(32)}`);
+    const boardHash = hashHankoBoardClaim({
+      entityId: ethers.ZeroHash,
+      members: [{ entityId: ethers.zeroPadValue(peerWallet.address, 32).toLowerCase() as `0x${string}`, weight: 1n }],
+      threshold: 1n,
+      delays: resolveHankoBoardDelays(),
+    });
+    const jurisdiction = {
+      chainId: auditJurisdiction.chainId!,
+      depositoryAddress: auditJurisdiction.depositoryAddress!,
+      entityRegistryAddress: auditJurisdiction.entityRegistryAddress!,
+    };
+    const bootstrapped = applyCertifiedBoardRegistryEvent(
+      undefined,
+      getCertifiedBoardNodeStore(env),
+      jurisdiction,
+      {
+        type: 'FoundationBootstrapped',
+        data: { boardHash },
+        blockNumber: 1,
+        blockHash: `0x${'a0'.repeat(32)}`,
+        transactionHash: `0x${'b0'.repeat(32)}`,
+        logIndex: 0,
+      },
+    );
+    cacheCertifiedBoardNodes(env, bootstrapped.newNodes);
+    const applied = applyCertifiedBoardRegistryEvent(
+      bootstrapped.state,
+      getCertifiedBoardNodeStore(env),
+      jurisdiction,
+      {
+        type: 'EntityRegistered',
+        data: { entityId: auditPeerId, entityNumber: BigInt(auditPeerId).toString(), boardHash },
+        blockNumber: 2,
+        blockHash: `0x${'a1'.repeat(32)}`,
+        transactionHash: `0x${'b1'.repeat(32)}`,
+        logIndex: 0,
+      },
+    );
+    cacheCertifiedBoardNodes(env, applied.newNodes);
+    state.certifiedBoardState = applied.state;
+    const disputeHash = createDisputeProofHashWithNonce(
+      account.state,
+      proofBodyHash,
+      { chainId: auditJurisdiction.chainId!, depositoryAddress: auditJurisdiction.depositoryAddress! },
+      nonce,
+      proposerIsLeft,
+    );
+    const hanko = buildBoardQuorumHanko({
+      entityId: auditPeerId,
+      hash: disputeHash,
+      validators: [peerWallet.address.toLowerCase()],
+      shares: { [peerWallet.address.toLowerCase()]: 1n },
+      threshold: 1n,
+      privateKeysByAddress: new Map([[peerWallet.address, peerWallet.privateKey]]),
+    });
+    return { disputeHash, hanko };
+  };
+
   test('non-starter defers pre-timeout finalization when clause-free counter-proof matches initialProofbodyHash', async () => {
     const env = createEmptyEnv('non-starter-defer-same-body');
     env.quietRuntimeLogs = true;
@@ -398,11 +475,13 @@ describe('audit dispute and HTLC regressions', () => {
     const account = openWritableEntityAccounts(state).getForWrite(auditPeerId);
     if (!account) throw new Error('TEST_ACCOUNT_MISSING');
     const proof = buildAccountProofBody(account, auditTransformerAddress);
+    const signed = signRegisteredPeerDisputeHanko(env, state, account, proof.proofBodyHash, 2, false);
     account.status = 'disputed';
     account.counterpartyDisputeProofNonce = 2;
     account.counterpartyDisputeProofProposerIsLeft = false;
     account.counterpartyDisputeProofBodyHash = proof.proofBodyHash;
-    account.counterpartyDisputeProofHanko = '0x01';
+    account.counterpartyDisputeProofHanko = signed.hanko;
+    account.counterpartyDisputeHash = signed.disputeHash;
     account.activeDispute = {
       startedByLeft: false,
       initialProofbodyHash: proof.proofBodyHash,
@@ -446,11 +525,13 @@ describe('audit dispute and HTLC regressions', () => {
     const account = openWritableEntityAccounts(state).getForWrite(auditPeerId);
     if (!account) throw new Error('TEST_ACCOUNT_MISSING');
     const proof = buildAccountProofBody(account, auditTransformerAddress);
+    const signed = signRegisteredPeerDisputeHanko(env, state, account, proof.proofBodyHash, 2, false);
     account.status = 'disputed';
     account.counterpartyDisputeProofNonce = 2;
     account.counterpartyDisputeProofProposerIsLeft = false;
     account.counterpartyDisputeProofBodyHash = proof.proofBodyHash;
-    account.counterpartyDisputeProofHanko = '0x01';
+    account.counterpartyDisputeProofHanko = signed.hanko;
+    account.counterpartyDisputeHash = signed.disputeHash;
     account.activeDispute = {
       startedByLeft: false,
       initialProofbodyHash: entity('aa'),

@@ -97,6 +97,8 @@ const makeReplica = (entityId: string, counterpartyId: string): EntityReplica =>
     currentHeight: 0,
     rollbackCount: 0,
     proofHeader: { fromEntity: entityId, toEntity: counterpartyId, nextProofNonce: 0 },
+    counterpartyDisputeProofHanko: '0x1234',
+    counterpartyDisputeProofProposerIsLeft: false,
     pendingWithdrawals: PersistentAccountStateMap.empty('pendingWithdrawals'),
     shadow: {
       rebalance: {

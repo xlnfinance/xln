@@ -51,6 +51,7 @@ import { processDueHooks } from '../../entity/scheduler/due-hooks';
 import { createDueHookPlan } from '../../entity/scheduler/due-hook-types';
 import { handleDisputeFinalize } from '../../entity/tx/handlers/dispute/finalize';
 import { handlePrepareDispute } from '../../entity/tx/handlers/dispute';
+import { handleJBroadcast } from '../../entity/tx/handlers/j-batch/j-broadcast';
 import { resolveEffectiveCounterpartyDisputeProof } from '../../account/tx/handlers/j-events/finality';
 import {
   EntityAccountCandidateMap,
@@ -400,13 +401,19 @@ test('CE-2b (INV-W4B2-1 / Astra P1): late DisputeStarted at/after T with reveal-
       },
     } as never,
   }, fixture.env);
-  // Must NOT queue a stale initialNonce=4 / sig='0x' exit draft.
-  expect(applied.newState.jBatchState?.batch.disputeFinalizations ?? []).toHaveLength(0);
+  // R2B-6: Preserve initialNonce=4 / sig='0x' reserve exit in jBatch until we supersede it with N+1,
+  // and arm dispute-deadline at +1ms (not +5000ms).
+  const initialDrafts = applied.newState.jBatchState?.batch.disputeFinalizations ?? [];
+  expect(initialDrafts).toHaveLength(1);
+  expect(initialDrafts[0]?.finalNonce).toBe(4);
+  expect(initialDrafts[0]?.sig).toBe('0x');
+  expect(applied.newState.crontabState?.hooks.get(`dispute-deadline:${PEER_ENTITY_ID}`)?.triggerAt)
+    .toBe(applied.newState.timestamp + 1);
 
-  // Deadline hook schedules handleDisputeFinalize, which emits our stronger nonce=5 / peerHanko exit.
+  // R2: Deadline hook keeps the initial-body reserve exit in draft until handleDisputeFinalize atomically replaces it.
   const hook = {
     id: `dispute-deadline:${PEER_ENTITY_ID}`,
-    triggerAt: applied.newState.timestamp,
+    triggerAt: applied.newState.timestamp + 1,
     type: 'dispute_deadline' as const,
     data: { accountId: PEER_ENTITY_ID },
   };
@@ -419,6 +426,8 @@ test('CE-2b (INV-W4B2-1 / Astra P1): late DisputeStarted at/after T with reveal-
     4,
     plan,
   );
+  expect(applied.newState.jBatchState?.batch.disputeFinalizations ?? []).toHaveLength(1);
+  expect(applied.newState.jBatchState?.batch.disputeFinalizations[0]?.finalNonce).toBe(4);
   expect(plan.disputeFinalizeCounterparties.has(PEER_ENTITY_ID)).toBe(true);
   const finalized = await handleDisputeFinalize(
     applied.newState,
@@ -426,10 +435,25 @@ test('CE-2b (INV-W4B2-1 / Astra P1): late DisputeStarted at/after T with reveal-
     fixture.env,
     true,
   );
+  // R3 (Opus R2 P2): queueing a `'grace'` counter-finalize preserves the initial-body reserve exit
+  // alongside `N=5`, and `handleJBroadcast` sends `N=5` while grace is live.
   const exits = finalized.newState.jBatchState?.batch.disputeFinalizations ?? [];
-  expect(exits).toHaveLength(1);
-  expect(exits[0]?.finalNonce).toBe(5);
-  expect(exits[0]?.sig).toBe(peerHanko);
+  expect(exits).toHaveLength(2);
+  expect(exits[0]?.finalNonce).toBe(4);
+  expect(exits[0]?.sig).toBe('0x');
+  expect(exits[1]?.finalNonce).toBe(5);
+  expect(exits[1]?.sig).toBe(peerHanko);
+  const broadcast = await handleJBroadcast(
+    finalized.newState,
+    { type: 'j_broadcast', data: { automatic: true } },
+    fixture.env,
+  );
+  const sent = broadcast.newState.jBatchState?.sentBatch?.batch.disputeFinalizations ?? [];
+  expect(sent).toHaveLength(1);
+  expect(sent[0]?.finalNonce).toBe(5);
+  expect(sent[0]?.sig).toBe(peerHanko);
+  expect(broadcast.newState.jBatchState?.batch.disputeFinalizations).toHaveLength(1);
+  expect(broadcast.newState.jBatchState?.batch.disputeFinalizations[0]?.finalNonce).toBe(4);
 });
 
 test('CE-2 (INV-W4B2-1): at/after T, reveal-free grace proof finalizes 1-tx while stale proof is blocked', async () => {

@@ -555,7 +555,8 @@ test('board Hanko refresh deadlines beyond the J batch dispute-start cap re-arm,
   expect(prepared).toHaveLength(J_BATCH_CONTRACT_LIMITS.maxDisputeStarts);
   const rearmed = hookIds.filter(id => result.newState.crontabState?.hooks.has(id));
   expect(rearmed).toEqual([jobs.at(-1)!.id]);
-  expect(result.newState.crontabState?.hooks.get(rearmed[0]!)?.triggerAt).toBe(state.timestamp + 1);
+  // R2B-1: disputeStartsFull backs off the refresh deadline by 1_000 ms (60_000 ms when quarantined).
+  expect(result.newState.crontabState?.hooks.get(rearmed[0]!)?.triggerAt).toBe(state.timestamp + 1_000);
 });
 
 test('stale height counterparty refresh does not disarm deadline watchdog after frame advances (4A4)', async () => {

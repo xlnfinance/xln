@@ -44,7 +44,14 @@ import type { EntityReplica, EntityState } from '../../../entity/types';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import type { DisputeFinalizationEvidence, JurisdictionEvent } from '../../../types/jurisdiction-events';
 import type { EntityTx } from '../../../types/entity-tx';
-import { ethers } from 'ethers';
+import { Wallet, ethers } from 'ethers';
+import { buildBoardQuorumHanko } from '../../../hanko/batch';
+import { hashHankoBoardClaim, resolveHankoBoardDelays } from '../../../hanko/claims';
+import {
+  applyCertifiedBoardRegistryEvent,
+  cacheCertifiedBoardNodes,
+  getCertifiedBoardNodeStore,
+} from '../../../jurisdiction/machine/board-registry';
 import {
   isProposedAccountFrame,
   proposeAccountFrameMessage,
@@ -762,17 +769,33 @@ describe('audit fail-fast regressions', () => {
     const initialProof = buildAccountProofBody(account, '');
     account.state.deltas = account.state.deltas.updated(1, { ...createDefaultDelta(1), offdelta: 75n });
     const counterProof = buildAccountProofBody(account, '');
-    account.counterpartyDisputeProofBodyHash = counterProof.proofBodyHash;
-    account.counterpartyDisputeProofNonce = 2;
-    account.counterpartyDisputeProofProposerIsLeft = true;
-    account.counterpartyDisputeProofHanko = '0x1234';
-    account.counterpartyDisputeHash = createDisputeProofHashWithNonce(
+    const counterDisputeHash = createDisputeProofHashWithNonce(
       account.state,
       counterProof.proofBodyHash,
       { chainId: 31337, depositoryAddress },
       2,
       true,
     );
+    const starterWallet = new Wallet(`0x${'21'.repeat(32)}`);
+    const starterBoardHash = hashHankoBoardClaim({
+      entityId: ethers.ZeroHash,
+      members: [{ entityId: ethers.zeroPadValue(starterWallet.address, 32).toLowerCase() as `0x${string}`, weight: 1n }],
+      threshold: 1n,
+      delays: resolveHankoBoardDelays(),
+    });
+    const counterProofHanko = buildBoardQuorumHanko({
+      entityId: starterId,
+      hash: counterDisputeHash,
+      validators: [starterWallet.address.toLowerCase()],
+      shares: { [starterWallet.address.toLowerCase()]: 1n },
+      threshold: 1n,
+      privateKeysByAddress: new Map([[starterWallet.address, starterWallet.privateKey]]),
+    });
+    account.counterpartyDisputeProofBodyHash = counterProof.proofBodyHash;
+    account.counterpartyDisputeProofNonce = 2;
+    account.counterpartyDisputeProofProposerIsLeft = true;
+    account.counterpartyDisputeProofHanko = counterProofHanko;
+    account.counterpartyDisputeHash = counterDisputeHash;
     account.activeDispute = {
       startedByLeft: true,
       initialProposerIsLeft: true,
@@ -792,6 +815,40 @@ describe('audit fail-fast regressions', () => {
     const env = createEmptyEnv('counter-finalize-runtime');
     env.quietRuntimeLogs = true;
     env.lastJBlock = 1;
+    const jurisdiction = {
+      chainId: 31337,
+      depositoryAddress,
+      entityRegistryAddress: hex20('2'),
+    };
+    const bootstrapped = applyCertifiedBoardRegistryEvent(
+      undefined,
+      getCertifiedBoardNodeStore(env),
+      jurisdiction,
+      {
+        type: 'FoundationBootstrapped',
+        data: { boardHash: starterBoardHash },
+        blockNumber: 1,
+        blockHash: `0x${'a0'.repeat(32)}`,
+        transactionHash: `0x${'b0'.repeat(32)}`,
+        logIndex: 0,
+      },
+    );
+    cacheCertifiedBoardNodes(env, bootstrapped.newNodes);
+    const registeredBoard = applyCertifiedBoardRegistryEvent(
+      bootstrapped.state,
+      getCertifiedBoardNodeStore(env),
+      jurisdiction,
+      {
+        type: 'EntityRegistered',
+        data: { entityId: starterId, entityNumber: BigInt(starterId).toString(), boardHash: starterBoardHash },
+        blockNumber: 2,
+        blockHash: `0x${'a1'.repeat(32)}`,
+        transactionHash: `0x${'b1'.repeat(32)}`,
+        logIndex: 0,
+      },
+    );
+    cacheCertifiedBoardNodes(env, registeredBoard.newNodes);
+    state.certifiedBoardState = registeredBoard.state;
     env.state.jReplicas.set('Testnet', {
       name: 'Testnet',
       blockNumber: 1n,
@@ -826,7 +883,7 @@ describe('audit fail-fast regressions', () => {
     expect(finalization).toBeDefined();
     expect(finalization?.initialNonce).toBe(1);
     expect(finalization?.finalNonce).toBe(2);
-    expect(finalization?.sig).toBe('0x1234');
+    expect(finalization?.sig).toBe(counterProofHanko);
     expect(finalization?.initialProofbodyHash).toBe(initialProof.proofBodyHash);
     expect(finalization?.finalProofbody.offdeltas.map(decodeInt512)).toEqual([75n]);
     expect(finalization?.finalProofbody.tokenIds).toEqual([1n]);

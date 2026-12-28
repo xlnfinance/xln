@@ -42,6 +42,7 @@ describe('signer cache prewarm', () => {
     try {
       const ids = prewarmRuntimeSignerCache(seed, 2);
       const keys = ids.map(id => getCachedSignerPrivateKey(seed, id));
+      const expectedKeys = keys.map(key => new Uint8Array(key!));
       expect(prewarmRuntimeSignerCache(seed, 2)).toEqual(ids);
       for (const [index, id] of ids.entries()) {
         expect(getCachedSignerPrivateKey(seed, id)).toBe(keys[index]);
@@ -49,9 +50,10 @@ describe('signer cache prewarm', () => {
         expect(getCachedSignerPrivateKey(other, id)).toBeNull();
       }
       clearSignerKeys(seed);
+      expect(keys.every(key => key!.every(byte => byte === 0))).toBe(true);
       expect(ids.map(id => getCachedSignerPrivateKey(seed, id))).toEqual([null, null]);
       expect(prewarmRuntimeSignerCache(seed, 2)).toEqual(ids);
-      expect(getCachedSignerPrivateKey(seed, ids[0]!)).toEqual(keys[0]);
+      expect(getCachedSignerPrivateKey(seed, ids[0]!)).toEqual(expectedKeys[0]);
       expect(getCachedSignerPrivateKey(seed, ids[0]!)).not.toBe(keys[0]);
     } finally {
       clearSignerKeys(seed);

@@ -26,7 +26,7 @@ import {
   resolveStartNonce,
   type StartEvidence,
 } from './start-evidence';
-import { verifyStartHanko } from './start-hanko';
+import { resolveUsableCounterpartyDisputeProof, verifyStartHanko } from './start-hanko';
 import { requireAccountClauseEvaluatorAddress } from '../../../../account/consensus/helpers';
 import { queueKnownProofBodyPaymentReveals } from '../../../dispute-payment-reveals';
 import { queueSourceHubClaimRegistrationsForAccount } from '../../j-events-htlc';
@@ -178,7 +178,10 @@ export const handleDisputeStart = async (
   });
   const account = admitDisputeStart(newState, counterpartyId);
   if (!account) return { newState, outputs };
-  applyEntityAccountEnvelopeUpdate(env, counterpartyId, account, { type: 'adoptPostSettlementProof' });
+  const usable = resolveUsableCounterpartyDisputeProof(entityState, account, counterpartyId, env);
+  if (usable.usable && usable.source === 'postSettlement') {
+    applyEntityAccountEnvelopeUpdate(env, counterpartyId, account, { type: 'adoptPostSettlementProof' });
+  }
   const proof = await applyStartEvidenceBoundary(
     () => loadStartProof(entityState, newState, account, counterpartyId, env.state),
   );

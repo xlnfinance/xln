@@ -30,9 +30,8 @@ import type { BookIntentSlotWriter } from '../../../books/book-intents';
 import { endWorkDroppedByFreeze } from '../../processing/committed-outcomes';
 import { collectDisputeEvidenceReadinessIssues, disputeLog } from './shared';
 import { handleDisputeStart, type DisputeStartResult } from './start';
-import { hasNonEmptyHanko, resolveEffectiveCounterpartyDisputeProof } from '../../../../account/tx/handlers/j-events/finality';
 import { validateCrossJurisdictionDisputeRoute } from './start-admission';
-import { checkDisputeProofHankoFreshnessSync } from './start-hanko';
+import { resolveUsableCounterpartyDisputeProof } from './start-hanko';
 
 export { canonicalizeProofBodyStruct } from './shared';
 export { handleDisputeFinalize } from './finalize';
@@ -179,42 +178,25 @@ const requireFreshPeerDisputeHanko = (
   counterpartyEntityId: string,
   env: EntityRuntimeContext,
 ): boolean => {
-  const effective = resolveEffectiveCounterpartyDisputeProof(visible);
-  if (!hasNonEmptyHanko(effective.hanko)) {
+  const resolved = resolveUsableCounterpartyDisputeProof(state, visible, counterpartyEntityId, env);
+  if (resolved.usable) return true;
+  if (resolved.freshness === 'missing') {
     addMessage(state, '❌ Missing counterparty dispute hanko - cannot start dispute');
     disputeLog.error('start.hanko_missing', { counterparty: counterpartyEntityId.slice(-4) });
     return false;
   }
-  // Partial witness metadata (e.g. unit fixtures without bodyHash/nonce) keeps
-  // existing evidence-wait freeze behavior; complete proofs validate freshness.
-  if (!effective.proofBodyHash || effective.nonce === undefined || typeof effective.proposerIsLeft !== 'boolean') {
-    return true;
-  }
-  const freshness = checkDisputeProofHankoFreshnessSync(
-    state,
-    visible,
-    counterpartyEntityId,
-    effective.nonce,
-    effective.proposerIsLeft,
-    effective.proofBodyHash,
-    effective.hanko,
-    env,
-  );
-  if (freshness === 'no_domain') {
+  if (resolved.freshness === 'no_domain') {
     addMessage(
       state,
       `⏳ Dispute preparation skipped for ${counterpartyEntityId.slice(-4)}: missing jurisdiction depository address`,
     );
     return false;
   }
-  if (freshness === 'stale') {
-    addMessage(
-      state,
-      `⏳ Dispute preparation skipped for ${counterpartyEntityId.slice(-4)}: peer dispute Hanko expired or invalid; waiting for board refresh`,
-    );
-    return false;
-  }
-  return true;
+  addMessage(
+    state,
+    `⏳ Dispute preparation skipped for ${counterpartyEntityId.slice(-4)}: peer dispute Hanko expired or invalid; waiting for board refresh`,
+  );
+  return false;
 };
 
 export const handlePrepareDispute = async (

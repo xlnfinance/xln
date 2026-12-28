@@ -16,14 +16,22 @@ import {
   unixSToUnixMsClamped,
 } from '../../protocol/units';
 import { requireAccountClauseEvaluatorAddress } from '../../account/consensus/helpers';
-import { requiresCounterDisputeRoute } from '../tx/handlers/dispute/start-hanko';
-import { hasRefusedSentBatchOps, scrubDisputeFinalizationsForCounterparty } from '../tx/dispute-finalize-guards';
-import { selectFinalProof, verifyCounterProofIdentity } from '../tx/handlers/dispute/finalize-proof';
+import { classifyCounterProofRoute } from '../tx/handlers/dispute/start-hanko';
+import { hasRefusedSentBatchOps } from '../tx/dispute-finalize-guards';
+import {
+  canSupersedeInitialBodyExitWithDirectFinalize,
+  hasActiveQueuedCounterDispute,
+  isIdenticalClauseFreeDisputeBody,
+  isInitialBodyExitFinalization,
+  selectFinalProof,
+  verifyCounterProofIdentity,
+} from '../tx/handlers/dispute/finalize-proof';
 import { batchAddCounterDispute, initJBatch } from '../../jurisdiction/machine/batch';
 import { addMessage } from '../frame-events';
 import type { EntityRuntimeContext } from '../runtime-context';
 import { applyEntityAccountEnvelopeUpdate } from '../account-envelope-update';
 import type { AccountReplica } from '../../types/account';
+import type { EntityState } from '../types';
 
 const crontabLog = createStructuredLogger('entity.crontab');
 
@@ -80,15 +88,16 @@ const findQueuedDisputeFinalizations = (
   return { draftHasFinalize, sentHasFinalize, queuedReadyAtSec };
 };
 
-const findQueuedCounterDispute = (
-  replica: EntityTransitionContext,
+const scrubOtherDisputeFinalizations = (
+  batch: NonNullable<EntityState['jBatchState']>['batch'],
   accountId: string,
-): boolean => {
+  active: NonNullable<AccountReplica['activeDispute']>,
+): void => {
   const accountIdNorm = accountId.toLowerCase();
-  const draft = replica.state.jBatchState?.batch?.counterDisputes || [];
-  const sent = replica.state.jBatchState?.sentBatch?.batch?.counterDisputes || [];
-  return draft.some(entry => String(entry?.counterentity || '').toLowerCase() === accountIdNorm)
-    || sent.some(entry => String(entry?.counterentity || '').toLowerCase() === accountIdNorm);
+  batch.disputeFinalizations = batch.disputeFinalizations.filter(entry =>
+    String(entry?.counterentity || '').toLowerCase() !== accountIdNorm
+    || isInitialBodyExitFinalization(entry, active),
+  );
 };
 
 const tryQueueLateCounterDispute = (
@@ -100,16 +109,22 @@ const tryQueueLateCounterDispute = (
 ): boolean => {
   const active = visible.activeDispute;
   if (!active || active.selectedCounterNonce !== undefined) return false;
-  if (findQueuedCounterDispute(replica, accountId)) return false;
+  const nowSec = unixMsToUnixSFloor(toUnixMs(Number(replica.state.timestamp || 0)));
+  if (hasActiveQueuedCounterDispute(replica.state, accountId, nowSec, Number(active.disputeTimeout || 0))) return false;
   if ((visible.state.leftEntity === replica.state.entityId) === active.startedByLeft) return false;
   if (env.state.jReplicas.size === 0) return false;
   const selection = selectFinalProof(replica.state, replica.state, visible, accountId, env);
-  if (!selection?.shouldUseCounterProof) return false;
+  if (
+    !selection?.shouldUseCounterProof
+    || isIdenticalClauseFreeDisputeBody(selection, active)
+  ) return false;
   const clauseEvaluator = requireAccountClauseEvaluatorAddress(env.state, visible.state);
-  if (!requiresCounterDisputeRoute(replica.state, visible, accountId, selection, env, clauseEvaluator)) return false;
+  if (!classifyCounterProofRoute(replica.state, visible, accountId, selection, env, clauseEvaluator).needsCounterLockBeforeT) return false;
   verifyCounterProofIdentity(replica.state, visible, accountId, selection);
   const jBatchState = replica.state.jBatchState ??= initJBatch();
-  scrubDisputeFinalizationsForCounterparty(jBatchState.batch, accountId);
+  // Preserve any initial-body exit (`sig === '0x' && finalNonce === active.initialNonce`)
+  // until CounterDisputeRegistered is observed on-chain.
+  scrubOtherDisputeFinalizations(jBatchState.batch, accountId, active);
   batchAddCounterDispute(jBatchState, {
     counterentity: accountId,
     initialNonce: active.initialNonce,
@@ -124,28 +139,14 @@ const tryQueueLateCounterDispute = (
   return true;
 };
 
-/** The non-starter closes before T when its newer proof changes the outcome, no Payment or Pull may still be revealed, and the Hanko passes standard 7d verification. */
 const mayCloseAtOnce = (
   env: EntityRuntimeContext,
   replica: EntityTransitionContext,
   visible: AccountReplica,
   accountId: string,
-): boolean => {
-  const activeDispute = visible.activeDispute;
-  if (!activeDispute || activeDispute.selectedCounterNonce !== undefined) return false;
-  if (findQueuedCounterDispute(replica, accountId)) return false;
-  if ((visible.state.leftEntity === replica.state.entityId) === activeDispute.startedByLeft) return false;
-  if (env.state.jReplicas.size === 0) return false;
-  const selection = selectFinalProof(replica.state, replica.state, visible, accountId, env);
-  // When the starter opened with our latest clause-free proposal and our ACK has the exact same proofbodyHash,
-  // settling at T gives the identical outcome while preventing immediate L1 gas-griefing.
-  if (!selection?.shouldUseCounterProof || (
-    selection.finalProofbodyHash.toLowerCase() === activeDispute.initialProofbodyHash.toLowerCase()
-    && selection.finalProofbody.transformers.length === 0
-  )) return false;
-  const clauseEvaluator = requireAccountClauseEvaluatorAddress(env.state, visible.state);
-  return !requiresCounterDisputeRoute(replica.state, visible, accountId, selection, env, clauseEvaluator);
-};
+  nowSec: number,
+  timeoutSec: number,
+): boolean => canSupersedeInitialBodyExitWithDirectFinalize(env, replica.state, visible, accountId, nowSec, timeoutSec);
 
 const tryHandleQueuedDisputeFinalization = (
   env: EntityRuntimeContext,
@@ -173,9 +174,16 @@ const tryHandleQueuedDisputeFinalization = (
       plan.shouldBroadcastQueuedDisputeFinalizations = true;
     }
     const quarantined = replica.state.jBatchState?.sentBatch?.terminalFailure !== undefined;
-    // Back off quarantined sent batches (60s vs 1s) so a failed batch awaiting
-    // operator action does not spin CPU/WAL indefinitely.
-    const retryMs = quarantined ? 60_000 : 1000;
+    // Back off quarantined sent batches (60s vs 1s), clamped to the earliest queued
+    // future ready time so an in-flight batch never overshoots an upcoming exit deadline.
+    const readyRetryMs = !sentHasFinalize && queuedReadyAtSec !== undefined && queuedReadyAtSec > nowSec
+      ? Math.max(1, unixSToUnixMsClamped(toUnixS(queuedReadyAtSec)) - nowMs)
+      : undefined;
+    const retryMs = quarantined
+      ? 60_000
+      : readyRetryMs !== undefined
+        ? Math.min(1000, readyRetryMs)
+        : 1000;
     retryDisputeDeadline(replica, hook, retryMs);
     crontabLog.debug('dispute.deferred_sent_batch', {
       account: shortId(accountId),
@@ -185,6 +193,27 @@ const tryHandleQueuedDisputeFinalization = (
     return true;
   }
   if (!draftHasFinalize) return false;
+  const activeDispute = account.activeDispute;
+  const draftBatch = replica.state.jBatchState?.batch;
+  const timeoutSec = Number(activeDispute.disputeTimeout || 0);
+  if (draftBatch && activeDispute.selectedCounterNonce === undefined) {
+    const accountIdNorm = accountId.toLowerCase();
+    const matchingDraft = draftBatch.disputeFinalizations.filter(
+      entry => String(entry?.counterentity || '').toLowerCase() === accountIdNorm,
+    );
+    const onlyInitialBodyExit = matchingDraft.every(entry => isInitialBodyExitFinalization(entry, activeDispute));
+    if (
+      onlyInitialBodyExit
+      && canSupersedeInitialBodyExitWithDirectFinalize(env, replica.state, account, accountId, nowSec, timeoutSec)
+    ) {
+      if (plan.disputeFinalizeCounterparties.size > 0) {
+        retryDisputeDeadline(replica, hook, 1);
+        return true;
+      }
+      // Keep the initial-body exit in draft until queueDisputeFinalize atomically replaces it.
+      return false;
+    }
+  }
   if (queuedReadyAtSec !== undefined && queuedReadyAtSec > nowSec) {
     const readyAtMs = unixSToUnixMsClamped(toUnixS(queuedReadyAtSec));
     const retryMs = Math.max(1, readyAtMs - nowMs);
@@ -237,7 +266,7 @@ export const processDisputeDeadlineHook = (
   // One wake at T: a secret learnt meanwhile goes on chain by its own derived deadline.
   // If a peer rotated its board after DisputeStarted (current -> grace), queue the
   // missing counterDispute here before T rather than sleeping until T with no lock.
-  if (nowSec < timeoutSec && !mayCloseAtOnce(env, replica, visible, accountId)) {
+  if (nowSec < timeoutSec && !mayCloseAtOnce(env, replica, visible, accountId, nowSec, timeoutSec)) {
     tryQueueLateCounterDispute(env, replica, visible, accountId, plan);
     retryDisputeDeadline(replica, hook, timeoutSec * 1000 - nowMs);
     crontabLog.debug('dispute.wait_timeout', { account: shortId(accountId), nowSec, timeoutSec, currentJBlock });

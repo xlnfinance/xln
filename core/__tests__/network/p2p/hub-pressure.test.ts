@@ -232,6 +232,22 @@ test('handshakes and unknown peers cannot spend the account frame reserve', () =
 test('1013 close drains both authenticated frames in order while the first handler waits', async () => {
   const { runtimeId, route, client, received, sizes, resume, server } = openHub();
   const existing = client(peerSeed);
+  const serverKeysZeroed: Uint8Array[] = [];
+  const origFill = Uint8Array.prototype.fill;
+  Uint8Array.prototype.fill = function (this: Uint8Array, value: number, start?: number, end?: number) {
+    const stack = new Error().stack ?? '';
+    if (
+      this.length === 32
+      && value === 0
+      && start === undefined
+      && end === undefined
+      && stack.includes('direct-runtime-bun.ts')
+      && stack.includes('clearSessionKeys')
+    ) {
+      serverKeysZeroed.push(this);
+    }
+    return origFill.call(this, value, start, end);
+  };
   try {
     await existing.connect();
     await until(() => existing.canDeliver());
@@ -244,12 +260,18 @@ test('1013 close drains both authenticated frames in order while the first handl
       expect(existing.sendEntityInputsRaw(runtimeId, envelope)).toBe(true);
     }
     await until(() => route.getSessionState().length === 0);
+    // Server session keys must stay live (keysPendingClear) while frame #1 waits and frame #2 is queued.
+    expect(serverKeysZeroed).toHaveLength(0);
     expect(received).toEqual([1]);
     resume.resolve();
     await until(() => received.length === 2);
     expect(received).toEqual([1, 2]);
     expect(sizes.every(size => size !== undefined && size > 100)).toBe(true);
+    // Once the inbound drain completes, both server direction keys (c2s, s2c) are zeroed in place.
+    await until(() => serverKeysZeroed.length === 2);
+    expect(serverKeysZeroed.every(buf => buf.every(byte => byte === 0))).toBe(true);
   } finally {
+    Uint8Array.prototype.fill = origFill;
     resume.resolve();
     await existing.closeAndWait();
     await server.stop(true);

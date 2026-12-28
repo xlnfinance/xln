@@ -557,6 +557,7 @@ export class RuntimeWsClient {
       this.ws?.close();
       return false;
     }
+    let ephemeral: ReturnType<typeof generateEphemeralKeyPair> | null = null;
     try {
       const expectedAudience = this.options.helloAudience;
       if (challengeMessage.audience !== expectedAudience) {
@@ -569,7 +570,7 @@ export class RuntimeWsClient {
       const nonce = challengeMessage.challenge;
       // Direct runtime links negotiate per-session keys: the ephemeral public
       // key rides in the runtime-signed hello so the peer can bind it.
-      const ephemeral = expectedAudience.startsWith('xln-runtime:') ? generateEphemeralKeyPair() : null;
+      ephemeral = expectedAudience.startsWith('xln-runtime:') ? generateEphemeralKeyPair() : null;
       const sessionPubKey = ephemeral ? pubKeyToHex(ephemeral.publicKey) : undefined;
       const signature = signDigest(
         this.options.seed,
@@ -589,6 +590,7 @@ export class RuntimeWsClient {
         ...(sessionPubKey ? { sessionPubKey } : {}),
       });
       if (!sent) {
+        ephemeral?.privateKey.fill(0);
         this.options.onError?.(new Error('WS_HELLO_SEND_FAILED'));
         this.ws?.close();
         return false;
@@ -599,6 +601,7 @@ export class RuntimeWsClient {
       this.helloSent = true;
       return true;
     } catch (error) {
+      ephemeral?.privateKey.fill(0);
       this.options.onError?.(error as Error);
       this.ws?.close();
       return false;

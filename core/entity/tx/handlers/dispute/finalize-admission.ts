@@ -7,13 +7,44 @@ import { getEntityAccountForWrite } from '../../../state/persistent-account-map'
 import { initJBatch } from '../../../../jurisdiction/machine/batch';
 import { applyEntityAccountEnvelopeUpdate } from '../../../account-envelope-update';
 import { scheduleHook } from '../../../scheduler';
-import { toUnixMs, toUnixS, unixSToUnixMsClamped } from '../../../../protocol/units';
+import { toUnixMs, toUnixS, unixMsToUnixSFloor, unixSToUnixMsClamped } from '../../../../protocol/units';
 import {
   collectDisputeEvidenceReadinessIssues,
-  hasQueuedDisputeFinalize,
 } from './shared';
+import {
+  canSupersedeInitialBodyExitWithDirectFinalize,
+  isInitialBodyExitFinalization,
+} from './finalize-proof';
 
 type FinalizeTx = Extract<EntityTx, { type: 'disputeFinalize' }>;
+
+const hasNonReplaceableQueuedFinalize = (
+  env: EntityRuntimeContext,
+  state: EntityState,
+  account: AccountReplica,
+  activeDispute: NonNullable<AccountReplica['activeDispute']>,
+  counterpartyId: string,
+): boolean => {
+  const target = String(counterpartyId || '').toLowerCase();
+  const matches = (entry: { counterentity: string }): boolean =>
+    String(entry.counterentity || '').toLowerCase() === target;
+  const sentHasFinalize = (state.jBatchState?.sentBatch?.batch.disputeFinalizations || []).some(matches);
+  const draftFinalizes = (state.jBatchState?.batch.disputeFinalizations || []).filter(matches);
+  if (!sentHasFinalize && draftFinalizes.length === 0) return false;
+  const nowSec = unixMsToUnixSFloor(toUnixMs(Number(state.timestamp ?? 0)));
+  const canReplaceDraft = !sentHasFinalize
+    && activeDispute.selectedCounterNonce === undefined
+    && draftFinalizes.every(entry => isInitialBodyExitFinalization(entry, activeDispute))
+    && canSupersedeInitialBodyExitWithDirectFinalize(
+      env,
+      state,
+      account,
+      counterpartyId,
+      nowSec,
+      Number(activeDispute.disputeTimeout || 0),
+    );
+  return !canReplaceDraft;
+};
 
 export const admitDisputeFinalize = (
   env: EntityRuntimeContext,
@@ -55,12 +86,13 @@ export const admitDisputeFinalize = (
     return null;
   }
   const account = getEntityAccountForWrite(state.accounts, counterpartyId);
-  if (!account?.activeDispute) return null;
-  if (hasQueuedDisputeFinalize(state, counterpartyId)) {
+  const activeDispute = account?.activeDispute;
+  if (!account || !activeDispute) return null;
+  if (hasNonReplaceableQueuedFinalize(env, state, account, activeDispute, counterpartyId)) {
     applyEntityAccountEnvelopeUpdate(env, counterpartyId, account, {
       type: 'replaceDisputeLifecycle',
       status: account.status,
-      activeDispute: { ...account.activeDispute, finalizeQueued: true },
+      activeDispute: { ...activeDispute, finalizeQueued: true },
     });
     addMessage(
       state,

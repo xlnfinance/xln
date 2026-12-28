@@ -35,7 +35,6 @@ import { verifyAccountSignature } from '../../account/crypto';
 import { createDisputeProofHashWithNonce, hashProofBodyStruct } from '../../protocol/dispute/proof-builder';
 import { classifyCounterProofRoute } from './handlers/dispute/start-hanko';
 import { starterArgumentsFor } from '../../protocol/dispute/dispute-hash';
-import { beatsDisputeProof } from '../../account/consensus/dispute/hanko';
 import { buildAccountProofBodyFromJurisdictions, requireAccountClauseEvaluatorAddress } from '../../account/consensus/helpers';
 import {
   assertDisputeProofBodyWithinContractLimits,
@@ -97,7 +96,11 @@ import {
   resolveFinalizedCrossJurisdictionRouteLeg,
   resolveFinalizedPullFillRatio,
 } from '../../account/pull-registry-settlement';
-import { selectFinalProof, verifyCounterProofIdentity } from './handlers/dispute/finalize-proof';
+import {
+  listStrongerCounterProofCandidates,
+  selectFinalProof,
+  verifyCounterProofIdentity,
+} from './handlers/dispute/finalize-proof';
 import { proofBodyRevealDeadline } from './handlers/dispute/start-admission';
 import type { BookIntentSlotWriter } from '../books/book-intents';
 import { retireDisputedLendingClaims } from '../../books/lend/lifecycle';
@@ -552,6 +555,7 @@ type StartedDispute = {
   weAreStarter: boolean;
   disputeTimeout: UnixS;
   counterProofQueued: boolean;
+  strongerProofHeld: boolean;
   initialProofbody: ProofBodyStruct;
   canonicalClauseEvaluatorAddress: string;
 };
@@ -572,19 +576,9 @@ const queueDisputedPaymentReveals = (
 
 /** The peer signed a state for us that beats the one it started with. Only the side that did not start may use it. */
 const holdsStrongerProof = (account: AccountReplica, callerIsLeft: boolean): boolean => {
-  const { activeDispute: active, counterpartyDisputeProofNonce: nonce } = account;
-  if (
-    !active
-    || callerIsLeft === active.startedByLeft
-    || !account.counterpartyDisputeProofHanko
-    || account.counterpartyDisputeProofHanko === '0x'
-    || nonce === undefined
-    || !account.counterpartyDisputeProofBodyHash
-  ) return false;
-  return beatsDisputeProof(
-    { nonce, proposerIsLeft: account.counterpartyDisputeProofProposerIsLeft === true },
-    { nonce: active.initialNonce, proposerIsLeft: active.initialProposerIsLeft },
-  );
+  const active = account.activeDispute;
+  if (!active || callerIsLeft === active.startedByLeft) return false;
+  return listStrongerCounterProofCandidates(account, active).length > 0;
 };
 
 const queueSelectedCounterProof = (
@@ -623,7 +617,8 @@ const queueSelectedCounterProof = (
   const nowSec = unixMsToUnixSFloor(toUnixMs(Number(context.newState.timestamp || 0)));
   if (nowSec >= active.disputeTimeout) {
     // At/after T, reveal-free `'grace'` proofs remain eligible for 1-tx finalize on Court.sol:583.
-    // Return `'none'` so queueChosenBodyExit does NOT queue a stale initialNonce exit.
+    // Return `'none'` so initializeStartedDispute keeps the initial-body reserve exit in draft
+    // (held back by handleJBroadcast's canBroadcastFinalization) until dispute-deadline replaces it.
     if (!route.blockedAfterTWithoutLock) return 'none';
     // Missing the signed response period is an economic outcome, not a reason
     // to reject the authoritative DisputeStarted J event and halt the replica.
@@ -897,13 +892,14 @@ const initializeStartedDispute = async (
   // From T the chain takes a reveal-bearing answer only if it registered in time, else only the body it was started
   // with. A queued answer can still miss T behind another batch, and a starter that never returns must not keep the
   // Account, so this exit waits beside the answer until CounterDisputeRegistered retires it.
-  const outranked = counterProof !== 'none';
+  const strongerProofHeld = !weAreStarter && holdsStrongerProof(account, callerIsLeft);
+  const outranked = counterProof !== 'none' || strongerProofHeld;
   const canonicalClauseEvaluatorAddress = requireAccountClauseEvaluatorAddress(
     env.state,
     account.state,
   );
   // The starter may disappear, and nobody else could close the dispute then.
-  const unknown = !ownPendingSelected && !holdsStrongerProof(account, callerIsLeft) && isUnknownBody(context, account, proofbodyHash);
+  const unknown = !ownPendingSelected && !strongerProofHeld && isUnknownBody(context, account, proofbodyHash);
   if (outranked || ownPendingSelected || unknown) {
     queueChosenBodyExit(context, account, counterpartyId, initialProofbody, { outranked, unknown }, preFreezeSwapFills);
   }
@@ -918,6 +914,7 @@ const initializeStartedDispute = async (
     weAreStarter,
     disputeTimeout,
     counterProofQueued,
+    strongerProofHeld,
     initialProofbody,
     canonicalClauseEvaluatorAddress,
   };
@@ -945,6 +942,7 @@ const applyStartedDisputeFollowups = (
     weAreStarter,
     disputeTimeout,
     counterProofQueued,
+    strongerProofHeld,
     initialProofbody,
     canonicalClauseEvaluatorAddress,
   } = dispute;
@@ -979,7 +977,12 @@ const applyStartedDisputeFollowups = (
     `⚔️ DISPUTE ${weAreStarter ? 'STARTED' : 'vs us'} with ` +
       `${counterpartyId.slice(-4)}, timeout: unix ${disputeTimeout}`,
   );
-  armDisputeDeadline(newState, counterpartyId, weAreStarter ? 1 : 5000);
+  const nowSec = unixMsToUnixSFloor(toUnixMs(Number(newState.timestamp || 0)));
+  armDisputeDeadline(
+    newState,
+    counterpartyId,
+    weAreStarter || nowSec >= disputeTimeout || (!counterProofQueued && strongerProofHeld) ? 1 : 5000,
+  );
 };
 
 async function applyDisputeStartedJEvent(

@@ -15,9 +15,11 @@ import {
 import { admitDisputeFinalize } from './finalize-admission';
 import { proofBodyRevealDeadline } from './start-admission';
 import { checkDisputeProofHankoFreshnessSync } from './start-hanko';
+import { scrubDisputeFinalizationsForCounterparty } from '../../dispute-finalize-guards';
 import { scheduleHook } from '../../../scheduler';
 import {
   buildFinalProofPayload,
+  isInitialBodyExitFinalization,
   selectFinalProof,
   verifyCounterProofIdentity,
   type FinalProofPayload,
@@ -177,14 +179,50 @@ const resolveFinalizeSubmitNotBefore = (
   return undefined;
 };
 
+const shouldPreserveInitialBodyExitOnQueue = (
+  state: EntityState,
+  account: AccountReplica,
+  counterpartyId: string,
+  env: EntityRuntimeContext,
+  selection: FinalProofSelection,
+): boolean => {
+  if (!selection.shouldUseCounterProof || account.activeDispute?.selectedCounterNonce !== undefined) {
+    return false;
+  }
+  return checkDisputeProofHankoFreshnessSync(
+    state,
+    account,
+    counterpartyId,
+    selection.finalNonce,
+    selection.proposerIsLeft,
+    selection.finalProofbodyHash,
+    selection.finalizeSig,
+    env,
+  ) === 'grace';
+};
+
 const queueDisputeFinalize = (
   state: EntityState,
   proof: FinalProofPayload,
   submitNotBeforeTimestamp: UnixS | null,
+  preserveInitialBodyExit = false,
+  activeDispute?: NonNullable<AccountReplica['activeDispute']>,
 ): void => {
   const jBatchState = state.jBatchState;
   if (!jBatchState) {
     throw haltRuntimeFailure('DISPUTE_FINALIZE_BATCH_STATE_MISSING', 'DISPUTE_FINALIZE_BATCH_STATE_MISSING');
+  }
+  if (preserveInitialBodyExit && activeDispute) {
+    const accountIdNorm = proof.counterentity.toLowerCase();
+    // Retain any initial-body reserve exit beside a `'grace'` counter-finalize so expiry
+    // between broadcast and inclusion never leaves the non-starter without a valid exit.
+    jBatchState.batch.disputeFinalizations = jBatchState.batch.disputeFinalizations.filter(entry =>
+      String(entry?.counterentity || '').toLowerCase() !== accountIdNorm
+      || isInitialBodyExitFinalization(entry, activeDispute),
+    );
+  } else {
+    // Atomically replace any preserved initial-body exit only after every guard and deferral passed.
+    scrubDisputeFinalizationsForCounterparty(jBatchState.batch, proof.counterentity);
   }
   jBatchState.batch.disputeFinalizations.push({
     ...proof,
@@ -290,6 +328,8 @@ export const handleDisputeFinalize = async (
     newState,
     finalProof,
     submitNotBeforeTimestamp,
+    shouldPreserveInitialBodyExitOnQueue(newState, account, counterpartyId, env, selection),
+    account.activeDispute,
   );
   if (!account.activeDispute) {
     throw new Error(`DISPUTE_FINALIZE_ACTIVE_ACCOUNT_MISSING:${counterpartyId}`);
