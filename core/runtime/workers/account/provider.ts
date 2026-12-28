@@ -145,8 +145,6 @@ const certifiedBoardFor = (
     boardHash: record.boardHash,
     previousBoardHash: record.previousBoardHash,
     previousBoardValidUntil: record.previousBoardValidUntil,
-    previousBoardHash2: record.previousBoardHash2,
-    previousBoardValidUntil2: record.previousBoardValidUntil2,
     boardEpoch: record.boardEpoch,
   };
 };

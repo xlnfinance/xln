@@ -281,8 +281,6 @@ describe('Audit 66-item closing regressions', () => {
       boardEpoch: epoch,
       previousBoardHash: ethers.ZeroHash,
       previousBoardValidUntil: 0,
-      previousBoardHash2: ethers.ZeroHash,
-      previousBoardValidUntil2: 0,
       source: 'EntityRegistered' as const,
     });
     const built = buildCarriedBoardRegistry(jurisdiction, [makeRecord(1, 0), makeRecord(2, 0), makeRecord(3, 0)]);

@@ -32,8 +32,6 @@ export const ENTITY_FIELD_OFFSETS = {
   proposedBoardHash: 3n,
   activateAt: 4n,
   registrationBlock: 5n,
-  previousBoardHash2: 8n,
-  previousBoardValidUntil2: 9n,
 } as const;
 
 const ABI = ethers.AbiCoder.defaultAbiCoder();

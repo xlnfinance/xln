@@ -220,11 +220,11 @@ describe('EntityRegistry deploy-once redesign', function () {
     });
   });
 
-  describe('two historical board slots', function () {
-    it('rotates twice back-to-back, blocks a third inside grace, keeps retired evidence authority', async function () {
+  describe('single historical board slot', function () {
+    it('blocks a second rotation during the 7-day grace window and keeps retired evidence authority', async function () {
       const { provider, signers } = await loadFixture(fixture);
       const articles = { controlDelay: 1, dividendDelay: 1, foundationDelay: 60 * ONE_DAY };
-      const boards = [1, 2, 3, 4].map((i) => encodeSingleSignerBoard(signers[i]!.address));
+      const boards = [1, 2, 3].map((i) => encodeSingleSignerBoard(signers[i]!.address));
       const hashes = boards.map(boardHashOf);
       const entityNumber = await foundationRegister(provider, boards[0]!, articles);
       const entityId = entityIdOf(entityNumber);
@@ -239,46 +239,34 @@ describe('EntityRegistry deploy-once redesign', function () {
       await rotate(1, 1);
       const first = await (await provider.activateBoard(entityId)).wait();
       const firstValidUntil = BigInt((await ethers.provider.getBlock(first!.blockNumber))!.timestamp + BOARD_GRACE_SECONDS);
+      const afterFirst = await provider.entities(entityId);
+      expect(afterFirst.currentBoardHash).to.equal(hashes[1]);
+      expect(afterFirst.previousBoardHash).to.equal(hashes[0]);
+      expect(afterFirst.previousBoardValidUntil).to.equal(firstValidUntil);
 
-      // Second rotation lands immediately: board A moves to slot 2.
-      await rotate(2, 2);
-      const second = await (await provider.activateBoard(entityId)).wait();
-      const secondValidUntil = BigInt((await ethers.provider.getBlock(second!.blockNumber))!.timestamp + BOARD_GRACE_SECONDS);
-      const afterSecond = await provider.entities(entityId);
-      expect(afterSecond.currentBoardHash).to.equal(hashes[2]);
-      expect(afterSecond.previousBoardHash).to.equal(hashes[1]);
-      expect(afterSecond.previousBoardValidUntil).to.equal(secondValidUntil);
-      expect(afterSecond.previousBoardHash2).to.equal(hashes[0]);
-      expect(afterSecond.previousBoardValidUntil2).to.equal(firstValidUntil);
-
-      // Dispute evidence signed by the first retired board still verifies;
+      // Dispute evidence signed by the retired board still verifies;
       // current-only (money/governance) verification rejects it.
       const digest = ethers.keccak256(ethers.toUtf8Bytes('retired-board-evidence'));
       const evidenceA = buildSingleSignerHanko(entityId, digest, deriveHardhatPrivateKey(1));
       const evidenceB = buildSingleSignerHanko(entityId, digest, deriveHardhatPrivateKey(2));
-      const evidenceC = buildSingleSignerHanko(entityId, digest, deriveHardhatPrivateKey(3));
       expect(await provider.verifyHankoSignature(evidenceA, digest)).to.deep.equal([entityId, true]);
-      expect(await provider.verifyHankoSignature(evidenceB, digest)).to.deep.equal([entityId, true]);
       expect(await provider.verifyCurrentHankoSignature(evidenceA, digest)).to.deep.equal([ethers.ZeroHash, false]);
-      expect(await provider.verifyCurrentHankoSignature(evidenceB, digest)).to.deep.equal([ethers.ZeroHash, false]);
-      expect(await provider.verifyCurrentHankoSignature(evidenceC, digest)).to.deep.equal([entityId, true]);
+      expect(await provider.verifyCurrentHankoSignature(evidenceB, digest)).to.deep.equal([entityId, true]);
 
-      // A third rotation waits for the OLDEST retired window.
-      await rotate(3, 3);
+      // A second rotation waits until the single 7-day grace window expires.
+      await rotate(2, 2);
       await expect(provider.activateBoard(entityId)).to.be.revertedWithCustomError(provider, 'BoardGracePeriodActive');
       await time.setNextBlockTimestamp(Number(firstValidUntil) - 1);
       await expect(provider.activateBoard(entityId)).to.be.revertedWithCustomError(provider, 'BoardGracePeriodActive');
       expect(await provider.verifyHankoSignature(evidenceA, digest)).to.deep.equal([entityId, true]);
       await time.setNextBlockTimestamp(Number(firstValidUntil));
       await expect(provider.activateBoard(entityId)).to.emit(provider, 'BoardActivated');
-      const afterThird = await provider.entities(entityId);
-      expect(afterThird.currentBoardHash).to.equal(hashes[3]);
-      expect(afterThird.previousBoardHash).to.equal(hashes[2]);
-      expect(afterThird.previousBoardHash2).to.equal(hashes[1]);
-      expect(afterThird.previousBoardValidUntil2).to.equal(secondValidUntil);
+      const afterSecond = await provider.entities(entityId);
+      expect(afterSecond.currentBoardHash).to.equal(hashes[2]);
+      expect(afterSecond.previousBoardHash).to.equal(hashes[1]);
       expect(await provider.verifyHankoSignature(evidenceA, digest)).to.deep.equal([ethers.ZeroHash, false]);
       expect(await provider.verifyHankoSignature(evidenceB, digest)).to.deep.equal([entityId, true]);
-      expect(await provider.boardEpochs(entityId)).to.equal(3n);
+      expect(await provider.boardEpochs(entityId)).to.equal(2n);
     });
   });
 

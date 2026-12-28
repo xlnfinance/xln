@@ -152,8 +152,6 @@ describe('Module 2C regressions', () => {
       boardEpoch: 1,
       previousBoardHash: ethers.ZeroHash,
       previousBoardValidUntil: 0,
-      previousBoardHash2: ethers.ZeroHash,
-      previousBoardValidUntil2: 0,
       source: 'EntityRegistered',
     });
     const stored = lookupCertifiedBoardRecord(put.newNodes, put.root, stackKey.toLowerCase(), idUpper.toLowerCase());

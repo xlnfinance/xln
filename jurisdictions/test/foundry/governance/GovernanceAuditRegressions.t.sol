@@ -171,7 +171,7 @@ contract GovernanceAuditRegressionsTest is XlnFixture {
       dNonce
     ));
     ep.extendFoundationDelay(entityId, 0, _sortedSingle(_hanko(0, delayDigest)));
-    (,,,,,,, EntityArticles memory articles,,) = ep.entities(entityId);
+    (,,,,,,, EntityArticles memory articles) = ep.entities(entityId);
     assertEq(articles.foundationDelay, 0, "ex-shareholder permanently renounced Foundation rescue in exit second");
 
     // Next block: new majority owner (actor 1) cancels the queued release before controlDelay expires.
@@ -456,7 +456,7 @@ contract GovernanceAuditRegressionsTest is XlnFixture {
       nonce
     );
     uint256 entityNum = ep.foundationRegisterEntity(board, validArticles, _signHanko(fId, FOUNDATION_PK, validDigest), nonce);
-    (,,,,,,, EntityArticles memory stored,,) = ep.entities(bytes32(entityNum));
+    (,,,,,,, EntityArticles memory stored) = ep.entities(bytes32(entityNum));
     assertEq(stored.foundationDelay, optInDelay);
   }
 

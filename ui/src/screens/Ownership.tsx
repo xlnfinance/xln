@@ -47,7 +47,6 @@ function CorporatePassportCard({ passport, canDiscuss }: { passport: CorporatePa
 	const ctrl = passport.controlCapTable;
 	const earlierBoards = [
 		{ hash: passport.previousBoardHash, until: passport.previousBoardValidUntil },
-		{ hash: passport.previousBoardHash2, until: passport.previousBoardValidUntil2 },
 	].filter(board => board.until > passport.currentUnix);
 	const div = passport.dividendCapTable;
 	return (

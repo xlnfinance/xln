@@ -808,7 +808,7 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     ep.proposeBoard(
       entityId, newBoardEncoded, ProposerType.FOUNDATION, _sortedSingle(_signHanko(foundationId, FOUNDATION_PK, fDigest))
     );
-    (, , , , uint256 activateBefore, , , , , ) = ep.entities(entityId);
+    (, , , , uint256 activateBefore, , , ) = ep.entities(entityId);
 
     vm.warp(block.timestamp + 5 days);
     uint256 cNonce = ep.controlActionNonces(entityId) + 1;
@@ -817,7 +817,7 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     ));
     ep.extendFoundationDelay(entityId, uint32(90 days), _sortedSingle(_hanko(0, d90)));
 
-    (, , , bytes32 propAfter, uint256 activateAfter, , , , , ) = ep.entities(entityId);
+    (, , , bytes32 propAfter, uint256 activateAfter, , , ) = ep.entities(entityId);
     assertEq(propAfter, newBoardHash);
     assertEq(activateAfter, activateBefore + 30 days);
   }
@@ -909,12 +909,12 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
       memberSignatures: new bytes[](0)
     }));
     ep.proposeBoard(entityId, newBoardEncoded, ProposerType.BOARD, _sortedSingle(longBoardHanko));
-    (, , , , uint256 activateAt, , , , , ) = ep.entities(entityId);
+    (, , , , uint256 activateAt, , , ) = ep.entities(entityId);
     assertEq(activateAt, proposeTs + thirtyDays);
 
     vm.warp(proposeTs + thirtyDays);
     ep.activateBoard(entityId);
-    (, bytes32 retiredHash, uint256 validUntil, , , , , , , ) = ep.entities(entityId);
+    (, bytes32 retiredHash, uint256 validUntil, , , , , ) = ep.entities(entityId);
     assertEq(retiredHash, longHash);
     assertEq(validUntil, block.timestamp + 7 days);
 
@@ -943,7 +943,7 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     ep.proposeBoard(counterId, newBoardEncoded, ProposerType.BOARD, _sortedSingle(_signHanko(counterId, BOARD_PK, pDigest)));
     vm.warp(block.timestamp + 1 days);
     ep.activateBoard(counterId);
-    (, bytes32 retiredHash, uint256 validUntil, , , , , , , ) = ep.entities(counterId);
+    (, bytes32 retiredHash, uint256 validUntil, , , , , ) = ep.entities(counterId);
     assertEq(retiredHash, counterOldHash);
 
     bytes32 watchSeed = keccak256("2a.foundry.watch");

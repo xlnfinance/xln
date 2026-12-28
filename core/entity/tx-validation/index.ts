@@ -158,7 +158,6 @@ const validateCrossJClearMaterialization = (value: unknown, code: string): void 
 const J_ANCHOR_BOARD_RECORD_KEYS = [
   'stackKey', 'entityId', 'boardHash', 'boardEpoch',
   'previousBoardHash', 'previousBoardValidUntil',
-  'previousBoardHash2', 'previousBoardValidUntil2',
   'source',
 ] as const;
 
@@ -186,12 +185,11 @@ const validateJAnchor = (value: unknown, code: string): void => {
   requireArray(values['boardRecords'], `${code}_BOARD_RECORDS`).forEach((entry, index) => {
     const record = requireBoundaryRecord(entry, `${code}_BOARD_RECORD_${index}`);
     requireExactBoundaryKeys(record, J_ANCHOR_BOARD_RECORD_KEYS, [], `${code}_BOARD_RECORD_${index}_FIELDS`);
-    for (const field of ['stackKey', 'entityId', 'boardHash', 'previousBoardHash', 'previousBoardHash2', 'source']) {
+    for (const field of ['stackKey', 'entityId', 'boardHash', 'previousBoardHash', 'source']) {
       requireString(record[field], `${code}_BOARD_RECORD_${index}_${field.toUpperCase()}`);
     }
     requireBoundaryInteger(record['boardEpoch'], `${code}_BOARD_RECORD_${index}_EPOCH`);
     requireBoundaryInteger(record['previousBoardValidUntil'], `${code}_BOARD_RECORD_${index}_VALID_UNTIL`);
-    requireBoundaryInteger(record['previousBoardValidUntil2'], `${code}_BOARD_RECORD_${index}_VALID_UNTIL_2`);
   });
   const reserves = values['reserves'];
   if (!(reserves instanceof Map)) throw new Error(`${code}_RESERVES`);

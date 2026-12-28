@@ -660,25 +660,16 @@ export async function assertEntityConfigBoardAuthority(
  * profile/gossip discovery names the jurisdiction instead.
  */
 const isPreviousBoardGraceAllowed = (
-  record: Readonly<Pick<CertifiedBoardRecord, 'previousBoardHash' | 'previousBoardValidUntil' | 'previousBoardHash2' | 'previousBoardValidUntil2'>>,
+  record: Readonly<Pick<CertifiedBoardRecord, 'previousBoardHash' | 'previousBoardValidUntil'>>,
   reconstructedBoardHash: string,
   entityTimestampSeconds: number | null,
   allowPreviousBoard: boolean | undefined,
 ): boolean =>
   allowPreviousBoard !== false &&
   entityTimestampSeconds !== null &&
-  (
-    (
-      record.previousBoardHash !== ethers.ZeroHash &&
-      reconstructedBoardHash === record.previousBoardHash &&
-      entityTimestampSeconds < record.previousBoardValidUntil
-    ) ||
-    (
-      record.previousBoardHash2 !== ethers.ZeroHash &&
-      reconstructedBoardHash === record.previousBoardHash2 &&
-      entityTimestampSeconds < record.previousBoardValidUntil2
-    )
-  );
+  record.previousBoardHash !== ethers.ZeroHash &&
+  reconstructedBoardHash === record.previousBoardHash &&
+  entityTimestampSeconds < record.previousBoardValidUntil;
 
 export type HankoVerificationContext = CertifiedBoardNodeContext & {
   state?: EntityRuntimeContext['state'] | undefined;
@@ -703,8 +694,6 @@ export function verifyHankoForHashSync(
       | 'boardHash'
       | 'previousBoardHash'
       | 'previousBoardValidUntil'
-      | 'previousBoardHash2'
-      | 'previousBoardValidUntil2'
       | 'boardEpoch'
     >>;
     /** Additional certified board records (e.g. nested registered Hanko entities) resolved before isolate dispatch. */
@@ -714,8 +703,6 @@ export function verifyHankoForHashSync(
       | 'boardHash'
       | 'previousBoardHash'
       | 'previousBoardValidUntil'
-      | 'previousBoardHash2'
-      | 'previousBoardValidUntil2'
       | 'boardEpoch'
     >>>;
     /** Parent Entity clock paired with `certifiedBoardRecord`. */

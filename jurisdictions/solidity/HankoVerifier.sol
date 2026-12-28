@@ -71,29 +71,26 @@ library HankoVerifier {
   ///      any channel construction. Boards opt in per member.
   function verify(
     mapping(bytes32 => Entity) storage entities,
-    mapping(bytes32 => mapping(bytes32 => uint64)) storage retiredBoardValidUntil,
     bytes calldata hankoData,
     bytes32 hash,
     bool currentOnly
   ) external view returns (bytes32 entityId, bool success) {
-    return _verify(entities, retiredBoardValidUntil, hankoData, hash, currentOnly, false);
+    return _verify(entities, hankoData, hash, currentOnly, false);
   }
 
   /// @notice Verify a Hanko proof strictly for counter-dispute defense, accepting
-  ///         historically retired Boards even after their 7-day grace period so an
+  ///         the retired previous Board even after its 7-day grace period so an
   ///         offline depositor can always counter an older state proof.
   function verifyCounterDispute(
     mapping(bytes32 => Entity) storage entities,
-    mapping(bytes32 => mapping(bytes32 => uint64)) storage retiredBoardValidUntil,
     bytes calldata hankoData,
     bytes32 hash
   ) external view returns (bytes32 entityId, bool success) {
-    return _verify(entities, retiredBoardValidUntil, hankoData, hash, false, true);
+    return _verify(entities, hankoData, hash, false, true);
   }
 
   function _verify(
     mapping(bytes32 => Entity) storage entities,
-    mapping(bytes32 => mapping(bytes32 => uint64)) storage retiredBoardValidUntil,
     bytes calldata hankoData,
     bytes32 hash,
     bool currentOnly,
@@ -104,7 +101,7 @@ library HankoVerifier {
       address signer = recoverRaw(hash, hankoData);
       if (signer == address(0)) return (bytes32(0), false);
       entityId = singleSignerEntityId(signer);
-      if (!_boardMatches(entities[entityId], retiredBoardValidUntil, entityId, entityId, currentOnly, allowExpiredRetired)) {
+      if (!_boardMatches(entities[entityId], entityId, entityId, currentOnly, allowExpiredRetired)) {
         return (bytes32(0), false);
       }
       return (entityId, true);
@@ -145,7 +142,7 @@ library HankoVerifier {
         usedSignatures
       );
       Entity storage entity = entities[claim.entityId];
-      if (!_boardMatches(entity, retiredBoardValidUntil, claim.entityId, boardHash, currentOnly, allowExpiredRetired)) {
+      if (!_boardMatches(entity, claim.entityId, boardHash, currentOnly, allowExpiredRetired)) {
         return (bytes32(0), false);
       }
       if (votingPower < claim.threshold) return (bytes32(0), false);
@@ -496,12 +493,10 @@ library HankoVerifier {
     }
   }
 
-  /// @dev Historical boards verify dispute evidence only (`currentOnly=false`)
-  /// and only until their own expiry. Fixed slots 1..2 and 8..9 stay primary
-  /// for eth_getProof anchors; overflow rotations check O(1) retiredBoardValidUntil.
+  /// @dev The single previous board verifies dispute evidence only (`currentOnly=false`)
+  ///      until `previousBoardValidUntil`; counter-disputes also accept it after expiry.
   function _boardMatches(
     Entity storage entity,
-    mapping(bytes32 => mapping(bytes32 => uint64)) storage retiredBoardValidUntil,
     bytes32 entityId,
     bytes32 boardHash,
     bool currentOnly,
@@ -510,14 +505,8 @@ library HankoVerifier {
     if (entity.currentBoardHash == bytes32(0)) return entityId == boardHash;
     if (boardHash == entity.currentBoardHash) return true;
     if (currentOnly || boardHash == bytes32(0)) return false;
-    if (allowExpiredRetired) {
-      return boardHash == entity.previousBoardHash
-        || boardHash == entity.previousBoardHash2
-        || retiredBoardValidUntil[entityId][boardHash] > 0;
-    }
-    if (boardHash == entity.previousBoardHash && block.timestamp < entity.previousBoardValidUntil) return true;
-    if (boardHash == entity.previousBoardHash2 && block.timestamp < entity.previousBoardValidUntil2) return true;
-    return block.timestamp < retiredBoardValidUntil[entityId][boardHash];
+    if (allowExpiredRetired) return boardHash == entity.previousBoardHash;
+    return boardHash == entity.previousBoardHash && block.timestamp < entity.previousBoardValidUntil;
   }
 
   function _assertMinimalProof(
