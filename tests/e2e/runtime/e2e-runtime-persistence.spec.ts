@@ -2,7 +2,7 @@ import { openAccount } from '../../../ui/tests/open-account';
 import { flowStep } from '../../utils/flow/recorder.mts';
 import { safeStringify } from '../../../core/protocol/serialization';
 import { test, expect, type Page } from '../../global-setup.mts';
-import { choose, createWalletIdentity, LOCAL_PASSWORD, waitForWalletBoot } from '../../../ui/tests/wallet-ui';
+import { choose, createWalletIdentity, waitForWalletBoot } from '../../../ui/tests/wallet-ui';
 import { gotoApp, selectDemoMnemonic } from '../../utils/e2e-demo-users';
 import { connectRuntimeToHubWithCredit } from '../../utils/e2e-connect';
 import { APP_BASE_URL, API_BASE_URL, ensureE2EBaseline } from '../../utils/e2e-baseline';
@@ -13,6 +13,7 @@ import {
   readWalProof,
   setCheckpointPeriod,
 } from '../../utils/runtime/e2e-persistence-proof';
+import { waitForResumedWallet } from '../../utils/browser/resumed-wallet';
 
 const WAIT = { timeout: 15_000, intervals: [100, 250, 500] };
 const FUNDED = 200_000_000n;
@@ -107,11 +108,9 @@ test(
       expect(walBefore.latest).toBeGreaterThan(walBefore.checkpoint);
       expect(walBefore.frames.length).toBe(walBefore.latest - walBefore.checkpoint);
 
-      await flowStep('Reload and unlock the wallet.');
+      await flowStep('Reload: the wallet opens by itself.');
       await page.reload({ waitUntil: 'domcontentloaded' });
-      await page.getByRole('button', { name: 'Continue', exact: true }).click();
-      await page.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);
-      await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+      await waitForResumedWallet(page);
       await waitForWalletBoot(page);
       await expect(page.getByTestId('nav-home').locator('visible=true').first()).toBeVisible();
       await idle(page, alice, hubId);

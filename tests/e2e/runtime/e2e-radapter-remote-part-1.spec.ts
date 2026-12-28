@@ -446,7 +446,7 @@ test(
     });
     expect(before).toMatchObject({ runtimeId: endpoint.runtimeId, mode: 'remote', authLevel: 'admin' });
     await page.locator('[data-testid="nav-settings"]:visible').click();
-    await page.getByRole('button', { name: 'Lock', exact: true }).click();
+    await page.getByTestId('settings-lock').click();
     await expect(page.getByTestId('gate-advanced')).toBeVisible({ timeout: REMOTE_E2E_WAIT_MS });
     expect(await page.evaluate(() => (window as any).__xln.adapter())).toBeNull();
     const created = await createWalletIdentity(
@@ -513,7 +513,7 @@ test('context dropdown groups H1 H2 H3 remote runtimes', { tag: '@functional' },
   const entries: Array<{ name: string; entityId: string; runtimeId: string; wsUrl: string; token: string }> = [];
   const lock = async (): Promise<void> => {
     await page.locator('[data-testid="nav-settings"]:visible').click();
-    await page.getByRole('button', { name: 'Lock', exact: true }).click();
+    await page.getByTestId('settings-lock').click();
     await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeVisible();
   };
   const state = () =>
@@ -558,8 +558,13 @@ test('context dropdown groups H1 H2 H3 remote runtimes', { tag: '@functional' },
     if (typeof target.jurisdiction.address !== 'string') throw new Error('CONTEXT_RPC_URL_MISSING');
     expect(['http:', 'https:']).toContain(new URL(target.jurisdiction.address).protocol);
     expect(target.jurisdiction.depositoryAddress).toMatch(/^0x[0-9a-fA-F]{40}$/);
+    // The wallet offers only the entities this Runtime signs for; it also knows its counterparties.
+    const owned = entities.filter(entity => entity.signerId?.trim() && entity.runtimeId === endpoint.runtimeId);
+    expect(owned.length).toBeGreaterThan(1);
     for (const entity of entities) {
-      await expect(page.getByRole('button', { name: new RegExp(entity.entityId.slice(0, 18)) })).toBeVisible();
+      await expect(page.getByRole('button', { name: new RegExp(entity.entityId.slice(0, 18)) })).toHaveCount(
+        owned.includes(entity) ? 1 : 0,
+      );
     }
     await page.getByRole('button', { name: new RegExp(entityId.slice(0, 18)) }).click();
     await expect(page.getByTestId('home-entity-id')).toHaveText(entityId.toLowerCase());

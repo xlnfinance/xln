@@ -17,13 +17,14 @@ import type { RuntimeReplica, XLNModule } from '../../../core/node/api/public/ru
  */
 
 import { test, expect, type BrowserContext, type Page } from '../../global-setup.mts';
-import { choose, createWalletIdentity, LOCAL_PASSWORD } from '../../../ui/tests/wallet-ui';
+import { choose, createWalletIdentity } from '../../../ui/tests/wallet-ui';
 import { ensureE2EBaseline, type E2EHealthResponse } from '../../utils/e2e-baseline';
 import { connectRuntimeToHubWithCredit } from '../../utils/e2e-connect';
 import { gotoApp, selectDemoMnemonic } from '../../utils/e2e-demo-users';
 import { requireIsolatedBaseUrl } from '../../utils/runtime/e2e-isolated-env';
 import { fundIsolatedWeth } from '../../utils/browser/market/isolated-weth';
 import { timedStep } from '../../utils/e2e-timing.mts';
+import { waitForResumedWallet } from '../../utils/browser/resumed-wallet';
 
 const INIT_TIMEOUT = 30_000;
 const APP_BASE_URL = requireIsolatedBaseUrl('E2E_BASE_URL');
@@ -257,13 +258,6 @@ async function openSwapWorkspace(page: Page): Promise<void> {
   await page.getByTestId('nav-home').locator('visible=true').first().click();
   await page.getByTestId('home-swap').click();
   await expect(page.getByTestId('swap-give')).toBeVisible();
-}
-
-async function unlockSavedWalletAfterReload(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Continue', exact: true }).click();
-  await page.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);
-  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
-  await expect(page.getByTestId('nav-home').locator('visible=true').first()).toBeVisible();
 }
 
 async function selectCounterpartyInSwap(page: Page, preferredAccountId?: string): Promise<void> {
@@ -1209,9 +1203,9 @@ test.describe('E2E Swap Isolated Flow', () => {
           `expected remaining UI amount around 0.02 WETH, got ${remainingText}`,
         ).toBe(true);
 
-        await flowStep('Alice reloads and unlocks: the rest still waits.');
+        await flowStep('Alice reloads: the rest still waits.');
         await alicePage.reload({ waitUntil: 'domcontentloaded' });
-        await unlockSavedWalletAfterReload(alicePage);
+        await waitForResumedWallet(alicePage);
         await waitForRestoredRuntime(alicePage, alice.runtimeId);
         await openSwapWorkspace(alicePage);
         await selectCounterpartyInSwap(alicePage, hubId);

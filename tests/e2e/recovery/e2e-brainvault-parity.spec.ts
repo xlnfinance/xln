@@ -6,6 +6,7 @@ import { allowBrowserIssue, expect, test, type Page } from '../../global-setup.m
 import { connectRuntimeToHub } from '../../utils/e2e-connect';
 import { APP_BASE_URL, deriveSignerAddressFromMnemonic, gotoApp, selectDemoMnemonic } from '../../utils/e2e-demo-users';
 import { deriveBrainvaultOracle } from '../../utils/runtime/e2e-brainvault';
+import { waitForResumedWallet } from '../../utils/browser/resumed-wallet';
 
 type TestWindow = Window & {
   __xln?: {
@@ -254,7 +255,7 @@ test.describe('brainvault parity', () => {
       expect(canonical.replicaKey).toBe(`${canonical.entityId}:${canonical.signerId}`);
       expect(canonical.height).toBeGreaterThan(0);
       expect(canonical.accountIds).toEqual(hubs);
-      await flowStep('Reload and unlock with the password.');
+      await flowStep('Reload: the wallet opens by itself.');
       const advertised = await readAdvertisedHubIds(page);
       expect(canonical.accountIds.every(id => advertised.includes(id))).toBe(true);
       // Only this exact recipient's transient reload disconnect may retain routing outputs.
@@ -264,9 +265,7 @@ test.describe('brainvault parity', () => {
         message: new RegExp(`\\[WARN\\]\\[network\\.route\\] output\\.retained .*"runtimeId":"${expectedId}"`),
       });
       await page.reload({ waitUntil: 'domcontentloaded' });
-      await page.getByRole('button', { name: 'Continue', exact: true }).click();
-      await page.getByLabel('Passphrase', { exact: true }).fill('ced-export-42');
-      await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+      await waitForResumedWallet(page);
       const restored = await waitForCanonicalProfile(page, 'standalone live profile');
       await expect(page.locator('[data-testid="nav-home"]:visible')).toBeVisible();
       expect(restored).toEqual({ ...canonical, height: restored.height });
@@ -283,9 +282,9 @@ test.describe('brainvault parity', () => {
     async ({ page }) => {
       await gotoApp(page, { appBaseUrl: APP_BASE_URL });
       const old = await createWalletIdentity(page, 'alice', selectDemoMnemonic('alice'));
-      await flowStep('Lock the wallet.');
+      await flowStep('Sign out of the wallet.');
       await page.locator('[data-testid="nav-settings"]:visible').click();
-      await page.getByRole('button', { name: 'Lock', exact: true }).click();
+      await page.getByTestId('settings-lock').click();
       const oracle = await deriveBrainvaultOracle('embedded add runtime', 'ced-add-runtime-42', 1);
       const expectedId = deriveSignerAddressFromMnemonic(oracle.mnemonic24);
       await deriveBrainvaultInUi(page, 'embedded add runtime', 'ced-add-runtime-42', 1);

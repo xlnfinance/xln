@@ -11,7 +11,7 @@ import { flowStep } from '../../utils/flow/recorder.mts';
 import { test, expect, type BrowserContext, type Page } from '../../global-setup.mts';
 import { ethers } from 'ethers';
 import type { RuntimeReplica, XLNModule } from '../../../core/node/api/public/runtime-module';
-import { createWalletIdentity, LOCAL_PASSWORD } from '../../../ui/tests/wallet-ui';
+import { createWalletIdentity } from '../../../ui/tests/wallet-ui';
 import { prepareUiPayment, expectUiPaymentNoRoute } from '../../utils/runtime/e2e-pay-ui';
 import { ensureE2EBaseline } from '../../utils/e2e-baseline';
 import {
@@ -27,6 +27,7 @@ import {
 } from '../../utils/e2e-runtime-receipts';
 
 import { requireIsolatedBaseUrl } from '../../utils/runtime/e2e-isolated-env';
+import { waitForResumedWallet } from '../../utils/browser/resumed-wallet';
 const APP_BASE_URL = requireIsolatedBaseUrl('E2E_BASE_URL');
 const API_BASE_URL = requireIsolatedBaseUrl('E2E_API_BASE_URL');
 const LONG_E2E = process.env.E2E_LONG === '1';
@@ -352,8 +353,7 @@ async function reloadAppForProject(page: Page, appBaseUrl: string, projectName: 
   } else {
     await page.reload({ waitUntil: 'domcontentloaded' });
   }
-  await page.getByRole('button', { name: 'Continue', exact: true }).click();
-  await page.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);
+  await waitForResumedWallet(page);
   await page.evaluate(() => {
     const started = performance.now();
     const stages: Array<{ elapsedMs: number; stage: string }> = [];
@@ -368,7 +368,6 @@ async function reloadAppForProject(page: Page, appBaseUrl: string, projectName: 
     (window as Window & { __reloadStages?: typeof stages }).__reloadStages = stages;
     capture();
   });
-  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
   try {
     await expect(page.getByTestId('nav-home').locator('visible=true').first()).toBeVisible();
   } finally {
@@ -796,7 +795,7 @@ test.describe('E2E: Alice ↔ Hub ↔ Bob across isolated pages', () => {
         }
 
         console.log('[E2E] capture persistence state before reload');
-        await flowStep('Both reload and unlock: the balances are the same.');
+        await flowStep('Both reload: the wallets open by themselves with the same balances.');
         const aliceRawBeforeReload = await outCapRaw(alicePage, alice.entityId, hubId);
         const bobRawBeforeReload = await outCapRaw(bobPage, bob.entityId, hubId);
         const aliceDbBefore = await runtimeDbMeta(alicePage);

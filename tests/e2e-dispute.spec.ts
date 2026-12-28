@@ -13,10 +13,11 @@ import { Wallet } from 'ethers';
 import { timedStep } from './utils/e2e-timing.mts';
 import { APP_BASE_URL, resetProdServer } from './utils/e2e-baseline';
 import { gotoApp as gotoSharedApp } from './utils/e2e-demo-users';
-import { createWalletIdentity, LOCAL_PASSWORD, batchOperation, openBatch, openSection } from '../ui/tests/wallet-ui';
+import { createWalletIdentity, batchOperation, openBatch, openSection } from '../ui/tests/wallet-ui';
 import { connectRuntimeToHub, walletHubs } from './utils/e2e-connect';
 import { capturePageScreenshot } from './utils/e2e-screenshots';
 import { getJurisdictionStackId } from '../core/jurisdiction/machine/jurisdiction-stack';
+import { waitForResumedWallet } from './utils/browser/resumed-wallet';
 
 type CurrentWalletWindow = Window & {
   __xln?: {
@@ -835,7 +836,7 @@ test.describe('E2E Dispute Flow', () => {
     expect(finalSnapshot.batchHistoryCount).toBe(batchBeforeDispute.batchHistoryCount + 2);
     expect(finalSnapshot.lastBatchStatus).toBe('recorded');
     expect(finalSnapshot.lastBatchJBlock).toBeGreaterThan(0);
-    await flowStep('Reload and unlock the wallet.');
+    await flowStep('Reload: the wallet opens by itself.');
     await timedStep('dispute.reload_confirm_batch_released', () =>
       ensureNoSentBatchLatch(page, accountRef.entityId, accountRef.signerId),
     );
@@ -847,9 +848,7 @@ test.describe('E2E Dispute Flow', () => {
       allowBrowserIssue({ type: 'console', message: /WS_RELAY_FATAL.*Hello timestamp skew too large/ });
       allowBrowserIssue({ type: 'console', message: /transport_peer_failure\.dropped .*WS_RELAY_FATAL/ });
       await page.reload({ waitUntil: 'domcontentloaded' });
-      await page.getByRole('button', { name: 'Continue', exact: true }).click();
-      await page.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);
-      await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+      await waitForResumedWallet(page);
       await page.waitForFunction(
         ({ runtimeId, entityId }) => {
           const debug = (window as CurrentWalletWindow).__xln;

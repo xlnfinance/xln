@@ -31,6 +31,7 @@ import { prepareUiPayment } from '../../utils/runtime/e2e-pay-ui';
 import { getPersistedReceiptCursor, waitForPersistedFrameEventMatch } from '../../utils/e2e-runtime-receipts';
 import { closeRuntimeContext, closeRuntimePage } from '../../utils/runtime/e2e-runtime-shutdown.mts';
 import { completeWalletSetup, pressRestore } from '../../../ui/tests/wallet-ui';
+import { waitForResumedWallet } from '../../utils/browser/resumed-wallet';
 
 type CurrentWalletWindow = Window & {
   __xln?: {
@@ -556,10 +557,7 @@ test.describe('watchtower runtime recovery', () => {
         await closeRuntimePage(page);
         const reopenedSenderPage = await context.newPage();
         await reopenedSenderPage.goto(`${APP_BASE_URL}/ui/`, { waitUntil: 'domcontentloaded' });
-        await reopenedSenderPage.getByRole('button', { name: 'Continue', exact: true }).click();
-        await expect(reopenedSenderPage.getByRole('heading', { name: 'Unlock wallet', exact: true })).toBeVisible();
-        await reopenedSenderPage.getByLabel('Passphrase', { exact: true }).fill(passphrase);
-        await reopenedSenderPage.getByRole('button', { name: 'Unlock', exact: true }).click();
+        await waitForResumedWallet(reopenedSenderPage);
         await expect(reopenedSenderPage.locator('[data-testid="nav-home"]:visible').first()).toBeVisible({
           timeout: 15_000,
         });

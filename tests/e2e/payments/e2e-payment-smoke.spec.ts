@@ -2,7 +2,7 @@ import { choose } from '../../../ui/tests/wallet-ui';
 import { flowStep } from '../../utils/flow/recorder.mts';
 import type { RuntimeReplica, XLNModule } from '../../../core/node/api/public/runtime-module';
 import type { RuntimeAdapter } from '../../../core/node/api/runtime-adapter/types';
-import { createWalletIdentity, LOCAL_PASSWORD } from '../../../ui/tests/wallet-ui';
+import { createWalletIdentity } from '../../../ui/tests/wallet-ui';
 import { test, expect, type BrowserContext, type Page } from '../../global-setup.mts';
 import { Wallet } from 'ethers';
 import {
@@ -16,6 +16,7 @@ import { APP_BASE_URL, gotoApp } from '../../utils/e2e-demo-users';
 import { submitUiPayment } from '../../utils/runtime/e2e-pay-ui';
 import { getPersistedReceiptCursor, waitForPersistedFrameEventMatch } from '../../utils/e2e-runtime-receipts';
 import { timedStep } from '../../utils/e2e-timing.mts';
+import { waitForResumedWallet } from '../../utils/browser/resumed-wallet';
 
 const API_BASE_URL = requireApiBaseUrl();
 const TEST_TIMEOUT_MS = process.env.E2E_LONG === '1' ? 300_000 : 240_000;
@@ -456,7 +457,7 @@ test.describe('Payment Smoke', () => {
           Number(PAYMENT_AMOUNT / 10n ** USDC_DECIMALS),
         );
 
-        await flowStep('Both reload and unlock: the balances are the same.');
+        await flowStep('Both reload: the wallets open by themselves with the same balances.');
         await Promise.all([
           verifyEntityActivityHistory(senderPage, sender.entityId, { requirePaymentFilter: true }),
           verifyEntityActivityHistory(recipientPage, recipient.entityId),
@@ -466,13 +467,11 @@ test.describe('Payment Smoke', () => {
           senderPage.reload({ waitUntil: 'domcontentloaded' }),
           recipientPage.reload({ waitUntil: 'domcontentloaded' }),
         ]);
-        const unlockAfterReload = async (reloadedPage: Page, identity: typeof sender, label: string): Promise<void> => {
+        const resumeAfterReload = async (reloadedPage: Page, identity: typeof sender, label: string): Promise<void> => {
           try {
             await timedStep(`payment_smoke.restore_${label}`, async () => {
-              await reloadedPage.getByRole('button', { name: 'Continue', exact: true }).click();
-              await reloadedPage.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);
-              await reloadedPage.getByRole('button', { name: 'Unlock', exact: true }).click();
-              // Unlock returns before recovery. Use its existing drain budget before
+              await waitForResumedWallet(reloadedPage);
+              // The shell appears before recovery ends. Use its existing drain budget before
               // the unchanged five-second assertion that the ready wallet renders.
               await waitForRestoredRuntime(reloadedPage, identity);
               await expect(reloadedPage.getByTestId('nav-home').locator('visible=true').first()).toBeVisible();
@@ -500,8 +499,8 @@ test.describe('Payment Smoke', () => {
           }
         };
         await Promise.all([
-          unlockAfterReload(senderPage, sender, 'sender'),
-          unlockAfterReload(recipientPage, recipient, 'recipient'),
+          resumeAfterReload(senderPage, sender, 'sender'),
+          resumeAfterReload(recipientPage, recipient, 'recipient'),
         ]);
         await Promise.all([
           gotoApp(senderPage, { appBaseUrl: APP_BASE_URL, initTimeoutMs: CONSENSUS_TIMEOUT_MS, settleMs: 1_000 }),
