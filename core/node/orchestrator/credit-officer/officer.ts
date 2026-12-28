@@ -36,12 +36,14 @@ export class CreditOfficer {
 
   async decide(value: unknown) {
     const now = Date.now();
+    // Anyone can send a request without work. It leaves a log line of the HTTP handler, never a stored row.
+    const { request, usd, adapter } = this.admit(value, now);
     try {
-      return await this.evaluate(value, now);
+      return await this.takeTurn(request, usd, adapter, now);
     } catch (cause) {
       this.ledger.audit({
         creditOfficer: 'denied',
-        request: value,
+        request,
         now,
         error: cause instanceof Error ? cause.message : String(cause),
       });
@@ -49,12 +51,16 @@ export class CreditOfficer {
     }
   }
 
-  private async evaluate(value: unknown, now: number) {
+  private admit(value: unknown, now: number) {
     const request = decodeCreditRequest(value);
     const adapter = this.adapters.get(request.hubEntityId);
     if (!adapter) throw new Error('WRONG_HUB');
     const usd = creditUsd(request.tokenId, BigInt(request.amount));
     if (!validCreditProof(request, request.hubEntityId, now, creditDifficulty(usd))) throw new Error('INVALID_PROOF');
+    return { request, usd, adapter };
+  }
+
+  private takeTurn(request: CreditRequest, usd: bigint, adapter: RuntimeAdapter, now: number) {
     const before = this.turns.get(adapter) ?? Promise.resolve();
     const turn = before.then(() => this.approve(request, usd, adapter, now));
     // The failure goes to the person who asked. The next request takes its turn all the same.

@@ -21,6 +21,7 @@ import {
 } from '../j-select/jurisdictions';
 import { evaluateHubBaselineDeadlines, type HubBaselineProgressState } from '../hub/hub-baseline-progress';
 import { createBaselineWaitReporter, openDirectHubPairCount } from '../health/orchestrator-health-support';
+import { isChildAlive } from '../../../support/process/child-alive';
 
 type ReadinessWaitDeps = Readonly<{
   args: Pick<Args, 'mmEnabled' | 'rpcUrl'>;
@@ -45,7 +46,7 @@ const waitForMarketMakerSelfReady = async (deps: ReadinessWaitDeps): Promise<voi
     if (marketMakerChild.lastInfo !== null || marketMakerChild.lastHealth !== null) {
       return;
     }
-    if (marketMakerChild.proc?.exitCode !== null || marketMakerChild.proc?.signalCode !== null) {
+    if (!isChildAlive(marketMakerChild.proc)) {
       throw new Error(
         `MM_SELF_READY_EXITED_EARLY code=${String(marketMakerChild.proc?.exitCode)} ` +
         `stderr=${safeStringify(marketMakerChild.recentStderr.slice(-8))}`,
@@ -211,7 +212,7 @@ const waitForHubSelfReady = async (deps: ReadinessWaitDeps, child: HubChild): Pr
     if (identityReady) {
       return;
     }
-    if (child.proc?.exitCode !== null || child.proc?.signalCode !== null) {
+    if (!isChildAlive(child.proc)) {
       throw new Error(`${child.name}_SELF_READY_EXITED_EARLY code=${String(child.proc?.exitCode)} stderr=${safeStringify(child.recentStderr.slice(-8))}`);
     }
     const idleMs = Date.now() - startedAt;
@@ -271,7 +272,7 @@ const waitForShardJurisdictions = async (deps: ReadinessWaitDeps, child: HubChil
     if (hasSecondary && missingCode.length === 0 && !probeError) {
       return;
     }
-    if (!child.recoveryInProgress && (child.proc?.exitCode !== null || child.proc?.signalCode !== null)) {
+    if (!child.recoveryInProgress && !isChildAlive(child.proc)) {
       throw new Error(
         `${child.name}_EXITED_BEFORE_JURISDICTIONS code=${String(child.proc?.exitCode)} status=${safeStringify(lastStatus)}`,
       );

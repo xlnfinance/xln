@@ -5,6 +5,7 @@ import { captureAuthorityEvidenceBase } from './authority-evidence-base';
 import { DEFAULT_ACCOUNT_TOKEN_IDS } from '../../../account/config/defaults';
 import { jurisdictionTokenIds } from '../mesh/mesh-jurisdictions';
 import type { ManagedPeerIdentity } from '../market-maker/identity-resolver';
+import { isChildAlive } from '../../../support/process/child-alive';
 
 type BootstrapOwner = { entityId: string; signerId: string; jurisdictionName: string };
 
@@ -37,7 +38,7 @@ export const waitForNativeH1DeliveryReady = async (
   const startedAt = Date.now();
   while (resetState.inProgress && h1.proc && h1.exitCode === null && h1.exitSignal === null) {
     await pollHubHealth(h1);
-    if (h1.proc.exitCode !== null || h1.proc.signalCode !== null) break;
+    if (!isChildAlive(h1.proc)) break;
     // Identity/profile publication permits recovery traffic before J catch-up. Only
     // the native post-WAL barrier authorizes the financial bootstrap policy below.
     if (h1.lastInfo?.deliveryReady === true) return;

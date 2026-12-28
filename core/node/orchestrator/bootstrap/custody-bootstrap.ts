@@ -22,6 +22,7 @@ import {
   writeInheritedChildSecrets,
 } from '../../../support/process/child-secrets';
 import { sleep } from '../../../support/boundary-guards';
+import { isChildAlive } from '../../../support/process/child-alive';
 
 const DEFAULT_CHILD_READY_TIMEOUT_MS = 120_000;
 const LOG_TAIL_LINES = 80;
@@ -186,9 +187,8 @@ const DEFAULT_CUSTODY_TOKEN_IDS = [1, 2, 3] as const;
 
 const tailLines = (lines: string[]): string => lines.slice(-LOG_TAIL_LINES).join('\n');
 
-// A signal kill (OOM, SIGKILL) leaves exitCode null and sets only signalCode.
 export const hasManagedChildExited = (child: ManagedChild): boolean =>
-  child.proc.exitCode !== null || child.proc.signalCode !== null;
+  !isChildAlive(child.proc);
 
 const waitForManagedChildExit = async (child: ManagedChild, timeoutMs: number): Promise<boolean> => {
   if (hasManagedChildExited(child)) return true;

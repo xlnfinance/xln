@@ -24,8 +24,12 @@ import { buildHubChildProcessEnv, buildHubEngineArgs } from '../hub-runtime-env'
 import { prepareNativeH1, type nativeH1PeerRoutes } from './native-h1';
 import { canonicalHubEngine } from '../hub-engine-plan';
 import { createManagedRuntimeLeaseManager } from '../managed-runtime-leases';
+import { errorMessage } from '../../../../support/boundary-guards';
+import { createStructuredLogger } from '../../../../support/logger';
 
 type LeaseManager = ReturnType<typeof createManagedRuntimeLeaseManager>;
+
+const meshLog = createStructuredLogger('mesh.orchestrator');
 
 export type HubSpawnerDeps = {
   args: Pick<Args, 'host' | 'publicWsBaseUrl' | 'rpcUrl' | 'rpcUrls' | 'manualDisputeHub'>;
@@ -179,6 +183,9 @@ export const createHubSpawner =
       env: invocation.env,
     });
     child.proc = proc;
+    // A failed spawn or a lost IPC channel arrives as this event. Without a listener
+    // it is an uncaught exception, which ends the orchestrator and every Hub.
+    proc.on('error', error => meshLog.warn('child.process_error', { child: child.name, error: errorMessage(error) }));
     if (!proc.pid) throw new Error(`${child.name}_SPAWN_FAILED_NO_PID`);
     if (!native) attachManagedChildFatalIpc(proc, report => deps.persistManagedChildFatalReport(child, report));
     attachHubProcess(child, proc, spec, deps);

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { HubChild } from '../orchestrator-types';
 import { deriveRuntimeAdapterCapabilityToken } from '../../api/runtime-adapter/security/auth';
 import { buildManagedRuntimeChildSecretEnv, writeInheritedChildSecrets } from '../../../support/process/child-secrets';
+import { isChildAlive } from '../../../support/process/child-alive';
 
 const TOKEN_MS = 86_400_000;
 /** The Hubs refuse the token when it ends, so the officer is started with a new one an hour before that. */
@@ -26,7 +27,7 @@ export function createCreditOfficerChild(dbRoot: string, port: number) {
     nextStart = null;
     const proc = child;
     child = null;
-    if (!proc?.pid || proc.exitCode !== null || proc.signalCode !== null) return;
+    if (!proc?.pid || !isChildAlive(proc)) return;
     await new Promise<void>(resolve => {
       const finish = (): void => {
         clearTimeout(force);
@@ -110,7 +111,7 @@ export function createCreditOfficerChild(dbRoot: string, port: number) {
     const url = new URL(request.url);
     if (!url.pathname.startsWith('/api/credit-officer/')) return null;
     if (!enabled) return Response.json({ success: true, enabled: false, error: 'CREDIT_OFFICER_DISABLED' });
-    if (!child || child.exitCode !== null || child.signalCode !== null) {
+    if (!isChildAlive(child)) {
       return Response.json({ success: false, error: 'CREDIT_OFFICER_UNAVAILABLE' }, { status: 503 });
     }
     return proxyCreditOfficer(request, port);

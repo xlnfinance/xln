@@ -1,6 +1,7 @@
 import type { ChildProcess } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import type { Writable } from 'node:stream';
+import { isChildAlive } from './child-alive';
 
 // Managed children are non-interactive, so stdin is the canonical private
 // secret pipe. Bun 1.3.x on macOS implements extra stdio pipes as connecting
@@ -134,7 +135,7 @@ export const writeInheritedChildSecrets = async (
       child.once('error', onError);
     });
   }
-  if (child.exitCode !== null || child.signalCode !== null) {
+  if (!isChildAlive(child)) {
     throw new Error(
       `CHILD_SECRET_CHILD_EXITED_BEFORE_WRITE:code=${String(child.exitCode)} signal=${String(child.signalCode)}`,
     );

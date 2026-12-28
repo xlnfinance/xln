@@ -6,6 +6,7 @@ import { getJurisdictionStackId, parseJurisdictionStackIdentity } from '../../..
 import { hubReach } from '../../../entity/profile/hub-reach';
 import { HUB_MESH_TOKEN_ID } from '../mesh/mesh-common';
 import { attachTestnetLinks, type PublicTestnetLink } from '../mesh/testnet-links';
+import { isChildAlive } from '../../../support/process/child-alive';
 
 export type PublicHubJurisdiction = {
   name: string;
@@ -84,8 +85,7 @@ const collectOperatorHubs = (
     const directWsUrl = String(child.lastHealth?.directWsUrl || '').trim();
     const apiReachable = Boolean(child.lastInfo || child.lastHealth);
     const online =
-      child.proc?.exitCode === null
-      && (child.proc?.signalCode ?? null) === null
+      isChildAlive(child.proc)
       && (child.consecutiveHealthFailures ?? 0) < 3
       && apiReachable
       && Boolean(normalizedRuntimeId)
@@ -357,8 +357,7 @@ export const getDebugEntityEntries = (input: {
     const runtimeId = String(child.lastInfo?.runtimeId || child.lastHealth?.runtimeId || '') || undefined;
     const normalizedRuntimeId = normalizeRuntimeId(runtimeId);
     const online =
-      child.proc?.exitCode === null
-      && (child.proc?.signalCode ?? null) === null
+      isChildAlive(child.proc)
       && (child.consecutiveHealthFailures ?? 0) < 3
       && Boolean(child.lastHealth);
     // A hub that fails its health polls can still hold its relay socket: the operator's verdict wins.

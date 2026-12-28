@@ -29,7 +29,7 @@ import { planAttachedStack, requireAttachedSeeds, requireAttachedStateRoot } fro
 import { deriveSignerAddressSync } from '../../account/crypto';
 import { deriveAnvilDevPrivateKey } from './support/anvil-dev-accounts';
 import { canonicalHubEngine } from './process/hub-engine-plan';
-import { requestChildQuiesce } from '../api/server/stop/node-runtime-quiesce';
+import { isChildAlive } from '../../support/process/child-alive';
 import { startCustodySupport } from './bootstrap/custody-bootstrap';
 import { createCustodySupervisor } from './process/supervisor/custody-supervisor';
 import { CUSTODY_SIGNER_LABEL } from '../../../custody/identity/pin';
@@ -178,6 +178,7 @@ import {
   type OrchestratorResetOptions,
 } from './process/reset-coordinator';
 import { completeResetStartup } from './process/reset-startup';
+import { quiesceChildren } from './process/quiesce-children';
 import {
   buildHealthFailures,
   createHealthRecomputer,
@@ -521,23 +522,23 @@ const warnBootstrapTailRead = (message: string, path: string, error: unknown): v
 
 const stopProcess = async (proc: ChildProcess | null): Promise<void> => {
   // Without a pid the process never started, so there is no exit to wait for.
-  if (!proc?.pid || proc.exitCode !== null || proc.signalCode !== null) return;
+  if (!proc?.pid || !isChildAlive(proc)) return;
   proc.kill('SIGTERM');
   const deadline = Date.now() + CHILD_GRACEFUL_SHUTDOWN_MS;
-  while (proc.exitCode === null && proc.signalCode === null && Date.now() < deadline) {
+  while (isChildAlive(proc) && Date.now() < deadline) {
     await scheduler.wait(100);
   }
-  if (proc.exitCode === null && proc.signalCode === null) {
+  if (isChildAlive(proc)) {
     meshLog.warn('child.stop_timeout_sigkill', {
       pid: proc.pid ?? null,
       timeoutMs: CHILD_GRACEFUL_SHUTDOWN_MS,
     });
     proc.kill('SIGKILL');
     const killDeadline = Date.now() + CHILD_GRACEFUL_SHUTDOWN_MS;
-    while (proc.exitCode === null && proc.signalCode === null && Date.now() < killDeadline) {
+    while (isChildAlive(proc) && Date.now() < killDeadline) {
       await scheduler.wait(100);
     }
-    if (proc.exitCode === null && proc.signalCode === null) {
+    if (isChildAlive(proc)) {
       throw new Error(`CHILD_STOP_TIMEOUT pid=${proc.pid ?? 'unknown'}`);
     }
   }
@@ -641,8 +642,7 @@ const getConnectedMarketHubEntityIds = (): string[] => listConnectedMarketHubEnt
 const getHealthyHubChild = (requiredEngine?: HubChild['engine']): HubChild | null =>
   hubChildren.find((candidate) =>
     (requiredEngine === undefined || candidate.engine === requiredEngine) &&
-    candidate.proc?.exitCode === null &&
-    candidate.proc?.signalCode === null &&
+    isChildAlive(candidate.proc) &&
     candidate.lastHealth &&
     candidate.lastHealth.runtime?.halted !== true
   ) || null;
@@ -650,7 +650,7 @@ const getHealthyHubChild = (requiredEngine?: HubChild['engine']): HubChild | nul
 const getExitedHubChild = (): HubChild | null =>
   hubChildren.find((child) =>
     !child.recoveryInProgress &&
-    (child.exitCode !== null || child.exitSignal !== null || child.proc?.exitCode !== null || child.proc?.signalCode !== null)
+    (child.exitCode !== null || child.exitSignal !== null || !isChildAlive(child.proc))
   ) || null;
 
 const fetchHubMarketSnapshots = async (
@@ -1172,29 +1172,15 @@ const stopAllChildren = async (options: StopAllChildrenOptions = {}): Promise<st
     child.recoveryInProgress = false;
   }
   clearChildRestartTimer(marketMakerChild);
-  const ownedLiveChildren = hubChildren.filter((child) =>
-    child.proc && child.proc.exitCode === null && child.proc.signalCode === null
-  );
-  const ownedLiveMarketMaker = marketMakerChild.proc &&
-    marketMakerChild.proc.exitCode === null &&
-    marketMakerChild.proc.signalCode === null
-    ? marketMakerChild
-    : null;
-  // Its exit is wanted from here on. One during the quiesce rounds must not plan a new start.
-  if (ownedLiveMarketMaker) rememberControlledStop(ownedLiveMarketMaker.proc);
-  const quiesceRounds = options.quiesceRounds ?? 2;
-  const quiesceTimeoutMs = options.quiesceTimeoutMs ?? CHILD_RESET_QUIESCE_TIMEOUT_MS;
-  const quiescePauseMs = options.quiescePauseMs ?? 150;
-  const quiesceUrls = [
-    ...ownedLiveChildren.map((child) => `http://${normalizeLoopbackHost(args.host)}:${child.apiPort}/api/control/core/quiesce`),
-    ...(ownedLiveMarketMaker ? [`http://${normalizeLoopbackHost(args.host)}:${ownedLiveMarketMaker.apiPort}/api/control/core/quiesce`] : []),
-  ];
-  // Initial reset often has no owned children yet. Do not probe random old listeners on the same ports.
-  for (let round = 0; round < quiesceRounds && quiesceUrls.length > 0; round += 1) {
-    await Promise.all(quiesceUrls.map((url) =>
-      requestChildQuiesce(url, quiesceTimeoutMs, (event, details) => meshLog.warn(event, details))));
-    await scheduler.wait(quiescePauseMs);
-  }
+  await quiesceChildren({
+    children: [...hubChildren, marketMakerChild],
+    host: normalizeLoopbackHost(args.host),
+    rounds: options.quiesceRounds ?? 2,
+    timeoutMs: options.quiesceTimeoutMs ?? CHILD_RESET_QUIESCE_TIMEOUT_MS,
+    pauseMs: options.quiescePauseMs ?? 150,
+    rememberControlledStop,
+    log: (event, details) => meshLog.warn(event, details),
+  });
 
   const hubProcs = hubChildren.map((child) => {
     const proc = child.proc;
@@ -1207,7 +1193,8 @@ const stopAllChildren = async (options: StopAllChildrenOptions = {}): Promise<st
   marketMakerChild.lastInfo = null;
   marketMakerChild.lastStartupPhase = null;
 
-  for (const proc of hubProcs) rememberControlledStop(proc);
+  // A start that was under way during the rounds. An exit that came in them was already accounted for.
+  for (const proc of hubProcs) if (isChildAlive(proc)) rememberControlledStop(proc);
 
   await Promise.all([
     ...hubProcs.map((proc) => stopProcess(proc)),
@@ -1435,7 +1422,7 @@ const fetchRouteMarketSnapshots = async (
 ): Promise<Map<string, MarketSnapshotOrderDepth>> => {
   const child = getHubChildByEntityId(hubEntityId);
   if (!child || pairIds.length === 0) return new Map();
-  if (child.proc?.exitCode !== null || child.proc?.signalCode !== null || !child.lastHealth) return new Map();
+  if (!isChildAlive(child.proc) || !child.lastHealth) return new Map();
   let snapshots: MarketSnapshotPayload[];
   try {
     snapshots = await fetchHubMarketSnapshots(child, hubEntityId, pairIds, 20);

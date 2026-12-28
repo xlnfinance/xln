@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite';
 import { expect, setSystemTime, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,10 +12,12 @@ import { decodeRuntimeAdapterRequest } from '../../../node/api/runtime-adapter/c
 import { forgetRuntimeAdapterClient, handleRuntimeAdapterMessage } from '../../../node/api/runtime-adapter/server';
 import { deriveRuntimeAdapterCapabilityToken } from '../../../node/api/runtime-adapter/security/auth';
 import { CreditLedger } from '../../../node/orchestrator/credit-officer/ledger';
+import { creditOfficerHttp } from '../../../node/orchestrator/credit-officer/http';
 import { CreditOfficer } from '../../../node/orchestrator/credit-officer/officer';
 import { creditDifficulty, creditUsd } from '../../../node/orchestrator/credit-officer/policy';
 import { creditDay, validCreditProof, type CreditRequest } from '../../../node/orchestrator/credit-officer/proof';
 import { bank, command, fundedLoan, jurisdiction, saver } from '../../fixtures/storage/lending-runtime';
+import { safeStringify } from '../../../protocol/serialization';
 
 function mine(amount: string, now = Date.now(), nonceOffset = 0): CreditRequest {
   const request: CreditRequest = {
@@ -209,3 +212,35 @@ test('credit officer never burns quota or PoW nonce when commandReady drops or d
     rmSync(dir, { recursive: true, force: true });
   }
 }, 30_000);
+
+test('a request without valid work leaves no stored row, a refused one with valid work leaves one', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'xln-credit-audit-'));
+  const path = join(dir, 'officer.sqlite');
+  const ledger = new CreditLedger(path);
+  // Never connected, so a request with valid work is refused right after its proof.
+  const officer = new CreditOfficer(ledger, new Map([[bank.entityId, new RemoteRuntimeAdapter()]]));
+  const handle = creditOfficerHttp(officer, new Set([bank.entityId]));
+  const post = async (body: string) => {
+    const response = await handle(new Request('http://127.0.0.1/api/credit-officer/approve', { method: 'POST', body }));
+    return { status: response.status, error: ((await response.json()) as { error?: string }).error };
+  };
+  const database = new Database(path, { readonly: true });
+  const rows = () => database.query<{ evidence: string }, []>('SELECT evidence FROM audit').all();
+  try {
+    const proof = mine('1000');
+    let nonce = 0;
+    const bits = creditDifficulty(creditUsd(1, 1000n));
+    while (validCreditProof({ ...proof, nonce: nonce.toString(16) }, bank.entityId, Date.now(), bits)) nonce += 1;
+    expect(await post(safeStringify({ junk: 'x'.repeat(4000) }))).toEqual({ status: 400, error: 'INVALID_ENTITY' });
+    expect(await post(safeStringify({ ...proof, hubEntityId: saver.entityId }))).toEqual({ status: 400, error: 'WRONG_HUB' });
+    expect(await post(safeStringify({ ...proof, nonce: nonce.toString(16) }))).toEqual({ status: 400, error: 'INVALID_PROOF' });
+    expect(rows()).toEqual([]);
+    expect(await post(safeStringify(proof))).toEqual({ status: 400, error: 'HUB_COMMAND_UNAVAILABLE' });
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]?.evidence).toContain('HUB_COMMAND_UNAVAILABLE');
+  } finally {
+    database.close();
+    ledger.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

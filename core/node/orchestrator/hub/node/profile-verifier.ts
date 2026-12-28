@@ -6,6 +6,7 @@ import type { ProfileVerifyResult } from '../../../../entity/profile/profile-sig
 import { DaemonControlClient } from '../../daemon-control';
 import { ProfileAuthorityUnavailableError } from '../../../network/relay/profile-authority-error';
 import type { HubChild } from '../../orchestrator-types';
+import { isChildAlive } from '../../../../support/process/child-alive';
 
 type AuthorityCandidate = Pick<HubChild, 'engine' | 'lastHealth'> & {
   proc: Pick<NonNullable<HubChild['proc']>, 'exitCode' | 'signalCode'> | null;
@@ -16,8 +17,7 @@ type AuthorityCandidate = Pick<HubChild, 'engine' | 'lastHealth'> & {
  * verifier must be eligible during bootstrap, before mesh health turns green.
  */
 export const selectManagedProfileAuthority = <T extends AuthorityCandidate>(hubs: readonly T[]): T => {
-  const eligible = hubs.filter(hub => hub.engine === 'typescript' && hub.proc !== null &&
-    hub.proc.exitCode === null && hub.proc.signalCode === null && hub.lastHealth?.runtime?.halted !== true);
+  const eligible = hubs.filter(hub => hub.engine === 'typescript' && isChildAlive(hub.proc) && hub.lastHealth?.runtime?.halted !== true);
   const authority = eligible.find(hub => hub.lastHealth?.ok === true) ?? eligible[0];
   if (!authority) {
     throw new ProfileAuthorityUnavailableError('managed-hubs', 'ECONNREFUSED', new Error('NO_LIVE_TYPESCRIPT_HUB'));

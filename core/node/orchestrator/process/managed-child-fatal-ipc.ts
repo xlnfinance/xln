@@ -1,5 +1,8 @@
 import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { createStructuredLogger } from '../../../support/logger';
+
+const ipcLog = createStructuredLogger('mesh.child_fatal_ipc');
 
 export type ManagedChildFatalReport = {
   type: 'xln:managed-child-fatal';
@@ -131,7 +134,10 @@ export const attachManagedChildFatalIpc = (
         error: error instanceof Error ? error.message : String(error),
       };
     }
-    child.send?.(ack);
+    // The child can end before it hears the answer. Without a callback the closed channel is an `error` event.
+    child.send?.(ack, error => {
+      if (error) ipcLog.warn('fatal_ack.send_failed', { reportId: report.reportId, error: error.message });
+    });
   };
   child.on('message', onMessage);
   return () => child.off('message', onMessage);

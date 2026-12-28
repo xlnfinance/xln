@@ -130,7 +130,11 @@ const browserState = (): BrowserVMState => ({
     entityRegistryDeploymentBlock: 1,
     blockHashes: [[1, hex('83', 32)]],
     blockReceiptRoots: [[1, hex('84', 32)]],
-    txReceipts: [],
+    txReceipts: [[hex('85', 32), {
+      transactionHash: hex('85', 32), data: '0x', blockNumber: 1, blockHash: hex('83', 32), from: hex('86', 20),
+      to: null, contractAddress: null, status: 1, type: 2, transactionIndex: 0, gasUsed: '21000',
+      cumulativeGasUsed: '21000', logsBloom: '0x', logs: [],
+    }]],
   },
   addresses: {
     depository: accountDomain.depositoryAddress,

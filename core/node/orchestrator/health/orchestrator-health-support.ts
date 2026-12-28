@@ -12,6 +12,7 @@ import {
   resolveResetCapabilityHealth,
   type OrchestratorResetOptions,
 } from '../process/reset-coordinator';
+import { isChildAlive } from '../../../support/process/child-alive';
 
 export const resolveCurrentCapabilityHealth = (
   marketMakerChild: MarketMakerChild,
@@ -21,8 +22,7 @@ export const resolveCurrentCapabilityHealth = (
   resetInProgress: boolean,
 ): ReturnType<typeof resolveResetCapabilityHealth> => {
   const marketMakerOnline =
-    marketMakerChild.proc?.exitCode === null &&
-    marketMakerChild.proc?.signalCode === null &&
+    isChildAlive(marketMakerChild.proc) &&
     marketMakerChild.exitCode === null &&
     marketMakerChild.exitSignal === null &&
     marketMakerChild.lastHealth?.runtime?.halted !== true;

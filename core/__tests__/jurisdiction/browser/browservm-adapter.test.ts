@@ -16,6 +16,7 @@ import {
   readScenarioJurisdictionUnix,
 } from '../../../scenarios/harness/helpers';
 import type { EntityReplica } from '../../../entity/types';
+import { safeStringify } from '../../../protocol/serialization';
 
 const makeReplica = (entityId: string, signerId: string): EntityReplica =>
   ({
@@ -497,6 +498,14 @@ describe('BrowserVM JAdapter boundary', () => {
         toBlock: persistedHeight,
       });
       expect(restoredLogs.some((log) => log.transactionHash === firstReceipt?.hash)).toBe(true);
+
+      // The same state as JSON text goes through the decoder.
+      await adapter.loadState(safeStringify(dumped));
+      expect(await adapter.getCurrentBlockNumber?.()).toBe(persistedHeight);
+      expect(browserVM.getLogs({
+        address: adapter.addresses.entityRegistry, fromBlock: persistedHeight, toBlock: persistedHeight,
+      })).toEqual(restoredLogs);
+      expect(await adapter.dumpState()).toEqual(dumped);
     } finally {
       await adapter.close();
     }
