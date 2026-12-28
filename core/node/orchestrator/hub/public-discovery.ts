@@ -85,6 +85,8 @@ const collectOperatorHubs = (
     const apiReachable = Boolean(child.lastInfo || child.lastHealth);
     const online =
       child.proc?.exitCode === null
+      && (child.proc?.signalCode ?? null) === null
+      && (child.consecutiveHealthFailures ?? 0) < 3
       && apiReachable
       && Boolean(normalizedRuntimeId)
       && (relayStore.clients.has(normalizedRuntimeId) || Boolean(directWsUrl));
@@ -354,7 +356,11 @@ export const getDebugEntityEntries = (input: {
       }];
     const runtimeId = String(child.lastInfo?.runtimeId || child.lastHealth?.runtimeId || '') || undefined;
     const normalizedRuntimeId = normalizeRuntimeId(runtimeId);
-    const online = child.proc?.exitCode === null && Boolean(child.lastHealth);
+    const online =
+      child.proc?.exitCode === null
+      && (child.proc?.signalCode ?? null) === null
+      && (child.consecutiveHealthFailures ?? 0) < 3
+      && Boolean(child.lastHealth);
     for (const entry of hubEntities) {
       const entityId = String(entry?.entityId || '').trim();
       if (!entityId) continue;

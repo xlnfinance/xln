@@ -20,7 +20,7 @@ import { createRepeatFilter } from '../core/support/repeat-log';
 import { deserializeTaggedJson, serializeTaggedJson } from '../core/protocol/serialization';
 import { readInheritedChildSecrets, resolveChildSecret } from '../core/support/process/child-secrets';
 import { armShutdownDeadline, startParentLivenessWatch } from '../core/support/process/parent-watch';
-import { DaemonRpcClient, PaymentNotStarted } from './daemon-client';
+import { createAdaptiveReservePageFetcher, DaemonRpcClient, PaymentNotStarted } from './daemon-client';
 import {
   CustodyStore,
   publicWithdrawalStatus,
@@ -470,6 +470,11 @@ const observeFinalizedJHeight = (obs: FinalityObserverView): void => {
 
 type ReserveSync = 'waiting' | 'behind' | 'done';
 
+const adaptiveReservePageFetcher = createAdaptiveReservePageFetcher(
+  (fromHeight, limit) => daemon.getReservePage(CUSTODY_ENTITY_ID, fromHeight, hubIdsArg, limit),
+  { onShrink: (fromHeight, nextLimit) => custodyLog.warn('reserve.page_shrunk', { fromHeight, nextLimit }) },
+);
+
 const syncReserveDeposits = async (): Promise<ReserveSync> => {
   const obs = await daemon.getReserveObserver(CUSTODY_ENTITY_ID, undefined, hubIdsArg);
   if (stopping) return 'waiting';
@@ -488,7 +493,7 @@ const syncReserveDeposits = async (): Promise<ReserveSync> => {
     }
   }
   const cursor = reserveCursorHeight(store);
-  const page = await daemon.getReservePage(CUSTODY_ENTITY_ID, cursor + 1, hubIdsArg);
+  const page = await adaptiveReservePageFetcher.fetch(cursor + 1);
   if (stopping) return 'waiting';
   if (
     !hasValidFinalizedAnchor(page.observer.observerState) ||

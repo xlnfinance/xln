@@ -37,6 +37,7 @@ export const createProcessHealthBuilder = (deps: ProcessHealthDeps) => {
         online:
           child.proc?.exitCode === null &&
           child.proc?.signalCode === null &&
+          (child.consecutiveHealthFailures ?? 0) < 3 &&
           child.lastHealth?.runtime?.halted !== true,
         exitCode: child.exitCode,
         exitSignal: child.exitSignal,

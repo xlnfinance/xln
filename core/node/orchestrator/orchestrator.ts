@@ -391,6 +391,7 @@ const hubChildren: HubChild[] = HUB_NAMES.map((name, index) => {
     failureCounts: recentChildFailures,
     lastHealth: null,
     lastInfo: null,
+    consecutiveHealthFailures: 0,
     recentStdout: [],
     recentStderr: [],
   };
@@ -731,10 +732,14 @@ const pollHubHealth = async (child: HubChild): Promise<void> => {
         : validatedHealth;
       syncManagedRuntimeSecurityTelemetry(child.name, nextHealth);
       child.lastHealth = nextHealth;
+      child.consecutiveHealthFailures = 0;
       observeManagedRuntimeHalt(child, child.lastHealth);
     } catch (error) {
+      child.consecutiveHealthFailures = (child.consecutiveHealthFailures ?? 0) + 1;
       recordFetchFailure(healthUrl, 'payload', errorMessage(error));
     }
+  } else {
+    child.consecutiveHealthFailures = (child.consecutiveHealthFailures ?? 0) + 1;
   }
   const entityIds = new Set<string>();
   const primaryEntityId = String(child.lastInfo?.entityId || child.lastHealth?.entityId || '').trim().toLowerCase();

@@ -788,6 +788,7 @@ export const buildCustodyServiceLaunch = (
     ...(jurisdictionsPath ? { XLN_JURISDICTIONS_PATH: jurisdictionsPath } : {}),
     CUSTODY_HOST: '127.0.0.1',
     CUSTODY_PORT: String(options.custodyPort),
+    CUSTODY_TRUST_PROXY: '1',
     CUSTODY_HTTPS: useHttps ? '1' : '0',
     CUSTODY_DAEMON_WS: `ws://127.0.0.1:${options.daemonPort}/rpc`,
     CUSTODY_DAEMON_AUTH_AUDIENCE: auth.audience,
