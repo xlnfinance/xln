@@ -45,6 +45,8 @@ test('a stuck sent batch can be re-sent while a new draft waits behind it', asyn
   const other = { ...createEmptyBatch(), reserveToReserve: [{ receivingEntity: '0x33', tokenId: 1, amount: 2_000_000n }] };
   const priced = { batch: signed, feeOverrides: { maxFeePerGasWei: '30' } };
   expect(render({ batch: signed, supersededBatches: [priced] })).toContain('The Jurisdiction did not carry this out at the price that you chose.');
+  const different = { ...signed, reserveToReserve: [{ receivingEntity: '0x33', tokenId: 1, amount: 1_004_900n }] };
+  expect(render({ batch: different, supersededBatches: [priced] })).not.toContain('batch-withdrawn');
   expect(render({ batch: other, supersededBatches: [priced] })).not.toContain('batch-withdrawn');
   expect(render({ batch: signed, supersededBatches: [{ batch: signed }] })).not.toContain('batch-withdrawn');
   expect(render({ batch: signed, sentBatch: { batch }, supersededBatches: [priced] })).not.toContain('batch-withdrawn');
@@ -97,6 +99,28 @@ test('a stuck sent batch can be re-sent while a new draft waits behind it', asyn
   expect(batchItems(settlement(self, first), wallet)[0]?.notes).toEqual(['3.00 USDC comes to your Reserve', 'You pay Hub 1 2.00 USDC']);
   expect(batchItems(settlement(first, self), wallet)[0]?.notes).toEqual(['3.00 USDC goes to the Reserve of Hub 1', 'Hub 1 pays you 2.00 USDC']);
   useApp.setState({ tokenCatalog });
+});
+
+test('signers and board voters see exact batch amounts even before token metadata arrives', async () => {
+  installBrowser();
+  const { batchItems, batchWords } = await import('./PendingBatch');
+  const { useApp } = await import('../runtime/store');
+  const { tokenCatalog } = useApp.getState();
+  const wallet = { entityId: '0x' + '11'.repeat(32), names: new Map<string, string>(), accounts: [] };
+  const batch = createEmptyBatch();
+  batch.reserveToReserve.push({ receivingEntity: '0x' + '33'.repeat(32), tokenId: 1, amount: 1_004_900n });
+  try {
+    useApp.setState({ tokenCatalog: [] });
+    expect(batchItems(batch, wallet)[0]?.act).toBe('Send 1004900 base units of token #1');
+    expect(batchWords(batch, wallet)).toContain('1004900 base units of token #1');
+    useApp.setState({ tokenCatalog: [
+      { tokenId: asTokenId(1), symbol: 'USDC', name: 'USD Coin', decimals: asTokenDecimals(6) },
+    ] });
+    expect(batchItems(batch, wallet)[0]?.act).toBe('Send 1.0049 USDC');
+    expect(batchWords(batch, wallet)).toContain('Send 1.0049 USDC');
+  } finally {
+    useApp.setState({ tokenCatalog });
+  }
 });
 
 test('retry checks the sent transfer against live debt while the previous fee quote is stale', async () => {

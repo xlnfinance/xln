@@ -1,0 +1,119 @@
+.route-card .meta {
+	display: flex;
+	justify-content: space-between;
+	gap: 12px;
+	font-size: 12px;
+	color: var(--ink-2);
+	font-variant-numeric: tabular-nums;
+}
+
+.mode-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 8px;
+}
+
+.mode-grid.places {
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.mode-card .v {
+	margin-top: 4px;
+	font-size: 13px;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.mode-card .d {
+	font-size: 13px;
+	color: var(--ink-2);
+}
+
+.scanner {
+	position: relative;
+	width: 100%;
+	aspect-ratio: 1;
+	border-radius: 16px;
+	overflow: hidden;
+	background: #000;
+}
+
+.scanner video {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+
+.scanner-reticle {
+	position: absolute;
+	inset: 14%;
+	container-type: size;
+	border-radius: 12px;
+	pointer-events: none;
+	box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.34);
+	background:
+		linear-gradient(to right, var(--accent) 3px, transparent 3px) 0 0 / 26px 26px no-repeat,
+		linear-gradient(to bottom, var(--accent) 3px, transparent 3px) 0 0 / 26px 26px no-repeat,
+		linear-gradient(to left, var(--accent) 3px, transparent 3px) 100% 0 / 26px 26px no-repeat,
+		linear-gradient(to bottom, var(--accent) 3px, transparent 3px) 100% 0 / 26px 26px no-repeat,
+		linear-gradient(to right, var(--accent) 3px, transparent 3px) 0 100% / 26px 26px no-repeat,
+		linear-gradient(to top, var(--accent) 3px, transparent 3px) 0 100% / 26px 26px no-repeat,
+		linear-gradient(to left, var(--accent) 3px, transparent 3px) 100% 100% / 26px 26px no-repeat,
+		linear-gradient(to top, var(--accent) 3px, transparent 3px) 100% 100% / 26px 26px no-repeat;
+	overflow: hidden;
+}
+
+.scanner-sweep {
+	position: absolute;
+	top: 12%;
+	left: 8px;
+	right: 8px;
+	height: 2px;
+	background: linear-gradient(90deg, transparent, var(--accent), transparent);
+	will-change: transform, opacity;
+	animation: scan-sweep 2.1s ease-in-out infinite;
+}
+
+@keyframes scan-sweep {
+	0%, 100% {
+		transform: translateY(0);
+		opacity: 0.4;
+	}
+	50% {
+		transform: translateY(74cqh);
+		opacity: 0.95;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.fade-in {
+		animation: none;
+	}
+	.rcpt .ok {
+		animation: none;
+	}
+	.scanner-sweep {
+		animation: none;
+		transform: translateY(37cqh);
+		opacity: 0.7;
+	}
+}
+
+.pay-qr-banner {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	flex-wrap: wrap;
+	margin-top: 8px;
+}
+
+.pay-qr-tag {
+	font-weight: 600;
+}
+
+.pay-qr-meta {
+	color: var(--ink-2);
+	font-variant-numeric: tabular-nums;
+}

@@ -1,0 +1,226 @@
+/* ---------- the J-batch: a dark sheet in both themes, and the only place that signs it ---------- */
+
+.batches {
+	display: grid;
+	gap: var(--gap-block);
+}
+.ledger-app section.card.batch {
+	display: grid;
+	gap: 16px;
+	background: var(--surface-solid);
+	color: var(--ink);
+	border: 1px solid var(--line-2);
+	border-left: 3px solid var(--send);
+}
+.batch > header > div {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	min-height: 36px;
+}
+.batch > header p {
+	margin-top: 4px;
+	color: var(--ink-2);
+	font-size: 14px;
+	line-height: 20px;
+}
+.batch ol {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	counter-reset: operation;
+}
+.batch li {
+	position: relative;
+	padding: 12px 0 12px 44px;
+	overflow-wrap: anywhere;
+	border-bottom: 1px solid var(--line);
+	counter-increment: operation;
+}
+.batch li::before {
+	content: counter(operation);
+	position: absolute;
+	left: 12px;
+	color: var(--ink-2);
+	font-variant-numeric: tabular-nums;
+}
+.batch li b {
+	font-weight: 600;
+}
+.batch li p {
+	margin-top: 4px;
+	color: var(--ink-2);
+	font-size: 12px;
+	line-height: 16px;
+}
+.batch-more {
+	margin-top: -16px;
+	border-bottom: 1px solid var(--line);
+}
+.batch-more > summary {
+	display: flex;
+	align-items: center;
+	gap: 16px;
+	min-height: 48px;
+	padding-left: 12px;
+	font-weight: 600;
+	list-style: none;
+	cursor: pointer;
+}
+.batch-more > summary::before {
+	content: none;
+}
+.batch-starts {
+	display: grid;
+}
+.batch-starts > a {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+	column-gap: 12px;
+	padding: 12px 0;
+	border-top: 1px solid var(--line);
+}
+.batch-starts span {
+	grid-row: 2;
+	color: var(--ink-2);
+	font-size: 14px;
+	line-height: 20px;
+}
+.batch-starts svg {
+	grid-area: 1 / 2 / 3;
+	color: var(--ink-3);
+}
+.batch .batch-starts {
+	padding-left: 44px;
+}
+.batch-waits {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 16px;
+}
+.batch .note > .error-text { margin-top: 8px; }
+.batch-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+.gas h4 {
+	margin-bottom: 16px;
+	font: 600 16px/24px var(--font-ui);
+}
+.gas-speeds {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 8px;
+}
+.gas-speeds > button {
+	display: grid;
+	gap: 2px;
+	padding: 12px;
+	border: 1px solid var(--line);
+	border-radius: var(--radius-s);
+	background: var(--surface-2);
+	color: var(--ink);
+	font-size: 14px;
+	line-height: 20px;
+	text-align: left;
+}
+.gas-speeds span {
+	color: var(--ink-2);
+	font-size: 12px;
+	line-height: 16px;
+}
+.gas-speeds > .active,
+.gas-speeds > .active span {
+	background: var(--ink);
+	border-color: var(--ink);
+	color: var(--bg);
+}
+.gas .k {
+	flex: 0 1 auto;
+}
+
+.gas .v {
+	flex: none;
+}
+
+.batch button.more {
+	color: var(--ink);
+}
+.batch-speed-confirm {
+	display: grid;
+	gap: 8px;
+	padding: 12px;
+	border-radius: var(--radius-s);
+	background: var(--surface-2);
+	border: 1px solid var(--line-2);
+}
+.batch-speed-confirm .batch-actions {
+	justify-content: flex-end;
+}
+.gas > .more {
+	min-height: 44px;
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+.gas-own {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 8px;
+	margin-top: 16px;
+}
+/* This blue signs the J-batch and marks it in the menu. Nothing else in the wallet has it. */
+.app .btn.sign {
+	flex: 1 0 100%;
+	min-height: 44px;
+	background: var(--send);
+	color: #fff;
+}
+.app .btn.sign:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--send) 86%, #fff);
+}
+.app .btn.sign:disabled {
+	background: var(--surface-3);
+	color: var(--ink-3);
+}
+/* What the J-batch waits for, on the menu entry that opens it. */
+.nav-count {
+	padding: 0 8px;
+	border-radius: 4px;
+	background: var(--surface-3);
+	color: var(--ink);
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 24px;
+	white-space: nowrap;
+	text-align: center;
+}
+.nav-count.acts {
+	background: var(--send);
+	color: #fff;
+}
+/* The strip above the bar: the J-batch of a phone, on every other screen. */
+.batch-bar {
+	position: fixed;
+	z-index: 40;
+	right: 0;
+	bottom: calc(var(--tabbar-h, 64px) + env(safe-area-inset-bottom));
+	left: 0;
+	align-items: center;
+	gap: 8px;
+	min-height: 44px;
+	padding: 0 16px;
+	background: var(--batch);
+	color: #fff;
+	font-weight: 600;
+}
+.batch-bar > :last-child {
+	margin-left: auto;
+}
+@media (max-width: 840px) {
+	.app .batch-bar {
+		display: flex;
+	}
+}

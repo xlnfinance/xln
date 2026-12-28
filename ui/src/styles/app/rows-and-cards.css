@@ -1,0 +1,206 @@
+/* ---------- rows ---------- */
+
+.row {
+	--pad: 12px;
+	display: block;
+	width: 100%;
+	padding: var(--pad) 0;
+	text-align: left;
+}
+.row + .row {
+	border-top: 1px solid var(--line);
+}
+
+/* A line that opens something answers on its whole height, and lights up to the gutters without moving. */
+.row > button:first-child {
+	width: 100%;
+	margin-block: calc(-1 * var(--pad));
+	padding-block: var(--pad);
+	text-align: left;
+}
+
+.row > button:first-child:not(.rt) {
+	display: block;
+}
+
+button.row:hover,
+.row > button:first-child:hover,
+.row.sel > button:first-child {
+	background: var(--surface-2);
+	border-radius: 12px;
+	box-shadow: -12px 0 var(--surface-2), 12px 0 var(--surface-2);
+}
+
+.rt {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+}
+.row > .rt + * {
+	margin-top: 12px;
+}
+
+.rt .tx {
+	flex: 1;
+	min-width: 0;
+}
+
+.rt .t {
+	font-size: 14px;
+	font-weight: 500;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.rt .s {
+	display: block;
+	font-size: 12px;
+	color: var(--ink-2);
+	margin-top: 2px;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.rt .r {
+	text-align: right;
+	white-space: nowrap;
+}
+
+.rt .r .v {
+	display: block;
+	font-size: 14px;
+	font-weight: 600;
+	color: var(--display);
+}
+
+.rt .r .u {
+	display: block;
+	font-size: 13px;
+	color: var(--ink-2);
+	margin-top: 2px;
+}
+.rt > svg {
+	flex: none;
+	color: var(--ink-3);
+}
+
+.rb {
+	display: block;
+	margin-top: 8px;
+}
+
+.sub {
+	padding: 8px 0 8px 46px;
+	border-top: 1px dashed var(--line);
+}
+
+.sub .t {
+	font-size: 14px;
+}
+
+.sub .v {
+	font-size: 14px;
+}
+
+.chip {
+	color: var(--ink-2);
+	font-size: 12px;
+	font-weight: 500;
+	white-space: nowrap;
+}
+
+/* ---------- sections and cards ---------- */
+
+.sect {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	margin: 32px 0 8px;
+	min-height: 28px;
+	gap: 12px;
+}
+
+.sect h3,
+.sect h2 {
+	font-size: 16px;
+	font-weight: 650;
+	letter-spacing: -0.01em;
+	color: var(--display);
+	text-transform: none;
+}
+
+.sect .more {
+	font-size: 13px;
+	font-weight: 500;
+	color: var(--accent);
+}
+
+button.more {
+	background: none;
+	border: 0;
+	padding: 0;
+	font: inherit;
+	font-size: 13px;
+	font-weight: 500;
+	color: var(--accent);
+	cursor: pointer;
+}
+
+button.more:hover {
+	color: var(--accent-2);
+}
+
+.card {
+	background: var(--surface);
+	border-radius: var(--radius-m);
+	padding: var(--edge);
+	--fade: var(--surface);
+}
+
+.card h3 {
+	margin: 0 0 12px;
+}
+
+.card.tight {
+	padding: 6px 16px;
+}
+
+.kv {
+	display: flex;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 12px 0;
+	font-size: 14px;
+	align-items: center;
+}
+
+.kv .k {
+	color: var(--ink-2);
+	flex: none;
+}
+
+.kv .v {
+	font-weight: 500;
+	text-align: right;
+	min-width: 0;
+}
+
+.kv + .kv {
+	border-top: 1px solid var(--line);
+}
+
+.kv.stack {
+	flex-direction: column;
+	align-items: stretch;
+	gap: 4px;
+}
+
+.kv.stack .v {
+	text-align: left;
+	font-weight: 400;
+}

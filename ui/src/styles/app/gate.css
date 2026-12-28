@@ -1,0 +1,163 @@
+/* ---------- gate ---------- */
+
+.gate {
+	min-height: 100%;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	padding: 48px 24px 80px;
+	gap: 12px;
+	text-align: center;
+}
+
+.gate-sub {
+	font-size: 16px;
+	max-width: 44ch;
+	margin-bottom: 20px;
+}
+
+.gate-error {
+	white-space: pre-wrap;
+}
+
+.gate-cards {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	width: min(440px, 100%);
+}
+
+.gate-card {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	text-align: left;
+	padding: 16px;
+	border-radius: 12px;
+	background: var(--surface);
+	transition: border-color var(--dur-fast) var(--ease);
+	width: 100%;
+}
+
+.gate-card:hover {
+	border-color: var(--line-2);
+}
+
+.gate-card > span:nth-child(2) {
+	flex: 1;
+	min-width: 0;
+}
+
+.gate-card-icon {
+	width: 38px;
+	height: 38px;
+	border-radius: 50%;
+	background: var(--surface-2);
+	display: grid;
+	place-items: center;
+	color: var(--accent-2);
+	flex: none;
+}
+
+.gate-card-title {
+	display: block;
+	font-size: 14px;
+	font-weight: 600;
+}
+
+.gate-card-sub {
+	display: block;
+	font-size: 13px;
+	margin-top: 2px;
+}
+
+.gate-sandbox {
+	margin-top: 12px;
+	color: var(--ink-2);
+}
+
+.gate-form {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	width: min(440px, 100%);
+	text-align: left;
+}
+
+.gate-form .field {
+	gap: 8px;
+}
+
+.gate-form-actions {
+	display: flex;
+	gap: 8px;
+	justify-content: flex-end;
+	align-items: center;
+	margin-top: 6px;
+}
+
+.check-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.gate-busy {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	align-items: center;
+	width: min(380px, 100%);
+}
+
+.gate-progress {
+	width: 100%;
+	height: 4px;
+	border-radius: 2px;
+	background: var(--surface-3);
+	overflow: hidden;
+}
+
+.gate-progress span {
+	display: block;
+	height: 100%;
+	background: var(--accent);
+	transition: width var(--dur-slow) var(--ease);
+}
+
+.gate-progress-indeterminate span {
+	width: 40%;
+	animation: slide 1.4s var(--ease) infinite;
+}
+
+@keyframes slide {
+	from {
+		transform: translateX(-100%);
+	}
+	to {
+		transform: translateX(260%);
+	}
+}
+
+/* ---------- qr ---------- */
+
+.qr {
+	/* Scanners need a light field matching use-qr-code's 4-module quiet zone (#f6f7f4) with zero extra padding. */
+	background: #f6f7f4;
+	padding: 0;
+	border-radius: var(--radius-s);
+	overflow: hidden;
+	display: inline-block;
+}
+
+:root[data-theme='dark'] .qr {
+	background: #f6f7f4;
+}
+
+.qr img {
+	display: block;
+	width: 220px;
+	height: 220px;
+	border-radius: 0;
+}

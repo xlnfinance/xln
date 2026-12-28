@@ -1,0 +1,61 @@
+/* ---------- wallet access ---------- */
+
+.gate-sheet {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 12px;
+	width: min(520px, 100%);
+	padding: 40px 40px 32px;
+	border-radius: 16px;
+	background: var(--surface);
+	box-shadow: var(--shadow-float);
+	--fade: var(--surface);
+}
+
+.gate-sheet .gate-cards,
+.gate-sheet .gate-form {
+	width: 100%;
+}
+
+.password-form {
+	gap: 8px;
+}
+
+.password-form label {
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--ink);
+	margin-top: 4px;
+}
+
+.password-form .btn.primary {
+	margin-top: 12px;
+}
+
+.password-form .btn.quiet {
+	align-self: center;
+}
+
+@media (max-width: 560px) {
+	.gate {
+		padding: 20px 12px;
+	}
+
+	.gate-sheet {
+		padding: 32px 20px 24px;
+	}
+}
+
+/* Native selects render a single consistent OS arrow across browsers. */
+select.input {
+	padding-right: 12px;
+	background-color: var(--surface);
+	cursor: pointer;
+}
+
+textarea.input.boxed.profile-bio {
+	font-family: var(--font-ui);
+	font-size: 14px;
+	min-height: 64px;
+}

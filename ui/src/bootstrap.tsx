@@ -10,8 +10,32 @@ import { followStoredVaults } from './runtime/store';
 import { installBrowserErrorTelemetry } from '@xln/frontend/lib/debug/browser-telemetry';
 import './styles/tokens.css';
 import './styles/base.css';
+
+// Keep direct imports in cascade order. The button tests read this same list.
 import './styles/app.css';
+import './styles/app/balances-and-orderbook.css';
+import './styles/app/rows-and-cards.css';
+import './styles/app/controls.css';
+import './styles/app/sheets.css';
+import './styles/app/receipts.css';
+import './styles/app/settings.css';
+import './styles/app/gate.css';
+import './styles/app/viewport.css';
+import './styles/app/payment-routes.css';
+import './styles/app/desk.css';
+import './styles/app/appearance.css';
+import './styles/app/overview.css';
+import './styles/app/j-batch.css';
+
 import './styles/wallet.css';
+import './styles/wallet/balances.css';
+import './styles/wallet/movements.css';
+import './styles/wallet/sidebar.css';
+import './styles/wallet/access.css';
+import './styles/wallet/controls.css';
+import './styles/wallet/overrides.css';
+import './styles/wallet/receive.css';
+
 import './styles/home.css';
 import './styles/fintech.css';
 import './styles/tour.css';

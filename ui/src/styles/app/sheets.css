@@ -1,0 +1,112 @@
+/* ---------- sheet / modal ---------- */
+
+.scrim {
+	position: fixed;
+	inset: 0;
+	background: var(--scrim);
+	z-index: 60;
+	animation: fade-scrim var(--dur-fast) var(--ease);
+}
+
+@keyframes fade-scrim {
+	from {
+		opacity: 0;
+	}
+}
+
+.sheet::backdrop { background: var(--scrim); }
+
+.sheet {
+	border: 0;
+	width: auto;
+	max-width: none;
+	margin: 0;
+	padding: 0;
+	color: inherit;
+	position: fixed;
+	z-index: 61;
+	background: var(--surface-solid, var(--surface));
+	box-shadow: var(--shadow-float);
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+	--fade: var(--surface-solid, var(--surface));
+}
+
+.sheet-grab {
+	width: 36px;
+	height: 4px;
+	border-radius: 2px;
+	background: var(--line-2);
+	margin: 12px auto 4px;
+	flex: none;
+}
+
+.sheet-header {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	padding: 12px 20px 0;
+}
+
+.sheet-body {
+	padding: 12px 20px 24px;
+	overflow: auto;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+/* The action of a long list stays in view; the list scrolls away under it. */
+.sheet-footer {
+	position: sticky;
+	bottom: -24px;
+	margin: 0 -20px -24px;
+	padding: 12px 20px 24px;
+	background: var(--surface-solid, var(--surface));
+}
+
+.sheet-footer > .btn { width: 100%; }
+
+@media (min-width: 841px) {
+	.sheet {
+		inset: 50% auto auto 50%;
+		transform: translate(-50%, -50%);
+		width: min(480px, calc(100vw - 48px));
+		max-height: min(720px, calc(100vh - 64px));
+		border-radius: var(--radius-l);
+		animation: sheet-pop var(--dur-slow) var(--ease);
+	}
+
+	.sheet-grab {
+		display: none;
+	}
+
+	.sheet-header {
+		padding-top: 20px;
+	}
+
+	@keyframes sheet-pop {
+		from {
+			opacity: 0;
+			transform: translate(-50%, calc(-50% + 12px));
+		}
+	}
+}
+
+@media (max-width: 840px) {
+	.sheet {
+		inset: auto 0 0 0;
+		max-height: 88vh;
+		border-radius: 24px 24px 0 0;
+		padding-bottom: env(safe-area-inset-bottom, 0px);
+		animation: sheet-up var(--dur-slow) var(--ease);
+	}
+
+	@keyframes sheet-up {
+		from {
+			transform: translateY(24px);
+			opacity: 0;
+		}
+	}
+}

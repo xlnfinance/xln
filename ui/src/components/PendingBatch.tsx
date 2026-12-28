@@ -10,7 +10,7 @@ import type { JBatch, JFeeQuote, JGasCheck, SentJBatch } from '@xln/core/node/ap
 import { Icon } from './Icons';
 import { useApp } from '../runtime/store';
 import { sendEntityTxs } from '../runtime/tx';
-import { formatExactMoney, formatFee, formatMoment, formatMoney } from '../runtime/format';
+import { formatExactMoney, formatFee, formatMoment } from '../runtime/format';
 import { catalogForDepository, getTokenMeta, type TokenCatalogEntry } from '../runtime/token-meta';
 import { buildPendingBatchState, canBroadcastPendingBatch, countBatchOps } from '@xln/frontend/lib/components/Entity/move/pending-batch';
 import { accountSafety, formatDuration } from '../runtime/financial/sovereignty';
@@ -28,12 +28,15 @@ const walletAddress = (value: unknown): string => {
 	return hex.length === 66 && /^0x0{24}/.test(hex) ? `0x${hex.slice(26)}` : hex;
 };
 
+/** A signer or voter needs every digit, even when the catalog has not supplied the unit yet. */
+function batchAmount(tokenId: number, amount: bigint, catalog?: readonly TokenCatalogEntry[]): string {
+	const meta = getTokenMeta(tokenId, catalog);
+	return meta.verified ? `${formatExactMoney(amount, meta.decimals)} ${meta.symbol}` : `${amount} base units of token #${tokenId}`;
+}
+
 /** Every queued operation, in the order in which the contract carries it out. */
 export function batchItems(batch: JBatch, { entityId: self, names, accounts }: Pick<WalletView, 'entityId' | 'names' | 'accounts'>): Item[] {
-	const money = (tokenId: number, amount: bigint): string => {
-		const meta = getTokenMeta(tokenId);
-		return `${formatMoney(amount < 0n ? -amount : amount, meta.decimals)} ${meta.symbol}`;
-	};
+	const money = (tokenId: number, amount: bigint) => batchAmount(tokenId, amount < 0n ? -amount : amount);
 	const known = (id: unknown): boolean => names.has(normalizeId(id));
 	// A shortened id can be imitated, so without a name the whole one is written.
 	const who = (id: unknown): string => (known(id) ? displayEntityName(names, String(id)) : String(id || ''));
@@ -136,10 +139,7 @@ export function FoundationFee({ fee, catalog }: { fee: ReturnType<typeof current
 	if (!fee) return null;
 	if (fee === 'pending') return <p role="status" className="note">Checking the Foundation fee for this draft…</p>;
 	if (fee === 'unavailable') return <p role="status" className="note issue">The Foundation fee is unconfirmed. Your Reserve may be charged more.</p>;
-	const money = (tokenId: number, amount: bigint) => {
-		const meta = getTokenMeta(tokenId, catalog);
-		return meta.verified ? formatExactMoney(amount, meta.decimals) + ' ' + meta.symbol : amount.toString() + ' base units of token #' + tokenId;
-	};
+	const money = (tokenId: number, amount: bigint) => batchAmount(tokenId, amount, catalog);
 	return (
 		<div className="note" data-testid="batch-foundation-fee">
 			<p>Estimated Foundation fee from your Reserve · {fee.amount ? money(fee.tokenId, fee.amount) : '0'}</p>

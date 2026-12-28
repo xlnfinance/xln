@@ -1,0 +1,54 @@
+/* Receive: amount, payee and code stay together on one phone screen. */
+.receive-payee {
+	margin: 12px 0 0;
+	text-align: center;
+	font-size: 14px;
+}
+
+.receive-paid {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-top: 12px;
+	color: var(--accent-2);
+}
+
+.receive-qr {
+	display: block;
+	width: fit-content;
+	min-height: 200px;
+	margin: 12px auto 16px;
+}
+
+.receive-qr img {
+	width: 200px;
+	height: 200px;
+}
+
+.receive-more {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-top: 8px;
+}
+
+/* Compact option tiles: short labels (tokens, terms) sit three or more across, never alone on a row. */
+.mode-grid.compact {
+	grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+}
+
+/* Short values never wrap mid-word. */
+.field-row > .muted,
+.kv > .v[class*='st-'] {
+	white-space: nowrap;
+}
+
+.segc.spectrum-presets {
+	display: grid;
+	grid-auto-flow: column;
+	grid-auto-columns: 1fr;
+	width: 100%;
+	margin-top: 12px;
+}

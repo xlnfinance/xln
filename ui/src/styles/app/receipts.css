@@ -1,0 +1,136 @@
+/* ---------- receipt ---------- */
+
+.rcpt {
+	text-align: center;
+	padding: 6px 0 4px;
+}
+
+.rcpt .ok {
+	width: 56px;
+	height: 56px;
+	border-radius: 50%;
+	background: var(--accent-dim);
+	color: var(--accent);
+	display: grid;
+	place-items: center;
+	margin: 0 auto 16px;
+	animation: rcpt-pop 420ms cubic-bezier(0.2, 0.9, 0.25, 1.15);
+}
+
+@keyframes rcpt-pop {
+	0% {
+		opacity: 0;
+		transform: scale(0.72);
+	}
+	65% {
+		opacity: 1;
+		transform: scale(1.06);
+	}
+	100% {
+		opacity: 1;
+		transform: scale(1);
+	}
+}
+
+.rcpt .ok.bad {
+	background: var(--surface-3);
+	color: var(--ink);
+}
+
+.rcpt .a {
+	font-size: 32px;
+	font-weight: 600;
+	letter-spacing: -0.03em;
+	margin: 8px 0 4px;
+	color: var(--display);
+	line-height: 1;
+}
+
+.rcpt .a small {
+	font-size: 16px;
+	color: var(--ink-2);
+	font-weight: 500;
+	letter-spacing: 0;
+}
+
+.rcpt .to {
+	font-size: 14px;
+	color: var(--ink-2);
+}
+
+/* ---------- timeline ---------- */
+
+.tl {
+	position: relative;
+	padding-left: 20px;
+}
+
+.tl::before {
+	content: '';
+	position: absolute;
+	left: 5px;
+	top: 10px;
+	bottom: 10px;
+	width: 1px;
+	background: var(--line-2);
+}
+
+.tl .ev {
+	position: relative;
+	padding: 6px 0;
+}
+
+.tl .ev::before {
+	content: '';
+	position: absolute;
+	left: -20px;
+	top: 11px;
+	width: 11px;
+	height: 11px;
+	border-radius: 50%;
+	background: var(--surface);
+	border: 2px solid var(--ink-3);
+}
+
+.tl .ev .t {
+	font-size: 14px;
+	font-weight: 500;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.tl .ev .s {
+	font-size: 12px;
+	color: var(--ink-2);
+}
+
+.tl .ev .tm {
+	font-size: 12px;
+	color: var(--ink-3);
+	font-family: var(--font-mono);
+	margin-top: 2px;
+}
+
+/* ---------- activity ---------- */
+
+.day {
+	margin: 20px 0 2px;
+}
+
+.ev-ic {
+	width: 34px;
+	height: 34px;
+	border-radius: 50%;
+	background: var(--surface-2);
+	display: grid;
+	place-items: center;
+	color: var(--ink-2);
+	flex: none;
+}
+.ev-ic.out {
+	color: var(--ink);
+}
+.ev-ic.account {
+	color: var(--accent-2);
+}

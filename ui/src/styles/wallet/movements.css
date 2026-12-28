@@ -1,0 +1,204 @@
+/* ---------- data table (activity) ---------- */
+
+.dtable-head,
+.dtable .rt {
+	display: grid;
+	grid-template-columns: 34px minmax(0, 1.25fr) minmax(0, 1fr) minmax(max-content, 0.9fr) 104px 92px;
+	grid-template-areas: 'ic t p a s d';
+	align-items: center;
+	column-gap: 12px;
+}
+
+.dtable-head {
+	padding: 0 0 8px;
+	border-bottom: 1px solid var(--line);
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--ink-2);
+}
+
+.dtable-head .ha {
+	grid-area: a;
+	text-align: right;
+}
+
+.dtable-head .ht {
+	grid-area: t;
+}
+
+.dtable-head .hp {
+	grid-area: p;
+}
+
+.dtable-head .hs {
+	grid-area: s;
+}
+
+.dtable-head .hd {
+	grid-area: d;
+	text-align: right;
+}
+
+.dtable .row { --pad: 10px; }
+
+.dtable .rt .ev-ic {
+	grid-area: ic;
+	width: 30px;
+	height: 30px;
+}
+
+.dtable .rt .t {
+	grid-area: t;
+	min-width: 0;
+	display: block;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.dtable .rt .ap {
+	grid-area: p;
+	font-size: 13px;
+	color: var(--ink-2);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	min-width: 0;
+}
+
+.dtable .rt .aa {
+	grid-area: a;
+	text-align: right;
+	font-size: 14px;
+	font-weight: 600;
+	color: var(--display);
+	white-space: nowrap;
+}
+
+.dtable .rt .as {
+	grid-area: s;
+}
+
+/* No counterparty: a dash in the table, the clock on a phone where the date column folds away. */
+.dtable .rt .ap-time {
+	display: none;
+}
+
+.dtable .rt .ap.empty::before {
+	content: '—';
+	color: var(--ink-3);
+}
+
+.dtable .rt .ad {
+	grid-area: d;
+	text-align: right;
+	font-size: 13px;
+	color: var(--ink-2);
+	white-space: nowrap;
+}
+
+/* Narrow: two lines per movement, the way a phone statement reads. */
+@container (max-width: 640px) {
+	.dtable-head {
+		display: none;
+	}
+
+	.dtable .rt {
+		/* The extra column lets the detail line run under a wide amount. */
+		grid-template-columns: 34px minmax(0, 1fr) auto auto;
+		grid-template-areas:
+			'ic t a a'
+			'ic p p s';
+		row-gap: 2px;
+	}
+
+	.dtable .rt .ev-ic {
+		width: 34px;
+		height: 34px;
+	}
+
+	.dtable .rt .as {
+		justify-self: end;
+	}
+
+	.dtable .rt .ad {
+		display: none;
+	}
+
+	.dtable .rt .ap-time {
+		display: inline;
+	}
+
+	.dtable .rt .ap.empty::before {
+		content: none;
+	}
+}
+
+.dtable {
+	container-type: inline-size;
+}
+
+/* ---------- toolbar ---------- */
+
+.two-col.activity > div {
+	min-width: 0;
+}
+
+.toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	align-items: center;
+	margin-bottom: 16px;
+}
+
+.toolbar-date {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	font-size: 13px;
+	font-weight: 500;
+	color: var(--ink-2);
+}
+
+.toolbar-date .input.boxed {
+	width: 142px;
+	padding: 8px 12px;
+	font-size: 13px;
+}
+
+.toolbar > .input.boxed {
+	flex: 1 1 200px;
+	min-width: 160px;
+	padding: 8px 12px;
+}
+
+@media (max-width: 760px) {
+	.toolbar {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+	}
+
+	.toolbar .input.boxed {
+		min-width: 0;
+	}
+
+	.toolbar > .input.boxed {
+		grid-column: 1 / -1;
+	}
+
+	.toolbar-date {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 4px;
+	}
+
+	.toolbar-date .input.boxed {
+		width: 100%;
+	}
+}
+
+.activity-receipt {
+	position: sticky;
+	top: 24px;
+}

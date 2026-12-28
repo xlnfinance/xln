@@ -1,0 +1,218 @@
+/* ---------- fields ---------- */
+
+.field {
+	background: var(--surface);
+	border-radius: var(--radius-m);
+	padding: var(--s4);
+	--fade: var(--surface);
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.field-head {
+	display: flex;
+	justify-content: space-between;
+	font-size: 12px;
+	color: var(--ink-2);
+	gap: 8px;
+	align-items: center;
+}
+
+.field-row {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	gap: 12px;
+}
+
+.field-label {
+	font-size: 12px;
+	color: var(--ink-2);
+}
+
+.input {
+	width: 100%;
+	min-width: 0;
+	background: transparent;
+	border: none;
+	outline: none;
+	padding: 0;
+	color: var(--ink);
+	font-size: 16px;
+}
+
+.input::placeholder {
+	color: var(--ink-3);
+}
+
+.input.big {
+	font-size: 32px;
+	font-weight: 600;
+	letter-spacing: -0.02em;
+	color: var(--display);
+	line-height: 1.1;
+	font-variant-numeric: tabular-nums;
+}
+
+textarea.input.boxed {
+	resize: vertical;
+	min-height: 84px;
+	font-family: var(--font-mono);
+	font-size: 13px;
+	line-height: 1.6;
+}
+
+.stack {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.flip {
+	display: flex;
+	justify-content: center;
+	margin: -16px 0;
+	position: relative;
+	z-index: 1;
+}
+
+.flip button {
+	width: 34px;
+	height: 34px;
+	border-radius: 50%;
+	background: var(--surface);
+	box-shadow: var(--shadow-float);
+	display: grid;
+	place-items: center;
+	color: var(--accent);
+}
+
+/* ---------- entity switcher ---------- */
+
+.entity-switch {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	width: 100%;
+	min-height: 44px;
+	padding: 4px 8px;
+	border-radius: var(--radius-s);
+	color: var(--ink);
+	font-size: 14px;
+	font-weight: 600;
+	text-align: left;
+}
+.entity-switch > svg:last-child {
+	flex: none;
+	margin-left: auto;
+}
+.entity-switch .note {
+	font-size: 12px;
+	font-weight: 400;
+}
+
+.entity-switch:hover {
+	background: var(--surface-2);
+}
+
+.entity-switch .id {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	line-height: 1.2;
+	min-width: 0;
+}
+
+.entity-switch .n {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	max-width: 100%;
+	white-space: nowrap;
+}
+/* A long name ends before the arrow. */
+.entity-switch .n > span:first-child {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.chips {
+	display: flex;
+	gap: 6px;
+	overflow-x: auto;
+	scrollbar-width: none;
+	padding: 2px 0;
+}
+
+.chips::-webkit-scrollbar {
+	display: none;
+}
+
+.hops {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	color: var(--ink-3);
+}
+
+.hop {
+	height: 26px;
+	padding: 0 8px;
+	border-radius: 8px;
+	background: var(--surface-2);
+	font-size: 13px;
+	font-weight: 500;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--ink);
+	white-space: nowrap;
+}
+
+.hop.me {
+	background: var(--accent-dim);
+	color: var(--accent);
+}
+
+.check {
+	display: flex;
+	gap: 8px;
+	align-items: flex-start;
+	font-size: 13px;
+	padding: 4px 0;
+}
+
+.check .ck {
+	width: 18px;
+	height: 18px;
+	border-radius: 50%;
+	background: var(--surface-3);
+	color: var(--ink);
+	display: grid;
+	place-items: center;
+	flex: none;
+	margin-top: 1px;
+}
+
+.check .ck.todo {
+	background: var(--surface-3);
+	color: var(--ink-3);
+}
+
+/* A row of equal flow buttons. */
+.actions {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+	gap: 8px;
+	margin: 16px 0 4px;
+}
+
+/* Action pills: icon and label on one line, quiet grey, one accent pill for the money move. */
+.actions.pills {
+	display: flex;
+	flex-wrap: wrap;
+	margin: 20px 0 6px;
+}

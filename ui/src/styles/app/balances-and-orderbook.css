@@ -1,0 +1,151 @@
+/* ---------- hero ---------- */
+
+.hero {
+	padding: 16px 0 6px;
+}
+
+.hero-label {
+	font-size: 12px;
+	color: var(--ink-2);
+	margin-bottom: 6px;
+}
+
+.tiers {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px 16px;
+	font-size: 14px;
+	color: var(--ink-2);
+	margin-top: 12px;
+	align-items: center;
+}
+
+.tiers b {
+	color: var(--ink);
+	font-weight: 500;
+}
+
+.tiers .sw {
+	display: inline-block;
+	width: 8px;
+	height: 8px;
+	border-radius: 2px;
+	margin-right: 6px;
+	vertical-align: -1px;
+}
+
+.c-slate {
+	background: var(--slate);
+}
+.c-onchain {
+	background: var(--onchain);
+}
+.c-reserve {
+	background: var(--reserve);
+}
+.c-coll {
+	background: var(--coll);
+}
+.c-risk {
+	background: var(--risk);
+}
+.c-room {
+	background: var(--room);
+}
+.c-credit {
+	background: var(--credit);
+}
+.c-debt {
+	background: var(--debt);
+}
+.c-this {
+	background: var(--accent);
+}
+.c-pend {
+	background: repeating-linear-gradient(135deg, var(--reserve) 0 3px, var(--coll-dim) 3px 6px);
+}
+.c-hold {
+	background: repeating-linear-gradient(135deg, var(--hold) 0 3px, var(--hold-dim) 3px 6px);
+}
+
+/* ---------- orderbook ---------- */
+
+.book {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.bk-head {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	align-items: center;
+	gap: 8px;
+	margin-bottom: 6px;
+}
+
+.bk-cols {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 64px;
+	gap: 8px;
+	padding: 0 0 4px;
+	border-bottom: 1px solid var(--line);
+}
+
+.bk-side {
+	display: flex;
+	flex-direction: column;
+}
+
+.bk-row {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 64px;
+	gap: 8px;
+	align-items: center;
+	height: 26px;
+	padding: 0;
+	background: none;
+	border: 0;
+	border-radius: 4px;
+	font: inherit;
+	color: var(--ink);
+	text-align: left;
+}
+
+button.bk-row {
+	cursor: pointer;
+}
+
+button.bk-row:hover {
+	background: var(--surface-2);
+}
+
+.bk-row.own .bk-size::after {
+	content: ' ·';
+	color: var(--accent);
+}
+
+.bk-price {
+	font-size: 13px;
+}
+
+.bk-size {
+	font-size: 13px;
+	color: var(--ink-2);
+}
+
+.bk-bar {
+	display: block;
+	min-width: 0;
+}
+
+.bk-spread {
+	padding: 6px 0;
+	margin: 2px 0;
+	border-top: 1px solid var(--line);
+	border-bottom: 1px solid var(--line);
+	font-size: 12px;
+	color: var(--ink-2);
+	text-align: center;
+}

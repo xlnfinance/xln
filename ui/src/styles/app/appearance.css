@@ -1,0 +1,64 @@
+/* Settings: design sample + swatches inside segmented controls */
+.design-sample {
+	margin: 12px 0 16px;
+	--fade: var(--surface);
+}
+.segc button .sw {
+	display: inline-block;
+	width: 9px;
+	height: 9px;
+	border-radius: 50%;
+	margin-right: 6px;
+	vertical-align: -1px;
+}
+.gate-stack {
+	font-size: 12px;
+	margin: -6px 0 20px;
+	font-variant-numeric: tabular-nums;
+}
+.receive-spectrum {
+	width: 100%;
+	padding: 16px;
+	border-radius: var(--radius-l);
+	background: var(--surface);
+}
+.receive-spectrum .field-head { flex-wrap: wrap; gap: 6px; }
+.receive-spectrum .note { margin: 12px 0; }
+.receive-spectrum input[type='range'] {
+	appearance: none; width: 100%; height: 44px; margin: 0;
+	background: linear-gradient(90deg, var(--coll), var(--risk)) center / 100% 5px no-repeat;
+	cursor: pointer;
+}
+.receive-spectrum input[type='range']::-webkit-slider-thumb {
+	appearance: none; width: 28px; height: 28px; border-radius: 50%;
+	background: color-mix(in srgb, var(--surface) calc(100% - 20% * var(--xln-glass)), transparent);
+	border: 2px solid var(--ink); backdrop-filter: blur(calc(12px * var(--xln-glass)));
+	box-shadow: 0 2px 10px color-mix(in srgb, var(--ink) 15%, transparent), inset 0 1px 4px var(--line-2);
+}
+.receive-spectrum input[type='range']::-moz-range-thumb {
+	width: 25px; height: 25px; border-radius: 50%; background: var(--surface); border: 2px solid var(--ink);
+}
+.spectrum-ends, .spectrum-amounts { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; }
+.spectrum-amounts { flex-wrap: wrap; }
+.spectrum-amounts b { display: block; color: var(--ink); margin-top: 4px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.spectrum-presets { flex-wrap: wrap; gap: 4px; margin-top: 12px; }
+.spectrum-presets .active { color: var(--ink); background: var(--surface-2); }
+.spectrum-buffer { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.spectrum-buffer input { min-width: 18px; min-height: 18px; accent-color: var(--risk); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+.receive-spectrum .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Paper: receipts, the sovereignty page and payment requests print as clean documents. */
+@media print {
+	.rail, .tabbar, .tour, .toasts, .icon-btn, .btn, nav, [data-testid='nav-home'], [data-testid='nav-manage'], [data-testid='nav-settings'], [data-testid='nav-activity'] {
+		display: none !important;
+	}
+	body, .app, .screen, .card, .sheet, .sheet-card {
+		background: #fff !important;
+		color: #111 !important;
+		box-shadow: none !important;
+	}
+	.two-col { display: block !important; }
+	.card, .sheet-card { border: 1px solid #ccc !important; page-break-inside: avoid; }
+	a::after { content: ''; }
+}

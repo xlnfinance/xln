@@ -19,7 +19,8 @@ const within = (value: number, low: number, high: number): number => Math.max(lo
 export function placeBubble(target: Box | null, bubble: Size, view: Box): Placed {
   const right = view.left + view.width;
   const bottom = view.top + view.height;
-  if (!target) {
+  // A control scrolled out of view can no longer anchor the bubble.
+  if (!target || target.top >= bottom || target.top + target.height <= view.top) {
     const maxHeight = view.height - 2 * EDGE;
     return {
       left: within(right - bubble.width - 24, view.left + EDGE, right - bubble.width - EDGE),

@@ -108,6 +108,18 @@
 .form .field-row > .picker > svg:last-child {
 	margin-left: auto;
 }
+/* Beside a swap amount, keep the network visible under its token on a phone. */
+@media (max-width: 840px) {
+	.form .field-row > .picker:has(> .picker-chip) {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr) auto;
+		gap: 0 var(--s2);
+	}
+	.form .field-row > .picker:has(> .picker-chip) > .mark { grid-area: 1 / 1 / 3; }
+	.form .field-row > .picker:has(> .picker-chip) > .picker-name { grid-area: 1 / 2; align-self: end; line-height: 18px; }
+	.form .field-row > .picker > .picker-chip { grid-area: 2 / 2; align-self: start; font-size: 11px; line-height: 14px; }
+	.form .field-row > .picker:has(> .picker-chip) > svg:last-child { grid-area: 1 / 3 / 3; }
+}
 .form .btn.primary {
 	white-space: normal;
 	overflow-wrap: anywhere;

@@ -1,0 +1,56 @@
+/* ---------- responsive ---------- */
+
+@media (max-width: 1100px) {
+	.two-col,
+	.two-col.pay,
+	.two-col.activity {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 20px;
+	}
+}
+
+@media (max-width: 840px) {
+	/* Keyboard focus and scrollIntoView stop above the fixed tab bar, never under it. */
+	html {
+		scroll-padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px) + 16px);
+	}
+
+	.rail {
+		display: none;
+	}
+
+	.main {
+		padding-left: 0;
+	}
+
+	.screen-header {
+		margin-bottom: 16px;
+		min-height: 52px;
+	}
+
+	.tabbar {
+		display: flex;
+	}
+	.desk-kbd {
+		display: none;
+	}
+
+	.hero .display {
+		font-size: 40px;
+	}
+}
+
+/* ---------- viewport-only helpers ---------- */
+
+/* !important: these helpers must beat layout rules such as `.two-col .aside { display: flex }`. */
+@media (max-width: 1100px) {
+	.desktop-only {
+		display: none !important;
+	}
+}
+
+@media (min-width: 1101px) {
+	.mobile-only {
+		display: none !important;
+	}
+}

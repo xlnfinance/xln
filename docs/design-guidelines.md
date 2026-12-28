@@ -28,9 +28,9 @@ Ten geometric rules for the React wallet, adapted from @jaimintf. A rule is met 
   - `.place`: x = 48 (`styles/parts.css:47-52`)
   - `.network-button`: x = 57 (`styles/parts.css:80-86`)
   - `.ledger-brand`: x = 58 (`styles/parts.css:20-24`)
-  - `.entity-switch`: x = 64 (`styles/app.css:712-718`)
+  - `.entity-switch`: x = 64 (`styles/app/controls.css`)
 - ✗ The network chevron ends 5px left of the entity chevron (13px against 8px padding).
-- ✓ Activity rows use a named grid with fixed icon, status and date columns (`styles/wallet.css:358-365`).
+- ✓ Activity rows use a named grid with fixed icon, status and date columns (`styles/wallet/movements.css`).
 
 ```css
 /* parts.css */
@@ -53,7 +53,7 @@ Ten geometric rules for the React wallet, adapted from @jaimintf. A rule is met 
 - ✓ Money bars are plain rectangles (`components/value/VisualValue.tsx:67`).
 - ✓ Order book depth is a linear width (`components/Orderbook.tsx:41`).
 - ✓ Playback uses a clamped linear interpolation (`components/graph3d/scenarios.ts:487,508`).
-- ✓ Exempt: the receipt mark overshoots to 1.06 (`styles/app.css:967-977`). It is decoration. Never reuse that easing on a value.
+- ✓ Exempt: the receipt mark overshoots to 1.06 (`styles/app/receipts.css`). It is decoration. Never reuse that easing on a value.
 
 ## 3. Keep the border even
 
@@ -63,7 +63,7 @@ Ten geometric rules for the React wallet, adapted from @jaimintf. A rule is met 
 
 - ✓ Picker, desktop: 20 − 6 = 14 (`styles/picker.css:234,293,307`).
 - ✓ Picker, phone: 24 − 10 = 14 on the sides (`styles/picker.css:447,481`).
-- ✗ QR: 16 − 12 = 4, but the image uses 8 (`styles/app.css:1448-1449,1461`). The rule 9 fix removes this pair.
+- ✗ QR: 16 − 12 = 4, but the image uses 8 (`styles/app/gate.css`). The rule 9 fix removes this pair.
 - ✗ Radii outside the token scale: 30px (`styles/liquid-glass.css:54`), 18px (`styles/formation.css:94`). Replace with a token when the file is next edited.
 
 ## 4. Show the whole route
@@ -90,7 +90,7 @@ per node, where `k = y * sin(pitch) + rz * cos(pitch)`. Take the largest per-nod
 **Maps to:** Move `.mode-card`, `VisualValue`, `Orderbook`, telemetry.
 
 - ✓ Balance rows share fixed name and amount columns (`components/value/visual-value.css:14`).
-- ✓ Order book header and rows use the same template (`styles/app.css:348-363`).
+- ✓ Order book header and rows use the same template (`styles/app/balances-and-orderbook.css`).
 - ✗ Move cards stack title, hint and amount in independent flex columns (`styles/parts.css:327-330`, `screens/Move.tsx:294-305`). Hints differ in length (`screens/Move.tsx:53-55`), so each extra wrapped line drops that card's amount by 16.8px.
 
 ```css
@@ -144,12 +144,12 @@ const edge = round ? trim : gapDeg / 2;    // arcPath(cx, cy, ringR, cursor + ed
 **Maps to:** `useQrCode`, `Receive`, the `BoardConsent` transfer.
 
 - ✓ `margin: 4` is baked into every code (`components/use-qr-code.ts:15`), including board transfers (`components/ownership/BoardConsent.tsx:33`).
-- ✗ `.qr` adds 12px more padding (`styles/app.css:1448`), so Receive shows more than 4 modules. The frame (`#ffffff`, or `#f1eee7` in dark) also differs from the image's `#f6f7f4`, which leaves a visible seam (`styles/app.css:1447,1454`).
+- ✗ `.qr` adds 12px more padding (`styles/app/gate.css`), so Receive shows more than 4 modules. The frame (`#ffffff`, or `#f1eee7` in dark) also differs from the image's `#f6f7f4`, which leaves a visible seam (`styles/app/gate.css`).
 
 ```css
-.qr { padding: 0; overflow: hidden; }   /* app.css:1445 */
-.qr img { border-radius: 0; }           /* app.css:1457 */
-.receive-qr { min-height: 200px; }      /* wallet.css:1106 */
+.qr { padding: 0; overflow: hidden; }   /* app/gate.css */
+.qr img { border-radius: 0; }           /* app/gate.css */
+.receive-qr { min-height: 200px; }      /* wallet/receive.css */
 ```
 
 ## 10. Keep the bag centered

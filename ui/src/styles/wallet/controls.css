@@ -1,0 +1,118 @@
+/* ---------- review pass: shared polish ---------- */
+
+/* Dark theme: the lifted card must be lighter than its tray, never sunken into it. */
+:root[data-theme='dark'] .panel {
+	background: color-mix(in srgb, var(--bg) 55%, var(--surface));
+}
+
+:root[data-theme='dark'] .panel-card {
+	background: var(--surface-2);
+	box-shadow:
+		0 0 0 1px var(--line-2),
+		0 10px 28px rgba(0, 0, 0, 0.35);
+	--fade: var(--surface-2);
+}
+
+/* Disclosures: one quiet chevron instead of the browser triangle. */
+details > summary {
+	list-style: none;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	cursor: pointer;
+}
+
+details > summary::-webkit-details-marker {
+	display: none;
+}
+
+details > summary::before {
+	content: '';
+	width: 12px;
+	height: 12px;
+	flex: none;
+	background: currentColor;
+	-webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M4.5 3l3 3-3 3' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+		center / 12px no-repeat;
+	mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M4.5 3l3 3-3 3' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+		center / 12px no-repeat;
+	transition: transform var(--dur-fast) var(--ease);
+}
+
+details[open] > summary::before {
+	transform: rotate(90deg);
+}
+
+/* Option tiles: title, hint, amount in three weights. */
+.mode-card .t {
+	font-weight: 600;
+	color: var(--ink);
+}
+
+.mode-card .s {
+	font-size: 12px;
+	color: var(--ink-2);
+	line-height: 1.4;
+}
+
+/* Keep the available amount and the unsecured balance readable even in a narrow place card. */
+.mode-grid.places .mode-card .s.whole {
+	display: block;
+	font-weight: 450;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+.mode-card .v {
+	font-weight: 600;
+	margin-top: 8px;
+	color: var(--display);
+}
+
+/* Sheets: a real title. */
+.sheet-header .caps {
+	font-size: 16px;
+	font-weight: 650;
+	letter-spacing: -0.015em;
+	color: var(--display);
+}
+
+.sheet-body ol,
+.sheet-body ul {
+	margin: 8px 0 0;
+	padding-left: 16px;
+}
+
+/* Values that must stay on one line: a hash, a status word. */
+.kv .v .hash {
+	white-space: nowrap;
+}
+
+.field-row {
+	flex-wrap: nowrap;
+}
+
+@media (max-width: 760px) {
+	/* Long tab strips hint that they scroll. */
+	.tabs {
+		-webkit-mask-image: linear-gradient(90deg, #000 85%, transparent);
+		mask-image: linear-gradient(90deg, #000 85%, transparent);
+	}
+
+	.panel-card .actions.pills {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+
+	.testmode .note {
+		display: none;
+	}
+
+	.sheet-body {
+		padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+	}
+}
+
+.page-head {
+	flex-wrap: wrap;
+}

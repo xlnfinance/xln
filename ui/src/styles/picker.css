@@ -152,6 +152,11 @@
 	border-color: var(--ink-3);
 }
 
+.field:has(> button.picker:focus-visible) {
+	outline: 2px solid var(--ink);
+	outline-offset: 2px;
+}
+
 .picker.compact {
 	flex: none;
 	width: auto;
@@ -384,30 +389,6 @@
 	border-top: 1px solid var(--line);
 	color: var(--ink-2);
 	font-size: 12px;
-}
-
-.picker-foot:has(> .picker-create) {
-	padding: 6px;
-}
-
-.picker-create {
-	display: flex;
-	align-items: center;
-	gap: 12px;
-	min-height: 44px;
-	padding: 8px 12px;
-	border-radius: 12px;
-	font-size: 14px;
-	font-weight: 600;
-	text-align: left;
-}
-
-.picker-create > svg {
-	width: 32px;
-}
-
-.picker-create:is(:hover, :focus-visible) {
-	background: color-mix(in srgb, var(--ink) 7%, transparent);
 }
 
 .picker-row > .picker-fact {

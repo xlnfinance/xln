@@ -25,6 +25,16 @@ test('the bubble never covers the control and stays on the screen, wherever the 
   }
 });
 
+test('scrolling a control off either edge of a phone keeps the tour on screen', () => {
+  const view = { left: 0, top: 56, width: 390, height: 706 };
+  const bubble = { width: 374, height: 223 };
+  for (const top of [-400, view.top - 44, view.top + view.height, 1083]) {
+    const placed = placeBubble({ left: 16, top, width: 358, height: 44 }, bubble, view);
+    expect(placed.top).toBeGreaterThanOrEqual(view.top);
+    expect(placed.top + bubble.height).toBeLessThanOrEqual(view.top + view.height);
+  }
+});
+
 test('a control at the top of a small phone leaves room for the whole bubble', () => {
   const view = { left: 0, top: 64, width: 360, height: 494 };
   expect(roomAt({ left: 16, top: 78, width: 328, height: 150 }, view)).toBeGreaterThanOrEqual(260);

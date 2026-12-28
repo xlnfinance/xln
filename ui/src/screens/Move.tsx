@@ -92,7 +92,7 @@ function MovePlaceCard({
 				{place === 'account' && value === 0n && unsecured > 0n
 					? <>
 						{formatLimit(unsecured, decimals)} {symbol}
-						<span className="s" style={{ display: 'block', fontWeight: 450 }}>
+						<span className="s whole">
 							{formatLimit(value, decimals)} can be moved now, {formatLimit(unsecured, decimals)} is unsecured
 						</span>
 					</>
