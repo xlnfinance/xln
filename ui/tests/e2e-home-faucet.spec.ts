@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { expect, flowStep, test } from './test';
 import { enterStack, readWalletCheckpoint, reopenStack } from './stack';
 
@@ -99,6 +100,28 @@ test(
     await expect(page.getByTestId('token-net-USDC')).toContainText('100');
     const restored = await readWalletCheckpoint(page);
     expect(restored.accounts.map(a => a.balances)).toEqual(funded.accounts.map(a => a.balances));
+    await flowStep('See this wallet live on the network table.');
+    await page.getByTestId('nav-more').or(page.getByTestId('nav-graph3d')).locator('visible=true').first().click();
+    if (!new URL(page.url()).pathname.endsWith('/graph3d')) await page.locator('a[href$="/graph3d"]:visible').first().click();
+    await page.getByTestId('network-library').click();
+    await page.getByTestId('recording-live').click();
+    await expect(page.getByTestId('network-inspector')).toContainText('100 USDC', { timeout: 20_000 });
+    await expect(page.locator('[data-testid=network-canvas] canvas')).toHaveAttribute('data-still', 'true', { timeout: 20_000 });
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await page.screenshot({ path: 'tests/test-results/network-live.png' });
+    await flowStep('Open a file from the live view, then switch to a public recording.');
+    await page.getByTestId('network-library').click();
+    const fromDisk = fileURLToPath(new URL('../../frontend/static/recordings/ahb.xln', import.meta.url));
+    await page.getByTestId('network-view').locator('input[type=file]').setInputFiles(fromDisk);
+    await expect(page.getByTestId('network-library')).toHaveText('Alice pays Bob through a hub');
+    await expect(page).not.toHaveURL(/live=1/);
+    await page.getByTestId('network-library').click();
+    await page.getByTestId('recording-bank-default').click();
+    await expect(page).toHaveURL(/recording=bank-default/);
+    await expect(page.locator('[data-testid=network-canvas] canvas')).toHaveAttribute('data-still', 'true', { timeout: 20_000 });
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Back' }).click();
+    await expect(page.getByTestId('token-net-USDC')).toContainText('100');
     await page.setViewportSize({ width: 390, height: 844 });
     await page.screenshot({ path: 'tests/test-results/home-mobile.png', fullPage: true });
   },

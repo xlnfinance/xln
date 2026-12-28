@@ -51,6 +51,8 @@ export function createDaylight(): {
   lights: THREE.Group;
   paper: THREE.Mesh;
   castOver: (bounds: THREE.Box3, turned: boolean) => void;
+  /** After a change of theme: the table takes the new colour of the paper. */
+  repaint: () => void;
   placeInRoom: (inRoom: boolean) => void;
 } {
   const lights = new THREE.Group();
@@ -94,6 +96,7 @@ export function createDaylight(): {
       paper.scale.setScalar(radius * 40);
       paper.position.set(center.x, center.y, bounds.min.z);
     },
+    repaint: () => void paper.material.color.set(GRAPH_PALETTE.paper),
     // In a room y is up, and there is no paper for a shadow to fall on.
     placeInRoom: (inRoom) => {
       lights.rotation.x = inRoom ? -Math.PI / 2 : 0;

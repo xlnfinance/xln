@@ -37,6 +37,7 @@ const Batch = lazy(() => import('./screens/Batch').then(m => ({ default: m.Batch
 const Manage = lazy(() => import('./screens/Manage').then(m => ({ default: m.Manage })));
 const More = lazy(() => import('./screens/More').then(m => ({ default: m.More })));
 const Inspector = lazy(() => import('./screens/Inspector').then(m => ({ default: m.Inspector })));
+const NetworkView = lazy(() => import('./components/network-view/NetworkView').then(m => ({ default: m.NetworkView })));
 const Graph3D = lazy(() => import('./screens/Graph3D').then(m => ({ default: m.Graph3D })));
 const ClauseLab = lazy(() => import('./screens/ClauseLab').then(m => ({ default: m.ClauseLab })));
 const Copilot = lazy(() => import('./screens/Copilot').then(m => ({ default: m.Copilot })));
@@ -210,6 +211,17 @@ function WalletApp() {
     );
   }
 
+  // Recordings are public: they open without a wallet, and beside an open one.
+  if (/^\/graph3d(\/|$)/.test(location.pathname) && !replacing && !uiLocked) {
+    return (
+      <>
+        {connected && <RecoverySyncBridge />}
+        <Suspense fallback={<Loading size="page" rows={6} label="Opening the table…" />}>{location.pathname === '/graph3d/drawn' ? <Graph3D /> : <NetworkView connected={connected} />}</Suspense>
+        <Toasts />
+      </>
+    );
+  }
+
   if (!connected || replacing) {
     return (
       <>
@@ -248,7 +260,6 @@ function WalletApp() {
           <Route path="/manage" element={<Manage />} />
           <Route path="/more" element={<More />} />
           <Route path="/inspector" element={<Inspector />} />
-          <Route path="/graph3d" element={<Graph3D />} />
           <Route path="/copilot" element={<Copilot />} />
           <Route path="/assets" element={<Assets />} />
           <Route path="/lend" element={<Lending />} />

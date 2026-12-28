@@ -31,7 +31,7 @@ export default defineConfig({
 		trace: 'retain-on-failure',
 		screenshot: 'only-on-failure',
 		video: 'retain-on-failure',
-		launchOptions: { args: ['--disable-gpu', '--use-gl=swiftshader', '--disable-dev-shm-usage'] },
+		launchOptions: { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--disable-dev-shm-usage'] },
 	},
 	projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'], channel: 'chromium' } }],
 	// The wallet is tested against the real stack: `bun run dev` serves it on :5183 with /api proxied.

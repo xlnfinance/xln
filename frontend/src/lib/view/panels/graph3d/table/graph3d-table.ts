@@ -170,8 +170,8 @@ export function tablePieces({ state, accounts, debts, depositories }: Table): Pi
     ...state.banks.map((bank): Piece => {
       const size = state.unit * state.bankSize;
       const rings = state.marks.get(bank.id) ?? [];
-      return piece(bankPiece(bank.id), [bank.position, size, bank.isFed, rings], () => {
-        const disc = createBankPiece(bank.isFed, rings);
+      return piece(bankPiece(bank.id), [bank.position, size, bank.isFed, rings, bank.look, GRAPH_PALETTE.paper], () => {
+        const disc = createBankPiece(bank.isFed, rings, bank.look);
         disc.position.copy(bank.position);
         disc.scale.setScalar(size);
         return disc;
@@ -179,7 +179,7 @@ export function tablePieces({ state, accounts, debts, depositories }: Table): Pi
     }),
     ...accounts.map((layout): Piece => {
       const lines = state.marks.get(canonicalAccountId(layout.left.id, layout.right.id)) ?? [];
-      return piece(accountPiece(layout), [accountPicture(layout), lines], () => {
+      return piece(accountPiece(layout), [accountPicture(layout), lines, GRAPH_PALETTE.paper], () => {
         const object = createAccountBars(layout);
         lines.forEach((color, index) => {
           const { side, nodeRadius } = layout.settings;
@@ -193,10 +193,10 @@ export function tablePieces({ state, accounts, debts, depositories }: Table): Pi
         return object;
       });
     }),
-    ...debts.map((debt): Piece => piece(`debt:${debt.id}`, [debt.picture], () => drawDebt(debt))),
+    ...debts.map((debt): Piece => piece(`debt:${debt.id}`, [debt.picture, GRAPH_PALETTE.paper], () => drawDebt(debt))),
     ...depositories.map((depository): Piece => {
       const { bays, blockAmount, blockLength, side, waiting, center } = depository;
-      return piece(depositoryPiece(depository), [bays.map((bay) => [bay.x, bay.y, String(bay.reserve)]), String(blockAmount), blockLength, side, waiting.length, center], () => {
+      return piece(depositoryPiece(depository), [bays.map((bay) => [bay.x, bay.y, String(bay.reserve)]), String(blockAmount), blockLength, side, waiting.length, center, GRAPH_PALETTE.paper], () => {
         const object = drawDepository(depository);
         object.position.copy(center);
         return object;
@@ -222,14 +222,18 @@ export function tableLabels({ state, accounts, debts, depositories }: Table, wor
   const subjects = state.banks.filter((bank) => state.subject?.includes(bank.id));
   const radius = NODE_RADIUS * state.unit * state.bankSize;
   return [
-    ...state.banks.map((bank): GraphLabel => {
+    ...state.banks.flatMap((bank): GraphLabel[] => {
       const note = words.noteFor(bank.id);
       const tone = state.fadeOf(bankPiece(bank.id)) < 1 ? 'ink' : 'quiet';
-      return {
+      const name: GraphLabel = {
         id: `bank:${bank.id}`,
         lines: [{ text: words.nameOf(bank.id), tone, strong: true }, ...(note ? [{ text: note, tone: 'quiet' as const }] : [])],
         anchor: bank.position.clone().add(new THREE.Vector3(0, 0, (MONEY_SIDE * state.unit) / 2)), clear: radius, place: 'front', bothSides: true, on: true, along: new THREE.Vector3(1, 0, 0), rank: 0, solid: bankPiece(bank.id),
       };
+      if (bank.look !== 'hub') return [name];
+      // On a dark piece the name is light; beside it, on the paper, it is dark like any other.
+      const onPiece: GraphLabel = { ...name, id: `on:${bank.id}`, lines: [{ text: words.nameOf(bank.id), tone: 'onInk', strong: true }], on: 'only' };
+      return [onPiece, { ...name, on: false, insteadOf: onPiece.id }];
     }),
     ...accounts.filter((layout) => words.speaks(canonicalAccountId(layout.left.id, layout.right.id))).flatMap((layout) => accountLabels(layout, words, words.everyPart)),
     // Without words like every piece that the step leaves alone, but never pale.

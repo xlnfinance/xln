@@ -309,7 +309,11 @@ const hltWorkloadMode = String(process.env['XLN_LOCAL_PROD_SMOKE_SWAP_LOAD_MODE'
 if (hltH1Only && HUB_COUNT !== 1) {
   throw new Error(`LOCAL_PROD_SMOKE_H1_ONLY_REQUIRES_ONE_HUB:${HUB_COUNT}`);
 }
-if (readBooleanEnv('XLN_HLT_WARM_TOPOLOGY', false) || readBooleanEnv('XLN_HLT_LANE_PERSISTENCE', false)) {
+// One machine writing the disks of a whole population measures its disk, not the Hub. A run of a few
+// users is made to be watched, never to be timed, so it may keep every participant's journal.
+const MAX_RECORDED_LOAD_USERS = 100;
+if (readBooleanEnv('XLN_HLT_WARM_TOPOLOGY', false) ||
+    (readBooleanEnv('XLN_HLT_LANE_PERSISTENCE', false) && !(hltUsers > 0 && hltUsers <= MAX_RECORDED_LOAD_USERS))) {
   throw new Error('LOCAL_PROD_SMOKE_LOAD_USERS_MUST_BE_EPHEMERAL');
 }
 const children: ManagedProcess[] = [];

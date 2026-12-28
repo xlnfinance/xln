@@ -251,7 +251,7 @@ const startsAt = (cue: NetworkMachineCue, event: RuntimeTimelineFrame): boolean 
  * it (an announcement, then beats about the state it applied), each cue is a step of its own,
  * spoken in order, so a narrated outcome never shares a card with the action before it.
  */
-const cueBeatsAt = (cues: readonly NetworkMachineCue[], event: RuntimeTimelineFrame): NetworkMachineCue[][] => {
+export const cueBeatsAt = (cues: readonly NetworkMachineCue[], event: RuntimeTimelineFrame): NetworkMachineCue[][] => {
   const active = cues.filter((cue) => cueIsActive(cue, event));
   const starting = active.filter((cue) => startsAt(cue, event));
   if (starting.length <= 1) return [active];

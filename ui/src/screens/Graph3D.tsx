@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { createPortal } from 'react-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
 	GRAPH_SCENARIOS,
 	evaluateScenario,
@@ -27,11 +28,12 @@ const CAMERA_PRESETS: ReadonlyArray<{ id: string; label: string; camera: Camera3
 
 export function Graph3D() {
 	const navigate = useNavigate();
+	const [query] = useSearchParams();
 	const walletTheme = useApp(s => s.theme);
 	const activeEntityId = useApp(s => s.activeEntityId);
 	const wallet = useWallet(activeEntityId);
 
-	const [scenarioId, setScenarioId] = useState<GraphScenarioId>('bank-run');
+	const [scenarioId, setScenarioId] = useState<GraphScenarioId>(GRAPH_SCENARIOS.find(({ id }) => id === query.get('scenario'))?.id ?? 'bank-run');
 	const [liveMode, setLiveMode] = useState(false);
 	const [polarity, setPolarity] = useState<Graph3DPolarity>(walletTheme === 'light' ? 'light' : 'dark');
 	const [progress, setProgress] = useState(0);
@@ -214,7 +216,8 @@ export function Graph3D() {
 		}
 	};
 
-	return (
+	// Over the whole window: inside the wallet's page its own menu would cover the drawing.
+	return createPortal(
 		<div className={`g3d-shell g3d-${polarity}`} data-testid="graph3d-screen">
 			<header className="g3d-topbar">
 				<div className="g3d-brand">
@@ -450,6 +453,7 @@ export function Graph3D() {
 					</div>
 				)}
 			</footer>
-		</div>
+		</div>,
+		document.body,
 	);
 }

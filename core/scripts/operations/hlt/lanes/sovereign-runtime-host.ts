@@ -1132,7 +1132,7 @@ const bootRuntime = async (laneSeed: string, index: number): Promise<void> => {
     ...env.runtimeConfig,
     storage: {
       ...env.runtimeConfig?.storage,
-      enabled: false,
+      enabled: process.env['XLN_HLT_LANE_PERSISTENCE'] === '1',
     },
   };
   // A primary-jurisdiction-only HLT has no user-side J event workload. Starting

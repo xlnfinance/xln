@@ -4,6 +4,7 @@ import { ledgerDevEntry } from './tools/ledger-dev.ts';
 import { hostedWalletPreview } from './tools/hosted-wallet-preview.ts';
 import { XLN_EXTENSION_ORIGIN } from '../core/support/site-origin.ts';
 import { offlineCopy, runtimeDigest } from './tools/offline-copy.ts';
+import { publicRecordings } from './tools/public-recordings.ts';
 import { releaseRecord } from './tools/release-record.ts';
 import { createReadStream, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -107,7 +108,7 @@ export default defineConfig(({ command, mode }) => {
 			__XLN_RUNTIME_DIGEST__: JSON.stringify(runtimeVersion),
 			'process.env.NODE_ENV': JSON.stringify(process.env['NODE_ENV'] ?? 'development'),
 		},
-		plugins: [react(), ...(mobileSiteMetaOrigin && mode !== 'ui2' && mode !== 'ios' && !base.startsWith('/ui') ? [mobileSiteMeta(mobileSiteMetaOrigin)] : []), ...(walletArtifactDir ? [hostedWalletPreview(walletArtifactDir)] : []), ...(mode === 'ui2' || mode === 'ios' ? [] : [ledgerDevEntry()]), ...(runtimeDir ? [sharedRuntimeBundle(runtimeDir, base)] : []), ...(runtimeVersion ? [offlineCopy(bundleDir, runtimeVersion), releaseRecord()] : [])],
+		plugins: [react(), publicRecordings(), ...(mobileSiteMetaOrigin && mode !== 'ui2' && mode !== 'ios' && !base.startsWith('/ui') ? [mobileSiteMeta(mobileSiteMetaOrigin)] : []), ...(walletArtifactDir ? [hostedWalletPreview(walletArtifactDir)] : []), ...(mode === 'ui2' || mode === 'ios' ? [] : [ledgerDevEntry()]), ...(runtimeDir ? [sharedRuntimeBundle(runtimeDir, base)] : []), ...(runtimeVersion ? [offlineCopy(bundleDir, runtimeVersion), releaseRecord()] : [])],
 		server: {
 			port: 5183,
 			strictPort: true,
@@ -135,6 +136,8 @@ export default defineConfig(({ command, mode }) => {
 			strictPort: true,
 		},
 		resolve: {
+			// The table is drawn by shared code in ../frontend, which has its own copy; two copies do not know each other's objects.
+			dedupe: ['three'],
 			alias: {
 				// Browser LevelDB needs EventEmitter; resolve the declared wallet dependency,
 				// including when the importing core source lives above ui/node_modules.

@@ -5,12 +5,8 @@
 import * as THREE from 'three';
 import { cssColor, GRAPH_PALETTE } from './graphPalette';
 
-const TONES = {
-  ink: cssColor(GRAPH_PALETTE.ink),
-  quiet: cssColor(GRAPH_PALETTE.quiet),
-  secured: cssColor(GRAPH_PALETTE.securedText),
-  debt: cssColor(GRAPH_PALETTE.debtText),
-} as const;
+const TONES = { ink: 'ink', quiet: 'quiet', secured: 'securedText', debt: 'debtText', onInk: 'paper' } as const;
+const toneColor = (tone: keyof typeof TONES): string => cssColor(GRAPH_PALETTE[TONES[tone]]);
 
 export type LabelLine = { text: string; tone: keyof typeof TONES; strong?: boolean };
 
@@ -25,14 +21,16 @@ export type GraphLabel = {
   place: 'front' | 'back';
   /** The other side of the piece is free paper too, for words that find no room on this one. */
   bothSides?: boolean;
-  /** On the piece itself, when the words fit there. */
-  on?: boolean;
+  /** On the piece itself, when the words fit there; `only`: nowhere else. */
+  on?: boolean | 'only';
   /** Direction of the piece on the table: its words stand beside it, never along it. */
   along: THREE.Vector3;
   /** Lower ranks are placed first; a label that finds no room is left out. */
   rank: number;
   /** The solid the words belong to; they keep off every other one. */
   solid?: string;
+  /** Better no words than words beside another piece: so many pixels along their own, and out from it, these go at most. */
+  tied?: { along: number; out: number };
   /** Shown only when the label with this id, of a lower rank, found no room. */
   insteadOf?: string;
 };
@@ -118,7 +116,8 @@ export function placeLabels(labels: readonly SizedLabel[], view: LabelView, crow
     if (!inside({ left: at.x, right: at.x, top: at.y, bottom: at.y }, view.window)) continue;
     if ((view.flying && label.rank > 0) || (label.insteadOf && placed.has(label.insteadOf))) continue;
     const reach = label.clear * at.perUnit;
-    const onPiece = label.on === true && width <= reach * 1.9;
+    const onPiece = Boolean(label.on) && width <= reach * 1.9;
+    if (label.on === 'only' && !onPiece) continue;
     const tip = toPixels(label.anchor.clone().add(label.along));
     const lengthwise = Math.abs(tip.x - at.x) >= Math.abs(tip.y - at.y);
     const rectFor = (away: -1 | 1) => ({ along, out }: { along: number; out: number }): Rect => {
@@ -142,6 +141,7 @@ export function placeLabels(labels: readonly SizedLabel[], view: LabelView, crow
     const freeOf = (blockers: ReadonlyArray<{ rect: Rect }>): Rect | undefined => {
       for (const away of sides) {
         for (const shift of onPiece ? [{ along: 0, out: 0 }] : DISPLACEMENTS) {
+          if (label.tied && (Math.abs(shift.along) > label.tied.along || shift.out > label.tied.out)) continue;
           const candidate = rectFor(away)(shift);
           const wandered = !onPiece && (away !== side || Math.abs(shift.along) > NEAR);
           if (inside(candidate, view.window) && ![...blockers, ...(wandered ? own : [])].some(({ rect }) => overlaps(candidate, rect, 2))) return candidate;
@@ -194,7 +194,7 @@ export function wordsTexture(lines: readonly LabelLine[], type: LabelType, pixel
     const middle = top + lineHeight(line, type) / 2 + 0.5;
     context.font = fontOf(line, type);
     if (onPaper) context.strokeText(line.text, width / 2, middle);
-    context.fillStyle = TONES[line.tone];
+    context.fillStyle = toneColor(line.tone);
     context.fillText(line.text, width / 2, middle);
     top += lineHeight(line, type);
   }
@@ -218,7 +218,7 @@ export class GraphLabelLayer {
     const wanted = new Set(labels.map((label) => label.id));
     for (const [id, entry] of this.entries) if (!wanted.has(id)) this.drop(id, entry);
     for (const label of labels) {
-      const words = JSON.stringify([label.lines, type, pixelRatio]);
+      const words = JSON.stringify([label.lines, type, pixelRatio, GRAPH_PALETTE.paper]);
       const known = this.entries.get(label.id);
       if (known?.words === words) {
         known.label = label;
@@ -281,7 +281,7 @@ export class GraphLabelLayer {
   /** What is written where, for observation and for measuring legibility. */
   snapshot(): Array<{ id: string; text: string; tones: string[]; rect: Rect | null; crowdedOut: boolean }> {
     return [...this.entries.values()].map(({ label, rect, crowdedOut }) => ({
-      id: label.id, text: label.lines.map((line) => line.text).join(' '), tones: label.lines.map((line) => TONES[line.tone]), rect, crowdedOut,
+      id: label.id, text: label.lines.map((line) => line.text).join(' '), tones: label.lines.map((line) => toneColor(line.tone)), rect, crowdedOut,
     }));
   }
 

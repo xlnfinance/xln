@@ -258,6 +258,9 @@ function drawVerticalColumn(
  * - Solid green = collateral & free Reserve; hatched = credit in use; hollow frame = unused credit;
  *   lifted block = on hold / HTLC; bold dark/white strap = Δ; red = dispute cage & FIFO Debt.
  */
+/** Never under the table. */
+const LOWEST_PITCH = 0.06;
+
 export function MonochromeGraph3D({
 	state,
 	polarity,
@@ -365,7 +368,7 @@ export function MonochromeGraph3D({
 					const cam = cameraRef.current;
 					cameraRef.current = {
 						yaw: cam.yaw + vel.yaw,
-						pitch: Math.max(-0.2, Math.min(1.38, cam.pitch + vel.pitch)),
+						pitch: Math.max(LOWEST_PITCH, Math.min(1.38, cam.pitch + vel.pitch)),
 						distance: cam.distance,
 					};
 					vel.yaw *= 0.9;
@@ -827,7 +830,7 @@ export function MonochromeGraph3D({
 					const vp = dy * 0.0065;
 					cameraRef.current = {
 						yaw: cam.yaw + vy,
-						pitch: Math.max(-0.2, Math.min(1.38, cam.pitch + vp)),
+						pitch: Math.max(LOWEST_PITCH, Math.min(1.38, cam.pitch + vp)),
 						distance: cam.distance,
 					};
 					velocityRef.current = { yaw: vy, pitch: vp };

@@ -14,7 +14,7 @@ export const MONEY_SIDE = 4.4;
 export const NODE_RADIUS = 4.6;
 
 /** Length of one million USDC, and of its worth in WETH at the demo's 3,000 USDC per WETH. */
-const FULL_LENGTH = 36;
+export const FULL_LENGTH = 36;
 const FULL_AMOUNT: Readonly<Record<string, number>> = { USDC: 1_000_000, USDT: 1_000_000, DAI: 1_000_000, WETH: 1_000_000 / 3_000 };
 
 /** One stage unit: 1 for the reference span, proportionally larger or smaller otherwise. */
