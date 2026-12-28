@@ -79,8 +79,9 @@ export const hasAccountWorkNow = (
   account: AccountReplica,
   now: number,
   stagedTxs: readonly import('../../../types/account').AccountTx[] = [],
+  stagedAccountTxs?: (accountId: string) => readonly import('../../../types/account').AccountTx[],
 ): boolean => {
-  const selected = selectAccountProposalMempoolTxs(env, state, account, now, stagedTxs);
+  const selected = selectAccountProposalMempoolTxs(env, state, account, now, stagedTxs, stagedAccountTxs);
   const candidates = selected ?? (stagedTxs.length > 0 ? [...account.mempool, ...stagedTxs] : account.mempool);
   return selected !== null
     && accountHasProposableMempool(account, candidates.filter(tx => !isLateOpeningAccountTx(tx, now)), stagedTxs);

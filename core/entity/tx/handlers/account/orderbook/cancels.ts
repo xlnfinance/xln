@@ -1,4 +1,6 @@
 import { haltRuntimeFailure } from "../../../../../protocol/errors/failure-taxonomy";
+import { accountMempoolHeadroom } from '../../../../../account/input/mempool';
+import type { AccountTx } from '../../../../../types/account';
 
 import type { EntityInput, EntityState } from '../../../../types';
 import {
@@ -86,16 +88,19 @@ export function routeRemoteCrossJurisdictionBookCancels(
 export function processOrderbookCancels(
   hubState: EntityState,
   cancels: SwapCancelRequestEvent[],
+  stagedAccountTxs: (accountId: string) => readonly AccountTx[] = () => [],
 ): MatchResult {
   const accountTxs: AccountTxTarget[] = [];
   const crossJurisdictionFills: CrossJurisdictionFillInstruction[] = [];
   const workingBooks = new Map<string, BookState>();
   const queuedSwapResolutions = new Set<string>();
+  const queuedCountByAccount = new Map<string, number>();
   const ext = hubState.orderbookExt as OrderbookExtState | undefined;
   if (!ext) throw haltRuntimeFailure("ORDERBOOK_EXTENSION_REQUIRED_FOR_CANCEL", 'ORDERBOOK_EXTENSION_REQUIRED_FOR_CANCEL');
 
   for (const { offerId, accountId } of cancels) {
-    const offer = hubState.accounts.get(accountId)?.state.swapOffers.get(offerId);
+    const account = hubState.accounts.get(accountId);
+    const offer = account?.state.swapOffers.get(offerId);
     const route = offer ? undefined : liveSourceOrderRoute(hubState, accountId, offerId);
     if (!offer && !route) continue;
 
@@ -117,6 +122,14 @@ export function processOrderbookCancels(
     }
     if (!route && hasQueuedSwapResolveForEntityState(hubState, queuedSwapResolutions, accountId, offerId)) {
       orderbookLog.debug('cancel.deferred_pending_resolve', { offer: shortOrder(offerId, 8), account: shortId(accountId, 8) });
+      continue;
+    }
+    if (
+      !route
+      && account
+      && accountMempoolHeadroom(account) - stagedAccountTxs(accountId).length - (queuedCountByAccount.get(accountId) ?? 0) <= 0
+    ) {
+      orderbookLog.debug('cancel.deferred_mempool_full', { offer: shortOrder(offerId, 8), account: shortId(accountId, 8) });
       continue;
     }
 
@@ -149,6 +162,7 @@ export function processOrderbookCancels(
     }
 
     if (offer && queueUniqueSwapResolveForEntityState(accountTxs, hubState, queuedSwapResolutions, accountId, buildSwapCancellation(offer, 'cancel_request'))) {
+      queuedCountByAccount.set(accountId, (queuedCountByAccount.get(accountId) ?? 0) + 1);
       if (!orderbookCancelled) {
         orderbookLog.debug('resolve.queued_cancel_missing_book_order', { offer: shortOrder(offerId, 8), account: shortId(accountId, 8) });
       } else {

@@ -1,4 +1,4 @@
-import { sameMatchCapacity } from './capacity';
+import { sameMatchCapacity, type CommandPendingResolves } from './capacity';
 import {
   applyCommand,
   getSwapExactQuoteLotMultipleAtPriceForDimensions,
@@ -45,6 +45,11 @@ export const applySameOfferCommand = (
     price: offer.priceTicks.toString(),
     qty: offer.qtyLots.toString(),
   });
+  const pendingResolves: CommandPendingResolves = {
+    dryRun: new Map(),
+    committed: new Map(),
+  };
+  const activePending = () => pendingResolves.committed.size > 0 ? pendingResolves.committed : pendingResolves.dryRun;
   try {
     const result = applyCommand(
       // applyCommand returns a dirty-branch child overlay. The caller keeps it
@@ -62,8 +67,8 @@ export const applySameOfferCommand = (
       },
       {
         suspendedOrderIds: pass.suspendedSameOrderIds,
-        admitMatch: sameMatchCapacity(pass),
-        makerDisposition: maker => classifySameBookMaker(pass, offer.bookKey, maker),
+        admitMatch: sameMatchCapacity(pass, pendingResolves),
+        makerDisposition: maker => classifySameBookMaker(pass, offer.bookKey, maker, activePending()),
         executionQtyMultipleAtPrice: (priceTicks) =>
           getSwapExactQuoteLotMultipleAtPriceForDimensions(
             offer.baseTokenDecimals,
@@ -93,11 +98,16 @@ export const resumeCrossedSameBook = (
   pass: SameOrderbookPass,
   offer: PreparedSameOffer,
 ): ReturnType<typeof resumeCrossedBook> => {
+  const pendingResolves: CommandPendingResolves = {
+    dryRun: new Map(),
+    committed: new Map(),
+  };
+  const activePending = () => pendingResolves.committed.size > 0 ? pendingResolves.committed : pendingResolves.dryRun;
   try {
     return resumeCrossedBook(offer.book, {
       suspendedOrderIds: pass.suspendedSameOrderIds,
-      admitMatch: sameMatchCapacity(pass),
-      makerDisposition: maker => classifySameBookMaker(pass, offer.bookKey, maker),
+      admitMatch: sameMatchCapacity(pass, pendingResolves),
+      makerDisposition: maker => classifySameBookMaker(pass, offer.bookKey, maker, activePending()),
       executionQtyMultipleAtPrice: (priceTicks) =>
         getSwapExactQuoteLotMultipleAtPriceForDimensions(
           offer.baseTokenDecimals,

@@ -11,6 +11,7 @@ import {
  */
 
 import { accountInputAck, accountInputProposal, accountInputReferenceHeight } from '../../../account/consensus/flush';
+import { accountMempoolHeadroom } from '../../../account/input/mempool';
 import { proposeAccountFrame } from '../../../account/consensus/proposal/propose';
 import { isProposedAccountFrame } from '../../../account/consensus/result';
 import {
@@ -110,7 +111,7 @@ import type { ApplyEntityTxsInOrderContext } from './application-types';
 import { earliestNextFrameTimestamp } from './lineage';
 import { validateEntityInfraContext } from './infra-context-validation';
 import { filterEntityFrameBroadcastContinuations, isPureSelfJBroadcast } from '../j-prefix/broadcast-continuation';
-import { releasedSamePairs } from '../../tx/handlers/account/orderbook/same/ack-resume';
+import { releasedDeferredSameOffers, releasedSamePairs } from '../../tx/handlers/account/orderbook/same/ack-resume';
 import { applyEntityTxReturnedEffects, applyLocalAccountEffects } from './tx-effects';
 import { demandSavingsRenewals } from '../../../books/lend/renewals';
 import { collectLendingWithdrawals } from '../../../books/lend/withdrawals';
@@ -732,6 +733,7 @@ async function materializeDeferredSettlementApprovals(
 ): Promise<void> {
   const deferred = state.deferredAccountProposals;
   if (!deferred || deferred.size === 0) return;
+  const stagedAccountTxs = (id: string) => env.accountAuthorityEntityStage?.stagedAccountTxs(id) ?? [];
   for (const [accountId, approvedHash] of [...deferred.entries()].sort(([left], [right]) =>
     compareStableText(left, right),
   )) {
@@ -739,7 +741,7 @@ async function materializeDeferredSettlementApprovals(
     if (!visible) throw new Error(`SETTLEMENT_DEFERRED_ACCOUNT_MISSING:${accountId}`);
     // Check stagedTxs for settle_transition so a same-frame settle_update/settle_reject
     // never lets materializeDeferredSettlementApprovals queue a stale Hanko for the old workspace.
-    const staged = env.accountAuthorityEntityStage?.stagedAccountTxs(accountId) ?? [];
+    const staged = stagedAccountTxs(accountId);
     if (visible.pendingFrame || hasPendingSettlementTransition(visible, staged)) continue;
     const workspace = visible.state.settlementWorkspace;
     const currentHash = workspace ? assertCanonicalSettlementWorkspace(visible.state, workspace) : undefined;
@@ -767,9 +769,12 @@ async function materializeDeferredSettlementApprovals(
     if (!peerHankoPinsAccountState) {
       const mempoolBlocks =
         visible.mempool.length > 0 &&
-        ((visible.status ?? 'active') !== 'active' || hasAccountWorkNow(env, state, visible, state.timestamp));
+        ((visible.status ?? 'active') !== 'active'
+          || hasAccountWorkNow(env, state, visible, state.timestamp, staged, stagedAccountTxs)
+          || visible.mempool.some(tx => mutatesAccountProofBody(visible, tx)));
       if (mempoolBlocks || staged.some(tx => mutatesAccountProofBody(visible, tx))) continue;
     }
+    if (accountMempoolHeadroom(visible) - staged.length <= 0) continue;
     const account = getEntityAccountForWrite(state.accounts, accountId);
     if (!account) throw new Error(`SETTLEMENT_DEFERRED_ACCOUNT_MISSING:${accountId}`);
     const draft = buildSettlementHankoDraft(account, state, accountId, env);
@@ -1270,6 +1275,7 @@ async function applyOrderbookMatching(context: ApplyOrderbookMatchingContext): P
 }
 
 type ApplySwapCancelRequestsContext = {
+  env: EntityRuntimeContext;
   accountConsensusContext: AccountConsensusContext;
   currentEntityState: EntityState;
   allSwapCancelRequests: SwapCancelRequestEvent[];
@@ -1280,6 +1286,7 @@ type ApplySwapCancelRequestsContext = {
 
 async function applySwapCancelRequests(context: ApplySwapCancelRequestsContext): Promise<void> {
   const {
+    env,
     currentEntityState,
     allSwapCancelRequests,
     allOutputs,
@@ -1297,7 +1304,11 @@ async function applySwapCancelRequests(context: ApplySwapCancelRequestsContext):
   // A non-matcher substitute must never be synthesized here.
   if (!currentEntityState.orderbookExt) return;
 
-  const cancelResult = processOrderbookCancels(currentEntityState, localBookCancels);
+  const cancelResult = processOrderbookCancels(
+    currentEntityState,
+    localBookCancels,
+    accountId => env.accountAuthorityEntityStage?.stagedAccountTxs(accountId) ?? [],
+  );
   await applyOrderbookAccountTxs(context, cancelResult, new Set());
   for (const fill of cancelResult.crossJurisdictionFills) {
     applyCrossJurisdictionOrderbookFill(currentEntityState, fill, allOutputs, storageChanges);
@@ -1715,6 +1726,7 @@ const applyPostEntityTxPhases = async (
   }
   markRuntimeEntityFramePhase(context.env, 'apply.entity.frame.cancels');
   await applySwapCancelRequests({
+    env: context.env,
     accountConsensusContext: context.accountConsensusContext,
     currentEntityState,
     allSwapCancelRequests: context.allSwapCancelRequests,
@@ -1725,11 +1737,14 @@ const applyPostEntityTxPhases = async (
   markFrameProfile('cancels');
   markRuntimeEntityFramePhase(context.env, 'apply.entity.frame.orderbook');
   resumeSamePairIds = releasedSamePairs(initialState, currentEntityState, context.acknowledgedBookFrames, resumeSamePairIds);
+  const deferredOffers = releasedDeferredSameOffers(initialState, currentEntityState, context.acknowledgedBookFrames);
   const orderbookStats = await applyOrderbookMatching({
     env: context.env,
     accountConsensusContext: context.accountConsensusContext,
     currentEntityState,
-    allSwapOffersCreated: context.allSwapOffersCreated,
+    allSwapOffersCreated: deferredOffers.length > 0
+      ? [...context.allSwapOffersCreated, ...deferredOffers]
+      : context.allSwapOffersCreated,
     resumeSamePairIds,
     allOutputs: context.allOutputs,
     proposableAccounts: context.proposableAccounts,

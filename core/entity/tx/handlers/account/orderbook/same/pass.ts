@@ -17,6 +17,7 @@ import {
   type OrderbookExtState,
 } from '../../../../../../books/swap';
 import { getAccountPerspective } from '../../../../../../account/state/perspective';
+import { accountMempoolHeadroom } from '../../../../../../account/input/mempool';
 import { hasPendingSettlementTransition } from '../../../../../../account/tx/handlers/settlement/transition';
 import { SWAP_CONSTANTS } from '../../../../../../config/constants';
 import { crossJurisdictionLegPull } from '../../../../../../extensions/cross-j';
@@ -74,6 +75,7 @@ export type SameOrderbookPass = SameOrderbookProcessInput & {
   sweptPairs: Set<string>;
   pairSweepCount: number;
   zeroFillCancels: Map<string, number>;
+  queuedResolveCount: Map<string, number>;
 };
 
 export const createSameOrderbookPass = (input: SameOrderbookProcessInput): SameOrderbookPass => ({
@@ -87,7 +89,24 @@ export const createSameOrderbookPass = (input: SameOrderbookProcessInput): SameO
   sweptPairs: new Set(),
   pairSweepCount: 0,
   zeroFillCancels: new Map(),
+  queuedResolveCount: new Map(),
 });
+
+export const remainingSameAccountHeadroom = (
+  pass: SameOrderbookPass,
+  accountId: string,
+  commandPendingResolves?: ReadonlyMap<string, ReadonlySet<string>>,
+): number => {
+  const account = pass.hubState.accounts.get(accountId);
+  if (!account) return 0;
+  return Math.max(
+    0,
+    accountMempoolHeadroom(account)
+      - pass.stagedAccountTxs(accountId).length
+      - (pass.queuedResolveCount.get(accountId) ?? 0)
+      - (commandPendingResolves?.get(accountId)?.size ?? 0),
+  );
+};
 
 /**
  * Count a committed offer that left the book without a fill.
@@ -131,6 +150,7 @@ export const queueSameSwapResolve = (
     accountId,
     data,
   );
+  if (queued) pass.queuedResolveCount.set(accountId, (pass.queuedResolveCount.get(accountId) ?? 0) + 1);
   pass.suspendedSameOrderIds.add(swapKey(accountId, data.offerId));
   return queued;
 };
@@ -298,6 +318,7 @@ export const classifySameBookMaker = (
   pass: SameOrderbookPass,
   pairId: string,
   order: Readonly<BookOrderState>,
+  commandPendingResolves?: ReadonlyMap<string, ReadonlySet<string>>,
 ): 'eligible' | 'suspended' | 'cancel' => {
   if (pass.awaitingAckOrderIds.has(order.orderId)) return 'suspended';
   const { accountId } = parseNamespacedOrderId(order.orderId, 'ORDERBOOK_MALFORMED_BOOK_ORDER');
@@ -307,6 +328,12 @@ export const classifySameBookMaker = (
       'ORDERBOOK_SAME_SNAPSHOT_MISSING',
       `ORDERBOOK_SAME_SNAPSHOT_MISSING: pair=${pairId} order=${order.orderId}`,
     );
+  }
+  if (remainingSameAccountHeadroom(pass, accountId, commandPendingResolves) <= 0) {
+    if (remainingSameAccountHeadroom(pass, accountId) <= 0) {
+      pass.awaitingAckOrderIds.add(order.orderId);
+    }
+    return 'suspended';
   }
   if (account.status !== undefined && account.status !== 'active') return 'cancel';
   const meta = requireSameOfferMeta(pass, order.orderId);

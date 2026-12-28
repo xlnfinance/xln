@@ -220,7 +220,20 @@ const resolvePreparedFrameForRelay = (
   certificate: NonNullable<EntityReplica['pendingLeaderCertificate']>,
 ): EntityFrame | null => {
   const locked = workingReplica.lockedFrame;
-  if (locked && locked.hash === certificate.preparedFrameHash) return locked;
+  if (locked && locked.hash === certificate.preparedFrameHash) {
+    if (
+      workingReplica.lockedQC
+      && locked.hash.toLowerCase() !== workingReplica.lockedQC.frameHash.toLowerCase()
+    ) {
+      entityLog.warn('leader.prepared_frame_relay_qc_conflict', {
+        entity: shortId(workingReplica.state.entityId),
+        recovered: shortHash(locked.hash),
+        locked: shortHash(workingReplica.lockedQC.frameHash),
+      });
+      return null;
+    }
+    return locked;
+  }
   const { replica: relayAuthorityReplica } = getNextAuthority(env, workingReplica);
   try {
     const recovered = selectPreparedFrameFromCertificate(env, relayAuthorityReplica.state, certificate)?.frame;

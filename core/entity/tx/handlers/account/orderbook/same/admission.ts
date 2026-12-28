@@ -14,6 +14,7 @@ import { hasQueuedSwapResolveForEntityState } from '../queue';
 import {
   cancelSameOffer,
   classifySameBookMaker,
+  remainingSameAccountHeadroom,
   sweepSamePairOutOfBandOffers,
   type SameOrderbookPass,
 } from './pass';
@@ -27,6 +28,9 @@ export const materializeSameOffer = (
 ): MaterializedSameOffer | null => {
   const accountId = offer.accountId;
   if (hasQueuedSwapResolveForEntityState(pass.hubState, pass.queuedSwapResolutions, accountId, offer.offerId)) {
+    return null;
+  }
+  if (pass.hubState.accounts.has(accountId) && remainingSameAccountHeadroom(pass, accountId) <= 0) {
     return null;
   }
   orderbookSameLog.debug('offer.process', {

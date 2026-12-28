@@ -13,10 +13,13 @@ import { createEmptyEnv } from '../../../../runtime';
 import type { ConsensusConfig, EntityFrame, EntityLeaderCertificate, EntityReplica, EntityState } from '../../../../entity/types';
 import { createEntityFrameHashFromStateRoot } from '../../../../entity/consensus/frame';
 import { computeAuthorityBoardHash, buildEntityBftVoteBody, hashEntityBftVoteBody } from '../../../../entity/consensus/leader/bft-votes';
+import { buildEntityHashesToSign } from '../../../../entity/consensus/input/hanko-witness';
+import { registerSignerKey, signAccountFrame } from '../../../../account/crypto';
+import { applyEntityInput } from '../../../../entity/consensus';
 import { deriveEntityEncryptionPublicKey } from '../../../../entity/auth/crypto';
 import { generateLazyEntityId } from '../../../../entity/factory';
 import { FailureDispositionError, StorageFailureError } from '../../../../protocol/errors/failure-taxonomy';
-import { Wallet } from 'ethers';
+import { Wallet, getBytes } from 'ethers';
 
 const makeSigner = () => {
   const wallet = Wallet.createRandom();
@@ -53,7 +56,7 @@ const makeBoardReplica = (
     swapTradingPairs: [],
     crontabState: initCrontab(),
   });
-  const env = createEmptyEnv();
+  const env = createEmptyEnv('r5-board-relay-test');
   env.entityKeys = new Map([[`${entityId}:${signer.id}`, signer.wallet.privateKey]]);
   env.infrastructure = {
     ...env.infrastructure,
@@ -272,7 +275,11 @@ test('selectPreparedFrameFromCertificate rejects bad participants/context before
   } as EntityFrame;
   expect(() => verifyEntityRelayCertificate(env, replica.state, relayFrame)).toThrow(storageErr);
 
-  // 6b. R4 (Opus P3-2): handleLeaderTimeoutVote propagates StorageFailureError from prepared vote evidence.
+  // 6b. R4 (Opus P3-2 / Astra P3-2): handleLeaderTimeoutVote propagates StorageFailureError from
+  // INSIDE selectPreparedFrameFromCertificate (after hashEntityLeaderVoteBody and signature verification).
+  registerSignerKey(env, v1.id, getBytes(v1.wallet.privateKey));
+  registerSignerKey(env, v2.id, getBytes(v2.wallet.privateKey));
+  registerSignerKey(env, v3.id, getBytes(v3.wallet.privateKey));
   delete replica.pendingLeaderCertificate;
   const timeoutBase = {
     entityId,
@@ -287,7 +294,8 @@ test('selectPreparedFrameFromCertificate rejects bad participants/context before
     preparedFrame: cleanFrame,
     highQC: cleanCert.highQC,
   };
-  const timeoutSig = await v1.wallet.signMessage(hashEntityLeaderVoteBody(timeoutBase as never));
+  const timeoutSig = await signAccountFrame(env, v1.id, hashEntityLeaderVoteBody(timeoutBase as never));
+  let voteIterCalls = 0;
   const poisonTimeoutVote = {
     ...timeoutBase,
     signature: timeoutSig,
@@ -295,7 +303,11 @@ test('selectPreparedFrameFromCertificate rejects bad participants/context before
       ...cleanCert.highQC,
       votes: {
         size: 1,
-        [Symbol.iterator]: () => { throw storageErr; },
+        [Symbol.iterator]: () => {
+          voteIterCalls += 1;
+          if (voteIterCalls === 1) return new Map([[v1.id, cleanCert.highQC!.votes.get(v1.id)!]]).entries();
+          throw storageErr;
+        },
       },
     },
   };
@@ -305,27 +317,48 @@ test('selectPreparedFrameFromCertificate rejects bad participants/context before
     entityInput: { entityId, signerId: v2.id, leaderTimeoutVote: poisonTimeoutVote },
     entityOutbox: [],
   } as never)).rejects.toBe(storageErr);
+  expect(voteIterCalls).toBeGreaterThanOrEqual(2);
 
-  // 7. R4 (Opus P3-3): resolvePreparedFrameForRelay returns null (no proposal, lockedFrame untouched) when lockedQC conflicts.
-  const conflictFrame = makeFrame([{ type: 'chat', data: { from: v1.id, message: 'conflict' } }]);
+  // 7. R4 (Opus P3-3 / Astra P3-1): resolvePreparedFrameForRelay returns null (no proposal, pre-existing
+  // lockedFrame untouched) when lockedQC conflicts — using valid raw-digest signatures!
+  env.entityKeys?.set(`${entityId}:${v1.id}`, v1.wallet.privateKey);
+  const conflictCtx = { ...entityContext, timestamp: 1_001 };
+  const conflictHash = createEntityFrameHashFromStateRoot('genesis', 1, 1_001, [], [], entityId, `0x${'00'.repeat(32)}`, `0x${'00'.repeat(32)}`, conflictCtx);
+  const conflictFrame: EntityFrame = {
+    height: 1, timestamp: 1_001, parentFrameHash: 'genesis', txs: [], events: [],
+    stateRoot: `0x${'00'.repeat(32)}`, authorityRoot: `0x${'00'.repeat(32)}`,
+    entityContext: conflictCtx, hash: conflictHash,
+    leader: { view: 0, proposerSignerId: v1.id }, collectedSigs: new Map(), hashesToSign: [],
+  } as EntityFrame;
   const cBody = buildEntityBftVoteBody('prepare', entityId, boardHash, 'genesis', 1, 0, conflictFrame.hash);
-  const cSig1 = await v1.wallet.signMessage(hashEntityBftVoteBody(cBody));
-  const cSig2 = await v2.wallet.signMessage(hashEntityBftVoteBody(cBody));
+  const cDigest = hashEntityBftVoteBody(cBody);
+  const cSig1 = await signAccountFrame(env, v1.id, cDigest);
+  const cSig2 = await signAccountFrame(env, v2.id, cDigest);
   const conflictQC = {
     entityId, parentFrameHash: 'genesis', height: 1, view: 0, frameHash: conflictFrame.hash,
     phase: 'prepare' as const, boardHash, votes: new Map([[v1.id, cSig1], [v2.id, cSig2]]),
   };
+  const baseVote1 = {
+    entityId, targetHeight: 1, previousFrameHash: 'genesis', fromView: 0, toView: 1,
+    previousLeaderId: v1.id, nextLeaderId: v2.id, voterId: v1.id, signature: '',
+    preparedFrame: conflictFrame, highQC: conflictQC,
+  };
+  const baseVote2 = { ...baseVote1, voterId: v2.id };
+  const tvSig1 = await signAccountFrame(env, v1.id, hashEntityLeaderVoteBody(baseVote1 as never));
+  const tvSig2 = await signAccountFrame(env, v2.id, hashEntityLeaderVoteBody(baseVote2 as never));
   const conflictCert: EntityLeaderCertificate = {
     ...cert,
     preparedFrameHash: conflictFrame.hash,
     highQC: conflictQC,
-    votes: new Map([[v1.id, cSig1], [v2.id, cSig2]]),
+    votes: new Map([[v1.id, tvSig1], [v2.id, tvSig2]]),
     preparedVotes: new Map([
-      [v1.id, { highQC: conflictQC, preparedFrame: conflictFrame, voterId: v1.id, toView: 1, targetHeight: 1, signature: cSig1 }],
-      [v2.id, { highQC: conflictQC, preparedFrame: conflictFrame, voterId: v2.id, toView: 1, targetHeight: 1, signature: cSig2 }],
+      [v1.id, { ...baseVote1, signature: tvSig1 }],
+      [v2.id, { ...baseVote2, signature: tvSig2 }],
     ]),
   } as unknown as EntityLeaderCertificate;
-  delete replica.lockedFrame;
+  expect(selectPreparedFrameFromCertificate(env, replica.state, conflictCert)?.frame.hash).toBe(conflictFrame.hash);
+  const existingLocked = makeFrame([]);
+  replica.lockedFrame = existingLocked;
   replica.lockedQC = cleanCert.highQC;
   replica.pendingLeaderCertificate = conflictCert;
   (env.infrastructure as { entityEncryptionPrivateKeys?: Map<string, string> }).entityEncryptionPrivateKeys = new Map([
@@ -336,6 +369,75 @@ test('selectPreparedFrameFromCertificate rejects bad participants/context before
     true,
     false,
   )).resolves.toBeUndefined();
-  expect(replica.lockedFrame).toBeUndefined();
+  expect(replica.lockedFrame).toBe(existingLocked);
   expect(replica.proposal).toBeUndefined();
+  // Also cover the early-return branch (lockedFrame.hash === certificate.preparedFrameHash while lockedQC conflicts).
+  replica.lockedFrame = conflictFrame;
+  await expect(relayPreparedFrameIfReady(
+    { env, workingReplica: replica, entityInput: { entityId, signerId: v2.id }, entityOutbox: [] } as never,
+    true,
+    false,
+  )).resolves.toBeUndefined();
+  expect(replica.lockedFrame).toBe(conflictFrame);
+  expect(replica.proposal).toBeUndefined();
+});
+
+test('R5 Opus P1-1: single board member leaderTimeoutVote with uppercase preparedFrame digests is rejected cleanly (never halts Runtime)', async () => {
+  const v1 = makeSigner();
+  const v2 = makeSigner();
+  const v3 = makeSigner();
+  const entityId = generateLazyEntityId([v1.id, v2.id, v3.id], 2n).toLowerCase();
+  const { env, replica, config } = makeBoardReplica(entityId, v2, [v1.id, v2.id, v3.id], 2n);
+  registerSignerKey(env, v3.id, getBytes(v3.wallet.privateKey));
+  const boardHash = computeAuthorityBoardHash(env, config);
+  const v1Replica = { ...replica, signerId: v1.id } as EntityReplica;
+  const entityContext = await materializeEntityInfraContext(env, v1Replica, [], { usePersistedReplayContext: true });
+  const zeroRoot = `0x${'00'.repeat(32)}`;
+  const validHash = createEntityFrameHashFromStateRoot('genesis', 1, 1_000, [], [], entityId, zeroRoot, zeroRoot, entityContext);
+  const forgedUpperRoot = `0x${'AB'.repeat(32)}`;
+  const badPreparedFrame: EntityFrame = {
+    height: 1,
+    timestamp: 1_000,
+    parentFrameHash: 'genesis',
+    txs: [],
+    events: [],
+    stateRoot: forgedUpperRoot,
+    authorityRoot: forgedUpperRoot,
+    entityContext,
+    hash: validHash.toUpperCase().replace(/^0X/, '0x'),
+    leader: { proposerSignerId: v1.id, view: 0 },
+    collectedSigs: new Map(),
+    hashesToSign: buildEntityHashesToSign(entityId, 1, validHash),
+  } as EntityFrame;
+  const forgedQC = {
+    entityId,
+    parentFrameHash: 'genesis',
+    height: 1,
+    view: 0,
+    frameHash: badPreparedFrame.hash,
+    phase: 'prepare' as const,
+    boardHash,
+    votes: new Map([[v3.id, '0x' + '11'.repeat(65)]]),
+  };
+  const voteBase = {
+    entityId,
+    targetHeight: 1,
+    previousFrameHash: 'genesis',
+    fromView: 0,
+    toView: 1,
+    previousLeaderId: v1.id,
+    nextLeaderId: v2.id,
+    voterId: v3.id,
+    signature: '',
+    preparedFrame: badPreparedFrame,
+    highQC: forgedQC,
+  };
+  const signature = await signAccountFrame(env, v3.id, hashEntityLeaderVoteBody(voteBase as never));
+  const res = await applyEntityInput(env, replica, {
+    entityId,
+    signerId: v2.id,
+    leaderTimeoutVote: { ...voteBase, signature },
+  });
+  expect(res.outcome).toEqual({ kind: 'rejected', code: 'LEADER_TIMEOUT_EVIDENCE_INVALID' });
+  expect(replica.leaderVotes?.has(v3.id) ?? false).toBe(false);
 });

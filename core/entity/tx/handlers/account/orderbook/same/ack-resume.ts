@@ -1,8 +1,10 @@
 import type { AccountReplica } from '../../../../../../types/account';
+import { accountMempoolHeadroom } from '../../../../../../account/input/mempool';
 import type { EntityState } from '../../../../../types';
 import { getBestAsk, getBestBid, type OrderbookExtState } from '../../../../../../books/swap';
 import { swapKey } from '../../../../../../books/swap/swap-execution';
 import { haltRuntimeFailure } from '../../../../../../protocol/errors/failure-taxonomy';
+import { resolveStoredOfferEntityRefs, type SwapOfferEvent } from '../offers';
 import { outboundDebit } from './pass';
 
 const pendingDebits = (account: AccountReplica): Set<number | 'all'> => {
@@ -63,19 +65,69 @@ export const releasedSamePairs = (
   for (const [id, hash] of acknowledged) {
     const previous = before.accounts.get(id);
     const current = after.accounts.get(id);
-    if (!previous?.pendingFrame || previous.pendingFrame.stateHash !== hash || !current) continue;
+    if (!current) continue;
+    const ackClearedPending = Boolean(previous?.pendingFrame && previous.pendingFrame.stateHash === hash);
+    const headroomFreed = Boolean(previous && accountMempoolHeadroom(previous) <= 0 && accountMempoolHeadroom(current) > 0);
+    if (!ackClearedPending && !headroomFreed) continue;
     if (current.status !== undefined && current.status !== 'active') continue;
-    const released = pendingDebits(previous);
-    if (!released.size) continue;
+    const released = previous ? pendingDebits(previous) : new Set<number | 'all'>();
+    if (!headroomFreed && !released.size) continue;
     const blocked = current.pendingFrame ? pendingDebits(current) : undefined;
     const resolving = new Set<string>();
     for (const tx of current.mempool) if (tx.type === 'swap_resolve') resolving.add(tx.data.offerId);
     for (const [offerId, offer] of current.state.swapOffers) {
-      if (!previous.state.swapOffers.has(offerId) || resolving.has(offerId)) continue;
-      if (!released.has('all') && !released.has(offer.wantTokenId)) continue;
+      if (!previous?.state.swapOffers.has(offerId) || resolving.has(offerId)) continue;
+      if (!headroomFreed && !released.has('all') && !released.has(offer.wantTokenId)) continue;
       if (blocked?.has('all') || blocked?.has(offer.wantTokenId)) continue;
       collectCrossedOrder(ext, swapKey(id, offerId), quotes, pairs);
     }
   }
   return pairs.size === scheduled.length ? scheduled : [...pairs];
+};
+
+/**
+ * Re-emit committed same-j offers that were deferred while an Account had 0
+ * mempool headroom once an ACK frees space on that Account.
+ */
+export const releasedDeferredSameOffers = (
+  before: EntityState,
+  after: EntityState,
+  acknowledged: ReadonlyMap<string, string>,
+): SwapOfferEvent[] => {
+  const ext = after.orderbookExt;
+  if (!ext || !acknowledged.size) return [];
+  const released: SwapOfferEvent[] = [];
+  for (const id of acknowledged.keys()) {
+    const previous = before.accounts.get(id);
+    const current = after.accounts.get(id);
+    if (!previous || !current) continue;
+    if (accountMempoolHeadroom(previous) > 0 || accountMempoolHeadroom(current) <= 0) continue;
+    if (current.status !== undefined && current.status !== 'active') continue;
+    const resolving = new Set<string>();
+    for (const tx of current.mempool) if (tx.type === 'swap_resolve') resolving.add(tx.data.offerId);
+    for (const tx of current.pendingFrame?.accountTxs ?? []) if (tx.type === 'swap_resolve') resolving.add(tx.data.offerId);
+    const refs = resolveStoredOfferEntityRefs(current.state);
+    for (const [offerId, offer] of current.state.swapOffers) {
+      if (!previous.state.swapOffers.has(offerId) || resolving.has(offerId)) continue;
+      if (ext.orderPairs.has(swapKey(id, offerId))) continue;
+      released.push({
+        offerId,
+        fromEntity: refs.fromEntity,
+        toEntity: refs.toEntity,
+        makerIsLeft: offer.makerIsLeft,
+        createdHeight: offer.createdHeight,
+        giveTokenId: offer.giveTokenId,
+        giveTokenDecimals: offer.giveTokenDecimals,
+        giveAmount: offer.giveAmount,
+        wantTokenId: offer.wantTokenId,
+        wantTokenDecimals: offer.wantTokenDecimals,
+        wantAmount: offer.wantAmount,
+        maxFee: offer.maxFee,
+        minNetReceive: offer.minNetReceive,
+        priceTicks: offer.priceTicks,
+        timeInForce: offer.timeInForce,
+      });
+    }
+  }
+  return released;
 };

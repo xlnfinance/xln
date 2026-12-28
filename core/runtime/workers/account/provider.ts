@@ -299,6 +299,23 @@ const selectWorkerProposals = (
   }];
 });
 
+const wave1HadMempoolHeadroomIncrease = (
+  entityState: AccountAuthorityEntityBatchOutbound['entityState'],
+  postAccounts: readonly TsAccountWorkerPostAccount[],
+): boolean => {
+  for (const row of postAccounts) {
+    const pre = entityState.accounts.get(normalizeEntityRef(row.accountId));
+    if (!pre) continue;
+    const preMempool = pre.mempool.length;
+    const prePending = pre.pendingFrame?.accountTxs.length ?? 0;
+    const doc = row.account as { mempool?: unknown[]; pendingFrame?: { accountTxs?: unknown[] } | null };
+    const postMempool = Array.isArray(doc.mempool) ? doc.mempool.length : preMempool;
+    const postPending = Array.isArray(doc.pendingFrame?.accountTxs) ? doc.pendingFrame.accountTxs.length : 0;
+    if (postMempool + postPending < preMempool + prePending) return true;
+  }
+  return false;
+};
+
 const batchNeedsProposalSelection = (
   batch: AccountAuthorityEntityBatchOutbound,
   txs: ReturnType<typeof buildOutboundOperations>['txs'],
@@ -946,6 +963,14 @@ export class TsAccountWorkerAuthority {
       batch, coordinator, frameId, localBoardAuthority, creditorPolicySnapshot, ops, extraCertifiedBoards,
     );
     if (hasForwardedHtlcFailure(batch.entityState, preparedProposals)) {
+      return this.#executeSequentialCanonicalOutbound(
+        batch, coordinator, frameId, localBoardAuthority, creditorPolicySnapshot, ops, extraCertifiedBoards, baseRoot,
+      );
+    }
+    const hadFilteredOrDeferredSelection =
+      deferredWave1AccountIds.length > 0
+      || preparedProposals.some(proposal => proposal.selectedMempoolTxs !== undefined);
+    if (hadFilteredOrDeferredSelection && wave1HadMempoolHeadroomIncrease(batch.entityState, result.postAccounts ?? [])) {
       return this.#executeSequentialCanonicalOutbound(
         batch, coordinator, frameId, localBoardAuthority, creditorPolicySnapshot, ops, extraCertifiedBoards, baseRoot,
       );

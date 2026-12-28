@@ -19,6 +19,7 @@ import {
   type SameAccountSubcontractObligations,
   type SameOrderbookPass,
 } from './pass';
+import { parseNamespacedOrderId } from '../helpers';
 import { getAccountPerspective } from '../../../../../../account/state/perspective';
 
 type LegCheck = {
@@ -211,8 +212,25 @@ const commitLeg = (scratch: CapacityScratch, entry: LegCheck): void => {
   }
 };
 
+export type CommandPendingResolves = {
+  dryRun: Map<string, Set<string>>;
+  committed: Map<string, Set<string>>;
+};
+
+const addPendingResolve = (map: Map<string, Set<string>>, accountId: string, orderId: string): void => {
+  let set = map.get(accountId);
+  if (!set) {
+    set = new Set();
+    map.set(accountId, set);
+  }
+  set.add(orderId);
+};
+
 /** Command-local reservations disappear with a rejected FOK/fee preview. */
-export const sameMatchCapacity = (pass: SameOrderbookPass): NonNullable<ApplyCommandOptions['admitMatch']> => {
+export const sameMatchCapacity = (
+  pass: SameOrderbookPass,
+  pendingResolves?: CommandPendingResolves,
+): NonNullable<ApplyCommandOptions['admitMatch']> => {
   const scratch: CapacityScratch = {
     consumedBase: new Map(),
     commandOfferFills: new Map(),
@@ -256,14 +274,24 @@ export const sameMatchCapacity = (pass: SameOrderbookPass): NonNullable<ApplyCom
 
   return (maker, takerOrderId, price, qty, reserve = true) => {
     syncPassQueuedDebits(pass, ensureBaseQueued, ensureSubObligations);
+    const makerAccountId = parseNamespacedOrderId(maker.orderId, 'ORDERBOOK_MALFORMED_BOOK_ORDER').accountId;
+    const targetMap = pendingResolves ? (reserve ? pendingResolves.committed : pendingResolves.dryRun) : undefined;
     const makerLeg = evaluateLegCapacity(pass, scratch, ensureBaseQueued, ensureSubObligations, maker.orderId, price, qty, reserve);
-    if (!legFits(makerLeg)) return 'cancel-maker';
+    if (!legFits(makerLeg)) {
+      if (targetMap) addPendingResolve(targetMap, makerAccountId, maker.orderId);
+      return 'cancel-maker';
+    }
     const takerLeg = evaluateLegCapacity(pass, scratch, ensureBaseQueued, ensureSubObligations, takerOrderId, price, qty, reserve, makerLeg);
     if (!legFits(takerLeg)) return 'cancel-taker';
     // Check both counterparties before reserving either: no one-sided resolve.
     if (reserve) {
       commitLeg(scratch, makerLeg);
       commitLeg(scratch, takerLeg);
+    }
+    if (targetMap) {
+      addPendingResolve(targetMap, makerAccountId, maker.orderId);
+      const takerAccountId = parseNamespacedOrderId(takerOrderId, 'ORDERBOOK_MALFORMED_BOOK_ORDER').accountId;
+      addPendingResolve(targetMap, takerAccountId, takerOrderId);
     }
     return 'fill';
   };

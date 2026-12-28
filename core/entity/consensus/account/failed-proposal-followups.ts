@@ -6,6 +6,7 @@ import type { EntityRuntimeContext } from '../../runtime-context';
 import { selectCrossJOpeningAccountProposalTxs } from '../../transition/cross-j-proposer-materialization';
 import type { EntityState } from '../../types';
 import { hasInboundPayment } from '../../../books/pay/views';
+import { ACCOUNT_WORK_QUEUED } from '../../account/account-work-flags';
 import { markProposableAccount, type ProposableAccountMap } from './canonical-worklist';
 import { accountHasProposableMempool } from './mempool-eligibility';
 
@@ -26,6 +27,7 @@ import { accountHasProposableMempool } from './mempool-eligibility';
 const filterForwardedHtlcLocksByUpstreamRoom = (
   state: EntityState,
   txs: readonly AccountTx[],
+  stagedAccountTxs?: (accountId: string) => readonly AccountTx[],
 ): readonly AccountTx[] | null | undefined => {
   if (!txs.some(tx => tx.type === 'htlc_lock')) return undefined;
   const remainingRoom = new Map<string, number>();
@@ -47,7 +49,9 @@ const filterForwardedHtlcLocksByUpstreamRoom = (
       kept.push(tx);
       continue;
     }
-    const room = remainingRoom.get(inboundId) ?? accountMempoolHeadroom(inboundAccount);
+    const room =
+      remainingRoom.get(inboundId) ??
+      Math.max(0, accountMempoolHeadroom(inboundAccount) - (stagedAccountTxs?.(inboundId).length ?? 0));
     if (room > 0) {
       remainingRoom.set(inboundId, room - 1);
       kept.push(tx);
@@ -69,11 +73,12 @@ export const selectAccountProposalMempoolTxs = (
   account: AccountReplica,
   now?: number,
   stagedTxs?: readonly AccountTx[],
+  stagedAccountTxs?: (accountId: string) => readonly AccountTx[],
 ): readonly AccountTx[] | null | undefined => {
   const selected = selectCrossJOpeningAccountProposalTxs(env, state, account, now, stagedTxs);
   if (selected === null) return null;
   const base = selected ?? (stagedTxs && stagedTxs.length > 0 ? [...account.mempool, ...stagedTxs] : account.mempool);
-  const filtered = filterForwardedHtlcLocksByUpstreamRoom(state, base);
+  const filtered = filterForwardedHtlcLocksByUpstreamRoom(state, base, stagedAccountTxs);
   if (filtered === undefined) return selected;
   return filtered;
 };
@@ -81,6 +86,8 @@ export const selectAccountProposalMempoolTxs = (
 /**
  * Wake downstream Accounts holding backpressured forwarded `htlc_lock`s once
  * their upstream Account regains mempool headroom.
+ * Iterates queued Accounts instead of scanning the entire paybook (O(queued),
+ * O(0) when no queued Account holds a forwarded lock).
  */
 export const wakeBackpressuredHtlcDownstreamAccounts = (
   state: EntityState,
@@ -88,21 +95,25 @@ export const wakeBackpressuredHtlcDownstreamAccounts = (
   stagedAccountTxs: (accountId: string) => readonly AccountTx[] = () => [],
 ): void => {
   if (state.paybook.entries.size === 0) return;
-  const toWake = new Set<string>();
-  for (const entry of state.paybook.entries.values()) {
-    if (!entry.inboundEntity || !entry.outboundEntity) continue;
-    const outId = entry.outboundEntity.trim().toLowerCase();
-    if (proposableAccounts.has(outId) || toWake.has(outId)) continue;
-    const inId = entry.inboundEntity.trim().toLowerCase();
-    const inboundAccount = state.accounts.get(inId);
-    if (!inboundAccount || accountMempoolHeadroom(inboundAccount) - stagedAccountTxs(inId).length <= 0) continue;
+  const toWake: string[] = [];
+  for (const outId of state.accounts.workKeys(ACCOUNT_WORK_QUEUED)) {
+    if (proposableAccounts.has(outId)) continue;
     const outboundAccount = state.accounts.get(outId);
     if (!outboundAccount || !accountHasProposableMempool(outboundAccount)) continue;
-    if (outboundAccount.mempool.some(tx => tx.type === 'htlc_lock' && tx.data.hashlock === entry.hashlock)) {
-      toWake.add(outId);
+    for (const tx of outboundAccount.mempool) {
+      if (tx.type !== 'htlc_lock') continue;
+      const entry = state.paybook.entries.get(tx.data.hashlock);
+      if (!entry || !entry.inboundEntity || !entry.outboundEntity) continue;
+      if (entry.outboundEntity.trim().toLowerCase() !== outId) continue;
+      const inId = entry.inboundEntity.trim().toLowerCase();
+      const inboundAccount = state.accounts.get(inId);
+      if (inboundAccount && accountMempoolHeadroom(inboundAccount) - stagedAccountTxs(inId).length > 0) {
+        toWake.push(outId);
+        break;
+      }
     }
   }
-  for (const outId of [...toWake].sort(compareStableText)) {
+  for (const outId of toWake.sort(compareStableText)) {
     markProposableAccount(proposableAccounts, outId);
   }
 };

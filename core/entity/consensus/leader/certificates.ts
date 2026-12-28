@@ -16,7 +16,7 @@ import {
 import type { ConsensusConfig, EntityBftQC, EntityCandidate, EntityLeaderCertificate, EntityLeaderTimeoutVote, EntityReplica, EntityState, HashToSign, EntityFrame } from '../../types';
 import type { EntityRuntimeContext } from '../../runtime-context';
 import { entityLog } from '../entity-log';
-import { recomputeEntityFrameHash } from '../frame';
+import { isCanonicalEntityFrameDigest, recomputeEntityFrameHash } from '../frame';
 import { getInboundAccountParticipantError } from '../frame/account-input-commitment';
 import {
   assertEntityLeaderVoteMatchesState,
@@ -314,7 +314,28 @@ const validatePreparedFrameEvidence = (
       `ENTITY_PREPARED_PARENT_MISMATCH:${evidence.parentFrameHash}:${expectedParent}`,
     );
   }
-  const recomputedHash = recomputeEntityFrameHash(state.entityId, evidence);
+  if (
+    !isCanonicalEntityFrameDigest(evidence.hash)
+    || !isCanonicalEntityFrameDigest(evidence.stateRoot)
+    || !isCanonicalEntityFrameDigest(evidence.authorityRoot)
+  ) {
+    throw rejectFailure(
+      'ENTITY_PREPARED_DIGEST_NON_CANONICAL',
+      `ENTITY_PREPARED_DIGEST_NON_CANONICAL:${evidence.hash}`,
+    );
+  }
+  let recomputedHash: string;
+  try {
+    recomputedHash = recomputeEntityFrameHash(state.entityId, evidence);
+  } catch (error) {
+    rethrowNonRejectFailure(error);
+    throw new FailureDispositionError(
+      'reject',
+      'ENTITY_PREPARED_FRAME_HASH_INVALID',
+      error instanceof Error ? error.message : String(error),
+      { cause: error },
+    );
+  }
   if (recomputedHash !== evidence.hash) {
     throw rejectFailure(
       'ENTITY_PREPARED_FRAME_HASH_MISMATCH',
