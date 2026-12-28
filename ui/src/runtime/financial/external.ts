@@ -10,7 +10,7 @@ import { asTokenId, type TokenId } from '@xln/core/protocol/units';
 import { useEffect, useState } from 'react';
 import { requireExternalSnapshotBigInt } from '@xln/frontend/lib/components/Entity/assets/external-wallet-snapshot';
 import { isAddress, MaxUint256 } from 'ethers';
-import { formatMoney } from '../format';
+import { formatExactMoney } from '../format';
 import { postJson, resolveApiBase } from '../http';
 import { useApp } from '../store';
 import type { TokenCatalogEntry } from '../token-meta';
@@ -44,7 +44,7 @@ export function allowanceNote({ allowance, allowanceError, decimals, symbol }: P
   if (allowanceError) return `What the xln contract may take is not known: ${allowanceError}`;
   if (allowance === null) return null;
   if (allowance === 0n) return `The xln contract may take no ${symbol} from here.`;
-  return `The xln contract may take ${allowance === MaxUint256 ? 'any amount of' : `up to ${formatMoney(allowance, decimals)}`} ${symbol} from here.`;
+  return `The xln contract may take ${allowance === MaxUint256 ? 'any amount of' : `up to ${formatExactMoney(allowance, decimals)}`} ${symbol} from here.`;
 }
 
 export type ExternalWallet = {

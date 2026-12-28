@@ -1,4 +1,7 @@
-import { decodeRlp, toQuantity } from 'ethers';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { decodeRlp, isHexString, toQuantity, ZeroHash } from 'ethers';
+import { safeParse } from '../../../core/protocol/serialization';
 import {
   jurisdictionHeaderHash,
   readHashBoundHeaderRoots,
@@ -6,7 +9,6 @@ import {
 import {
   CHAIN_ID,
   enodeSigner,
-  GENESIS_BALANCE,
   localRpc,
   OBSERVER,
   QUORUM,
@@ -109,16 +111,26 @@ async function collect<T>(reads: Promise<T>[]): Promise<T[]> {
 
 const blockAt = (port: number, tag: string) => localRpc(port, 'eth_getBlockByNumber', [tag, false]);
 
+// deployOnce validates the allocation on all four nodes while block zero is still available.
+// BONSAI retains its header after pruning that world state. Compare against both deployment records.
+export async function deployedOrigin(root: string, network: Network) {
+  const pinned = await readFile(join(root, 'deployment.started'), 'utf8');
+  const deployed = fields(safeParse(await readFile(join(root, 'deployment.json'), 'utf8')));
+  requireFact(isHexString(pinned, 32) && pinned !== ZeroHash &&
+    deployed['network'] === network.name && deployed['genesisHash'] === pinned, 'CHECKPOINT_DEPLOYMENT');
+  return pinned;
+}
+
 export async function latestCheckpoint(root: string, network: Network, lag = 12): Promise<Checkpoint> {
   requireLocalNetwork(network);
   const genesis = await readGenesis(root, network);
+  const pinned = await deployedOrigin(root, network);
   const tips = await collect(VALIDATOR_INDEXES.map(async index => {
     const port = rpcPort(network, index);
-    const [chain, info, first, balance, latest] = await Promise.all([
+    const [chain, info, first, latest] = await Promise.all([
       localRpc(port, 'eth_chainId'),
       localRpc(port, 'admin_nodeInfo'),
       blockAt(port, '0x0'),
-      localRpc(port, 'eth_getBalance', [genesis.deployer, '0x0']),
       blockAt(port, 'latest').then(raw => ({ raw, receivedMs: Date.now() })),
     ]);
     requireFact(quantity(chain) === CHAIN_ID, 'CHECKPOINT_CHAIN_ID');
@@ -127,7 +139,7 @@ export async function latestCheckpoint(root: string, network: Network, lag = 12)
     const origin = checkpointHeader(first, genesis.validators);
     requireFact(
       origin.number === 0 && origin.timestamp === 0 && fields(first)['extraData'] === genesis.extraData &&
-        balance === toQuantity(GENESIS_BALANCE),
+        origin.hash === pinned,
       'CHECKPOINT_GENESIS',
     );
     const { number, timestamp } = checkpointHeader(latest.raw, genesis.validators);

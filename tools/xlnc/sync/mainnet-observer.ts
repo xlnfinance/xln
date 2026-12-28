@@ -1,15 +1,16 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { getCreateAddress, Wallet } from 'ethers';
+import { getCreateAddress } from 'ethers';
 import { safeParse, safeStringify } from '../../../core/protocol/serialization';
 import { exactKeys } from '../../../core/support/boundary-guards';
 import { downloadDailyRoot, xlncEntry } from '../../../core/jurisdiction/adapter/kernel/xlnc-manifest';
-import { readPreviousManifest, type DailyManifest } from '../../../core/jurisdiction/adapter/kernel/jurisdiction-root';
+import { readPreviousManifest, readVerifiedManifest, type DailyManifest } from '../../../core/jurisdiction/adapter/kernel/jurisdiction-root';
 import { verifyMainnetGenesis, XLNC_MAINNET_PROFILE } from '../mainnet';
 import { nodeDir, OBSERVER, type Network } from '../network';
 import { fields, requireFact } from './catch-up-proof';
+import { installObserver, publishObserverFile } from './observer-files';
 
 const profile = XLNC_MAINNET_PROFILE;
 export const MAINNET_OBSERVER: Network = {
@@ -65,23 +66,13 @@ export async function prepareMainnetObserver(root: string, signal: AbortSignal) 
     requireFact(prior.genesisHash === pin.genesisHash && (previous.root === manifest.root ||
       (prior.number < pin.number && prior.timestamp < pin.timestamp)), 'ROOT_ROLLBACK');
   }
-  if (!existsSync(dir)) {
-    const staging = dir + '.installing';
-    await mkdir(staging, { mode: 0o700 });
-    const save = (name: string, value: string) => writeFile(join(staging, name), value, { mode: 0o600, flag: 'wx' });
-    const peers = safeStringify(config.peers);
-    await save('key', Wallet.createRandom().privateKey);
-    await save('static-nodes.json', peers);
-    await save('permissions_config.toml', 'nodes-allowlist=' + peers + '\n');
-    await save('mainnet-genesis', pin.genesisHash);
-    await rename(staging, dir);
-  }
-  requireFact(await readFile(join(dir, 'mainnet-genesis'), 'utf8') === pin.genesisHash, 'OBSERVER_WRONG_DIRECTORY');
+  await installObserver(dir, config.peers, pin.genesisHash);
   return {
     pin,
     async accept() {
-      await writeFile(accepted + '.next', safeStringify(manifest), { mode: 0o600, flag: 'wx' });
-      await rename(accepted + '.next', accepted);
+      const text = safeStringify(manifest);
+      readVerifiedManifest(text, Date.now());
+      await publishObserverFile(accepted, text);
     },
   };
 }

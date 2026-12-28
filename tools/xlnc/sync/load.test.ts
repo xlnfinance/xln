@@ -1,5 +1,14 @@
 import { describe, expect, test } from 'bun:test';
-import { rpcWithFailover, sendSignedTransaction } from './load';
+import { getCreateAddress, toBeHex } from 'ethers';
+import { loadContractAddress, rpcWithFailover, sendSignedTransaction } from './load';
+
+test('load starts only after all eight CREATEs and the binding, with no pending transactions', () => {
+  const deployer = toBeHex(1, 20);
+  expect(loadContractAddress(deployer, 9, 9)).toBe(getCreateAddress({ from: deployer, nonce: 9 }));
+  for (const [latest, pending] of [[8, 8], [8, 9], [9, 10], [10, 10]] as const) {
+    expect(() => loadContractAddress(deployer, latest, pending)).toThrow('XLNC_LOAD_FRESH_STACK_REQUIRED');
+  }
+});
 
 describe('xlnc load RPC failover and safe send retry', () => {
   test('stays pinned on the healthy validator port across calls and rotates only on transient failure', async () => {

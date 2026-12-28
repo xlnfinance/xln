@@ -18,7 +18,7 @@ import { sendEntityTxs } from '../runtime/tx';
 import { buildAddTokenTx } from '../runtime/financial/manage';
 import { getEmbeddedEnv } from '../runtime/adapter';
 import { peekXLN } from '../runtime/xln-loader';
-import { formatLimit, formatMoney, amountInputText, signableAmount } from '../runtime/format';
+import { formatExactMoney, formatLimit, formatMoney, amountInputText, signableAmount } from '../runtime/format';
 import { getTokenMeta, knownTokenIds } from '../runtime/token-meta';
 import { hasDollarRate } from '../runtime/financial/prices';
 import {
@@ -278,7 +278,7 @@ export function Move() {
 		await submit(max ? 'approve-max' : 'approve', async () => {
 			if (max) await approveDepositoryMax(wallet.entityId, wallet.signerId, externalRow.tokenAddress, tokenId);
 			else await approveDepository(wallet.entityId, wallet.signerId, externalRow.tokenAddress, amount, tokenId);
-			toast(max ? `The xln contract may now take any amount of ${meta.symbol} from your own address` : `The xln contract may now take ${formatMoney(amount, meta.decimals)} ${meta.symbol} from your own address`, 'info', 'move-approve');
+			toast(max ? `The xln contract may now take any amount of ${meta.symbol} from your own address` : `The xln contract may now take ${formatExactMoney(amount, meta.decimals)} ${meta.symbol} from your own address`, 'info', 'move-approve');
 		});
 	};
 	const addToken = async (): Promise<void> => {
@@ -506,7 +506,7 @@ export function Move() {
 						{needsAllowance ? (
 							<>
 								<button type="button" className="btn" disabled={busy !== null || !commandReady || amount <= 0n} onClick={() => void approve(false)} data-testid="move-approve">
-									{busy === 'approve' ? 'Allowing…' : `Allow ${formatMoney(amount, meta.decimals)} ${meta.symbol}`}
+									{busy === 'approve' ? 'Allowing…' : `Allow ${formatExactMoney(amount, meta.decimals)} ${meta.symbol}`}
 								</button>
 								<button type="button" className="btn ghost" disabled={busy !== null || !commandReady} onClick={() => void approve(true)} data-testid="move-approve-max">
 									{busy === 'approve-max' ? 'Allowing…' : 'Allow any amount'}

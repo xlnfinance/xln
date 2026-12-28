@@ -18,7 +18,7 @@ flowchart LR
 4. [core/invariant.md](core/invariant.md) — Reserve–Credit Account invariant (RCPAN), unilateral `R2C`, wide-integer domains, and the Unilateral Exit Theorem
 5. [core/clauses-and-books.md](core/clauses-and-books.md) — Executable Clauses (`WideMath.fill`, `SwapFill`, `TermLoan`), Entity Books, dispute clocks, and taker optionality
 6. [core/rjea-architecture.md](core/rjea-architecture.md) — Deterministic `Runtime → Entity → Account → Jurisdiction` transition cascade
-7. [glossary.md](glossary.md) — Canonical term mapping (TradFi ↔ DeFi ↔ UFT) and RJEA replica/state vocabulary
+7. [Glossary](glossary.md) — Plain-language definitions, related terms and a TradFi, DeFi and UFT reference table
 
 ---
 

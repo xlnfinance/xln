@@ -1,4 +1,6 @@
 import { expect, test } from 'bun:test';
+import { assertXlncObserverStatus } from '@xln/core/jurisdiction/adapter/kernel/xlnc-rpc';
+import { XLNC_MAINNET_CHAIN_ID } from '@xln/core/jurisdiction/adapter/chain-ids';
 import {
   ensurePendingNumberedRegistrationsResumed,
   getJWatcherDrainProgressKey,
@@ -354,20 +356,21 @@ test('a node that stopped following its chain is refused, one that follows is no
 });
 
 /** Two networks behind the fence of a running wallet; the test plays the nodes. */
-const twoNetworks = () => {
+const twoNetworks = (second: 'Tron' | 'XLNC' = 'Tron') => {
   const env = createEmptyEnv(`chain-catchup-networks-${process.pid}-${Date.now()}-${Math.random()}`);
   env.quietRuntimeLogs = true;
   transitionRuntimeLifecycle(ensureRuntimeInfrastructure(env), 'running');
-  const owners = { Ethereum: entity('11'), Tron: entity('22') };
+  const owners = { Ethereum: entity('11'), Tron: entity('22'), XLNC: entity('33') };
   addReplica(env, makeState(owners.Ethereum, addr('41'), makeJurisdiction('Ethereum', 31_337, 'd1', 'e1')), addr('41'));
-  addReplica(env, makeState(owners.Tron, addr('42'), makeJurisdiction('Tron', 31_338, 'd2', 'e2')), addr('42'));
+  const secondChainId = second === 'XLNC' ? XLNC_MAINNET_CHAIN_ID : 31_338;
+  addReplica(env, makeState(owners[second], addr('42'), makeJurisdiction(second, secondChainId, 'd2', 'e2')), addr('42'));
   setRuntimeDeliveryReady(env, false);
   const ready = (...entityIds: string[]): boolean => getRuntimeCommandReadiness(env, {
     runtimeTxs: [], entityInputs: entityIds.map(entityId => ({ entityId, signerId: addr('41'), entityTxs: [] })),
   }).ready;
   const published: (readonly ChainSyncView[])[] = [];
   const open = (nodes: Pick<NetworkOpening, 'capture' | 'opened' | 'pause'>): Promise<void> =>
-    openEachNetwork({ setRuntimeDeliveryReady, ensurePendingNumberedRegistrationsResumed }, env, ['Ethereum', 'Tron'], () => true, {
+    openEachNetwork({ setRuntimeDeliveryReady, ensurePendingNumberedRegistrationsResumed }, env, ['Ethereum', second], () => true, {
       ...nodes,
       wait: async probe => {
         expect(probe()).toBe(true);
@@ -416,6 +419,27 @@ test('a registration that a reload interrupted goes on when its own network open
   await opening;
   await Bun.sleep(0);
   expect(resumed).toEqual([cafe.request.intentId, bakery.request.intentId]);
+});
+
+test('desktop waits through observer startup, then stops only XLNC when its profile is missing', async () => {
+  const { owners, ready, published, open } = twoNetworks('XLNC');
+  let attempts = 0;
+  const opened: string[] = [];
+  await open({
+    capture: async name => {
+      if (name === 'XLNC') assertXlncObserverStatus(++attempts === 1 ? 'starting' : 'unconfigured');
+      return () => true;
+    },
+    pause: async () => { expect(attempts).toBe(1); },
+    opened: async name => { opened.push(name); },
+  });
+  expect(attempts).toBe(2);
+  expect(opened).toEqual(['Ethereum']);
+  expect(ready(owners.Ethereum)).toBe(true);
+  expect(ready(owners.XLNC)).toBe(false);
+  expect(published.at(-1)?.map(chainSyncText)).toEqual([
+    'Set up an XLNC observer on this computer to start it with the wallet. Payments on XLNC stay paused.',
+  ]);
 });
 
 test('one dead node holds back only its own network, which opens by itself when the node is back', async () => {

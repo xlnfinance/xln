@@ -2,6 +2,7 @@ import { open } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { getCreateAddress, isHexString, keccak256, toQuantity, type Wallet } from 'ethers';
 import { safeParse, safeStringify } from '../../../core/protocol/serialization';
+import { POST_DEPLOY_NONCE } from '../deployment-sequence';
 import {
   BLOCK_PERIOD_SECONDS,
   CHAIN_ID,
@@ -32,7 +33,6 @@ export function loadCall(gas: number) {
   return { code, initCode: '0x60158060095f395ff3' + code.slice(2), data: '0x' + '00'.repeat(rest / 4) };
 }
 const LOAD_PROFILES = { target: GAS_TARGET, limit: GAS_LIMIT } as const;
-const SETUP_NONCE = 8; // Seven CREATEs and bindShareDepository on a fresh local stack.
 const SETUP_GAS = 100_000;
 let stopping = false;
 
@@ -133,6 +133,11 @@ export async function sendSignedTransaction(
 
 const rpc = (method: string, params: unknown[]) => rpcWithFailover(method, params);
 
+export function loadContractAddress(deployer: string, latest: number, pending: number) {
+  requireFact(latest === POST_DEPLOY_NONCE && pending === latest, 'LOAD_FRESH_STACK_REQUIRED');
+  return getCreateAddress({ from: deployer, nonce: POST_DEPLOY_NONCE });
+}
+
 async function verifyStack(root: string) {
   const genesis = await readGenesis(root);
   const manifest = fields(safeParse(await Bun.file(join(root, 'deployment.json')).text()));
@@ -156,11 +161,9 @@ async function verifyStack(root: string) {
   requireFact(typeof height === 'number' && Number.isSafeInteger(height) && height > 0, 'LOAD_INVALID_HEIGHT');
   const stack = fields(await rpc('eth_getBlockByNumber', [toQuantity(height), false]));
   requireFact(header(stack).hash === manifest['hash'], 'LOAD_STACK_MISMATCH');
-  for (const tag of ['latest', 'pending']) {
-    const nonce = quantity(await rpc('eth_getTransactionCount', [genesis.deployer, tag]));
-    requireFact(nonce === SETUP_NONCE, 'LOAD_FRESH_STACK_REQUIRED');
-  }
-  return genesis.deployer;
+  const latest = quantity(await rpc('eth_getTransactionCount', [genesis.deployer, 'latest']));
+  const pending = quantity(await rpc('eth_getTransactionCount', [genesis.deployer, 'pending']));
+  return { deployer: genesis.deployer, address: loadContractAddress(genesis.deployer, latest, pending) };
 }
 
 async function receipt(hash: string) {
@@ -183,7 +186,7 @@ const baseFee = (block: Record<string, unknown>) => {
 };
 
 async function submit(wallet: Wallet, address: string, nonce: number, gas: number) {
-  const setup = nonce === SETUP_NONCE;
+  const setup = nonce === POST_DEPLOY_NONCE;
   const call = loadCall(gas);
   const tip = fields(await rpc('eth_getBlockByNumber', ['latest', false]));
   const signed = await wallet.signTransaction({
@@ -239,18 +242,17 @@ export function loadCount(input: string | undefined) {
 }
 
 async function run(root: string, count: number, gas: number) {
-  const deployer = await verifyStack(root);
+  const { deployer, address } = await verifyStack(root);
   const wallet = await readLocalSigner(root);
   requireFact(wallet.address === deployer, 'LOAD_WRONG_SIGNER');
   if (stopping) return;
-  const address = getCreateAddress({ from: wallet.address, nonce: SETUP_NONCE });
   const log = await open(join(root, 'load.jsonl'), 'wx', 0o600);
   try {
-    let previous = await submit(wallet, address, SETUP_NONCE, gas);
+    let previous = await submit(wallet, address, POST_DEPLOY_NONCE, gas);
     await log.writeFile(safeStringify({ setup: address, ...previous }) + '\n');
     let completed = 0;
     while (!stopping && completed < count) {
-      const current = await submit(wallet, address, SETUP_NONCE + completed + 1, gas);
+      const current = await submit(wallet, address, POST_DEPLOY_NONCE + completed + 1, gas);
       requireFact(current.number === previous.number + 1 && current.parentHash === previous.hash, 'LOAD_GAP');
       await log.writeFile(safeStringify(current) + '\n');
       previous = current;

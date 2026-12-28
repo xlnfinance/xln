@@ -1,9 +1,11 @@
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { decodeRlp, getCreateAddress, toQuantity, type Wallet } from 'ethers';
+import { STACK_ARTIFACTS } from '../../../core/jurisdiction/adapter/stack-manager/artifacts';
 import { safeStringify } from '../../../core/protocol/serialization';
 import { deployOnce, validatorProviders } from '../deploy';
 import { agreedBlock } from '../deployment-evidence';
+import { creationOrder, POST_DEPLOY_NONCE } from '../deployment-sequence';
 import { localNodes } from './local-nodes';
 import {
   CHAIN_ID,
@@ -98,8 +100,7 @@ async function rejectedProposer(validators: string[]) {
     blocksWhileDeviating: blocks.length, proposersWhileDeviating: proposers.size, acceptedAgainAtBlock: accepted };
 }
 
-const creationOrder = ['Account', 'HankoVerifier', 'EntityRegistry', 'ClauseEvaluator', 'DepositoryOps',
-  'HashLadderRegistry', 'Depository', 'bindShareDepository call'];
+const deploymentUnits = [...creationOrder.map(name => STACK_ARTIFACTS[name].contractName), 'bindShareDepository call'];
 
 async function fullBlocks(wallet: Wallet, count: number) {
   const signer = wallet.connect(rpc);
@@ -204,9 +205,9 @@ try {
 
   const deployment = await deployOnce(root, XLNC_SMOKE, providers, wallet);
   const stack = deployment.deploymentReceipts.map((r, i) => ({
-    unit: creationOrder[i], gasUsed: Number(r.gasUsed), percentOfBlock: Math.round((Number(r.gasUsed) / GAS_LIMIT) * 1000) / 10,
+    unit: deploymentUnits[i], gasUsed: Number(r.gasUsed), percentOfBlock: Math.round((Number(r.gasUsed) / GAS_LIMIT) * 1000) / 10,
   }));
-  requireFact(stack.length === creationOrder.length && stack.every(s => s.gasUsed <= GAS_LIMIT), 'LAB_STACK_DOES_NOT_FIT');
+  requireFact(stack.length === POST_DEPLOY_NONCE && stack.every(s => s.gasUsed <= GAS_LIMIT), 'LAB_STACK_DOES_NOT_FIT');
   console.log(`XLNC_LAB:stack-fits:${safeStringify(stack)}`);
   const afterDeploy = await checkRules(1, deployment.height);
   const rose = afterDeploy.some((b, i) => (afterDeploy[i - 1]?.gasUsed ?? 0) > GAS_TARGET && b.baseFee > (afterDeploy[i - 1]?.baseFee ?? b.baseFee));

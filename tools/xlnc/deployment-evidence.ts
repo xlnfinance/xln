@@ -1,12 +1,10 @@
 import { getCreateAddress, isHexString, keccak256, toQuantity, ZeroHash, type JsonRpcProvider } from 'ethers';
 import { isRecord } from '../../core/support/boundary-guards';
-import {
-  JURISDICTION_STACK_VERSION,
-  type StackContractName,
-} from '../../core/jurisdiction/adapter/stack-manager/types';
+import { JURISDICTION_STACK_VERSION } from '../../core/jurisdiction/adapter/stack-manager/types';
 import { decodeStackProtocolManifest } from '../../core/jurisdiction/adapter/stack-manager/validation';
 import { verifyStackProtocolBytecode } from '../../core/jurisdiction/adapter/stack-manager/verification';
 import { EntityRegistry__factory } from '../../jurisdictions/typechain-types';
+import { creationOrder, POST_DEPLOY_NONCE } from './deployment-sequence';
 import { GAS_LIMIT, type Network } from './network';
 
 // Besu QBFT can omit blobGasUsed. Require full transactions and inspect every type in either case.
@@ -91,22 +89,14 @@ async function readReceipts(providers: Providers, first: number, height: number,
   }
   // Every deployment must be present, followed by exactly one registry binding.
   const count = creationOrder.length;
-  if (receipts.length !== count + 1 || receipts.slice(0, count).some(r => !r.address) || receipts[count]?.address !== null)
+  if (
+    receipts.length !== POST_DEPLOY_NONCE ||
+    receipts.slice(0, count).some(r => !r.address) ||
+    receipts[count]?.address !== null
+  )
     throw new Error('XLNC_DEPLOYMENT_SEQUENCE_INVALID');
   return receipts;
 }
-
-// rpc-contract-stack.ts deploys these in nonce order. Match each runtime against the linked compiler output.
-const creationOrder = [
-  'account',
-  'hankoVerifier',
-  'entityRegistryOps',
-  'entityRegistry',
-  'clauseEvaluator',
-  'depositoryOps',
-  'hashLadderRegistry',
-  'depository',
-] as const satisfies readonly StackContractName[];
 
 export async function readDeploymentEvidence(
   { chainId }: Network,

@@ -110,7 +110,7 @@ for i in 1 2 3 4; do
   nodes+=("$!")
 done
 wait_blocks start 120
-# Eight sequential deployment receipts plus headroom for RPC and final checks.
+# Allow time for sequential contract deployments, registry binding and final RPC checks.
 stage timeout -k 10 "$((15 * period))" bun --no-env-file ./deploy.js "$dir" >"$dir/deploy.log" 2>&1
 log "XLNC_LOAD_START"
 bun --no-env-file ./load.js "$dir" "$((25 * 3600 / period))" target >"$dir/load.log" 2>&1 &

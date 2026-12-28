@@ -41,15 +41,31 @@ export function requireXlncRpc(url: string, endpoint: Endpoint): string {
   return endpoint;
 }
 
+const stopped = ['unconfigured', 'invalid-directory', 'missing-runtime', 'stopped', 'failed'] as const;
+
+/** Keep an unavailable chain offline during wallet restore. The desktop knows when it has stopped retrying. */
+export function assertXlncObserverStatus(status: string | undefined): void {
+  if (status === 'running') return;
+  if (status === 'starting') throw new RpcTransportUnavailableError('XLNC_OBSERVER_NOT_READY');
+  const reason = stopped.find(value => value === status) ?? 'failed';
+  throw new RpcTransportUnavailableError(`XLNC_OBSERVER_UNAVAILABLE:${reason}`);
+}
+
+/** The runtime and the app can be loaded from different bundles. Match the exact error code across them. */
+export function stoppedXlncObserverStatus(error: unknown) {
+  if (!(error instanceof Error) || error.name !== 'RpcTransportUnavailableError') return undefined;
+  return stopped.find(value => error.message === `XLNC_OBSERVER_UNAVAILABLE:${value}`);
+}
+
 /** IPC reports readiness only after the observer has completed startup. Retry through normal chain catch-up. */
 export async function requireXlncObserverReady(): Promise<void> {
   if (typeof window === 'undefined' || !('xlnDesktop' in window)) return;
   const desktop = (window as WalletWindow).xlnDesktop;
   let status: string | undefined;
   try {
-    status = await desktop?.getFullNodeStatus?.();
+    status = await desktop?.getFullNodeStatus?.() ?? 'missing-runtime';
   } catch (cause) {
     throw new RpcTransportUnavailableError('XLNC_OBSERVER_STATUS_UNAVAILABLE', { cause });
   }
-  if (status !== 'running') throw new RpcTransportUnavailableError('XLNC_OBSERVER_NOT_READY');
+  assertXlncObserverStatus(status);
 }

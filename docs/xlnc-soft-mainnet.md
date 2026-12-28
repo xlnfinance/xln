@@ -19,7 +19,7 @@ authorization. Keep its generated addresses out of the public wallet catalog. Th
 
 | Rule | Implementation | Evidence required |
 | --- | --- | --- |
-| Identity | Chain 391337, Cancun at genesis. Pin genesis, the QBFT module and the seven deployed code hashes. | Match the local manifest against all four RPCs before accepting the stack. |
+| Identity | Chain 391337, Cancun at genesis. Pin genesis, the QBFT module and the code hash of every deployed contract. | Match the local manifest against all four RPCs before accepting the stack. |
 | Consensus | Four named validators, [Besu QBFT](https://docs.besu-eth.org/private-networks/how-to/configure/consensus/qbft), three commits. Minimum block period 30 s, initial round timeout 60 s. | While one validator is down, a signed transfer must commit. With two down a pending transfer must wait. Restore both and compare the pre-halt and post-commit roots on all four. |
 | Execution | Exactly 10,000,000 gas per header, a 5,000,000 gas target, the [EIP-1559](https://eips.ethereum.org/EIPS/eip-1559) base fee, zero blob budget. | Rebuild the QBFT module. Header tests accept full blocks and reject overuse, a limit off by one or raised by 5%, a base fee off by one wei, a pinned fee market and nonzero blob usage or excess. |
 | Membership | Only allowlisted peers on loopback. Every launcher selects FULL replay and FOREST storage. | Compare the observer's executed hash and state root with at least three distinct validator RPC identities at the same recent height. Refuse a stale head or changed validator set. |
@@ -322,8 +322,10 @@ the gap. The devnet uses RPC ports 19451–19455 and P2P ports 29451–29455.
 For the economic network run `bun --no-env-file tools/xlnc/reserve-payments/tokens.ts DIR`
 after deployment from a host with the native `secp256k1/bindings` dependency.
 Verify signer nonce, genesis, deployment, mint receipts, contract code,
-amounts and allowances. Do not mix the independent load generator into
-this network. It needs nonce 8 on a fresh stack.
+amounts and allowances. Use separate fresh networks for token issuance and
+the load generator. Both start at deployer nonce 9 after eight CREATEs
+(including EntityRegistryOps) and one registry binding. Token issuance can
+resume at nonce 12 after all three token CREATEs on the same network.
 
 The unattended Linux test uses Bash 5.1+, Bun, GNU timeout and the same
 client. Reserve a private network namespace and the test machine for

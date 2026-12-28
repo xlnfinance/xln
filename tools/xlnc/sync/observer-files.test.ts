@@ -1,0 +1,74 @@
+import { expect, test } from 'bun:test';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { id } from 'ethers';
+import { observerArgs, observerDeadline, waitForNode } from '../full-node';
+import { nativeNetwork } from '../network';
+import { safeStringify } from '../../../core/protocol/serialization';
+import { deployedOrigin } from './checkpoint';
+import { MAINNET_OBSERVER } from './mainnet-observer';
+import { installObserver, publishObserverFile } from './observer-files';
+
+test('restarting with abandoned writes preserves the installed identity and publishes complete files', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'xlnc-restart-'));
+  const dir = join(root, 'observer');
+  const origin = id('test origin');
+  try {
+    for (const suffix of ['.installing', '.staging-orphan']) await mkdir(dir + suffix);
+    await installObserver(dir, [], origin);
+    const key = await readFile(join(dir, 'key'));
+    for (const name of ['checkpoint-genesis.json', 'daily-root.json']) {
+      const file = join(dir, name);
+      await writeFile(file + '.next', 'interrupted');
+      await mkdir(file + '.staging-orphan');
+      await publishObserverFile(file, 'first');
+      expect(await readFile(file, 'utf8')).toBe('first');
+      await publishObserverFile(file, 'second');
+      expect(await readFile(file, 'utf8')).toBe('second');
+    }
+    await installObserver(dir, [], origin);
+    await expect(installObserver(dir, [], id('another chain'))).rejects.toThrow('OBSERVER_WRONG_DIRECTORY');
+    expect((await readFile(join(dir, 'key'))).equals(key)).toBe(true);
+    expect(await readFile(join(dir, 'daily-root.json'), 'utf8')).toBe('second');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('only a local rehearsal expires while a full desktop is waiting for catch-up or fresh blocks', () => {
+  const start = Date.now();
+  expect(observerDeadline(nativeNetwork(true), start)).toBe(start + 600_000);
+  expect(observerDeadline(MAINNET_OBSERVER, start)).toBeGreaterThan(start + 86_400_000);
+});
+
+test('the installed observer accepts configured DNS peers, keeping the rehearsal on loopback', () => {
+  const main = observerArgs(MAINNET_OBSERVER, '/data', '/genesis');
+  expect(main).toContain('--Xdns-enabled=true');
+  expect(main).toContain('--rpc-http-port=19455');
+  expect(main).toContain('--snapsync-synchronizer-pre-checkpoint-headers-only-enabled=true');
+  expect(observerArgs(nativeNetwork(), '/data', '/genesis')).not.toContain('--Xdns-enabled=true');
+});
+
+test('cancelling an unfinished sync does not report a timeout or a ready height', async () => {
+  const point = { number: 64, hash: id('block'), genesisHash: id('origin'), totalDifficulty: '0x41', stateRoot: id('root') };
+  expect(await waitForNode(nativeNetwork(true), point, AbortSignal.abort())).toBeUndefined();
+});
+
+test('a pruned rehearsal binds both deployment records without fetching the genesis balance again', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'xlnc-origin-'));
+  const network = nativeNetwork(true);
+  const hash = id('origin');
+  try {
+    await writeFile(join(root, 'deployment.started'), hash);
+    const commit = (genesisHash: string) =>
+      writeFile(join(root, 'deployment.json'), safeStringify({ network: network.name, genesisHash }));
+    await commit(hash);
+    expect(await deployedOrigin(root, network)).toBe(hash);
+    await expect(deployedOrigin(root, nativeNetwork())).rejects.toThrow('CHECKPOINT_DEPLOYMENT');
+    await commit(id('different origin'));
+    await expect(deployedOrigin(root, network)).rejects.toThrow('CHECKPOINT_DEPLOYMENT');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

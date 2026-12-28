@@ -10,6 +10,8 @@
   import { enhanceMermaidDiagrams } from '#lib/docs/diagram-renderer.ts';
   import { enhanceInteractiveWidgets } from '#lib/docs/interactive-widgets.ts';
   import { bindMarginNotes, type MarginNote } from '#lib/docs/margin-notes.ts';
+  import Glossary from '#lib/docs/Glossary.svelte';
+  import { parseGlossary, slugify, type GlossaryTerm } from '#lib/docs/glossary.ts';
   import DocsFloatingGraph from '#lib/docs/DocsFloatingGraph.svelte';
   import '#lib/docs/docs-editorial.css';
   import { SHORT_NAV_LABELS } from '../../../../docs-catalog.js';
@@ -125,6 +127,7 @@
   let currentDoc = $state<DocEntry | null>(null);
   let currentDocId = $state('');
   let renderedHtml = $state('');
+  let terms = $state.raw<readonly GlossaryTerm[]>([]);
   let headings = $state<TocHeading[]>([]);
   let prevNav = $state<{ label: string; docId: string } | null>(null);
   let nextNav = $state<{ label: string; docId: string } | null>(null);
@@ -141,16 +144,6 @@
       .replace(/^\/+/, '')
       .replace(/^docs\//, '')
       .replace(/\.md$/i, '') || 'readme';
-  }
-
-  function slugify(value: string): string {
-    return String(value || '')
-      .toLowerCase()
-      .replace(/<[^>]+>/g, '')
-      .replace(/[`*_]/g, '')
-      .replace(/[^\p{L}\p{N}\s-]/gu, '')
-      .trim()
-      .replace(/\s+/g, '-');
   }
 
   function stripMarkdown(value: string): string {
@@ -353,17 +346,22 @@
       if (h1Match && stripMarkdown(h1Match[1] || '').toLocaleLowerCase() === doc.title.toLocaleLowerCase()) {
         firstFilteredLines.splice(h1Idx, 1);
       }
-      const prepared = prepareInstitutionalMarkdown(firstFilteredLines.join('\n'));
       currentDoc = doc;
       currentDocId = doc.id;
+      const source = firstFilteredLines.join('\n');
+      const glossary = doc.id === 'glossary' ? parseGlossary(source) : null;
+      const prepared = prepareInstitutionalMarkdown(glossary?.intro ?? source);
+      const content = glossary ? prepareInstitutionalMarkdown(glossary.reference).markdown : prepared.markdown;
+      terms = glossary?.terms ?? [];
       prevNav = resolvePagerTarget(doc.path, prepared.prevLink);
       nextNav = resolvePagerTarget(doc.path, prepared.nextLink);
-      headings = extractHeadings(prepared.markdown);
-      renderedHtml = await renderMarkdown(doc, prepared.markdown);
+      headings = extractHeadings(content);
+      renderedHtml = await renderMarkdown(doc, content);
     } catch (error) {
       loadError = `Failed to load document: ${errorMessage(error)}`;
       renderedHtml = '';
       headings = [];
+      terms = [];
     } finally {
       isLoadingDoc = false;
     }
@@ -461,7 +459,24 @@
   });
 </script>
 
-<div class="docs-shell" data-testid="docs-shell">
+{#snippet docHeader(doc: DocEntry)}
+  <header class="doc-header">
+    <div class="doc-meta-row">
+      {#if doc.id === 'glossary'}
+        <span class="glossary-mark">Glossary</span>
+      {:else if currentSection}
+        <span class="doc-section">{currentSection.title}</span>
+      {/if}
+      <a href={`/docs-catalog/${doc.path}`} target="_blank" rel="noreferrer" class="raw-link">
+        <ExternalLink size={12} />
+        <span>Markdown</span>
+      </a>
+    </div>
+    <h1 class="doc-title">{doc.title}</h1>
+  </header>
+{/snippet}
+
+<div class="docs-shell" class:glossary-doc={requestedDocId === 'glossary'} data-testid="docs-shell">
   <button
     type="button"
     class:open={isNavOpen}
@@ -526,19 +541,16 @@
       <div class="state-box loading" data-testid="docs-loading">Loading docs...</div>
     {:else}
       <div class="docs-layout">
+        {#if terms.length}
+          <div class="glossary-intro">
+            {@render docHeader(currentDoc)}
+            <Glossary {terms} referenceId={headings[0]?.id ?? 'terms'} />
+          </div>
+        {/if}
         <article class="docs-article-wrap">
-          <header class="doc-header">
-            <div class="doc-meta-row">
-              {#if currentSection}
-                <span class="doc-section">{currentSection.title}</span>
-              {/if}
-              <a href={`/docs-catalog/${currentDoc.path}`} target="_blank" rel="noreferrer" class="raw-link">
-                <ExternalLink size={12} />
-                <span>Markdown</span>
-              </a>
-            </div>
-            <h1 class="doc-title">{currentDoc.title}</h1>
-          </header>
+          {#if !terms.length}
+            {@render docHeader(currentDoc)}
+          {/if}
 
           <div
             bind:this={articleElement}
@@ -602,7 +614,9 @@
     {/if}
   </main>
 
-  <DocsFloatingGraph docId={currentDocId || requestedDocId} />
+  {#if requestedDocId !== 'glossary'}
+    <DocsFloatingGraph docId={currentDocId || requestedDocId} />
+  {/if}
 </div>
 
 <style>
@@ -1194,5 +1208,70 @@
     .doc-title {
       font-size: 1.75rem;
     }
+  }
+
+  .glossary-intro {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+
+  .glossary-intro .doc-header {
+    border: none;
+    padding-bottom: 0;
+    margin-bottom: 28px;
+  }
+
+  .glossary-intro .doc-meta-row { margin-bottom: 32px; }
+  .glossary-intro .doc-title {
+    font-size: clamp(2.35rem, 4vw, 3.15rem);
+    font-weight: 500;
+    letter-spacing: -.045em;
+  }
+
+  .glossary-mark {
+    background: linear-gradient(135deg, #791bfc 6px, #2f0c59 6px calc(100% - 6px), #791bfc calc(100% - 6px));
+    color: #fff;
+    border-radius: 3px;
+    padding: 10px 15px;
+    text-transform: uppercase;
+    font: 500 .875rem/1.1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  .glossary-doc .markdown-body :global(:is(h2, h3, h4)) { scroll-margin-top: 86px; }
+
+  @media (prefers-color-scheme: dark) {
+    .glossary-doc {
+      color-scheme: dark;
+      background: #08070d;
+      color: #f9f9fb;
+    }
+    .glossary-doc :is(.docs-sidebar, .state-box) {
+      background: #0f0e16;
+      border-color: #282631;
+    }
+    .glossary-doc :is(.search-field, .catalog-button, .mobile-close) {
+      background: #15141d;
+      border-color: #34323d;
+      color: #ecebf2;
+    }
+    .glossary-doc :is(.mobile-current-doc, .state-box, .raw-link, .toc-link, .doc-link, .docs-pager-dir) {
+      color: #b4b2bf;
+    }
+    .glossary-doc :is(.section-label, .doc-title, .toc-heading, .docs-pager-label, .search-field input, .raw-link:hover, .toc-link:hover) {
+      color: #f9f9fb;
+    }
+    .glossary-doc :is(.doc-link.active, .doc-link:hover) {
+      background: #24212f;
+      color: #fff;
+    }
+    .glossary-doc :is(.toc-card, .docs-chapter-pager),
+    .glossary-doc .markdown-body :global(:is(h2, td, th)) { border-color: #34323d; }
+    .glossary-doc .markdown-body,
+    .glossary-doc .markdown-body :global(:is(p, li, td)) { color: #c1bfcb; }
+    .glossary-doc .markdown-body :global(:is(h2, h3, h4, th, strong, td:first-child)) { color: #f9f9fb; }
+    .glossary-doc .markdown-body :global(a) { color: #caa8ff; }
+    .glossary-doc .markdown-body :global(code) { color: #e8e4ef; background: #211e2c; }
+    .glossary-doc .markdown-body :global(.docs-math-inline-rendered),
+    .glossary-doc .markdown-body :global(.docs-math-inline-rendered *) { color: #e8e4ef; }
   }
 </style>

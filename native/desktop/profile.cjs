@@ -1,4 +1,5 @@
 const fs = require('node:fs');
+const { spawn } = require('node:child_process');
 const path = require('node:path');
 const { once } = require('node:events');
 
@@ -54,6 +55,65 @@ function isObserverReady(line) {
 	return /^XLNC_OBSERVER_READY:[0-9]+$/.test(line);
 }
 
+// Node may return a ChildProcess without a pid or pipes and emit ENOENT
+// asynchronously. Do not retain such a handle or wait for it during quit.
+function spawnObserver(root, plan, env, onError) {
+	try {
+		const child = spawn(plan.bun, plan.args, {
+			cwd: root, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'],
+			env: { ...env, XLNC_DESKTOP: '1', XLNC_HOME: plan.data },
+		});
+		child.on('error', error => onError(error, child));
+		return child.pid ? child : null;
+	} catch (error) {
+		onError(error, null);
+		return null;
+	}
+}
+
+// The foreground launcher waits for its own Besu process to exit before
+// returning an error. A signal or spawn failure gives no such guarantee.
+class ObserverStartup {
+	#phase = 'idle';
+	#retries = 0;
+
+	get status() {
+		if (this.#phase === 'idle') return 'unconfigured';
+		return this.#phase === 'waiting' ? 'starting' : this.#phase;
+	}
+
+	begin(planStatus, env) {
+		if (this.#phase !== 'idle' && this.#phase !== 'waiting') return false;
+		this.#phase = planStatus;
+		if (planStatus !== 'starting') return false;
+		if (!env.XLNC_BESU_BIN || !env.JAVA_HOME) {
+			this.#phase = 'failed';
+			return false;
+		}
+		return true;
+	}
+
+	read(line) {
+		if (this.#phase === 'starting' && isObserverReady(line)) this.#phase = 'running';
+	}
+
+	stop(status = 'stopped') {
+		this.#phase = status;
+	}
+
+	closed(code) {
+		if (this.#phase !== 'starting' && this.#phase !== 'running') return null;
+		if (code === 0 || code === null || this.#phase === 'running' || this.#retries >= 8) {
+			this.stop(code === 0 ? 'stopped' : 'failed');
+			return null;
+		}
+		this.#phase = 'waiting';
+		const delay = Math.min(300_000, 5_000 * 2 ** this.#retries);
+		this.#retries++;
+		return delay;
+	}
+}
+
 // Cmd-Q, the Dock and the tray can all request quit while the dialog is up.
 // A late "Keep running" must never block an OS shutdown.
 class QuitGuard {
@@ -72,4 +132,7 @@ class QuitGuard {
 	}
 }
 
-module.exports = { readDesktopPrefs, writeDesktopPrefs, listenForWallet, walletEntryPath, fullNodePlan, isObserverReady, QuitGuard };
+module.exports = {
+	readDesktopPrefs, writeDesktopPrefs, listenForWallet, walletEntryPath, fullNodePlan, isObserverReady, spawnObserver,
+	ObserverStartup, QuitGuard,
+};

@@ -7,8 +7,19 @@ import { join } from 'node:path';
 import { browserRelayTransport } from '../../core/node/network/p2p/p2p-endpoints';
 
 const {
-	listenForWallet, readDesktopPrefs, walletEntryPath, fullNodePlan, isObserverReady, QuitGuard,
+	listenForWallet, readDesktopPrefs, walletEntryPath, fullNodePlan, isObserverReady, spawnObserver, ObserverStartup, QuitGuard,
 } = createRequire(import.meta.url)('../desktop/profile.cjs') as {
+	spawnObserver: (
+		root: string, plan: { bun: string; args: string[]; data: string }, env: Record<string, string>,
+		onError: (error: NodeJS.ErrnoException) => void,
+	) => import('node:child_process').ChildProcess | null;
+	ObserverStartup: new () => {
+		readonly status: string;
+		begin(status: string, env: Record<string, string>): boolean;
+		read(line: string): void;
+		closed(code: number | null): number | null;
+		stop(status?: string): void;
+	};
 	QuitGuard: new () => { quitting: boolean; request(): boolean; respond(response: number): boolean };
 	listenForWallet: (server: Server, file: string) => Promise<string>;
 	readDesktopPrefs: (file: string) => Record<string, unknown>;
@@ -65,6 +76,88 @@ test('quit needs one explicit confirmation, cancel preserves the wallet, OS shut
 test('login creates no renderer, and opening the wallet requires the manual gate', () => {
 	expect(walletEntryPath(true)).toBeNull();
 	expect(walletEntryPath(false)).toBe('/ui/');
+});
+
+const observerEnv = { XLNC_BESU_BIN: 'besu', JAVA_HOME: '/java' };
+
+test('a missing launcher reports ENOENT and leaves no process for quit to wait for', async () => {
+	const root = mkdtempSync(join(tmpdir(), 'xln-launcher-'));
+	try {
+		const failure = Promise.withResolvers<NodeJS.ErrnoException>();
+		const plan = { bun: join(root, 'missing-bun'), args: [], data: root };
+		const child = spawnObserver(root, plan, observerEnv, failure.resolve);
+		expect(child).toBeNull();
+		expect((await failure.promise).code).toBe('ENOENT');
+	} finally {
+		rmSync(root, { recursive: true });
+	}
+});
+
+test('only a failed startup may schedule another observer, and only after close', () => {
+	const node = new ObserverStartup();
+	expect(node.begin('starting', observerEnv)).toBe(true);
+	expect(node.begin('starting', observerEnv)).toBe(false);
+	expect(node.closed(1)).toBe(5_000);
+	expect(node.closed(1)).toBeNull();
+	node.read('XLNC_OBSERVER_READY:44');
+	expect(node.status).toBe('starting');
+	expect(node.begin('starting', observerEnv)).toBe(true);
+	node.read('XLNC_OBSERVER_READY:45');
+	expect(node.status).toBe('running');
+	expect(node.begin('starting', observerEnv)).toBe(false);
+	expect(node.closed(1)).toBeNull();
+	expect(node.status).toBe('failed');
+});
+
+test('the startup delay and number of retries are both bounded', () => {
+	const node = new ObserverStartup();
+	for (const seconds of [5, 10, 20, 40, 80, 160, 300, 300]) {
+		expect(node.begin('starting', observerEnv)).toBe(true);
+		expect(node.closed(1)).toBe(seconds * 1000);
+		expect(node.status).toBe('starting');
+	}
+	expect(node.begin('starting', observerEnv)).toBe(true);
+	expect(node.closed(1)).toBeNull();
+	expect(node.status).toBe('failed');
+	expect(node.begin('starting', observerEnv)).toBe(false);
+});
+
+test('quit cancels a pending retry and a late exit cannot restart the observer', () => {
+	for (const waiting of [true, false]) {
+		const node = new ObserverStartup();
+		expect(node.begin('starting', observerEnv)).toBe(true);
+		if (waiting) expect(node.closed(1)).toBe(5_000);
+		node.stop();
+		node.read('XLNC_OBSERVER_READY:42');
+		expect(node.closed(1)).toBeNull();
+		expect(node.begin('starting', observerEnv)).toBe(false);
+		expect(node.status).toBe('stopped');
+	}
+});
+
+test('missing profiles, absent runtimes, spawn errors and signals never schedule a retry', () => {
+	for (const status of ['unconfigured', 'invalid-directory', 'missing-runtime']) {
+		const node = new ObserverStartup();
+		expect(node.begin(status, observerEnv)).toBe(false);
+		expect(node.closed(1)).toBeNull();
+		expect(node.status).toBe(status);
+	}
+	for (const key of ['XLNC_BESU_BIN', 'JAVA_HOME']) {
+		const node = new ObserverStartup();
+		expect(node.begin('starting', { ...observerEnv, [key]: '' })).toBe(false);
+		expect(node.status).toBe('failed');
+	}
+	for (const code of [0, null]) {
+		const node = new ObserverStartup();
+		expect(node.begin('starting', observerEnv)).toBe(true);
+		expect(node.closed(code)).toBeNull();
+		expect(node.status).toBe(code === 0 ? 'stopped' : 'failed');
+	}
+	const node = new ObserverStartup();
+	expect(node.begin('starting', observerEnv)).toBe(true);
+	node.stop('missing-runtime');
+	expect(node.closed(1)).toBeNull();
+	expect(node.status).toBe('missing-runtime');
 });
 
 test('desktop launches only the app entrypoint with a configured XLNC profile', () => {

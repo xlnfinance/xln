@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { formatUnits } from 'ethers';
 import type { JReplica } from '@xln/core/types/jurisdiction-runtime';
 import { getJurisdictionIdentityRef } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
-import { getDesktopBridge, type FullNodeStatus } from '../runtime/desktop';
+import { getDesktopBridge, nodeMessages } from '../runtime/desktop';
 import { useI18n } from '../i18n/useI18n';
 import { getEmbeddedEnv } from '../runtime/adapter';
 import { useServedEntities } from '../runtime/entities';
@@ -273,18 +273,6 @@ function LocalJurisdictions() {
     </>
   );
 }
-
-const nodeMessages = {
-  checking: 'Checking the local XLNC node…',
-  unknown: 'Local XLNC status is unavailable.',
-  unconfigured: 'Set up an XLNC observer on this computer to start it with the wallet.',
-  'invalid-directory': 'Check the absolute path in XLNC_HOME and the network profile inside it.',
-  'missing-runtime': 'This installation is missing the XLNC launcher. Reinstall the full desktop app.',
-  starting: 'Starting the local XLNC observer…',
-  running: 'The local XLNC observer is running. Check sync progress in the network details.',
-  stopped: 'The local XLNC observer stopped. Quit and reopen the app to restart it.',
-  failed: 'The local XLNC observer failed. Check the profile, Java and Besu, then quit and reopen the app.',
-} satisfies Record<FullNodeStatus | 'checking' | 'unknown', string>;
 
 function FullNode() {
   const desktop = getDesktopBridge();

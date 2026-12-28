@@ -28,14 +28,13 @@ import mock from '../../../frontend/static/contracts/ERC20Mock.json';
 import { ERC20Mock__factory } from '../../../jurisdictions/typechain-types';
 import { rpcUrl, validatorProviders } from '../deploy';
 import { agreedBlock, type Providers } from '../deployment-evidence';
+import { POST_DEPLOY_NONCE } from '../deployment-sequence';
 import { verifyPrototypeFoundation } from '../foundation';
 import { BLOCK_PERIOD_SECONDS, CHAIN_ID, GAS_LIMIT, QBFT_MODULE_SHA256, XLNC, type Network } from '../network';
 import { readGenesis, readLocalSigner } from '../network';
 
 const FOUNDATION = toBeHex(1n, 32);
 const WAIT_MS = 4 * BLOCK_PERIOD_SECONDS * 1000;
-const FIRST_NONCE = 8; // Seven stack CREATEs and bindShareDepository.
-const LISTING_NONCE = FIRST_NONCE + 3;
 const stage = (name: string) => console.log(`XLNC_TOKENS_STAGE:${name}`);
 export const catalog = defaultTokensForJurisdiction({ chainId: CHAIN_ID }).map(({ name, symbol, decimals }, i) => ({
   tokenId: i + 1,
@@ -45,6 +44,13 @@ export const catalog = defaultTokensForJurisdiction({ chainId: CHAIN_ID }).map((
   supply: getDefaultTokenSupply(decimals),
   deposit: 10n ** BigInt(decimals),
 }));
+const LISTING_NONCE = POST_DEPLOY_NONCE + catalog.length;
+
+export function shouldResumeIssuance(next: number): boolean {
+  if (next === POST_DEPLOY_NONCE) return false;
+  if (next === LISTING_NONCE) return true;
+  throw new Error(`XLNC_TOKENS_UNEXPECTED_NONCE:${next}`);
+}
 
 export async function readVerifiedDeployment(root: string, providers: Providers, network: Network = XLNC) {
   const genesis = await readGenesis(root, network);
@@ -85,7 +91,7 @@ async function preflight(network: Network, root: string, providers: Providers, s
   const stack = await readVerifiedDeployment(root, providers, network);
   if (signer.address !== stack.deployer) throw new Error('XLNC_TOKENS_DEVNET_ONLY');
   const next = await providers[0].getTransactionCount(signer.address, 'latest');
-  if (next !== FIRST_NONCE && next !== LISTING_NONCE) throw new Error(`XLNC_TOKENS_UNEXPECTED_NONCE:${next}`);
+  const resume = shouldResumeIssuance(next);
   for (const provider of providers) {
     if (
       (await provider.getTransactionCount(signer.address, 'latest')) !== next ||
@@ -101,7 +107,6 @@ async function preflight(network: Network, root: string, providers: Providers, s
     network.chainId,
   );
   if (await Bun.file(join(root, 'tokens.json')).exists()) throw new Error('XLNC_TOKENS_ALREADY_COMPLETE');
-  const resume = next === LISTING_NONCE;
   if (resume && (await Bun.file(join(root, 'tokens.started')).text()) !== stack.genesisHash)
     throw new Error('XLNC_TOKENS_START_MISMATCH');
   return { ...stack, resume };
@@ -165,7 +170,7 @@ async function issue(adapter: JAdapter, providers: Providers, owner: string, sta
   const hashes = new Map<string, string>();
   const definitions = catalog.map((token, i) => ({
     ...token,
-    address: getCreateAddress({ from: owner, nonce: FIRST_NONCE + i }),
+    address: getCreateAddress({ from: owner, nonce: POST_DEPLOY_NONCE + i }),
   }));
   if (resume) {
     // Find candidate CREATEs by their mint events. The log alone is never sufficient.
@@ -180,7 +185,7 @@ async function issue(adapter: JAdapter, providers: Providers, owner: string, sta
   } else {
     // Submit all three in nonce order before awaiting inclusion.
     for (const [i, token] of definitions.entries()) {
-      const nonce = FIRST_NONCE + i;
+      const nonce = POST_DEPLOY_NONCE + i;
       const contract = await factory.deploy(token.name, token.symbol, token.decimals, token.supply, { nonce });
       const hash = contract.deploymentTransaction()?.hash;
       if (!hash) throw new Error(`XLNC_TOKEN_DEPLOYMENT_MISSING:${token.symbol}`);
@@ -201,7 +206,7 @@ async function issue(adapter: JAdapter, providers: Providers, owner: string, sta
         tx.hash !== hash ||
         tx.from !== owner ||
         tx.to !== null ||
-        tx.nonce !== FIRST_NONCE + i ||
+        tx.nonce !== POST_DEPLOY_NONCE + i ||
         tx.chainId !== BigInt(adapter.chainId) ||
         tx.value !== 0n ||
         tx.data !== init.data ||
@@ -282,7 +287,7 @@ async function authorize(adapter: JAdapter, signer: Wallet, tokens: Issued[]) {
       token,
       registry.find(entry => entry.tokenId === token.tokenId),
     );
-    const nonce = FIRST_NONCE + 2 * tokens.length + index;
+    const nonce = LISTING_NONCE + tokens.length + index;
     const tx = await token.contract.approve(depository, token.deposit, { nonce });
     stage(`sent-approve:${nonce}:${tx.hash}`);
     pending.push({ token, tx });
@@ -407,7 +412,7 @@ export async function deployTestTokens(network: Network, root: string, providers
     )
       throw new Error('XLNC_NOT_EMPTY');
     if (!resume) await writeFile(join(root, 'tokens.started'), genesisHash, { flag: 'wx', mode: 0o600 });
-    stage(resume ? 'resume-create:11' : 'issue:8');
+    stage(resume ? `resume-create:${LISTING_NONCE}` : `issue:${POST_DEPLOY_NONCE}`);
     const issued = await issue(adapter, providers, signer.address, start, resume);
     if ((await adapter.provider.getTransactionCount(signer.address, 'pending')) !== LISTING_NONCE)
       throw new Error('XLNC_TOKEN_LISTING_NONCE');

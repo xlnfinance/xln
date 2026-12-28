@@ -1,5 +1,4 @@
 const { app, BrowserWindow, Menu, dialog, ipcMain, powerMonitor, safeStorage, shell } = require('electron');
-const { spawn } = require('node:child_process');
 const { createInterface } = require('node:readline');
 const fs = require('node:fs');
 const cli = require('./cli.cjs');
@@ -9,7 +8,7 @@ const { proxyHttpRequest, proxyWebSocketUpgrade, dropIdleConnections } = require
 const { isAllowedExternalUrl, setDesktopSecurityHeaders } = require('./security.cjs');
 const { installWalletTray } = require('./tray.cjs');
 const {
-	walletEntryPath, listenForWallet, readDesktopPrefs, writeDesktopPrefs, fullNodePlan, isObserverReady, QuitGuard,
+	walletEntryPath, listenForWallet, readDesktopPrefs, writeDesktopPrefs, fullNodePlan, spawnObserver, ObserverStartup, QuitGuard,
 } = require('./profile.cjs');
 
 const ROOT = path.resolve(__dirname, '../..');
@@ -35,35 +34,44 @@ const quit = new QuitGuard();
 let pendingDeepLink = null;
 let smokeTimer = null;
 let fullNode = null;
-let nodeStatus = 'unconfigured';
+const observer = new ObserverStartup();
+let nodeRetry = null;
 let stoppingNode = false;
 
 function startFullNode() {
+	if (quit.quitting || stoppingNode || fullNode || nodeRetry) return;
 	try {
 		const plan = fullNodePlan({
 			root: ROOT, packaged: app.isPackaged, home: app.getPath('home'), directory: process.env.XLNC_HOME,
 		});
-		nodeStatus = plan.status;
-		if (plan.status !== 'starting') return;
-		const child = spawn(plan.bun, plan.args, {
-			cwd: ROOT, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'],
-			env: { ...process.env, XLNC_DESKTOP: '1', XLNC_HOME: plan.data },
-		});
-		fullNode = child;
-		const output = createInterface({ input: child.stdout });
-		output.on('line', line => {
-			if (nodeStatus === 'starting' && isObserverReady(line)) nodeStatus = 'running';
-		});
-		child.on('error', error => {
-			nodeStatus = 'failed';
+		if (!observer.begin(plan.status, process.env)) return;
+		fullNode = spawnObserver(ROOT, plan, process.env, (error, source) => {
+			if (source?.pid && fullNode !== source) return;
+			if (!source?.pid) fullNode = null;
+			if (stoppingNode || quit.quitting) return;
+			observer.stop(error.code === 'ENOENT' ? 'missing-runtime' : 'failed');
 			console.warn('XLNC full node:', error.message);
 		});
+		const child = fullNode;
+		if (!child) return;
 		child.once('close', code => {
+			if (fullNode !== child) return;
 			fullNode = null;
-			nodeStatus = code === 0 ? 'stopped' : 'failed';
+			if (quit.quitting || stoppingNode) return;
+			const delay = observer.closed(code);
+			if (delay === null) return;
+			console.warn(`XLNC observer startup failed. Retrying in ${delay / 1000}s.`);
+			nodeRetry = setTimeout(() => {
+				nodeRetry = null;
+				startFullNode();
+			}, delay);
+		});
+		if (child.stdout) createInterface({ input: child.stdout }).on('line', line => {
+			if (fullNode === child) observer.read(line);
 		});
 	} catch (error) {
-		nodeStatus = 'failed';
+		if (!fullNode?.pid) fullNode = null;
+		observer.stop(error.code === 'ENOENT' ? 'missing-runtime' : 'failed');
 		console.warn('XLNC full node:', error.message);
 	}
 }
@@ -71,7 +79,10 @@ function startFullNode() {
 // Closing our private pipe asks the foreground launcher to stop its own observer.
 // A tray hide, cancelled quit, renderer reload or remote node never enters this path.
 function stopFullNode() {
-	if (!fullNode || stoppingNode) return;
+	clearTimeout(nodeRetry);
+	nodeRetry = null;
+	observer.stop();
+	if (!fullNode?.pid || stoppingNode) return;
 	stoppingNode = true;
 	const child = fullNode;
 	const finish = () => {
@@ -81,14 +92,14 @@ function stopFullNode() {
 		if (quit.quitting) app.quit();
 	};
 	const timeout = setTimeout(() => {
-		child.kill('SIGTERM');
+		if (fullNode === child && child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
 		finish();
 	}, 30_000);
 	child.once('close', () => {
 		clearTimeout(timeout);
 		finish();
 	});
-	if (!child.stdin.destroyed) child.stdin.end();
+	if (child.stdin && !child.stdin.destroyed) child.stdin.end();
 }
 
 function isSmokeMode() {
@@ -544,12 +555,13 @@ if (!gotLock) {
 	app.on('activate', showMainWindow);
 
 	app.on('will-quit', event => {
-		if (fullNode) {
+		quit.quitting = true;
+		if (fullNode?.pid) {
 			event.preventDefault();
-			quit.quitting = true;
 			stopFullNode();
 			return;
 		}
+		stopFullNode();
 		if (staticServer) staticServer.close();
 	});
 }
@@ -592,7 +604,7 @@ ipcMain.handle('xln-desktop-version', event => {
 
 ipcMain.handle('xln-desktop-full-node-status', event => {
 	assertWalletSender(event);
-	return nodeStatus;
+	return observer.status;
 });
 
 ipcMain.handle('xln-desktop-stack-info', event => {

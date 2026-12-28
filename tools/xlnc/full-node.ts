@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { readFile, readdir, realpath, writeFile, rename } from 'node:fs/promises';
+import { readFile, readdir, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
@@ -14,6 +14,7 @@ import {
 } from './network';
 import { latestCheckpoint, verifyLocalCheckpoint, type Checkpoint } from './sync/checkpoint';
 import { fields, quantity, requireFact } from './sync/catch-up-proof';
+import { publishObserverFile } from './sync/observer-files';
 import { MAINNET_OBSERVER, prepareMainnetObserver } from './sync/mainnet-observer';
 
 // Upstream 25.9.0 treats a QBFT snapshot boundary as a Merge transition and aborts the download.
@@ -40,6 +41,7 @@ export function observerArgs(network: Network, root: string, file: string): stri
       !arg.startsWith('--data-storage-format=') && !arg.startsWith('--sync-min-peers=') &&
       !arg.startsWith('--sync-mode=') && !arg.startsWith('--genesis-file=') && !arg.startsWith('--rpc-http-api=')),
     '--rpc-http-api=ETH,NET,WEB3,QBFT',
+    ...(network.nativeDevnet ? [] : ['--Xdns-enabled=true']),
     '--sync-mode=SNAP',
     '--snapsync-synchronizer-pre-checkpoint-headers-only-enabled=true',
     '--sync-min-peers=1',
@@ -66,15 +68,19 @@ async function observerGenesis(root: string, pin: Checkpoint): Promise<string> {
     requireFact(isRecord(checkpoint) && safeStringify({ ...existing, config: original }) === safeStringify(genesis),
       'OBSERVER_GENESIS_MISMATCH');
   } else {
-    await writeFile(file + '.next', value, { mode: 0o600, flag: 'wx' });
-    await rename(file + '.next', file);
+    await publishObserverFile(file, value);
   }
   return file;
 }
 
-async function waitForNode(network: Network, pin: Checkpoint, signal: AbortSignal) {
+// A full sync can take hours. Only a disposable rehearsal has a fixed time budget.
+export function observerDeadline(network: Network, startedAt: number) {
+  return network.nativeDevnet ? startedAt + 600_000 : Infinity;
+}
+
+export async function waitForNode(network: Network, pin: Checkpoint, signal: AbortSignal) {
   const port = rpcPort(network, OBSERVER);
-  const deadline = Date.now() + 600_000;
+  const deadline = observerDeadline(network, Date.now());
   while (!signal.aborted && Date.now() < deadline) {
     await Bun.sleep(500);
     let head;
@@ -98,6 +104,7 @@ async function waitForNode(network: Network, pin: Checkpoint, signal: AbortSigna
     }
     return height;
   }
+  if (signal.aborted) return;
   throw new Error('XLNC_OBSERVER_SYNC_TIMEOUT');
 }
 
@@ -154,12 +161,14 @@ export async function runObserver(root: string, signal: AbortSignal) {
     await Promise.race([
       closed,
       waitForNode(network, pin, pending.signal).then(async height => {
-        if (signal.aborted || pending.signal.aborted) return;
+        if (height === undefined || signal.aborted || pending.signal.aborted) return;
         if (site) await site.accept();
         if (!signal.aborted) console.log('XLNC_OBSERVER_READY:' + height);
       }),
     ]);
     await closed;
+  } catch (error) {
+    if (!signal.aborted) throw error;
   } finally {
     signal.removeEventListener('abort', stop);
     stop();

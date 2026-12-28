@@ -9,7 +9,7 @@ import { safeStringify } from '../../../core/protocol/serialization';
 import evidence from '../../../docs/evidence/xlnc-20261219/gas-lab.json';
 import { buildDailyManifest, readVerifiedManifest, type DailyEntry } from '../../../core/jurisdiction/adapter/kernel/jurisdiction-root';
 import { storeDailyRoot } from './daily-root';
-import { dailySources } from './daily-rpc';
+import { dailyChains, dailySources } from './daily-rpc';
 
 const header = evidence.fullBlockHeader;
 const now = Number(header.timestamp) * 1000 + 90_000;
@@ -82,6 +82,58 @@ test('discovery covers each active deployment and never silently drops an incomp
     { contracts: {} }, { entityRegistryDeploymentBlock: undefined }, { genesisHash: ZeroHash },
     { mode: 'tron' }, { status: 'unrecognized' }, { chainId: 0 }, { rpc: '' },
   ]) expect(() => dailySources(config({ active, bad: { ...active, ...invalid } }), base)).toThrow();
+});
+
+const sourceRow = (entry: DailyEntry) => ({
+  chainId: entry.chainId, genesisHash: entry.genesisHash, rpc: '/rpc/' + entry.chainId,
+  entityRegistryDeploymentBlock: entry.entityRegistryDeploymentBlock,
+  contracts: { depository: entry.depository, entityRegistry: entry.entityRegistry },
+});
+const secondStack = {
+  contracts: { depository: toBeHex(3, 20), entityRegistry: toBeHex(4, 20) }, entityRegistryDeploymentBlock: 5,
+};
+const chainsFor = (jurisdictions: unknown) => dailyChains(JSON.stringify({ jurisdictions }), 'https://example.org');
+
+test('one observation per chain includes every active deployment, even with a later genesis pin', () => {
+  const rows = [publicChain, native, tron];
+  const first = rows.map(entry => ({ ...sourceRow(entry), genesisHash: undefined }));
+  const second = rows.map(entry => ({ ...sourceRow(entry), ...secondStack, rpc: 'https://example.org/rpc/' + entry.chainId }));
+  const inactive = { ...sourceRow(tron), status: 'disabled', rpc: '/unused' };
+  for (const order of [[...first, inactive, ...second], [...second, ...first]]) {
+    const chains = chainsFor({ ...order });
+    expect(chains).toHaveLength(rows.length);
+    for (const entry of rows) {
+      const chain = chains.find(row => row.chainId === entry.chainId);
+      expect(chain?.genesisHash).toBe(entry.genesisHash);
+      expect(chain?.deployments).toHaveLength(2);
+      expect(chain?.deployments).toContainEqual({
+        chainId: entry.chainId, depository: entry.depository, entityRegistry: entry.entityRegistry,
+        entityRegistryDeploymentBlock: entry.entityRegistryDeploymentBlock,
+      });
+      expect(chain?.deployments).toContainEqual({
+        chainId: entry.chainId, ...secondStack.contracts, entityRegistryDeploymentBlock: secondStack.entityRegistryDeploymentBlock,
+      });
+    }
+  }
+});
+
+test('one chain cannot silently select an RPC, a native TRON host or a mainnet genesis pin from another row', () => {
+  for (const entry of [native, publicChain, tron]) {
+    const a = sourceRow(entry);
+    const b = { ...a, ...secondStack };
+    expect(() => chainsFor({ a, b: { ...b, rpc: '/other' } })).toThrow('DAILY_RPC_MISMATCH');
+    expect(() => chainsFor({ a, b: { ...b, genesisHash: id('other') } })).toThrow('DAILY_GENESIS_MISMATCH');
+  }
+  const a = { ...sourceRow(tron), tronFullHost: '/full', tronSolidityHost: '/solid' };
+  const b = { ...a, ...secondStack };
+  expect(chainsFor({ a, b })).toHaveLength(1);
+  for (const host of ['tronFullHost', 'tronSolidityHost']) {
+    expect(() => chainsFor({ a, b: { ...b, [host]: '/other' } })).toThrow('DAILY_TRON_SOURCE_MISMATCH');
+  }
+  const pinned = { ...sourceRow(native), chainId: 2050 };
+  const unpinned = { ...pinned, ...secondStack, genesisHash: undefined };
+  expect(() => chainsFor({ pinned, unpinned })).toThrow('DAILY_MAINNET_PINS');
+  expect(() => chainsFor({ unpinned, pinned })).toThrow('DAILY_MAINNET_PINS');
 });
 
 test('a daily update keeps the last complete file, chains across a skipped day and respects another writer', async () => {

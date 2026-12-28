@@ -14,6 +14,18 @@ export type DesktopRecoveryStatus = {
 
 export type FullNodeStatus = 'unconfigured' | 'invalid-directory' | 'missing-runtime' | 'starting' | 'running' | 'stopped' | 'failed';
 
+export const nodeMessages = {
+	checking: 'Checking the local XLNC node…',
+	unknown: 'Local XLNC status is unavailable.',
+	unconfigured: 'Set up an XLNC observer on this computer to start it with the wallet.',
+	'invalid-directory': 'Check the absolute path in XLNC_HOME and the network profile inside it.',
+	'missing-runtime': 'This installation is missing the XLNC launcher. Reinstall the full desktop app.',
+	starting: 'Starting the local XLNC observer…',
+	running: 'The local XLNC observer is running. Check sync progress in the network details.',
+	stopped: 'The local XLNC observer stopped. Quit and reopen the app to restart it.',
+	failed: 'The local XLNC observer failed. Check the profile, Java and Besu, then quit and reopen the app.',
+} satisfies Record<FullNodeStatus | 'checking' | 'unknown', string>;
+
 export type XlnDesktopApi = {
 	platform: 'desktop';
 	stackOrigin: string;

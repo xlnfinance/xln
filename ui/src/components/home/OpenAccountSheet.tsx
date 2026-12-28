@@ -11,7 +11,7 @@ import { getTokenUsdMicros, wholeUsdToTokenAmount } from '@xln/core/jurisdiction
 import type { TokenId } from '@xln/core/protocol/units';
 import { openingCreditUsd } from '../../runtime/wallet-setup';
 import { buildVerifiedHubOpeningTxs, openingAssetScope, resolveOpeningUsdCreditLimitMinor } from '../../runtime/financial/hub-opening';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Sheet } from '../Sheet';
 import { useApp } from '../../runtime/store';
 import { sendEntityTxs } from '../../runtime/tx';
@@ -197,6 +197,7 @@ export function OpenAccountSheet({ wallet, invitation, onClose }: {
   // An empty field is signed as no fee at all.
   const maxFee = limits.fee.trim() ? signableAmount(limits.fee, meta) : 0n;
   // Half-typed limits, or an asset without a dollar rate, have nothing to say yet.
+  const collateralId = useId();
   const collateralNote = softLimit === null || hardLimit === null || maxFee === null || !hasDollarRate(selectedTokenId) ? null
     : softLimit === hardLimit ? 'With equal limits your wallet never asks by itself. Make the hard limit larger than the soft one.'
     : automaticCollateralNote(
@@ -467,35 +468,33 @@ export function OpenAccountSheet({ wallet, invitation, onClose }: {
           </label>
           {autoCollateral ? (
             <div className="fade-in">
-              <div className="field-row" style={{ marginTop: 8 }}>
-                <input
-                  className="input"
-                  placeholder="Soft limit"
-                  inputMode="decimal"
-                  value={limits.soft}
-                  onChange={event => setEdited(current => ({ ...current, soft: event.target.value }))}
-                />
-                <input
-                  className="input"
-                  placeholder="Hard limit"
-                  inputMode="decimal"
-                  value={limits.hard}
-                  onChange={event => setEdited(current => ({ ...current, hard: event.target.value }))}
-                />
-                <input
-                  className="input"
-                  placeholder="Max fee"
-                  inputMode="decimal"
-                  value={limits.fee}
-                  onChange={event => setEdited(current => ({ ...current, fee: event.target.value }))}
-                />
+              <div className="field-row" style={{ marginTop: 8, alignItems: 'start', flexWrap: 'wrap' }}>
+                {(['soft', 'hard', 'fee'] as const).map(key => (
+                  <label key={key} style={{ flex: '1 1 105px', minWidth: 0 }}>
+                    <span className="field-label">
+                      {{ soft: 'Soft limit', hard: 'Hard limit', fee: 'Max fee' }[key]} ({meta.symbol})
+                    </span>
+                    <input
+                      className="input"
+                      inputMode="decimal"
+                      aria-describedby={collateralId}
+                      value={limits[key]}
+                      onChange={event => {
+                        const value = event.currentTarget.value;
+                        setEdited(current => ({ ...current, [key]: value }));
+                      }}
+                    />
+                  </label>
+                ))}
               </div>
-              <p className="note">
-                The hub takes its fee for each automatic request without asking you again. The fee stays below 0.5% in
-                every currency, Jurisdiction fee included. These three limits are in {meta.symbol}.
-                {useDefaults && ' The other main currencies take the limits you chose when you set up this wallet.'}
-              </p>
-              {collateralNote && <p className="note" data-testid="open-collateral-range">{collateralNote}</p>}
+              <div id={collateralId}>
+                <p className="note">
+                  The hub takes its fee for each automatic request without asking you again. The fee stays below 0.5% in
+                  every currency, Jurisdiction fee included. These three limits are in {meta.symbol}.
+                  {useDefaults && ' The other main currencies take the limits you chose when you set up this wallet.'}
+                </p>
+                {collateralNote && <p className="note" data-testid="open-collateral-range">{collateralNote}</p>}
+              </div>
             </div>
           ) : null}
         </div>

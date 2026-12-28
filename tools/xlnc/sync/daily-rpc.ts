@@ -66,6 +66,36 @@ export function dailySources(text: string, baseUrl?: string): Source[] {
   return sources;
 }
 
+type ChainSource = Omit<Source, 'deployment'> & { chainId: number; deployments: Deployment[] };
+// Keep each finality mode's rules for stateRoot and totalDifficulty together.
+type BlockFields<T> = T extends Deployment ? Omit<T, keyof Deployment> : never;
+type DailyBlock = BlockFields<DailyEntry>;
+
+/** Decide which deployments share an observation before opening any connections. */
+export function dailyChains(text: string, baseUrl?: string): ChainSource[] {
+  const chains = new Map<number, ChainSource>();
+  for (const { deployment, ...source } of dailySources(text, baseUrl)) {
+    const { chainId } = deployment;
+    if (chainId === XLNC_MAINNET_CHAIN_ID) requireFact(source.genesisHash, 'DAILY_MAINNET_PINS');
+    const chain = chains.get(chainId);
+    if (!chain) {
+      chains.set(chainId, { ...source, chainId, deployments: [deployment] });
+      continue;
+    }
+    requireFact(chain.rpc === source.rpc, 'DAILY_RPC_MISMATCH');
+    if (isTronChainId(chainId)) {
+      requireFact(chain.tronFullHost === source.tronFullHost && chain.tronSolidityHost === source.tronSolidityHost,
+        'DAILY_TRON_SOURCE_MISMATCH');
+    }
+    if (source.genesisHash) {
+      requireFact(!chain.genesisHash || chain.genesisHash === source.genesisHash, 'DAILY_GENESIS_MISMATCH');
+      chain.genesisHash = source.genesisHash;
+    }
+    chain.deployments.push(deployment);
+  }
+  return [...chains.values()];
+}
+
 const views = new Interface([
   'function entityRegistry() view returns (address)',
   'function getEntityInfo(bytes32) view returns (bool,bytes32,bytes32,uint256)',
@@ -86,16 +116,18 @@ async function checkDeployment(d: Deployment, read: Read): Promise<void> {
 
 type Client = Awaited<ReturnType<typeof createNativeTronClient>>;
 
-async function readTron(source: Source, provider: JsonRpcProvider, genesisHash: string): Promise<DailyEntry> {
-  const { deployment, rpc, tronFullHost, tronSolidityHost } = source;
+async function readTron(source: ChainSource, provider: JsonRpcProvider, genesisHash: string): Promise<DailyBlock> {
+  const { chainId, deployments, rpc, tronFullHost, tronSolidityHost } = source;
   const client = await createNativeTronClient({
-    mode: 'tron', chainId: deployment.chainId, rpcUrl: rpc,
+    mode: 'tron', chainId, rpcUrl: rpc,
     ...(tronFullHost ? { tronFullHost } : {}), ...(tronSolidityHost ? { tronSolidityHost } : {}),
   });
-  // A moving SolidityNode can advance while the two calls run. Discard the entire observation in that case.
+  // SolidityNode views cannot select a historical block. A height change invalidates every deployment together.
+  const read = confirmedView(client);
   for (let attempt = 0; ; attempt++) {
     const head = await readBoundTronSolidHeader(client, provider);
-    await checkDeployment(deployment, confirmedView(client));
+    requireFact(deployments.every(d => d.entityRegistryDeploymentBlock <= head.blockNumber), 'DAILY_WRONG_HEIGHT');
+    await Promise.all(deployments.map(d => checkDeployment(d, read)));
     const after = parseNativeTronHeader(await client.solidityNode.request('walletsolidity/getnowblock', {}, 'post'));
     try {
       assertTronSnapshotSourceUnchanged(head, after);
@@ -105,7 +137,7 @@ async function readTron(source: Source, provider: JsonRpcProvider, genesisHash: 
     }
     // This block ID is a confirmed RPC observation. Neither txTrieRoot nor an omitted field proves account state.
     return {
-      ...deployment, genesisHash, number: head.blockNumber, hash: head.blockHash,
+      genesisHash, number: head.blockNumber, hash: head.blockHash,
       timestamp: Math.floor(head.timestamp / 1000), finality: 'tron-confirmed-rpc', stateRoot: null, totalDifficulty: null,
     };
   }
@@ -125,9 +157,8 @@ function confirmedView(client: Client): Read {
   };
 }
 
-async function readSource(source: Source): Promise<DailyEntry> {
-  const { deployment } = source;
-  const { chainId } = deployment;
+async function readSource(source: ChainSource): Promise<DailyBlock> {
+  const { chainId, deployments } = source;
   const provider = createXlnJsonRpcProvider(source.rpc, chainId);
   const block = async (tag: string) => fields(await provider.send('eth_getBlockByNumber', [tag, false]));
   try {
@@ -142,7 +173,7 @@ async function readSource(source: Source): Promise<DailyEntry> {
     verifyLatestHeaderAnchor(genesis, chainId);
     const qbft = isXlncKindChainId(chainId);
     const height = qbft ? quantity(await provider.send('eth_blockNumber', [])) - 12 : null;
-    requireFact(height === null || height >= deployment.entityRegistryDeploymentBlock, 'DAILY_QBFT_TOO_EARLY');
+    requireFact(height === null || deployments.every(d => d.entityRegistryDeploymentBlock <= height), 'DAILY_QBFT_TOO_EARLY');
     const header = await block(height === null ? 'finalized' : toQuantity(height));
     // On the contract-governed network the local Besu node derives the committee from the parent.
     let committee;
@@ -153,15 +184,16 @@ async function readSource(source: Source): Promise<DailyEntry> {
       committee = { contractMode: true, validators };
     }
     const { blockNumber: number, blockHash: hash, stateRoot } = verifyLatestHeaderAnchor(header, chainId, committee);
-    requireFact((height === null || number === height) && number >= deployment.entityRegistryDeploymentBlock,
+    requireFact((height === null || number === height) && deployments.every(d => d.entityRegistryDeploymentBlock <= number),
       'DAILY_WRONG_HEIGHT');
     const difficulty: unknown = header['totalDifficulty'] ?? null;
     requireFact(difficulty === null || typeof difficulty === 'string', 'DAILY_DIFFICULTY');
     const totalDifficulty = difficulty?.toLowerCase() ?? null;
     const tag = toQuantity(number);
-    await checkDeployment(deployment, (to, _, data) => provider.send('eth_call', [{ to, data }, tag]));
+    const read: Read = (to, _, data) => provider.send('eth_call', [{ to, data }, tag]);
+    for (const deployment of deployments) await checkDeployment(deployment, read);
     requireFact((await block(tag))['hash'] === hash, 'DAILY_HEADER_CHANGED');
-    const entry = { ...deployment, genesisHash, number, hash, stateRoot, timestamp: quantity(header['timestamp']) };
+    const entry = { genesisHash, number, hash, stateRoot, timestamp: quantity(header['timestamp']) };
     if (!qbft) return { ...entry, finality: 'finalized', totalDifficulty };
     requireFact(totalDifficulty !== null, 'DAILY_QBFT_DIFFICULTY');
     return { ...entry, finality: 'qbft', totalDifficulty };
@@ -172,6 +204,9 @@ async function readSource(source: Source): Promise<DailyEntry> {
 
 export async function collectDailyEntries(text: string, baseUrl?: string): Promise<DailyEntry[]> {
   const entries: DailyEntry[] = [];
-  for (const source of dailySources(text, baseUrl)) entries.push(await readSource(source));
+  for (const chain of dailyChains(text, baseUrl)) {
+    const block = await readSource(chain);
+    for (const deployment of chain.deployments) entries.push({ ...deployment, ...block });
+  }
   return entries;
 }

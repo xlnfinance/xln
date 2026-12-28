@@ -1,5 +1,7 @@
 import type { RuntimeReplica, XLNModule } from '@xln/core/node/api/public/runtime-module';
+import { stoppedXlncObserverStatus } from '@xln/core/jurisdiction/adapter/kernel/xlnc-rpc';
 import { formatClockFaultSentence } from './clock-fault';
+import { nodeMessages } from './desktop';
 
 type CatchupApi = Pick<
   XLNModule,
@@ -30,6 +32,7 @@ export type ChainSyncView = {
   /** Its watcher ended for good, before or after the network opened. */
   state: 'halted';
   jurisdiction: string;
+  reason?: string;
 } | {
   state: 'stopped';
   error: string;
@@ -196,6 +199,7 @@ export const chainSyncText = (view: ChainSyncView): string => {
     return `${cause} This pauses only payments on ${view.jurisdiction}; your last signed balance there is saved on this device. The wallet asks again by itself.`;
   }
   if (view.state === 'halted') {
+    if (view.reason) return `${view.reason} Payments on ${view.jurisdiction} stay paused.`;
     return `The wallet stopped following ${view.jurisdiction} after an answer of its node that could not be verified: reload the wallet, and if this repeats, choose another RPC in Settings.`;
   }
   if (checkingSavedProgress(view.through, view.finalizedRoot)) {
@@ -281,12 +285,17 @@ export const openEachNetwork = async (
     else views.delete(name);
     network.publish(names.flatMap(other => views.get(other) ?? []));
   };
-  const answerOf = async (name: string): Promise<() => boolean> => {
+  const answerOf = async (name: string): Promise<(() => boolean) | null> => {
     for (;;) {
       try {
         return await network.capture(name, view => show(name, view), active);
       } catch (error) {
         assertSessionOwned(active);
+        const stopped = stoppedXlncObserverStatus(error);
+        if (stopped) {
+          show(name, { state: 'halted', jurisdiction: name, reason: nodeMessages[stopped] });
+          return null;
+        }
         console.warn(`[chain-catchup] the ${name} node gives no usable answer and is asked again`, error);
         show(name, {
           state: 'silent',
@@ -301,6 +310,7 @@ export const openEachNetwork = async (
   try {
     await Promise.all(names.map(async name => {
       const probe = await answerOf(name);
+      if (!probe) return; // The desktop cannot start this observer. Leave only its network fenced.
       await openAfterChainCatchup(xln, env, probe, active, network.wait, network.startTransport, () => {
         closed.delete(name);
         return new Set(closed);

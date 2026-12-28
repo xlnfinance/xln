@@ -5,11 +5,13 @@ import { BrowserVMEthersProvider } from '../../../jurisdiction/adapter/browservm
 import { requireJurisdictionChainId } from '../../../jurisdiction/machine/jurisdiction-stack';
 import type { JurisdictionConfig } from '../../../entity/types';
 import { XLN_EXTENSION_ORIGIN, XLN_MOBILE_ORIGIN } from '../../../support/site-origin';
+import { isRpcTransportUnavailable, RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
 import {
   DEV_CHAIN_IDS, VALUELESS_CHAIN_IDS, XLNC_CHAIN_ID, XLNC_MAINNET_CHAIN_ID, isXlncKindChainId,
 } from '../../../jurisdiction/adapter/chain-ids';
 import {
-  XLNC_OBSERVER_RPC, XLNC_PUBLIC_RPC, requireXlncRpc, xlncCatalogRpc, xlncRpcForPage,
+  XLNC_OBSERVER_RPC, XLNC_PUBLIC_RPC, assertXlncObserverStatus, requireXlncRpc, stoppedXlncObserverStatus,
+  xlncCatalogRpc, xlncRpcForPage,
 } from '../../../jurisdiction/adapter/kernel/xlnc-rpc';
 import { assertRpcChainIdRaw } from '../../../jurisdiction/adapter/rpc/rpc-network';
 
@@ -32,6 +34,20 @@ describe('jurisdiction chain identity', () => {
     expect(assertRpcChainIdRaw('0x802', XLNC_MAINNET_CHAIN_ID)).toBe(2050);
     expect(() => assertRpcChainIdRaw('0x' + XLNC_CHAIN_ID.toString(16), XLNC_MAINNET_CHAIN_ID)).toThrow('chainId mismatch');
     expect(() => assertRpcChainIdRaw('0x802', XLNC_CHAIN_ID)).toThrow('chainId mismatch');
+  });
+
+  test('a desktop observer outage preserves restore and only terminal statuses stop wallet retries', () => {
+    expect(() => assertXlncObserverStatus('running')).not.toThrow();
+    for (const status of ['unconfigured', 'invalid-directory', 'missing-runtime', 'failed', 'stopped', 'starting']) {
+      let failure: unknown;
+      try { assertXlncObserverStatus(status); } catch (error) { failure = error; }
+      expect(isRpcTransportUnavailable(failure)).toBe(true);
+      expect(stoppedXlncObserverStatus(failure)).toBe(status === 'starting' ? undefined : status);
+    }
+    for (const message of ['XLNC_OBSERVER_STATUS_UNAVAILABLE', 'XLNC_DAILY_FUTURE', 'XLNC_DAILY_STALE']) {
+      expect(stoppedXlncObserverStatus(new RpcTransportUnavailableError(message))).toBeUndefined();
+    }
+    expect(stoppedXlncObserverStatus(new Error('XLNC_OBSERVER_UNAVAILABLE:failed'))).toBeUndefined();
   });
 
   test('only the published web origin and extension use the public XLNC endpoint', () => {

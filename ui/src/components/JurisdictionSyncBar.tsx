@@ -39,7 +39,7 @@ export function resolveJurisdictionSync(
     ? stoppedView.error
     : conflictView
       ? `History conflict reported for ${name}`
-      : matchingSync?.state === 'silent'
+      : matchingSync?.state === 'silent' || matchingSync?.state === 'halted'
         ? (matchingSync.reason ?? undefined)
         : undefined;
   return {

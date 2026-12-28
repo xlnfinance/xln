@@ -6,8 +6,16 @@ import { createFeeMarket1559Tx } from '@ethereumjs/tx';
 import { createVM, runTx } from '@ethereumjs/vm';
 import { getBytes, toBeHex } from 'ethers';
 import { ERC20Mock__factory } from '../../../jurisdictions/typechain-types';
-import { assertAccounting, assertListing, catalog } from './tokens';
+import { assertAccounting, assertListing, catalog, shouldResumeIssuance } from './tokens';
 import { CHAIN_ID, GAS_LIMIT } from '../network';
+
+test('issuance starts on the bound stack and resumes only after all three token CREATEs', () => {
+  expect(shouldResumeIssuance(9)).toBe(false);
+  expect(shouldResumeIssuance(12)).toBe(true);
+  for (const nonce of [8, 10, 11, 13]) {
+    expect(() => shouldResumeIssuance(nonce)).toThrow(`XLNC_TOKENS_UNEXPECTED_NONCE:${nonce}`);
+  }
+});
 
 test('XLNC follows the protocol catalog, rejects a changed asset or decimal scale', () => {
   expect(catalog.map(t => [t.tokenId, t.symbol, Number(t.decimals)])).toEqual([
