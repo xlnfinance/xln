@@ -86,18 +86,21 @@ const verifyAttestationRound = (
 const rebroadcastLocalAttestation = (
   context: ApplyEntityInputContext,
   priorRound: EntityReplica['jPrefixRound'],
+  merged: NonNullable<EntityReplica['jPrefixRound']>,
   authorityReplica: EntityReplica,
 ): void => {
   const { entityInput, entityOutbox, workingReplica } = context;
   const incoming = entityInput.jPrefixAttestations;
   if (!incoming) throw new Error('J_PREFIX_ATTESTATIONS_MISSING');
-  for (const [signerId, attestation] of incoming) {
+  for (const signerId of incoming.keys()) {
     const normalizedSignerId = signerId.trim().toLowerCase();
     if (normalizedSignerId !== workingReplica.signerId.trim().toLowerCase()) {
       continue;
     }
+    const normalized = merged.attestations.get(normalizedSignerId);
+    if (!normalized) continue;
     const previous = priorRound?.attestations.get(normalizedSignerId);
-    if (previous && canonicalConsensusValuesEqual(previous, attestation)) {
+    if (previous && canonicalConsensusValuesEqual(previous, normalized)) {
       continue;
     }
     for (const validatorId of authorityReplica.state.config.validators) {
@@ -105,7 +108,7 @@ const rebroadcastLocalAttestation = (
       entityOutbox.push({
         entityId: workingReplica.entityId,
         signerId: validatorId,
-        jPrefixAttestations: new Map([[normalizedSignerId, structuredClone(attestation)]]),
+        jPrefixAttestations: new Map([[normalizedSignerId, structuredClone(normalized)]]),
       });
     }
   }
@@ -192,6 +195,6 @@ export const handleJPrefixAttestations = (context: ApplyEntityInputContext): App
   // Watchers deliver this validator's already-signed local vote as input.
   // Compare against the pre-merge round: comparing after assignment makes the
   // new vote look like a duplicate and silently suppresses peer fanout.
-  rebroadcastLocalAttestation(context, priorRound, authorityReplica);
+  rebroadcastLocalAttestation(context, priorRound, merged, authorityReplica);
   return null;
 };

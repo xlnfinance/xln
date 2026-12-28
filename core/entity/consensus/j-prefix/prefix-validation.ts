@@ -1,5 +1,6 @@
 import {
   FinancialDataCorruptionError,
+  rejectUndefinedValues,
   rejectUnexpectedKeys,
   validateArray,
   validateMapInstance,
@@ -23,6 +24,7 @@ const validateClaim = (
   context: string,
 ): Record<string, unknown> => {
   const claim = validateObject(value, context);
+  rejectUndefinedValues(claim, context);
   for (const key of [
     'jurisdictionRef',
     'tipBlockHash',
@@ -44,6 +46,12 @@ const validateClaim = (
   validateArray(claim['blocks'], `${context}.blocks`).forEach((value, index) => {
     const item = `${context}.blocks[${index}]`;
     const block = validateObject(value, item);
+    rejectUnexpectedKeys(
+      block,
+      ['blockNumber', 'blockHash', 'eventsHash', 'events', 'disputeFinalizationEvidence', 'disputeFinalizationEvidenceHash'],
+      item,
+    );
+    rejectUndefinedValues(block, item);
     validateArray(block['events'], `${item}.events`);
     if (block['disputeFinalizationEvidence'] !== undefined) {
       validateArray(block['disputeFinalizationEvidence'], `${item}.disputeFinalizationEvidence`);
@@ -71,6 +79,7 @@ export const validateJPrefixAttestation = (
     ],
     context,
   );
+  rejectUndefinedValues(attestation, context);
   if (attestation['version'] !== 1) {
     throw new FinancialDataCorruptionError(`${context}.version must be 1`);
   }
@@ -115,6 +124,7 @@ export const validateJPrefixCertificate = (
     ],
     context,
   );
+  rejectUndefinedValues(certificate, context);
   if (certificate['version'] !== 1) {
     throw new FinancialDataCorruptionError(`${context}.version must be 1`);
   }

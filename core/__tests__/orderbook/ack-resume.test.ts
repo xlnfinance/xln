@@ -406,6 +406,21 @@ test('only a released debit with a live crossing schedules its indexed pair', as
   expect(releasedSamePairs(initial, committed, acknowledged)).toEqual([]);
 });
 
+test('releasedSamePairs wakes a crossed resting pair on an ACK for a pending frame with no debits and headroom > 0', async () => {
+  const { before, maker, book } = await crossed();
+  const pending = before.accounts.get(maker.id)?.pendingFrame;
+  assert(pending, 'Missing pending maker frame before ACK');
+  const noDebitBefore = createEntityFrameCandidateState(before);
+  const makerBefore = getTestAccountForWrite(noDebitBefore, maker.id);
+  makerBefore.pendingFrame = { ...pending, accountTxs: [{ type: 'add_delta', data: { tokenId: 1 } }] };
+  const noDebitAfter = createEntityFrameCandidateState(noDebitBefore);
+  const makerAfter = getTestAccountForWrite(noDebitAfter, maker.id);
+  makerAfter.pendingFrame = undefined;
+  expect(makerBefore.mempool.length).toBe(0);
+  expect(releasedSamePairs(noDebitBefore, noDebitAfter, new Map([[maker.id, pending.stateHash]]))).toEqual(['1/2']);
+  expect(book.orders.size).toBeGreaterThan(0);
+});
+
 // The worker executor keeps same-frame Account work out of `mempool` until the frame ends.
 test.each([0, 1])('a payment queued in the same frame takes its capacity before matching, workers=%d', async workers => {
   const { env, before, hub, maker, ask, input } = await crossed(offer => offer.wantAmount);

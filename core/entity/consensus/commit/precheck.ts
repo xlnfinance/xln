@@ -27,6 +27,12 @@ const locallyValidatedFrame = (replica: EntityReplica, frame: EntityFrame): Enti
     candidate => candidate?.height === frame.height && candidate.hash === frame.hash,
   ) ?? null;
 
+const rethrowNonRejectFailure = (error: unknown): void => {
+  if (error instanceof StorageFailureError || (error instanceof FailureDispositionError && error.disposition !== 'reject')) {
+    throw error;
+  }
+};
+
 const frameBodyAndLeaderMatchesLocalReplay = (
   replica: EntityReplica,
   localFrame: EntityFrame,
@@ -41,7 +47,8 @@ const frameBodyAndLeaderMatchesLocalReplay = (
   try {
     const recomputed = recomputeEntityFrameHash(replica.state.entityId, candidate);
     if (recomputed !== candidate.hash) return false;
-  } catch {
+  } catch (error) {
+    rethrowNonRejectFailure(error);
     return false;
   }
   // Leader certificates are not part of the frame hash. Require the exact
@@ -50,9 +57,7 @@ const frameBodyAndLeaderMatchesLocalReplay = (
   try {
     return canonicalConsensusValuesEqual(candidate.leader, localFrame.leader);
   } catch (error) {
-    if (error instanceof StorageFailureError || (error instanceof FailureDispositionError && error.disposition !== 'reject')) {
-      throw error;
-    }
+    rethrowNonRejectFailure(error);
     return false;
   }
 };

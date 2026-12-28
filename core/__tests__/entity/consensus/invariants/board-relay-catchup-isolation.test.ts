@@ -18,6 +18,10 @@ import { buildEntityHashesToSign } from '../../../../entity/consensus/input/hank
 import { registerSignerKey, signAccountFrame } from '../../../../account/crypto';
 import { applyEntityInput } from '../../../../entity/consensus';
 import { validateEntityLeaderCertificate, validateEntityLeaderVote, validateProposedEntityFrame } from '../../../../entity/consensus/frame/validation';
+import { validateJPrefixAttestation } from '../../../../entity/consensus/j-prefix/prefix-validation';
+import { handleJPrefixAttestations } from '../../../../entity/consensus/j-prefix/prefix-input';
+import { hashJPrefixAttestation } from '../../../../jurisdiction/machine/history/j-prefix-consensus';
+import { EMPTY_J_HISTORY_ROOT, canonicalJEventRangeHash } from '../../../../jurisdiction/machine/history-consensus';
 import { deriveEntityEncryptionPublicKey } from '../../../../entity/auth/crypto';
 import { generateLazyEntityId } from '../../../../entity/factory';
 import { FailureDispositionError, StorageFailureError } from '../../../../protocol/errors/failure-taxonomy';
@@ -316,6 +320,27 @@ test('selectPreparedFrameFromCertificate rejects bad participants/context before
   expect(() => selectPreparedFrameFromCertificate(env, replica.state, poisonTimeoutCert)).toThrow(storageErr);
   expect(entityContextReads).toBe(1);
 
+  // 6c. Opus R7 P3-2: handleLeaderTimeoutVote itself rethrows StorageFailureError raised from
+  // selectPreparedFrameFromCertificate -> validatePreparedFrameEvidence -> computeAuthorityBoardHash
+  // (never swallows it as LEADER_TIMEOUT_EVIDENCE_INVALID).
+  let runtimeSeedReads = 0;
+  const poisonEnv = new Proxy(env, {
+    get(target, prop, receiver) {
+      if (prop === 'runtimeSeed') {
+        runtimeSeedReads += 1;
+        throw storageErr;
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  await expect(handleLeaderTimeoutVote({
+    env: poisonEnv,
+    workingReplica: replica,
+    entityInput: { entityId, signerId: v2.id, leaderTimeoutVote: signedTimeoutVote },
+    entityOutbox: [],
+  } as never)).rejects.toBe(storageErr);
+  expect(runtimeSeedReads).toBe(1);
+
   // 7. R4 (Opus P3-3 / Astra P3-1): resolvePreparedFrameForRelay returns null (no proposal, pre-existing
   // lockedFrame untouched) when lockedQC conflicts — using valid raw-digest signatures!
   env.entityKeys?.set(`${entityId}:${v1.id}`, v1.wallet.privateKey);
@@ -587,4 +612,75 @@ test('R6 Neon P0-1 & P1-1: explicit undefined inside leader certificates/votes n
     entityOutbox: [],
   } as never);
   expect(directDupRes === null || directDupRes.outcome?.kind === 'rejected').toBe(true);
+});
+
+test('R8 Neon P1-1: explicit undefined and unexpected keys in jPrefixAttestations are rejected and never halt Runtime', async () => {
+  const v1 = makeSigner();
+  const v2 = makeSigner();
+  const entityId = generateLazyEntityId([v1.id, v2.id], 2n).toLowerCase();
+  const { env, replica } = makeBoardReplica(entityId, v1, [v1.id, v2.id], 2n);
+  registerSignerKey(env, v1.id, getBytes(v1.wallet.privateKey));
+  const zeroRoot = `0x${'00'.repeat(32)}`;
+  const jurisdictionRef = 'unconfigured';
+  const unsignedAtt = {
+    version: 1 as const,
+    entityId,
+    targetEntityHeight: 1,
+    parentFrameHash: 'genesis',
+    jurisdictionRef,
+    baseHeight: 1,
+    scannedThroughHeight: 1,
+    tipBlockHash: zeroRoot,
+    eventHistoryRoot: EMPTY_J_HISTORY_ROOT,
+    rangeHash: canonicalJEventRangeHash(jurisdictionRef, []),
+    blocks: [],
+    validatorId: v1.id,
+  };
+  const signature = await signAccountFrame(env, v1.id, hashJPrefixAttestation(unsignedAtt));
+  const validAtt = { ...unsignedAtt, signature };
+
+  expect(() => validateJPrefixAttestation({ ...validAtt, firstHash: undefined }, 'att')).toThrow('undefined');
+  expect(() => validateJPrefixAttestation({
+    ...validAtt,
+    blocks: [{ blockNumber: 1, blockHash: zeroRoot, eventsHash: zeroRoot, events: [], extra: 1 }],
+  }, 'att')).toThrow('unexpected key');
+  expect(() => validateJPrefixAttestation({
+    ...validAtt,
+    blocks: [{ blockNumber: 1, blockHash: zeroRoot, eventsHash: zeroRoot, events: [], disputeFinalizationEvidence: undefined }],
+  }, 'att')).toThrow('undefined');
+
+  const priorReplica: EntityReplica = {
+    ...replica,
+    state: {
+      ...replica.state,
+      lastFinalizedJHeight: 1,
+      jHistoryFinality: {
+        jurisdictionRef,
+        finalizedThroughHeight: 1,
+        tipBlockHash: zeroRoot,
+        eventHistoryRoot: EMPTY_J_HISTORY_ROOT,
+      },
+    },
+    jPrefixRound: {
+      targetEntityHeight: 1,
+      parentFrameHash: 'genesis',
+      jurisdictionRef,
+      baseHeight: 1,
+      attestations: new Map([[v1.id, validAtt]]),
+    },
+  };
+  const outbox: unknown[] = [];
+  const res = handleJPrefixAttestations({
+    env,
+    workingReplica: priorReplica,
+    entityInput: {
+      entityId,
+      signerId: v1.id,
+      jPrefixAttestations: new Map([[v1.id, { ...validAtt, firstHash: undefined } as never]]),
+      entityTxs: [{ type: 'chat', data: { from: v1.id, message: 'companion' } }],
+    },
+    entityOutbox: outbox,
+  } as never);
+  expect(res).toBeNull();
+  expect(outbox).toHaveLength(0);
 });
