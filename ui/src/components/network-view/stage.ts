@@ -6,7 +6,7 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { useGraphTheme } from '@xln/frontend/lib/network3d/model/graphPalette';
+import { applyGraphTheme } from '@xln/frontend/lib/network3d/model/graphPalette';
 import { GraphLabelLayer, type GraphSolid, type StageWindow } from '@xln/frontend/lib/network3d/model/graphLabels';
 import { createDaylight, createGraphRenderer, getGraphThemeColors, type GraphRenderer } from '@xln/frontend/lib/view/panels/graph3d/graph3d-renderer';
 import { stageType } from '@xln/frontend/lib/view/panels/graph3d/graph3d-stage';
@@ -93,7 +93,7 @@ export class NetworkStage {
 	show(scene: Scene, glideMs: number): void {
 		const grown = scene.key !== this.target?.key;
 		if (scene.theme !== this.target?.theme) {
-			useGraphTheme(scene.theme);
+			applyGraphTheme(scene.theme);
 			this.scene.background = new THREE.Color(getGraphThemeColors(scene.theme).background);
 			this.light.repaint();
 		}

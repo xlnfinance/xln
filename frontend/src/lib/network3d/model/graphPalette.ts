@@ -31,7 +31,7 @@ export type GraphTheme = keyof typeof THEMES;
 
 /** The colours in use: one table is on the screen at a time. */
 export const GRAPH_PALETTE: Palette = { ...PAPER };
-export const useGraphTheme = (theme: GraphTheme): void => { Object.assign(GRAPH_PALETTE, THEMES[theme]); };
+export const applyGraphTheme = (theme: GraphTheme): void => { Object.assign(GRAPH_PALETTE, THEMES[theme]); };
 
 export const cssColor = (color: number): string => `#${color.toString(16).padStart(6, '0')}`;
 
