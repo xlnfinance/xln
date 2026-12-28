@@ -22,36 +22,23 @@ const requireHash = (value: unknown, context: string): string => {
   return hash;
 };
 
-const requireAmount = (value: unknown, context: string, allowZero = false): bigint => {
-  if (typeof value !== 'bigint' || value < 0n || (!allowZero && value === 0n)) {
-    corrupt(context, allowZero ? 'must be a non-negative bigint' : 'must be a positive bigint');
-  }
-  return value as bigint;
-};
-
-const absAmount = (value: bigint): bigint => (value < 0n ? -value : value);
+const requirePositive = (value: unknown, context: string): bigint =>
+  typeof value === 'bigint' && value > 0n ? value : corrupt(context, 'must be a positive bigint');
 
 // HTLC payments and pulls reach ClauseEvaluator as SignedAmount
 // { bool negative; uint256 magnitude } and withdrawals as uint256. Live
 // admission bounds them the same way (htlc/lock.ts, settlement/pull.ts).
-const requireAssetAmount = (value: unknown, context: string): bigint => {
-  const amount = requireAmount(value, context);
-  if (amount > UINT256_MAX) corrupt(context, 'exceeds the uint256 asset domain');
-  return amount;
+const requireAssetAmount = (value: unknown, context: string): void => {
+  if (requirePositive(value, context) > UINT256_MAX) corrupt(context, 'exceeds the uint256 asset domain');
 };
 
-const requireSignedAssetAmount = (value: unknown, context: string): bigint => {
-  if (typeof value !== 'bigint' || value === 0n) {
-    corrupt(context, 'must be a non-zero bigint');
-  }
-  if (absAmount(value as bigint) > UINT256_MAX) corrupt(context, 'exceeds the SignedAmount domain');
-  return value as bigint;
+const requireSignedAssetAmount = (value: unknown, context: string): void => {
+  const amount = typeof value === 'bigint' && value !== 0n ? value : corrupt(context, 'must be a non-zero bigint');
+  if (amount > UINT256_MAX || amount < -UINT256_MAX) corrupt(context, 'exceeds the SignedAmount domain');
 };
 
-const requireTokenId = (value: unknown, context: string): number => {
-  const tokenId = requireBoundaryInteger(value, context, 1);
-  if (tokenId > TOKENS.MAX_TOKEN_ID) corrupt(context, 'exceeds canonical token range');
-  return tokenId;
+const requireTokenId = (value: unknown, context: string): void => {
+  if (requireBoundaryInteger(value, context, 1) > TOKENS.MAX_TOKEN_ID) corrupt(context, 'exceeds canonical token range');
 };
 
 const validateHtlcLock = (key: unknown, value: unknown, context: string): void => {
@@ -65,7 +52,7 @@ const validateHtlcLock = (key: unknown, value: unknown, context: string): void =
   const lockId = requireHash(lock['lockId'], `${context}.lockId`);
   if (key !== lockId) corrupt(context, 'Map key must equal lockId');
   requireHash(lock['hashlock'], `${context}.hashlock`);
-  requireAmount(lock['timelock'], `${context}.timelock`);
+  requirePositive(lock['timelock'], `${context}.timelock`);
   requireAssetAmount(lock['amount'], `${context}.amount`);
   requireTokenId(lock['tokenId'], `${context}.tokenId`);
   requireBoundaryInteger(lock['revealBeforeHeight'], `${context}.revealBeforeHeight`);
@@ -80,7 +67,7 @@ const validatePullBinding = (value: unknown, context: string): void => {
   const binding = validateObject(value, context);
   requireExactBoundaryKeys(
     binding,
-    ['orderId', 'routeHash', 'leg'],
+    [...PULL_BINDING_REQUIRED],
     HASHABLE_CROSS_J_PULL_BINDING_FIELDS.filter(field => !PULL_BINDING_REQUIRED.has(field)),
     `${context}.fields`,
   );

@@ -17,7 +17,6 @@ import {
   recoverAddressFromDigestSignature,
   signAccountFrame,
 } from '../account/crypto';
-import { compareStableText } from '../protocol/serialization';
 import { haltRuntimeFailure } from '../protocol/errors/failure-taxonomy';
 import { toUnixMs, unixMsToUnixSFloor } from '../protocol/units';
 import {
@@ -28,14 +27,17 @@ import {
   resolveSigningCertifiedBoardHash,
 } from '../jurisdiction/machine/board-registry';
 import {
+  addressEntityId,
   decodeHankoEnvelope,
   encodeHankoEnvelope,
+  hasCanonicalS,
   HankoValidationError,
   invalidHanko,
   packHankoSignatures,
   recoverHankoSignatures,
 } from './codec';
 import {
+  encodeBoardHanko,
   hashHankoBoardClaim,
   resolveHankoBoardDelays,
   verifyCanonicalHanko,
@@ -54,41 +56,16 @@ class CertifiedBoardAuthorityError extends Error {
  * faulty local process instead of misreporting its own bad digest as a remote
  * protocol rejection.
  */
-const requireLocalSigningDigest = (hash: string): Uint8Array => {
+const assertLocalSigningDigest = (hash: string): void => {
   if (!/^0x[0-9a-fA-F]{64}$/.test(hash)) {
     throw new Error(`LOCAL_SIGNING_DIGEST_INVALID:${hash}`);
   }
-  return ethers.getBytes(hash);
 };
-
-// Browser-compatible Buffer helpers - ALWAYS use manual hex parsing (Node Buffer.from can be broken in some envs)
-const bufferFrom = (data: string | Uint8Array | number[], encoding?: BufferEncoding): Buffer => {
-  // ALWAYS use manual parsing for hex to avoid browser Buffer bugs
-  if (typeof data === 'string' && encoding === 'hex') {
-    const cleaned = data.replace(/^0x/, '');
-    const bytes = Uint8Array.from(cleaned.match(/.{1,2}/g)?.map(byte => parseInt(byte, 16)) || []);
-    return bytes as Buffer;
-  }
-
-  // For other encodings, use Buffer if available
-  if (typeof Buffer !== 'undefined' && Buffer.from) {
-    if (typeof data === 'string') return Buffer.from(data, encoding);
-    return Buffer.from(data);
-  }
-
-  // Browser decoding path for non-hex input.
-  if (typeof data === 'string') {
-    return new TextEncoder().encode(data) as Buffer;
-  }
-  return new Uint8Array(data) as Buffer;
-};
-
-const normalizeAddress = (value: string): string | null => toLowerAddressOrNull(value);
 
 const publicKeyToAddress = (value: string): string | null => {
   const hex = value.startsWith('0x') ? value : `0x${value}`;
   if (hex.length === 42) {
-    return normalizeAddress(hex);
+    return toLowerAddressOrNull(hex);
   }
   if (hex.length === 130 || hex.length === 132) {
     try {
@@ -99,6 +76,10 @@ const publicKeyToAddress = (value: string): string | null => {
   }
   return null;
 };
+
+/** Address of a board validator, named by an address, a public key or a signer number of this Runtime. */
+const validatorAddress = (env: EntityRuntimeContext, signerId: string): string | null =>
+  publicKeyToAddress(signerId) ?? toLowerAddressOrNull(getSignerAddress(env, signerId) ?? '');
 
 export async function inspectHankoForHash(
   hankoBytes: HankoString,
@@ -194,14 +175,11 @@ const configuredSingleSignerShape = (
   signerAddress: string,
   config: ConsensusConfig,
 ): SingleSignerBoardShape => {
-  const validator = config.validators.length === 1 ? config.validators[0] ?? null : null;
-  const address = validator === null
-    ? null
-    : publicKeyToAddress(validator) ?? normalizeAddress(getSignerAddress(env, validator) ?? '');
-  const weight = validator === null
-    ? undefined
-    : buildCanonicalShareMap(config.shares).get(canonicalSignerKey(validator));
-  if (address !== signerAddress.toLowerCase() || weight === undefined) {
+  const validator = config.validators.length === 1 ? config.validators[0] : undefined;
+  const weight = validator !== undefined && validatorAddress(env, validator) === signerAddress.toLowerCase()
+    ? buildCanonicalShareMap(config.shares).get(canonicalSignerKey(validator))
+    : undefined;
+  if (weight === undefined) {
     throw new Error(`SINGLE_SIGNER_HANKO_SIGNER_OUTSIDE_BOARD: entityId=${entityId} signer=${signerAddress}`);
   }
   return { weight, threshold: config.threshold };
@@ -326,7 +304,6 @@ export function encodeSingleSignerEntityHankos(
     placeholders: [],
     packedSignatures: packHankoSignatures([toHankoSignature(signature)]),
     claims: [claim],
-    memberSignatures: [],
   }));
 }
 
@@ -338,7 +315,7 @@ export async function signEntityHashes(
   authorityState?: EntityState,
 ): Promise<HankoString[]> {
   const signatures = hashes.map(hash => {
-    requireLocalSigningDigest(hash);
+    assertLocalSigningDigest(hash);
     return signAccountFrame(env, signerId, hash);
   });
   return encodeSingleSignerEntityHankos(
@@ -387,23 +364,9 @@ const buildCanonicalShareMap = (shares: Record<string, bigint>): Map<string, big
   return result;
 };
 
-const assertExactBoardShares = (signerKeys: Set<string>, shares: Map<string, bigint>): void => {
-  for (const signerKey of signerKeys) {
-    if (!shares.has(signerKey)) {
-      throw new Error(`BUILD_QUORUM_HANKO_MISSING_SHARE: signerId=${signerKey}`);
-    }
-  }
-  for (const shareKey of shares.keys()) {
-    if (!signerKeys.has(shareKey)) {
-      throw new Error(`BUILD_QUORUM_HANKO_UNKNOWN_SHARE: signerId=${shareKey}`);
-    }
-  }
-};
-
 const resolveQuorumBoard = (
   env: EntityRuntimeContext,
   config: QuorumConfig,
-  getSignerAddress: (env: EntityRuntimeContext, signerId: string) => string | null,
 ): QuorumValidator[] => {
   if (typeof config.threshold !== 'bigint' || config.threshold <= 0n) {
     throw new Error('BUILD_QUORUM_HANKO_INVALID_THRESHOLD');
@@ -421,10 +384,18 @@ const resolveQuorumBoard = (
     signerKeys.add(signerKey);
     return { signerId, signerKey };
   });
-  assertExactBoardShares(signerKeys, shares);
+  const members = validatorIds.map(({ signerId, signerKey }) => {
+    const share = shares.get(signerKey);
+    if (share === undefined) throw new Error(`BUILD_QUORUM_HANKO_MISSING_SHARE: signerId=${signerKey}`);
+    return { signerId, signerKey, share };
+  });
+  for (const shareKey of shares.keys()) {
+    if (!signerKeys.has(shareKey)) throw new Error(`BUILD_QUORUM_HANKO_UNKNOWN_SHARE: signerId=${shareKey}`);
+  }
   const addresses = new Set<string>();
-  return validatorIds.map(({ signerId, signerKey }) => {
-    const address = publicKeyToAddress(signerId) ?? normalizeAddress(getSignerAddress(env, signerId) ?? '');
+  return members.map(member => {
+    const { signerId } = member;
+    const address = validatorAddress(env, signerId);
     if (!address) {
       throw new Error(`BUILD_QUORUM_HANKO_PLACEHOLDER_ADDRESS_MISSING: signerId=${signerId}`);
     }
@@ -432,11 +403,7 @@ const resolveQuorumBoard = (
       throw new Error(`BUILD_QUORUM_HANKO_DUPLICATE_VALIDATOR_ADDRESS: address=${address}`);
     }
     addresses.add(address);
-    const share = shares.get(signerKey);
-    if (share === undefined) {
-      throw new Error(`BUILD_QUORUM_HANKO_SHARE_MISSING: signerId=${signerId}`);
-    }
-    return { signerId, signerKey, address, share };
+    return { ...member, address };
   });
 };
 
@@ -448,7 +415,7 @@ const canonicalBoardHash = (
   entityId: ethers.ZeroHash as `0x${string}`,
   threshold,
   members: validators.map((validator) => ({
-    entityId: ethers.zeroPadValue(validator.address, 32).toLowerCase() as `0x${string}`,
+    entityId: addressEntityId(validator.address),
     weight: validator.share,
   })),
   delays: resolveHankoBoardDelays(delayInput),
@@ -459,9 +426,8 @@ export async function getEntityConfigBoardHash(
   env: EntityRuntimeContext,
   config: QuorumConfig,
 ): Promise<string> {
-  const { getSignerAddress } = await import('../account/crypto');
   return canonicalBoardHash(
-    resolveQuorumBoard(env, config, getSignerAddress),
+    resolveQuorumBoard(env, config),
     config.threshold,
     config.boardDelays,
   );
@@ -499,22 +465,22 @@ const assertQuorumBoardBinding = (
   }
 };
 
-const parseQuorumDigest = (hash: string): Buffer => {
+const parseQuorumDigest = (hash: string): Uint8Array => {
   if (!/^0x[0-9a-f]{64}$/i.test(hash)) {
     throw new Error(`BUILD_QUORUM_HANKO_INVALID_DIGEST: hash=${hash}`);
   }
-  return bufferFrom(hash.slice(2), 'hex');
+  return hexToBytes(hash);
 };
 
 const parseQuorumSignature = (
-  digest: Buffer,
+  digest: Uint8Array,
   validator: QuorumValidator,
   signature: string,
-): Buffer => {
+): Uint8Array => {
   if (!/^0x[0-9a-f]{130}$/i.test(signature)) {
     throw new Error(`BUILD_QUORUM_HANKO_INVALID_SIGNATURE_LENGTH: signerId=${validator.signerId}`);
   }
-  const bytes = bufferFrom(signature.slice(2), 'hex');
+  const bytes = hexToBytes(signature);
   const recovery = bytes[64];
   // Precommit signatures have one wire representation: signAccountFrame emits
   // recovery 0/1. Accepting 27/28 here would give the same vote two byte-level
@@ -522,9 +488,7 @@ const parseQuorumSignature = (
   if (recovery !== 0 && recovery !== 1) {
     throw new Error(`BUILD_QUORUM_HANKO_NON_CANONICAL_RECOVERY: signerId=${validator.signerId}`);
   }
-  const s = BigInt(`0x${signature.slice(66, 130)}`);
-  const secp256k1HalfOrder = BigInt('0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0');
-  if (s === 0n || s > secp256k1HalfOrder) {
+  if (!hasCanonicalS(bytes)) {
     throw new Error(`BUILD_QUORUM_HANKO_NON_CANONICAL_SIGNATURE: signerId=${validator.signerId}`);
   }
   const recovered = recoverAddressFromDigestSignature(digest, bytes.slice(0, 64), recovery);
@@ -534,9 +498,8 @@ const parseQuorumSignature = (
         `expected=${validator.address} recovered=${recovered ?? 'null'}`,
     );
   }
-  const packed = bufferFrom(bytes);
-  packed[64] = 27 + recovery;
-  return packed;
+  bytes[64] = 27 + recovery;
+  return bytes;
 };
 
 const encodeQuorumEntityId = (entityId: string): string => {
@@ -573,11 +536,10 @@ export async function buildQuorumHanko(
   authorityState?: EntityState,
 ): Promise<HankoString> {
   countOp('hanko.buildQuorumHanko');
-  const { getSignerAddress } = await import('../account/crypto');
   const digest = parseQuorumDigest(hash);
-  const validators = resolveQuorumBoard(env, config, getSignerAddress);
+  const validators = resolveQuorumBoard(env, config);
   const validatorsByKey = new Map(validators.map((validator) => [validator.signerKey, validator]));
-  const signaturesByKey = new Map<string, Buffer>();
+  const signaturesByKey = new Map<string, Uint8Array>();
   for (const entry of signatures) {
     const signerKey = canonicalSignerKey(entry.signerId);
     if (signaturesByKey.has(signerKey)) {
@@ -598,41 +560,15 @@ export async function buildQuorumHanko(
   }
   assertQuorumBoardBinding(env, entityId, config, validators, authorityState);
 
-  const byAddress = (left: QuorumValidator, right: QuorumValidator) =>
-    compareStableText(left.address, right.address);
-  const signingValidators = validators.filter((validator) => signaturesByKey.has(validator.signerKey)).sort(byAddress);
-  const nonSigningValidators = validators.filter((validator) => !signaturesByKey.has(validator.signerKey)).sort(byAddress);
-  const placeholders = nonSigningValidators.map((validator) => ethers.zeroPadValue(validator.address, 32).toLowerCase() as `0x${string}`);
-  const sigBuffers = signingValidators.map((validator) => {
-    const signature = signaturesByKey.get(validator.signerKey);
-    if (!signature) {
-      throw new Error(`BUILD_QUORUM_HANKO_SIGNATURE_MISSING: signerKey=${validator.signerKey}`);
-    }
-    return signature;
-  });
-  const packedSignatures = packHankoSignatures(sigBuffers);
-  const signerIndexes = new Map(signingValidators.map((validator, index) => [validator.signerKey, index]));
-  const placeholderIndexes = new Map(nonSigningValidators.map((validator, index) => [validator.signerKey, index]));
-  const entityIndexes = validators.map((validator) => {
-    const signerIndex = signerIndexes.get(validator.signerKey);
-    if (signerIndex !== undefined) return placeholders.length + signerIndex;
-    const placeholderIndex = placeholderIndexes.get(validator.signerKey);
-    if (placeholderIndex === undefined) {
-      throw new Error(`BUILD_QUORUM_HANKO_INDEX_MISSING: signerKey=${validator.signerKey}`);
-    }
-    return placeholderIndex;
-  });
-  return encodeHankoEnvelope({
-    placeholders,
-    packedSignatures,
-    claims: [{
-      entityId: encodeQuorumEntityId(entityId) as `0x${string}`,
-      entityIndexes: entityIndexes.map((value) => BigInt(value)),
-      weights: validators.map((validator) => validator.share),
-      threshold: config.threshold,
-      ...resolveHankoBoardDelays(config.boardDelays),
-    }],
-    memberSignatures: [],
+  return encodeBoardHanko({
+    entityId: encodeQuorumEntityId(entityId),
+    threshold: config.threshold,
+    delays: config.boardDelays,
+    members: validators.map(({ address, share, signerKey }) => ({
+      address,
+      share,
+      signature: signaturesByKey.get(signerKey),
+    })),
   });
 }
 
@@ -643,99 +579,71 @@ export async function assertEntityConfigBoardAuthority(
   config: QuorumConfig,
   authorityState: EntityState,
 ): Promise<void> {
-  const { getSignerAddress } = await import('../account/crypto');
-  const validators = resolveQuorumBoard(env, config, getSignerAddress);
+  const validators = resolveQuorumBoard(env, config);
   assertQuorumBoardBinding(env, entityId, config, validators, authorityState);
 }
 
-/**
- * Verify hanko signature for single hash with STRICT board validation
- * Returns entityId if valid, null if invalid
- *
- * @param hankoBytes - ABI-encoded HankoBytes
- * @param hash - Hash that was signed
- * @param expectedEntityId - REQUIRED: Entity that MUST have signed
- * @param env - Runtime access to immutable certified-board nodes
- * @param authority - Consensus callers bind an exact observer State/root;
- * profile/gossip discovery names the jurisdiction instead.
- */
-const isPreviousBoardGraceAllowed = (
-  record: Readonly<Pick<CertifiedBoardRecord, 'previousBoardHash' | 'previousBoardValidUntil' | 'previousBoardHash2' | 'previousBoardValidUntil2'>>,
+type CertifiedBoardAuthorityRecord = Readonly<Pick<
+  CertifiedBoardRecord,
+  | 'entityId'
+  | 'boardHash'
+  | 'previousBoardHash'
+  | 'previousBoardValidUntil'
+  | 'previousBoardHash2'
+  | 'previousBoardValidUntil2'
+  | 'boardEpoch'
+>>;
+
+/** Consensus callers bind an exact observer State/root; profile/gossip discovery names the jurisdiction instead. */
+type HankoAuthority = {
+  registeredBoardHash?: string;
+  allowPreviousBoard?: boolean;
+  /** Exact Entity-certified registry root for consensus verification. */
+  observerState?: EntityState;
+  /** Explicit jurisdiction scope for registered nested-Entity lookups outside observerState. */
+  jurisdiction?: Pick<JurisdictionConfig, 'chainId' | 'depositoryAddress' | 'entityRegistryAddress'>;
+  /** Compact record resolved from that exact root before isolate dispatch. */
+  certifiedBoardRecord?: CertifiedBoardAuthorityRecord;
+  /** Additional certified board records (e.g. nested registered Hanko entities) resolved before isolate dispatch. */
+  certifiedBoardRecords?: ReadonlyMap<string, CertifiedBoardAuthorityRecord>;
+  /** Parent Entity clock paired with `certifiedBoardRecord`. */
+  observerTimestamp?: number;
+};
+
+const isPreviousBoardInGrace = (
+  record: CertifiedBoardAuthorityRecord,
   reconstructedBoardHash: string,
-  entityTimestampSeconds: number | null,
-  allowPreviousBoard: boolean | undefined,
-): boolean =>
-  allowPreviousBoard !== false &&
-  entityTimestampSeconds !== null &&
-  (
-    (
-      record.previousBoardHash !== ethers.ZeroHash &&
-      reconstructedBoardHash === record.previousBoardHash &&
-      entityTimestampSeconds < record.previousBoardValidUntil
-    ) ||
-    (
-      record.previousBoardHash2 !== ethers.ZeroHash &&
-      reconstructedBoardHash === record.previousBoardHash2 &&
-      entityTimestampSeconds < record.previousBoardValidUntil2
-    )
-  );
+  timestampSeconds: number,
+): boolean => [
+  [record.previousBoardHash, record.previousBoardValidUntil] as const,
+  [record.previousBoardHash2, record.previousBoardValidUntil2] as const,
+].some(([boardHash, validUntil]) =>
+  boardHash !== ethers.ZeroHash && reconstructedBoardHash === boardHash && timestampSeconds < validUntil);
 
 export type HankoVerificationContext = CertifiedBoardNodeContext & {
   state?: EntityRuntimeContext['state'] | undefined;
 };
 
-export function verifyHankoForHashSync(
+type HankoCheck = { valid: boolean; entityId: string | null; usedPreviousBoard?: boolean };
+
+/** The canonical proof when the target Entity signed it under an accepted board; null when the peer's Hanko is invalid. */
+const verifyHankoAuthority = (
   hankoBytes: HankoString,
   hash: string,
   expectedEntityId: string,
   env?: HankoVerificationContext,
-  authority?: {
-    registeredBoardHash?: string;
-    allowPreviousBoard?: boolean;
-    /** Exact Entity-certified registry root for consensus verification. */
-    observerState?: EntityState;
-    /** Explicit jurisdiction scope for registered nested-Entity lookups outside observerState. */
-    jurisdiction?: Pick<JurisdictionConfig, 'chainId' | 'depositoryAddress' | 'entityRegistryAddress'>;
-    /** Compact record resolved from that exact root before isolate dispatch. */
-    certifiedBoardRecord?: Readonly<Pick<
-      CertifiedBoardRecord,
-      | 'entityId'
-      | 'boardHash'
-      | 'previousBoardHash'
-      | 'previousBoardValidUntil'
-      | 'previousBoardHash2'
-      | 'previousBoardValidUntil2'
-      | 'boardEpoch'
-    >>;
-    /** Additional certified board records (e.g. nested registered Hanko entities) resolved before isolate dispatch. */
-    certifiedBoardRecords?: ReadonlyMap<string, Readonly<Pick<
-      CertifiedBoardRecord,
-      | 'entityId'
-      | 'boardHash'
-      | 'previousBoardHash'
-      | 'previousBoardValidUntil'
-      | 'previousBoardHash2'
-      | 'previousBoardValidUntil2'
-      | 'boardEpoch'
-    >>>;
-    /** Parent Entity clock paired with `certifiedBoardRecord`. */
-    observerTimestamp?: number;
-  },
-): { valid: boolean; entityId: string | null; usedPreviousBoard?: boolean } {
+  authority?: HankoAuthority,
+): { verified: ReturnType<typeof verifyCanonicalHanko>; usedPreviousBoard: boolean } | null => {
   countOp('hanko.verifyHankoForHash');
   try {
     const expectedTarget = encodeQuorumEntityId(expectedEntityId);
     const certifiedRegisteredBoardHash = authority?.registeredBoardHash?.trim().toLowerCase() || null;
-    const resolveAuthorityRecord = (entityId: string) => {
+    const resolveAuthorityRecord = (entityId: string): CertifiedBoardAuthorityRecord | null => {
       const normalized = entityId.toLowerCase();
       const dispatched = authority?.certifiedBoardRecord;
-      if (dispatched && dispatched.entityId.toLowerCase() === normalized) {
-        return dispatched;
-      }
+      if (dispatched && dispatched.entityId.toLowerCase() === normalized) return dispatched;
       const dispatchedNested = authority?.certifiedBoardRecords?.get(normalized);
-      if (dispatchedNested) {
-        return dispatchedNested;
-      }
+      if (dispatchedNested) return dispatchedNested;
       if (!env) return null;
       if (authority?.observerState) {
         return resolveObserverCertifiedBoardRecord(
@@ -745,79 +653,58 @@ export function verifyHankoForHashSync(
         );
       }
       // Fail closed without a stack: the same number is another company on another network.
-      const stackState = env.state;
-      return authority?.jurisdiction && stackState
+      return authority?.jurisdiction && env.state
         ? resolveStackCertifiedRegisteredBoardRecord(
-            { infrastructure: env.infrastructure, state: stackState },
+            { infrastructure: env.infrastructure, state: env.state },
             entityId,
             authority.jurisdiction,
           )
         : null;
     };
-    if (certifiedRegisteredBoardHash && (env || authority?.certifiedBoardRecord)) {
-      const record = resolveAuthorityRecord(expectedEntityId);
-      if (!record || record.boardHash !== certifiedRegisteredBoardHash) {
+    const assertCurrentBoard = (entityId: string, record: CertifiedBoardAuthorityRecord | null): void => {
+      if (certifiedRegisteredBoardHash && record?.boardHash !== certifiedRegisteredBoardHash) {
         throw new CertifiedBoardAuthorityError(
-          `CERTIFIED_BOARD_AUTHORITY_CURRENT_MISMATCH:${expectedEntityId}:` +
+          `CERTIFIED_BOARD_AUTHORITY_CURRENT_MISMATCH:${entityId}:` +
           `expected=${certifiedRegisteredBoardHash}:received=${record?.boardHash ?? 'missing'}`,
         );
       }
+    };
+    if (certifiedRegisteredBoardHash && (env || authority?.certifiedBoardRecord)) {
+      assertCurrentBoard(expectedEntityId, resolveAuthorityRecord(expectedEntityId));
     }
-    const entityTimestampSeconds: number | null = authority?.observerState
-      ? unixMsToUnixSFloor(toUnixMs(authority.observerState.timestamp))
-      : authority?.observerTimestamp !== undefined
-        ? unixMsToUnixSFloor(toUnixMs(authority.observerTimestamp))
-      : env?.state
-        ? unixMsToUnixSFloor(toUnixMs(env.state.timestamp))
-        : null;
+    const clockMs = authority?.observerState?.timestamp ?? authority?.observerTimestamp ?? env?.state?.timestamp;
+    const timestampSeconds = clockMs === undefined ? null : unixMsToUnixSFloor(toUnixMs(clockMs));
     let usedPreviousBoard = false;
     const verified = verifyCanonicalHanko({
       hanko: hankoBytes,
       digest: hash,
       expectedTargetEntityId: expectedTarget,
       validateBoardAuthority: (entityId, reconstructedBoardHash) => {
-      const record = resolveAuthorityRecord(entityId);
-      if (!record) return false;
-      if (entityId === expectedTarget && certifiedRegisteredBoardHash && record.boardHash !== certifiedRegisteredBoardHash) {
-        throw new CertifiedBoardAuthorityError(
-          `CERTIFIED_BOARD_AUTHORITY_CURRENT_MISMATCH:${entityId}:` +
-          `expected=${certifiedRegisteredBoardHash}:received=${record.boardHash}`,
-        );
-      }
-      if (reconstructedBoardHash === record.boardHash) return true;
-      // Previous-board grace defaults ON to mirror Account.sol:1063, where it
-      // exists so that rotating a board cannot repudiate the evidence a
-      // counterparty already holds - see the trade-off recorded there.
-      //
-      // Callers on a *fresh money* path must opt out with
-      // `allowPreviousBoard: false`, because the jurisdiction verifies those
-      // with verifyCurrentHankoSignature (cooperative settlement at
-      // Account.sol:894, C2R at Account.sol:790). Accepting a retired board
-      // here would commit a bilateral state the chain then rejects, leaving the
-      // channel ahead of settled truth. Historical evidence — dispute proofs
-      // and already-issued Account ACK certificates — keeps the grace.
-      const allowedPrevious = isPreviousBoardGraceAllowed(
-        record,
-        reconstructedBoardHash,
-        entityTimestampSeconds,
-        authority?.allowPreviousBoard,
-      );
-      if (allowedPrevious) usedPreviousBoard = true;
-      return allowedPrevious;
+        const record = resolveAuthorityRecord(entityId);
+        if (!record) return false;
+        if (entityId === expectedTarget) assertCurrentBoard(entityId, record);
+        if (reconstructedBoardHash === record.boardHash) return true;
+        // Previous-board grace defaults ON to mirror Account.sol:1063, where it
+        // exists so that rotating a board cannot repudiate the evidence a
+        // counterparty already holds - see the trade-off recorded there.
+        //
+        // Callers on a *fresh money* path must opt out with
+        // `allowPreviousBoard: false`, because the jurisdiction verifies those
+        // with verifyCurrentHankoSignature (cooperative settlement at
+        // Account.sol:894, C2R at Account.sol:790). Accepting a retired board
+        // here would commit a bilateral state the chain then rejects, leaving the
+        // channel ahead of settled truth. Historical evidence — dispute proofs
+        // and already-issued Account ACK certificates — keeps the grace.
+        const allowed = authority?.allowPreviousBoard !== false && timestampSeconds !== null
+          && isPreviousBoardInGrace(record, reconstructedBoardHash, timestampSeconds);
+        if (allowed) usedPreviousBoard = true;
+        return allowed;
       },
     });
-    return {
-      valid: true,
-      entityId: verified.targetEntityId,
-      ...(usedPreviousBoard ? { usedPreviousBoard: true } : {}),
-    };
+    return { verified, usedPreviousBoard };
   } catch (error) {
-    if (error instanceof CertifiedBoardAuthorityError) {
-      throw error;
-    }
-    if (error instanceof HankoValidationError) {
-      return { valid: false, entityId: null };
-    }
+    if (error instanceof CertifiedBoardAuthorityError) throw error;
+    if (error instanceof HankoValidationError) return null;
     // Malformed peer Hanko is an expected authentication rejection above.
     // Resolver/storage/programming failures are local invariant faults: hiding
     // them as a bad signature would let validators continue from divergent
@@ -828,16 +715,21 @@ export function verifyHankoForHashSync(
       error,
     );
   }
+};
+
+/** Verify one Hanko over `hash` with strict board validation: `expectedEntityId` MUST be the signer. */
+export function verifyHankoForHashSync(...args: Parameters<typeof verifyHankoAuthority>): HankoCheck {
+  const checked = verifyHankoAuthority(...args);
+  if (!checked) return { valid: false, entityId: null };
+  return {
+    valid: true,
+    entityId: checked.verified.targetEntityId,
+    ...(checked.usedPreviousBoard ? { usedPreviousBoard: true } : {}),
+  };
 }
 
-export async function verifyHankoForHash(
-  hankoBytes: HankoString,
-  hash: string,
-  expectedEntityId: string,
-  env?: HankoVerificationContext,
-  authority?: Parameters<typeof verifyHankoForHashSync>[4],
-): Promise<{ valid: boolean; entityId: string | null; usedPreviousBoard?: boolean }> {
-  return verifyHankoForHashSync(hankoBytes, hash, expectedEntityId, env, authority);
+export async function verifyHankoForHash(...args: Parameters<typeof verifyHankoAuthority>): Promise<HankoCheck> {
+  return verifyHankoForHashSync(...args);
 }
 
 /** Non-throwing peer Hanko check for ancestor transport replay admission. */
@@ -872,31 +764,11 @@ export async function resolveHankoDefaultProposerSignerId(
   hash: string,
   expectedEntityId: string,
   env?: EntityRuntimeContext,
-  authority?: {
-    registeredBoardHash?: string;
-    allowPreviousBoard?: boolean;
-    observerState?: EntityState;
-    jurisdiction?: Pick<JurisdictionConfig, 'chainId' | 'depositoryAddress' | 'entityRegistryAddress'>;
-  },
+  authority?: HankoAuthority,
 ): Promise<string> {
   countOp('hanko.resolveHankoDefaultProposerSignerId');
-  const verified = await verifyHankoForHash(hankoBytes, hash, expectedEntityId, env, authority);
-  if (!verified.valid) {
-    invalidHanko(`HANKO_PROPOSER_AUTHORITY_INVALID:${expectedEntityId}`);
-  }
-  const inspection = await inspectHankoForHash(hankoBytes, hash);
-  const target = inspection.claims.at(-1);
-  const expectedTarget = encodeQuorumEntityId(expectedEntityId);
-  if (!target || target.entityId !== expectedTarget) {
-    invalidHanko(
-      `HANKO_PROPOSER_TARGET_MISMATCH:expected=${expectedTarget}:actual=${target?.entityId ?? 'missing'}`,
-    );
-  }
-  const firstMember = String(target.boardEntityIds[0] || '').toLowerCase();
-  if (!/^0x0{24}[0-9a-f]{40}$/.test(firstMember)) {
-    invalidHanko(`HANKO_PROPOSER_FIRST_MEMBER_INVALID:${firstMember || 'missing'}`);
-  }
-  const proposer = toLowerAddressOrNull(`0x${firstMember.slice(-40)}`);
-  if (!proposer) invalidHanko(`HANKO_PROPOSER_FIRST_MEMBER_INVALID:${firstMember || 'missing'}`);
-  return proposer;
+  const target = verifyHankoAuthority(hankoBytes, hash, expectedEntityId, env, authority)?.verified.claims.at(-1);
+  const firstMember = target?.members[0]?.entityId;
+  if (!firstMember) invalidHanko(`HANKO_PROPOSER_AUTHORITY_INVALID:${expectedEntityId}`);
+  return `0x${firstMember.slice(-40)}`;
 }

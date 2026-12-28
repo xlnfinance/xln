@@ -9,12 +9,7 @@
  * rejected/cleared separately if the settlement is no longer valid.
  */
 
-import type { EntityState, EntityInput } from '../../../types';
-import type { EntityRuntimeContext } from '../../../runtime-context';
-import type { JInput } from '../../../../jurisdiction/machine/input';
-import type { EntityTx } from '../../../../types/entity-tx';
 import { rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
-import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
 import { batchOpCount, hasJBatchWork } from '../../../../jurisdiction/machine/batch';
 import { createStructuredLogger, shortId } from '../../../../support/logger';
@@ -22,36 +17,28 @@ import { getEntityAccountForWrite } from '../../../state/persistent-account-map'
 import { applyEntityAccountEnvelopeUpdate } from '../../../account-envelope-update';
 import { requirePersistentAccountStateMap } from '../../../../account/state/persistent-state-map';
 import { openDisputeWork } from '../dispute/shared';
+import type { EntityTxHandler } from '../../apply';
 
 const jBatchActionLog = createStructuredLogger('entity.jbatch');
 
-export async function handleJClearBatch(
-  entityState: EntityState,
-  entityTx: Extract<EntityTx, { type: 'j_clear_batch' }>,
-  env: EntityRuntimeContext,
-  mutableFrameState = false,
-): Promise<{ newState: EntityState; outputs: EntityInput[]; jOutputs: JInput[] }> {
+export const handleJClearBatch: EntityTxHandler<'j_clear_batch'> = (newState, { data: { reason } }, env) => {
+  const { jBatchState } = newState;
   // A signed batch can still execute on-chain. Clearing it would erase the
   // evidence/latches required to reconcile its nonce and financial effects.
-  if (entityState.jBatchState?.sentBatch || (entityState.jBatchState?.recoveryBatches?.length ?? 0) > 0) {
+  if (jBatchState?.sentBatch || (jBatchState?.recoveryBatches?.length ?? 0) > 0) {
     throw rejectFailure('J_CLEAR_BATCH_PENDING', 'Cannot clear a sent or recovery batch awaiting reconciliation');
   }
-  const { reason } = entityTx.data;
-  const newState = prepareEntityTxState(entityState, mutableFrameState);
-  const outputs: EntityInput[] = [];
-  const jOutputs: JInput[] = [];
-
-  if (!newState.jBatchState) {
+  if (!jBatchState) {
     addMessage(newState, `⚠️ No jBatchState to clear`);
-    return { newState, outputs, jOutputs };
+    return { newState, outputs: [] };
   }
 
-  const oldBatchSize = batchOpCount(newState.jBatchState.batch);
+  const oldBatchSize = batchOpCount(jBatchState.batch);
   let resetSubmittedMarkers = 0;
 
   // Only the unsigned draft may be cleared.
-  newState.jBatchState.batch = openDisputeWork(newState, newState.jBatchState.batch);
-  newState.jBatchState.status = hasJBatchWork(newState.jBatchState) ? 'accumulating' : 'empty';
+  jBatchState.batch = openDisputeWork(newState, jBatchState.batch);
+  jBatchState.status = hasJBatchWork(jBatchState) ? 'accumulating' : 'empty';
 
   // Manual recovery: release stale "submitted" latches so hub can retry requests.
   for (const accountId of newState.accounts.keys()) {
@@ -77,12 +64,12 @@ export async function handleJClearBatch(
   const reasonMsg = reason ? ` (${reason})` : '';
   const resetMsg = resetSubmittedMarkers > 0 ? `; reset ${resetSubmittedMarkers} submitted rebalance marker(s)` : '';
   jBatchActionLog.debug('clear.completed', {
-    entity: shortId(entityState.entityId),
+    entity: shortId(newState.entityId),
     currentOps: oldBatchSize,
     resetSubmittedMarkers,
     reason: reason ?? '',
   });
   addMessage(newState, `🗑️ Cleared jBatch current=${oldBatchSize}${reasonMsg}${resetMsg}`);
 
-  return { newState, outputs, jOutputs };
-}
+  return { newState, outputs: [] };
+};

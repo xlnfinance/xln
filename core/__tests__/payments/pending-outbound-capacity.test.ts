@@ -256,23 +256,8 @@ describe('pending outbound payment capacity accounting', () => {
     const env = { quietRuntimeLogs: true } as any;
 
     const runFrame = async (fixture: ReturnType<typeof setupReplica>) => {
-      const r1 = await handleHtlcPayment(
-        fixture.state,
-        htlcTx,
-        env,
-        [],
-        true,
-        infra,
-        fixture.bookIntents.openSlot(),
-      );
-      const r2 = await handleDirectPaymentEntityTx(
-        env,
-        r1.newState,
-        directTx,
-        [],
-        true,
-        fixture.bookIntents.openSlot(),
-      );
+      const r1 = await handleHtlcPayment(fixture.state, htlcTx, env, { bookIntentSlot: fixture.bookIntents.openSlot(), candidateEffects: [], infraContext: infra });
+      const r2 = await handleDirectPaymentEntityTx(r1.newState, directTx, env, { bookIntentSlot: fixture.bookIntents.openSlot(), candidateEffects: [] });
       applyBookIntentProgram(r2.newState, fixture.bookIntents);
       return {
         root: computeCanonicalEntityConsensusStateHashCold(r2.newState),
@@ -310,15 +295,7 @@ describe('pending outbound payment capacity accounting', () => {
     };
     const hashlock1 = hashHtlcSecret(secret('12'));
     const prepared1 = makePreparedOrigin(tx1, hashlock1, 65_000n, hub, state.timestamp);
-    const res1 = await handleHtlcPayment(
-      state,
-      tx1,
-      env,
-      [],
-      true,
-      makeInfraContext(source, signerId, 1, [prepared1]),
-      bookIntents.openSlot(),
-    );
+    const res1 = await handleHtlcPayment(state, tx1, env, { bookIntentSlot: bookIntents.openSlot(), candidateEffects: [], infraContext: makeInfraContext(source, signerId, 1, [prepared1]) });
     applyBookIntentProgram(res1.newState, bookIntents);
     expect(res1.newState.paybook.entries.get(hashlock1)?.senderLockAmount).toBe(65_000n);
     expect(committedAvailableOutboundCapacity(res1.newState, hub, 1)).toBe(35_000n);
@@ -359,15 +336,7 @@ describe('pending outbound payment capacity accounting', () => {
     const hashlockExact = hashHtlcSecret(secret('14'));
     const preparedExact = makePreparedOrigin(txExact, hashlockExact, 35_000n, hub, res1.newState.timestamp);
     const bookIntents2 = createBookIntentProgram();
-    const res2 = await handleHtlcPayment(
-      res1.newState,
-      txExact,
-      env,
-      [],
-      true,
-      makeInfraContext(source, signerId, 2, [preparedExact]),
-      bookIntents2.openSlot(),
-    );
+    const res2 = await handleHtlcPayment(res1.newState, txExact, env, { bookIntentSlot: bookIntents2.openSlot(), candidateEffects: [], infraContext: makeInfraContext(source, signerId, 2, [preparedExact]) });
     applyBookIntentProgram(res2.newState, bookIntents2);
     expect(res2.newState.paybook.entries.get(hashlockExact)?.senderLockAmount).toBeUndefined();
     expect(committedAvailableOutboundCapacity(res2.newState, hub, 1)).toBe(0n);
@@ -396,15 +365,8 @@ describe('pending outbound payment capacity accounting', () => {
     const p2 = makePreparedOrigin(htlc2, hashHtlcSecret(secret('22')), 33_000n, hub, state.timestamp);
     const infra = makeInfraContext(source, signerId, 1, [p1, p2]);
 
-    const afterHtlc1 = await handleHtlcPayment(state, htlc1, env, [], true, infra, bookIntents.openSlot());
-    const directFit = await handleDirectPaymentEntityTx(
-      env,
-      afterHtlc1.newState,
-      { type: 'directPayment', data: { targetEntityId: hub, tokenId: 1, amount: 30_000n, route: [source, hub], deliveryMode: 'direct' } },
-      [],
-      true,
-      bookIntents.openSlot(),
-    );
+    const afterHtlc1 = await handleHtlcPayment(state, htlc1, env, { bookIntentSlot: bookIntents.openSlot(), candidateEffects: [], infraContext: infra });
+    const directFit = await handleDirectPaymentEntityTx(afterHtlc1.newState, { type: 'directPayment', data: { targetEntityId: hub, tokenId: 1, amount: 30_000n, route: [source, hub], deliveryMode: 'direct' } }, env, { bookIntentSlot: bookIntents.openSlot(), candidateEffects: [] });
     expect(directFit.accountTxs).toHaveLength(1);
     expect(() =>
       validatePreparedHtlcPayment(
@@ -490,15 +452,7 @@ describe('pending outbound payment capacity accounting', () => {
     };
     const hashlock = hashHtlcSecret(secret('41'));
     const prepared = makePreparedOrigin(tx, hashlock, 65_000n, hub, state.timestamp);
-    const res = await handleHtlcPayment(
-      state,
-      tx,
-      env,
-      [],
-      true,
-      makeInfraContext(source, signerId, 1, [prepared]),
-      bookIntents.openSlot(),
-    );
+    const res = await handleHtlcPayment(state, tx, env, { bookIntentSlot: bookIntents.openSlot(), candidateEffects: [], infraContext: makeInfraContext(source, signerId, 1, [prepared]) });
     applyBookIntentProgram(res.newState, bookIntents);
     // Before ACK: paybook reserves 65_000n.
     expect(committedAvailableOutboundCapacity(res.newState, hub, 1)).toBe(35_000n);
@@ -536,15 +490,7 @@ describe('pending outbound payment capacity accounting', () => {
       },
     };
     const bookIntentsReject = createBookIntentProgram();
-    const afterRejectOrigin = await handleHtlcPayment(
-      res.newState,
-      txReject,
-      env,
-      [],
-      true,
-      makeInfraContext(source, signerId, 2, [makePreparedOrigin(txReject, hashlockReject, 65_000n, hub, res.newState.timestamp)]),
-      bookIntentsReject.openSlot(),
-    );
+    const afterRejectOrigin = await handleHtlcPayment(res.newState, txReject, env, { bookIntentSlot: bookIntentsReject.openSlot(), candidateEffects: [], infraContext: makeInfraContext(source, signerId, 2, [makePreparedOrigin(txReject, hashlockReject, 65_000n, hub, res.newState.timestamp)]) });
     applyBookIntentProgram(afterRejectOrigin.newState, bookIntentsReject);
     expect(committedAvailableOutboundCapacity(afterRejectOrigin.newState, hub, 1)).toBe(35_000n);
     const effects: any[] = [];
@@ -1580,7 +1526,7 @@ describe('pending outbound payment capacity accounting', () => {
         deliveryMode: 'direct',
       },
     };
-    const leg1Res = await handleDirectPaymentEntityTx(env, state, leg1Direct, [], true, bookIntents.openSlot());
+    const leg1Res = await handleDirectPaymentEntityTx(state, leg1Direct, env, { bookIntentSlot: bookIntents.openSlot(), candidateEffects: [] });
     expect(leg1Res.accountTxs).toHaveLength(1);
     expect(committedAvailableOutboundCapacity(leg1Res.newState, hub, 1, {
       bookIntentSlot: bookIntents.openSlot(),
@@ -1628,7 +1574,7 @@ describe('pending outbound payment capacity accounting', () => {
         deliveryMode: 'direct',
       },
     };
-    const retryRes = await handleDirectPaymentEntityTx(env, state, retryDirect, [], true, retrySlot);
+    const retryRes = await handleDirectPaymentEntityTx(state, retryDirect, env, { bookIntentSlot: retrySlot, candidateEffects: [] });
     expect(retryRes.accountTxs).toHaveLength(1);
     expect(committedAvailableOutboundCapacity(retryRes.newState, hub, 1, {
       bookIntentSlot: retrySlot,

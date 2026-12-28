@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { expect, test } from 'bun:test';
 import type { EntityInput, EntityState } from '../../../entity/types';
 import { adoptMinedBatch, applyHankoBatchProcessedEvent, queueLocalJBatchBroadcast } from '../../../entity/tx/j-events-batch';
@@ -29,7 +30,7 @@ const setup = () => {
   const batch = () => state.jBatchState!;
   const requested = (outputs: EntityInput[]): Broadcast | undefined =>
     outputs.flatMap(output => output.entityTxs ?? []).find((tx): tx is Broadcast => tx.type === 'j_broadcast');
-  const send = async (tx: Broadcast): Promise<void> => void await handleJBroadcast(state, tx, env, true);
+  const send = async (tx: Broadcast): Promise<void> => void await handleJBroadcast(state, tx, env);
   return {
     state, env, send, requested,
     move: (amount: bigint) => batchAddReserveToReserve(batch(), PAYEE, 1, amount),
@@ -121,7 +122,7 @@ test('a signed batch that is withdrawn and sent again takes no unsigned move alo
   move(10n);
   await send(SIGNED);
   move(20n);
-  const { outputs } = await handleJAbortSentBatch(state, { type: 'j_abort_sent_batch', data: {} } as Extract<EntityTx, { type: 'j_abort_sent_batch' }>, env, true);
+  const { outputs } = await handleJAbortSentBatch(state, { type: 'j_abort_sent_batch', data: {} } as Extract<EntityTx, { type: 'j_abort_sent_batch' }>, env);
   await send(requested(outputs)!);
   expect(inFlight(state)).toEqual({ moves: [10n], reveals: 0 });
   await confirm();
@@ -131,7 +132,7 @@ test('a signed batch that is withdrawn and sent again takes no unsigned move alo
 
 const withdraw = async ({ state, env }: ReturnType<typeof setup>): Promise<EntityInput[]> => {
   const tx = { type: 'j_abort_sent_batch', data: { reason: 'no chain event', requeueToCurrent: true } } as const;
-  return (await handleJAbortSentBatch(state, tx, env, true)).outputs;
+  return (await handleJAbortSentBatch(state, tx, env)).outputs;
 };
 const PRICED: Broadcast = { type: 'j_broadcast', data: { feeOverrides: { maxFeePerGasWei: '30' } } };
 
@@ -195,7 +196,7 @@ test('money that a signed move still waits to spend cannot be promised again', a
   move(900n);
   reveal('61');
   await send(SIGNED);
-  const next = (amount: bigint) => handleR2R(state, { type: 'r2r', data: { toEntityId: PAYEE, tokenId: 1, amount } });
+  const next = async (amount: bigint) => handleR2R(createEntityFrameCandidateState(state), { type: 'r2r', data: { toEntityId: PAYEE, tokenId: 1, amount } });
   await expect(next(101n)).rejects.toThrow('Insufficient');
   expect(unsigned((await next(100n)).newState)).toEqual([100n]);
 });
@@ -212,7 +213,7 @@ test('a refused step in a signed batch makes no unsigned move leave', async () =
   const sent = state.jBatchState!.sentBatch!;
   sent.batch.counterDisputes.push(answer(CLOSED));
   await sendByItself();
-  await handleJBroadcast(state, { type: 'j_broadcast', data: { automatic: true } }, env, true);
+  await handleJBroadcast(state, { type: 'j_broadcast', data: { automatic: true } }, env);
   expect(unsigned(state)).toEqual([20n]);
   expect(inFlight(state)).toEqual({ moves: [10n], reveals: 0 });
 });

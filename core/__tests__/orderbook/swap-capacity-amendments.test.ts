@@ -127,7 +127,7 @@ test.each(vector.cases)('TS/Rust capacity amendment: $name', async row => {
     if (tx.type !== 'swap_resolve') throw new Error('unexpected tx');
     const account = accounts.get(accountId)!;
     const transition = beginAccountTransition(account);
-    expect((await handleSwapResolve(accountTransitionView(transition), tx, true, 2)).ok).toBe(true);
+    expect((await handleSwapResolve(accountTransitionView(transition), tx, true)).ok).toBe(true);
     publishAccountTransition(account, transition);
   }
   for (const [remote, account] of accounts) {

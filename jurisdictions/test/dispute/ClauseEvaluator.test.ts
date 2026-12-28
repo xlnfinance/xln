@@ -8,12 +8,11 @@ import { lendingExitAmount, settleLendingPayment } from "../../../core/protocol/
 import { isHtlcDeadlineExpired } from "../../../core/account/htlc-deadline.ts";
 import { isHtlcSecretEnforcementWindowClosed } from "../../../core/account/consensus/dispute/deadline-policy.ts";
 import { handleHtlcResolve } from "../../../core/account/tx/handlers/htlc/resolve.ts";
-import { applySwapResolveFinancials } from "../../../core/account/tx/handlers/swap/resolve/settlement.ts";
 import { beginAccountStateDraft } from "../../../core/account/state/account-state-draft.ts";
 import { createDefaultDelta } from "../../../core/account/state/delta.ts";
 import { PersistentAccountStateMap } from "../../../core/account/state/persistent-state-map.ts";
 import { hashHtlcSecret } from "../../../core/protocol/htlc/utils.ts";
-import { buildPositionalSwapFillBuckets } from "../../../core/protocol/transform/transformer-ordering";
+import { buildPositionalSwapFillBuckets } from "../../../core/__tests__/helpers/dispute/positional-swap-fills.ts";
 import { handleSwapResolve } from "../../../core/account/tx/handlers/swap/resolve/index.ts";
 import { asOfferId } from "../../../core/books/swap/swap-keys.ts";
 import { deriveSide } from "../../../core/books/swap/types.ts";
@@ -822,7 +821,9 @@ describe("ClauseEvaluator", function () {
           [2, { ...createDefaultDelta(2), collateral: 0n, ondelta: 0n }],
         ]),
         locks: PersistentAccountStateMap.empty("locks"),
-        swapOffers: PersistentAccountStateMap.empty("swapOffers"),
+        swapOffers: PersistentAccountStateMap.fromEntries("swapOffers", [["offer-credit-invariant", {
+          ...makeSwapOffer("offer-credit-invariant", true, 1, giveAmount, 2, wantAmount), maxFee: 0n, minNetReceive: wantAmount,
+        }]]),
         requestedRebalance: PersistentAccountStateMap.empty("requestedRebalance"),
         requestedRebalanceFeeState: PersistentAccountStateMap.empty("requestedRebalanceFeeState"),
       },
@@ -836,19 +837,25 @@ describe("ClauseEvaluator", function () {
     };
 
     // Cooperative TS refuses filling when counterparty has zero outCapacity in token 2.
-    const cooperative = applySwapResolveFinancials(
-      beginAccountStateDraft(replica).draft.state,
+    const cooperative = await handleSwapResolve(
+      beginAccountStateDraft(replica).draft,
       {
-        offer: makeSwapOffer("offer-credit-invariant", true, 1, giveAmount, 2, wantAmount),
-        offerId: "offer-credit-invariant",
-        cancelRemainder: false,
-        filledGive: giveAmount,
-        filledWant: wantAmount,
-        feeAmount: 0n,
+        type: "swap_resolve",
+        data: {
+          offerId: "offer-credit-invariant",
+          giveTokenId: 1,
+          wantTokenId: 2,
+          expectedRestingGiveAmount: giveAmount,
+          giveAmount,
+          wantAmount,
+          cancelRemainder: false,
+          feeAmount: 0n,
+        },
       },
-      [],
+      false,
     );
-    expect("rejection" in cooperative).to.equal(true);
+    expect(cooperative.ok).to.equal(false);
+    if (!cooperative.ok) expect(cooperative.rejection.kind).to.equal("exposure_capacity");
 
     // On-chain dispute: ClauseEvaluator.applySwap fills 100% without outCapacity view;
     // maker's secured token-1 collateral transfers to taker and token-2 shortfall becomes FIFO debt.
@@ -1187,7 +1194,6 @@ describe("ClauseEvaluator", function () {
           },
         },
         !c.makerIsLeft,
-        0,
       );
       if (tsRes.ok !== c.expectTsOk) throw new Error(`${c.label}: unexpected tsRes=${JSON.stringify(tsRes)}`);
       expect(tsRes.ok).to.equal(c.expectTsOk);

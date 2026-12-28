@@ -136,7 +136,7 @@ test('cross_pull_lock refuses before mutation and ends its order when a concurre
   expect(result.validTxs).toEqual([]);
   // The other half waits signed at the Hub, so a lock without room ends its order instead of waiting for room.
   expect(result.txsToRemove).toEqual([tx]);
-  expect(result.endedOpenings).toEqual([{ orderId: route.orderId, reason: 'no-money' }]);
+  expect(result.failed.endedOpenings).toEqual([{ orderId: route.orderId, reason: 'no-money' }]);
   expect(result.deferredTxCount).toBe(0);
   expect(account.state.pulls?.size ?? 0).toBe(0);
   expect(account.state.deltas.get(1)?.offdelta).toBe(0n);

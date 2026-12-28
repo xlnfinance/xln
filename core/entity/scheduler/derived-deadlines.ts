@@ -16,7 +16,8 @@ import { isSecretAckPendingPayment, type SecretAckPendingPayment } from '../../b
 
 import { compareStableText } from '../../protocol/serialization';
 import { canProcessAccountTxForDisputeStatus, isFrozenForDispute } from '../../account/consensus/dispute/policy';
-import type { HtlcLock, AccountReplica, AccountTx } from '../../types/account';
+import { uncommittedAccountTxs } from '../../account/input/mempool';
+import type { HtlcLock, AccountReplica } from '../../types/account';
 import { isSecretRevealUnderway } from '../../jurisdiction/machine/batch';
 
 type DerivedHtlcTimeout = ScheduledHookBase<'htlc_timeout', {
@@ -58,11 +59,9 @@ const secretAckTriggerAt = (state: EntityState, account: AccountReplica, entry: 
 
 // Only inspect queued transactions and downstream obligations for a lock that
 // can be due now or improve the earliest known wake.
-const isHtlcTimeoutHeld = (state: EntityState, accountId: string, account: AccountReplica, lock: HtlcLock): boolean => {
-  const resolvesLock = (tx: AccountTx): boolean => tx.type === 'htlc_resolve' && tx.data.lockId === lock.lockId;
-  return account.mempool.some(resolvesLock) || Boolean(account.pendingFrame?.accountTxs.some(resolvesLock))
+const isHtlcTimeoutHeld = (state: EntityState, accountId: string, account: AccountReplica, lock: HtlcLock): boolean =>
+  uncommittedAccountTxs(account).some(tx => tx.type === 'htlc_resolve' && tx.data.lockId === lock.lockId)
     || Boolean(paymentTimeoutHoldReason(state, accountId, lock.hashlock));
-};
 
 /**
  * A payment owed to us in an Account frozen for a dispute counts only if its secret is on chain before its deadline.
@@ -95,23 +94,25 @@ const htlcTimeoutAt = (lock: HtlcLock): number | null => {
 };
 
 /**
- * Every derived deadline of the Entity, optionally only those due by `now`.
- * Sorted by (`triggerAt`, id) — the same key the hook map drained by.
+ * Walk the derived deadlines whose time `isWanted` accepts. The time is asked first, because finding out whether an
+ * HTLC timeout is held reads the queue of its Account.
  *
  * A non-active Account (dispute preparing/disputed) has no Account tx
  * consumer: its `htlc_resolve` would be suppressed after the wake, so the
  * same past timelock would re-arm every Runtime frame for the whole dispute
  * window. Its locks contribute no deadline until on-chain finality owns them.
  */
-export const collectDerivedDeadlines = (state: EntityState, now?: number): DerivedDeadline[] => {
-  const due: DerivedDeadline[] = [];
+const visitDerivedDeadlines = (
+  state: EntityState,
+  isWanted: (triggerAt: number) => boolean,
+  visit: (deadline: DerivedDeadline) => void,
+): void => {
   for (const [accountId, account] of state.accounts.entries()) {
     if (!canProcessAccountTxForDisputeStatus(account.status)) continue;
     for (const lock of account.state.locks.values()) {
       const triggerAt = htlcTimeoutAt(lock);
-      if (triggerAt === null || (now !== undefined && triggerAt > now)) continue;
-      if (isHtlcTimeoutHeld(state, accountId, account, lock)) continue;
-      due.push({
+      if (triggerAt === null || !isWanted(triggerAt) || isHtlcTimeoutHeld(state, accountId, account, lock)) continue;
+      visit({
         id: `htlc-timeout:${lock.lockId}`,
         triggerAt,
         type: 'htlc_timeout',
@@ -122,51 +123,39 @@ export const collectDerivedDeadlines = (state: EntityState, now?: number): Deriv
   for (const entry of state.paybook.entries.values()) {
     if (!isSecretAckPendingPayment(entry)) continue;
     const triggerAt = secretDueAt(state, entry);
-    if (triggerAt === null || (now !== undefined && triggerAt > now)) continue;
-    due.push({
+    if (triggerAt === null || !isWanted(triggerAt)) continue;
+    visit({
       id: `htlc-secret-ack:${entry.hashlock}`,
       triggerAt,
       type: 'htlc_secret_ack_timeout',
       data: { hashlock: entry.hashlock, counterpartyEntityId: entry.inboundEntity },
     });
   }
-  for (const loan of state.lending?.loans.values() ?? []) {
-    if (loan.status !== 'active') continue;
-    if (now !== undefined && loan.dueAt > now) continue;
-    due.push({
-      id: `lending-overdue:${loan.loanId}`,
-      triggerAt: loan.dueAt,
-      type: 'lending_overdue',
-      data: { loanId: loan.loanId },
-    });
+  for (const { status, dueAt: triggerAt, loanId } of state.lending?.loans.values() ?? []) {
+    if (status !== 'active' || !isWanted(triggerAt)) continue;
+    visit({ id: `lending-overdue:${loanId}`, triggerAt, type: 'lending_overdue', data: { loanId } });
   }
-  for (const work of demandSavingsRenewals(state)) {
-    if (now !== undefined && work.triggerAt > now) continue;
-    if (work.tx.type !== 'lending_rate') throw new Error('LENDING_RENEWAL_TYPE');
-    due.push({ id: 'lending-renewal:' + work.tx.data.positionId, triggerAt: work.triggerAt,
-      type: 'lending_renewal', data: { positionId: work.tx.data.positionId } });
+  for (const { triggerAt, tx } of demandSavingsRenewals(state)) {
+    if (!isWanted(triggerAt)) continue;
+    if (tx.type !== 'lending_rate') throw new Error('LENDING_RENEWAL_TYPE');
+    const { positionId } = tx.data;
+    visit({ id: `lending-renewal:${positionId}`, triggerAt, type: 'lending_renewal', data: { positionId } });
   }
+};
+
+/**
+ * Every derived deadline of the Entity, optionally only those due by `now`.
+ * Sorted by (`triggerAt`, id) — the same key the hook map drained by.
+ */
+export const collectDerivedDeadlines = (state: EntityState, now = Infinity): DerivedDeadline[] => {
+  const due: DerivedDeadline[] = [];
+  visitDerivedDeadlines(state, triggerAt => triggerAt <= now, deadline => due.push(deadline));
   return due.sort(compareDeadlines);
 };
 
 /** Earliest derived deadline, or null when no payment is waiting on time. */
 export const earliestDerivedDeadline = (state: EntityState): number | null => {
   let earliest = Infinity;
-  for (const [accountId, account] of state.accounts.entries()) {
-    if (!canProcessAccountTxForDisputeStatus(account.status)) continue;
-    for (const lock of account.state.locks.values()) {
-      const triggerAt = htlcTimeoutAt(lock);
-      if (triggerAt !== null && triggerAt < earliest && !isHtlcTimeoutHeld(state, accountId, account, lock)) {
-        earliest = triggerAt;
-      }
-    }
-  }
-  for (const entry of state.paybook.entries.values()) {
-    if (isSecretAckPendingPayment(entry)) earliest = Math.min(earliest, secretDueAt(state, entry) ?? Infinity);
-  }
-  for (const loan of state.lending?.loans.values() ?? []) {
-    if (loan.status === 'active' && loan.dueAt < earliest) earliest = loan.dueAt;
-  }
-  for (const work of demandSavingsRenewals(state)) earliest = Math.min(earliest, work.triggerAt);
+  visitDerivedDeadlines(state, triggerAt => triggerAt < earliest, ({ triggerAt }) => { earliest = triggerAt; });
   return Number.isFinite(earliest) ? earliest : null;
 };

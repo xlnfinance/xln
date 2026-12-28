@@ -1,4 +1,4 @@
-import type { AccountInput, AccountReplica } from '../../../types/account';
+import type { AccountDisputeHanko, AccountInput, AccountReplica, AccountState } from '../../../types/account';
 import { createDisputeProofHashWithNonce } from '../../../protocol/dispute/proof-builder';
 import { safeStringify } from '../../../protocol/serialization';
 import { shortId } from '../../../support/logger';
@@ -31,8 +31,6 @@ export const hasStoredCounterpartyDispute = (account: AccountReplica): boolean =
 export const advanceCounterpartyBoardHankoRefresh = (
   account: AccountReplica,
   certifiedBoard: AccountInputSecurityContext['counterpartyCertifiedBoard'],
-  frameHeight: number,
-  frameHash: string,
   frameUsedPreviousBoard: boolean,
   validatedDisputeHanko: ValidatedCounterpartyDisputeHanko | undefined,
 ): void => {
@@ -51,12 +49,13 @@ export const advanceCounterpartyBoardHankoRefresh = (
   }
   account.counterpartyBoardHankoRefresh = {
     boardEpoch: certifiedBoard.boardEpoch,
-    frameHeight,
-    frameHash: frameHash.toLowerCase(),
+    frameHeight: account.currentFrame.height,
+    frameHash: account.currentFrame.stateHash.toLowerCase(),
   };
 };
 
-const verifyDisputeHankoAuthority = async (
+/** Whether the peer's board signed this hash. A replaced board counts only where the caller allows it. */
+export const verifyCounterpartyHanko = async (
   securityContext: AccountInputSecurityContext,
   hanko: string,
   expectedHash: string,
@@ -72,18 +71,22 @@ const verifyDisputeHankoAuthority = async (
       ? { registeredBoardHash, allowPreviousBoard }
       : { allowPreviousBoard },
   );
-  const valid = Boolean(
-    verified.valid && verified.entityId?.toLowerCase() === expectedEntityId.toLowerCase(),
-  );
+  const valid = verified.valid && verified.entityId?.toLowerCase() === expectedEntityId.toLowerCase();
   return { valid, usedPreviousBoard: valid && verified.usedPreviousBoard === true };
 };
 
-export type LocalDisputeDraft = {
-  hash: string;
-  nonce: number;
-  proofBodyHash: string;
-  proposerIsLeft: boolean;
-};
+/** A dispute proof of this side for its board to sign. Its Hanko comes when the Entity frame commits. */
+export const draftDisputeHanko = (
+  state: AccountState,
+  proofBodyHash: string,
+  proofNonce: number,
+  proposerIsLeft: boolean,
+): AccountDisputeHanko => ({
+  hash: createDisputeProofHashWithNonce(state, proofBodyHash, getAccountStateDomain(state), proofNonce, proposerIsLeft),
+  proofBodyHash,
+  proofNonce,
+  proposerIsLeft,
+});
 
 /**
  * Replace the unsigned local dispute draft as one transition.
@@ -95,12 +98,12 @@ export type LocalDisputeDraft = {
  */
 export const replaceLocalDisputeDraft = (
   account: AccountReplica,
-  draft: LocalDisputeDraft,
+  draft: AccountDisputeHanko,
 ): void => {
   delete account.currentDisputeProofHanko;
   account.currentDisputeHash = draft.hash;
   account.currentDisputeProofBodyHash = draft.proofBodyHash;
-  account.currentDisputeProofNonce = draft.nonce;
+  account.currentDisputeProofNonce = draft.proofNonce;
   account.currentDisputeProofProposerIsLeft = draft.proposerIsLeft;
 };
 
@@ -121,12 +124,9 @@ export const validateCounterpartyDisputeHanko = async (
   allowPreviousBoard = true,
 ): Promise<ValidatedCounterpartyDisputeHanko | undefined> => {
   if (!disputeHanko) return undefined;
-  if (!disputeHanko.hanko) {
-    throw new AccountInputEvidenceError(
-      'ACCOUNT_INPUT_DISPUTE_HANKO_INVALID',
-      `${context}:DISPUTE_HANKO_HANKO_MISSING`,
-    );
-  }
+  const invalid = (reason: string): AccountInputEvidenceError =>
+    new AccountInputEvidenceError('ACCOUNT_INPUT_DISPUTE_HANKO_INVALID', `${context}:${reason}`);
+  if (!disputeHanko.hanko) throw invalid('DISPUTE_HANKO_HANKO_MISSING');
   if (
     !/^0x[0-9a-fA-F]{64}$/.test(disputeHanko.hash)
     || !/^0x[0-9a-fA-F]{64}$/.test(disputeHanko.proofBodyHash)
@@ -135,10 +135,7 @@ export const validateCounterpartyDisputeHanko = async (
     || disputeHanko.proofNonce >= Number.MAX_SAFE_INTEGER - 1
     || typeof disputeHanko.proposerIsLeft !== 'boolean'
   ) {
-    throw new AccountInputEvidenceError(
-      'ACCOUNT_INPUT_DISPUTE_HANKO_INVALID',
-      `${context}:DISPUTE_HANKO_SHAPE_INVALID`,
-    );
+    throw invalid('DISPUTE_HANKO_SHAPE_INVALID');
   }
 
   // Every later proof and settlement nonce of ours goes above this one. A peer
@@ -149,10 +146,7 @@ export const validateCounterpartyDisputeHanko = async (
     getMinimumSafeSettlementNonce(account) + MAX_PEER_PROOF_NONCE_STEP,
   );
   if (disputeHanko.proofNonce > highestNonce) {
-    throw new AccountInputEvidenceError(
-      'ACCOUNT_INPUT_DISPUTE_HANKO_INVALID',
-      `${context}:DISPUTE_HANKO_NONCE_SKIPS_AHEAD: received=${disputeHanko.proofNonce} highest=${highestNonce}`,
-    );
+    throw invalid(`DISPUTE_HANKO_NONCE_SKIPS_AHEAD: received=${disputeHanko.proofNonce} highest=${highestNonce}`);
   }
 
   const expectedHash = createDisputeProofHashWithNonce(
@@ -163,38 +157,30 @@ export const validateCounterpartyDisputeHanko = async (
     disputeHanko.proposerIsLeft,
   );
   if (String(disputeHanko.hash).toLowerCase() !== expectedHash.toLowerCase()) {
-    throw new AccountInputEvidenceError(
-      'ACCOUNT_INPUT_DISPUTE_HANKO_INVALID',
-      `${context}:DISPUTE_HANKO_HASH_MISMATCH:${safeStringify({
-        kind: input.kind,
-        currentHeight: account.currentHeight,
-        pendingHeight: account.pendingFrame?.height ?? null,
-        inputHeight: accountInputAck(input)?.height ?? null,
-        newFrameHeight: accountInputProposal(input)?.frame.height ?? null,
-        localNonce: account.proofHeader.nextProofNonce,
-        signedNonce: disputeHanko.proofNonce,
-        proofBodyHash: disputeHanko.proofBodyHash,
-        expected: expectedHash,
-        received: disputeHanko.hash,
-        from: shortId(input.fromEntityId),
-        to: shortId(input.toEntityId),
-      })}`,
-    );
+    throw invalid(`DISPUTE_HANKO_HASH_MISMATCH:${safeStringify({
+      kind: input.kind,
+      currentHeight: account.currentHeight,
+      pendingHeight: account.pendingFrame?.height ?? null,
+      inputHeight: accountInputAck(input)?.height ?? null,
+      newFrameHeight: accountInputProposal(input)?.frame.height ?? null,
+      localNonce: account.proofHeader.nextProofNonce,
+      signedNonce: disputeHanko.proofNonce,
+      proofBodyHash: disputeHanko.proofBodyHash,
+      expected: expectedHash,
+      received: disputeHanko.hash,
+      from: shortId(input.fromEntityId),
+      to: shortId(input.toEntityId),
+    })}`);
   }
 
-  const { valid, usedPreviousBoard } = await verifyDisputeHankoAuthority(
+  const { valid, usedPreviousBoard } = await verifyCounterpartyHanko(
     securityContext,
     disputeHanko.hanko,
     expectedHash,
     input.fromEntityId,
     allowPreviousBoard,
   );
-  if (!valid) {
-    throw new AccountInputEvidenceError(
-      'ACCOUNT_INPUT_DISPUTE_HANKO_INVALID',
-      `${context}:DISPUTE_HANKO_HANKO_INVALID`,
-    );
-  }
+  if (!valid) throw invalid('DISPUTE_HANKO_HANKO_INVALID');
 
   return {
     hanko: disputeHanko.hanko,
@@ -218,85 +204,73 @@ export const storeCounterpartyDisputeHanko = (
   account.counterpartyDisputeProofBodyHash = disputeHanko.proofBodyHash;
 };
 
-export type LocalIssuedDisputeProof = Readonly<{
-  proofBodyHash?: string | undefined;
-  nonce?: number | undefined;
-  proposerIsLeft?: boolean | undefined;
-}>;
+type DisputeProofRank = Readonly<{ nonce: number; proposerIsLeft?: boolean | undefined }>;
 
-export const beatsDisputeProof = (
-  incoming: Readonly<{ nonce: number; proposerIsLeft: boolean }>,
-  existing: Readonly<{ nonce: number; proposerIsLeft?: boolean | undefined }>,
-): boolean =>
+/** Where the last proof that we signed stands on chain. */
+export const ownDisputeProofRank = (account: AccountReplica): DisputeProofRank => ({
+  nonce: Number(account.currentDisputeProofNonce ?? 0),
+  proposerIsLeft: account.currentDisputeProofProposerIsLeft,
+});
+
+/** Where the last proof that the peer signed for us stands on chain. */
+export const peerDisputeProofRank = (account: AccountReplica): DisputeProofRank => ({
+  nonce: Number(account.counterpartyDisputeProofNonce ?? 0),
+  proposerIsLeft: account.counterpartyDisputeProofProposerIsLeft,
+});
+
+export const beatsDisputeProof = (incoming: DisputeProofRank, existing: DisputeProofRank): boolean =>
   incoming.nonce > existing.nonce
-  || (incoming.nonce === existing.nonce && incoming.proposerIsLeft && existing.proposerIsLeft === false);
+  || (incoming.nonce === existing.nonce && incoming.proposerIsLeft === true && existing.proposerIsLeft === false);
 
+/** Why this peer proof, or its absence, does not cover a state with the expected proof body. */
 export const getDisputeHankoRequirementError = (
+  account: AccountReplica,
   expectedProofBodyHash: string | undefined,
-  previousCounterpartyProofBodyHash: string | undefined,
-  previousCounterpartyProofNonce: number | undefined,
-  jNonce: number,
   disputeHanko: ValidatedCounterpartyDisputeHanko | undefined,
-  localIssuedProof?: LocalIssuedDisputeProof,
-  previousCounterpartyProofProposerIsLeft?: boolean | undefined,
+  mustBeatOwnProof = true,
 ): string | undefined => {
   if (!expectedProofBodyHash) {
     return disputeHanko ? 'DISPUTE_HANKO_UNEXPECTED_WITHOUT_LOCAL_PROOF' : undefined;
   }
-  if (disputeHanko && disputeHanko.nonce <= jNonce) {
-    return `DISPUTE_HANKO_NONCE_ALREADY_FINALIZED: received=${disputeHanko.nonce} jNonce=${jNonce}`;
-  }
-  if (
-    disputeHanko
-    && previousCounterpartyProofNonce !== undefined
-    && disputeHanko.nonce < previousCounterpartyProofNonce
-  ) {
-    return `DISPUTE_HANKO_NONCE_REGRESSION: received=${disputeHanko.nonce} previous=${previousCounterpartyProofNonce}`;
-  }
-  if (
-    disputeHanko
-    && previousCounterpartyProofNonce !== undefined
-    && disputeHanko.nonce === previousCounterpartyProofNonce
-    && previousCounterpartyProofProposerIsLeft === true
-    && !disputeHanko.proposerIsLeft
-  ) {
-    return `DISPUTE_HANKO_NONCE_REGRESSION: received=(${disputeHanko.nonce},${String(disputeHanko.proposerIsLeft)}) previous=(${previousCounterpartyProofNonce},${String(previousCounterpartyProofProposerIsLeft)})`;
-  }
-  if (
-    disputeHanko
-    && previousCounterpartyProofNonce !== undefined
-    && disputeHanko.nonce === previousCounterpartyProofNonce
-    && previousCounterpartyProofBodyHash !== undefined
-    && disputeHanko.proofBodyHash.toLowerCase() !== previousCounterpartyProofBodyHash.toLowerCase()
-  ) {
-    return `DISPUTE_HANKO_NONCE_REUSE: nonce=${disputeHanko.nonce}`;
-  }
-  if (disputeHanko && disputeHanko.proofBodyHash.toLowerCase() !== expectedProofBodyHash.toLowerCase()) {
-    return `DISPUTE_HANKO_PROOFBODY_MISMATCH: expected=${expectedProofBodyHash} received=${disputeHanko.proofBodyHash}`;
+  const expectedBody = expectedProofBodyHash.toLowerCase();
+  const jNonce = Number(account.state.jNonce ?? 0);
+  const {
+    counterpartyDisputeProofBodyHash: previousBody,
+    counterpartyDisputeProofNonce: previousNonce,
+    counterpartyDisputeProofProposerIsLeft: previousIsLeft,
+  } = account;
+  if (disputeHanko) {
+    const { nonce, proposerIsLeft, proofBodyHash } = disputeHanko;
+    if (nonce <= jNonce) {
+      return `DISPUTE_HANKO_NONCE_ALREADY_FINALIZED: received=${nonce} jNonce=${jNonce}`;
+    }
+    if (previousNonce !== undefined && nonce < previousNonce) {
+      return `DISPUTE_HANKO_NONCE_REGRESSION: received=${nonce} previous=${previousNonce}`;
+    }
+    if (nonce === previousNonce && previousIsLeft === true && !proposerIsLeft) {
+      return `DISPUTE_HANKO_NONCE_REGRESSION: received=(${nonce},${String(proposerIsLeft)}) previous=(${previousNonce},${String(previousIsLeft)})`;
+    }
+    if (nonce === previousNonce && previousBody !== undefined && proofBodyHash.toLowerCase() !== previousBody.toLowerCase()) {
+      return `DISPUTE_HANKO_NONCE_REUSE: nonce=${nonce}`;
+    }
+    if (proofBodyHash.toLowerCase() !== expectedBody) {
+      return `DISPUTE_HANKO_PROOFBODY_MISMATCH: expected=${expectedProofBodyHash} received=${proofBodyHash}`;
+    }
   }
   // Security invariant (Account.sol:1392-1398): if we already signed a live
   // dispute proof for a different body, the peer holds that signature and can
   // start a dispute on-chain with it. Reject any new body unless the peer's
   // incoming dispute proof strictly supersedes our live local proof on-chain
   // (higher nonce, or equal nonce with LEFT beating RIGHT).
-  const localNonce = localIssuedProof?.nonce;
-  const localConflicts =
-    localIssuedProof?.proofBodyHash !== undefined
-    && localNonce !== undefined
-    && localNonce > jNonce
-    && expectedProofBodyHash.toLowerCase() !== localIssuedProof.proofBodyHash.toLowerCase();
-  if (localConflicts) {
-    if (!disputeHanko) {
-      return `DISPUTE_HANKO_REQUIRED_TO_SUPERSEDE_LOCAL_PROOF: localNonce=${localNonce}`;
-    }
-    if (!beatsDisputeProof(disputeHanko, { nonce: localNonce, proposerIsLeft: localIssuedProof.proposerIsLeft })) {
-      return `DISPUTE_HANKO_DOES_NOT_SUPERSEDE_LOCAL_PROOF: received=(${disputeHanko.nonce},${String(disputeHanko.proposerIsLeft)}) local=(${localNonce},${String(localIssuedProof.proposerIsLeft)})`;
+  const ownBody = account.currentDisputeProofBodyHash;
+  const own = ownDisputeProofRank(account);
+  if (mustBeatOwnProof && ownBody !== undefined && own.nonce > jNonce && expectedBody !== ownBody.toLowerCase()) {
+    if (!disputeHanko) return `DISPUTE_HANKO_REQUIRED_TO_SUPERSEDE_LOCAL_PROOF: localNonce=${own.nonce}`;
+    if (!beatsDisputeProof(disputeHanko, own)) {
+      return `DISPUTE_HANKO_DOES_NOT_SUPERSEDE_LOCAL_PROOF: received=(${disputeHanko.nonce},${String(disputeHanko.proposerIsLeft)}) local=(${own.nonce},${String(own.proposerIsLeft)})`;
     }
   }
-  const proofChanged = expectedProofBodyHash.toLowerCase()
-    !== previousCounterpartyProofBodyHash?.toLowerCase();
-  const proofNonceConsumed = Number(previousCounterpartyProofNonce ?? 0) <= jNonce;
-  if ((proofChanged || proofNonceConsumed) && !disputeHanko) {
+  if (!disputeHanko && (expectedBody !== previousBody?.toLowerCase() || Number(previousNonce ?? 0) <= jNonce)) {
     return `DISPUTE_HANKO_REQUIRED: proofBodyHash=${expectedProofBodyHash} jNonce=${jNonce}`;
   }
   return undefined;

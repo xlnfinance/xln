@@ -119,7 +119,7 @@ export const executeBroadcastOrderVectors = async () => Promise.all(cases.map(as
     lastBroadcast: 0, broadcastCount: 0, failedAttempts: 0, status: 'accumulating', entityNonce: 0,
     ...(row.ordinaryNext ? { ordinaryNext: true as const } : {}),
   };
-  const { newState } = await handleJBroadcast(state, { type: 'j_broadcast', data: row.automatic ? { automatic: true } : {} }, env, true);
+  const { newState } = await handleJBroadcast(state, { type: 'j_broadcast', data: row.automatic ? { automatic: true } : {} }, env);
   const after = newState.jBatchState;
   if (!after) throw new Error('BROADCAST_ORDER_BATCH_STATE_MISSING');
   return {

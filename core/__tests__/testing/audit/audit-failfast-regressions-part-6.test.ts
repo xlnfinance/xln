@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { applyEntityAccountEnvelopeUpdate } from "../../../entity/account-envelope-update";
 import { rejectFrozenAccountInput } from "../../../entity/tx/handlers/account/frozen-input";
 import { DEFAULT_SPREAD_DISTRIBUTION } from '../../../books/swap/types';
@@ -129,14 +130,10 @@ describe('audit fail-fast regressions', () => {
         referenceTokenId: 1, usdQuoteAuthorityEntityId: hubId, minTradeSize: 0n },
     } satisfies OrderbookExtState;
 
-    const result = await handlePrepareDispute(
-      hubState,
-      {
+    const result = await handlePrepareDispute(createEntityFrameCandidateState(hubState), {
         type: 'prepareDispute',
         data: { counterpartyEntityId: userId },
-      },
-      env,
-    );
+      }, env, { storageChanges: [] });
 
     const nextBook = result.newState.orderbookExt?.books.get(pairId);
     expect(nextBook ? getBookOrder(nextBook, namespacedOrderId) : null).toBeNull();
@@ -187,11 +184,7 @@ describe('audit fail-fast regressions', () => {
     state.accounts.set(sourceUser, account);
     state.crossJurisdictionSwaps = new Map([[offerId, { ...route, status: 'resting' as const }]]);
 
-    const result = await handlePrepareDispute(
-      state,
-      { type: 'prepareDispute', data: { counterpartyEntityId: sourceUser } },
-      env,
-    );
+    const result = await handlePrepareDispute(createEntityFrameCandidateState(state), { type: 'prepareDispute', data: { counterpartyEntityId: sourceUser } }, env, { storageChanges: [] });
 
     expect(result.outputs).toHaveLength(1);
     expect(result.outputs[0]).toMatchObject({
@@ -206,13 +199,13 @@ describe('audit fail-fast regressions', () => {
     });
 
     // The book filled half before it removed the row, and that notice has not arrived.
-    const afterAck = await handleCrossJurisdictionFillNoticeEntityTx(env, result.newState, {
+    const afterAck = await handleCrossJurisdictionFillNoticeEntityTx(createEntityFrameCandidateState(result.newState), {
       type: 'crossJurisdictionFillNotice',
       data: {
         orderId: offerId, fillSeq: 2,
         cumulativeExecutionSourceAmount: 500n, cumulativeExecutionTargetAmount: 1_000n, cancelRemainder: true,
       },
-    });
+    }, env);
     expect(afterAck.newState.crossJurisdictionSwaps?.get(offerId)).toMatchObject({
       status: 'clear_requested', fillSeq: 2, cumulativeFillRatio: 32_768,
       executionSourceAmount: 500n, executionTargetAmount: 1_000n,
@@ -269,14 +262,10 @@ describe('audit fail-fast regressions', () => {
         referenceTokenId: 1, usdQuoteAuthorityEntityId: hubId, minTradeSize: 0n },
     } satisfies OrderbookExtState;
 
-    const result = await handlePrepareDispute(
-      hubState,
-      {
+    const result = await handlePrepareDispute(createEntityFrameCandidateState(hubState), {
         type: 'prepareDispute',
         data: { counterpartyEntityId: userId, description: 'test-prepare' },
-      },
-      env,
-    );
+      }, env, { storageChanges: [] });
 
     const nextAccount = result.newState.accounts.get(userId)!;
     const nextBook = result.newState.orderbookExt?.books.get(pairId);
@@ -285,14 +274,10 @@ describe('audit fail-fast regressions', () => {
     expect(nextBook ? getBookOrder(nextBook, namespacedOrderId) : null).toBeNull();
     expect(result.newState.jBatchState?.batch.disputeStarts ?? []).toEqual([]);
 
-    const reentered = await handlePrepareDispute(
-      result.newState,
-      {
+    const reentered = await handlePrepareDispute(createEntityFrameCandidateState(result.newState), {
         type: 'prepareDispute',
         data: { counterpartyEntityId: userId, description: 'retry-prepare' },
-      },
-      env,
-    );
+      }, env, { storageChanges: [] });
     const reenteredAccount = reentered.newState.accounts.get(userId)!;
     expect(reenteredAccount.status).toBe('dispute_preparing');
     expect(reenteredAccount.disputePrepare?.reason).toBe('test-prepare');
@@ -309,7 +294,7 @@ describe('audit fail-fast regressions', () => {
     hubState.accounts.set(userId, makeProposalAccount([queued], hubId, userId));
     const prepare = { type: 'prepareDispute' as const, data: { counterpartyEntityId: userId } };
 
-    const { newState, outputs } = await handlePrepareDispute(hubState, prepare, env);
+    const { newState, outputs } = await handlePrepareDispute(createEntityFrameCandidateState(hubState), prepare, env, { storageChanges: [] });
     const open = openWritableEntityAccounts(newState).getForWrite(userId)!;
     expect(open.status).toBe('active');
     expect(open.disputePrepare).toBeUndefined();
@@ -322,7 +307,7 @@ describe('audit fail-fast regressions', () => {
 
     // Its signature arrives late: now the same command works.
     markPeerSigned(open);
-    const signed = await handlePrepareDispute(newState, prepare, env);
+    const signed = await handlePrepareDispute(createEntityFrameCandidateState(newState), prepare, env, { storageChanges: [] });
     expect(signed.newState.accounts.get(userId)?.status).toBe('dispute_preparing');
   });
 
@@ -368,19 +353,11 @@ describe('audit fail-fast regressions', () => {
       senderIsLeft: false, createdHeight: 1, createdTimestamp: hubState.timestamp,
     });
 
-    const prepared = await handlePrepareDispute(
-      hubState,
-      {
+    const prepared = await handlePrepareDispute(createEntityFrameCandidateState(hubState), {
         type: 'prepareDispute',
         data: { counterpartyEntityId: userId },
-      },
-      env,
-    );
-    const result = await handleDisputeStart(
-      prepared.newState,
-      { type: 'disputeStart', data: { counterpartyEntityId: userId } },
-      env,
-    );
+      }, env, { storageChanges: [] });
+    const result = await handleDisputeStart(createEntityFrameCandidateState(prepared.newState), { type: 'disputeStart', data: { counterpartyEntityId: userId } }, env);
 
     const nextAccount = result.newState.accounts.get(userId)!;
     expect(result.newState.jBatchState?.batch.disputeStarts ?? []).toEqual([]);
@@ -409,19 +386,11 @@ describe('audit fail-fast regressions', () => {
       createdTimestamp: hubState.timestamp,
     });
 
-    const prepared = await handlePrepareDispute(
-      hubState,
-      {
+    const prepared = await handlePrepareDispute(createEntityFrameCandidateState(hubState), {
         type: 'prepareDispute',
         data: { counterpartyEntityId: userId },
-      },
-      env,
-    );
-    const result = await handleDisputeStart(
-      prepared.newState,
-      { type: 'disputeStart', data: { counterpartyEntityId: userId } },
-      env,
-    );
+      }, env, { storageChanges: [] });
+    const result = await handleDisputeStart(createEntityFrameCandidateState(prepared.newState), { type: 'disputeStart', data: { counterpartyEntityId: userId } }, env);
 
     expect(readEntityFrameEventMessages(result.newState).some(msg => msg.includes('htlcAwaitingSecret'))).toBe(false);
     expect(readEntityFrameEventMessages(result.newState).some(msg => msg.includes('Missing stored counterparty proofBodyHash'))).toBe(true);
@@ -437,19 +406,11 @@ describe('audit fail-fast regressions', () => {
     markPeerSigned(account);
     hubState.accounts.set(userId, account);
 
-    const prepared = await handlePrepareDispute(
-      hubState,
-      {
+    const prepared = await handlePrepareDispute(createEntityFrameCandidateState(hubState), {
         type: 'prepareDispute',
         data: { counterpartyEntityId: userId },
-      },
-      env,
-    );
-    const result = await handleDisputeStart(
-      prepared.newState,
-      { type: 'disputeStart', data: { counterpartyEntityId: userId } },
-      env,
-    );
+      }, env, { storageChanges: [] });
+    const result = await handleDisputeStart(createEntityFrameCandidateState(prepared.newState), { type: 'disputeStart', data: { counterpartyEntityId: userId } }, env);
 
     expect(result.newState.jBatchState?.batch.disputeStarts ?? []).toEqual([]);
     expect(readEntityFrameEventMessages(result.newState).some(msg => msg.includes('argumentMempool:swap_resolve'))).toBe(false);
@@ -533,19 +494,11 @@ describe('audit fail-fast regressions', () => {
     hubState.accounts.set(userId, account);
     hubState.crossJurisdictionSwaps = new Map([[route.orderId, route]]);
 
-    const prepared = await handlePrepareDispute(
-      hubState,
-      {
+    const prepared = await handlePrepareDispute(createEntityFrameCandidateState(hubState), {
         type: 'prepareDispute',
         data: { counterpartyEntityId: userId },
-      },
-      env,
-    );
-    const result = await handleDisputeStart(
-      prepared.newState,
-      { type: 'disputeStart', data: { counterpartyEntityId: userId } },
-      env,
-    );
+      }, env, { storageChanges: [] });
+    const result = await handleDisputeStart(createEntityFrameCandidateState(prepared.newState), { type: 'disputeStart', data: { counterpartyEntityId: userId } }, env);
 
     expect(result.newState.jBatchState?.batch.disputeStarts ?? []).toEqual([]);
     expect(readEntityFrameEventMessages(result.newState).some(msg => msg.includes(`pendingFrame:${pendingHeight}`))).toBe(false);
@@ -620,11 +573,7 @@ describe('audit fail-fast regressions', () => {
       createdTimestamp: hubState.timestamp,
     });
 
-    const finalize = () => handleDisputeFinalize(
-      hubState,
-      { type: 'disputeFinalize', data: { counterpartyEntityId: userId } },
-      env,
-    );
+    const finalize = () => handleDisputeFinalize(createEntityFrameCandidateState(hubState), { type: 'disputeFinalize', data: { counterpartyEntityId: userId } }, env);
     // The secret may still appear, so nobody closes before the payment's deadline.
     expect((await finalize()).newState.jBatchState?.batch.disputeFinalizations ?? []).toEqual([]);
     hubState.timestamp = 1_700_000_021_000;
@@ -645,7 +594,7 @@ describe('audit fail-fast regressions', () => {
     expect(readEntityFrameEventMessages(result.newState).some(msg => msg.includes('htlcAwaitingSecret'))).toBe(false);
     expect(nextAccount.pendingFrame).toBeUndefined();
     expect(nextAccount.mempool).toEqual([]);
-    const duplicate = await handleDisputeFinalize(result.newState, {
+    const duplicate = await handleDisputeFinalize(createEntityFrameCandidateState(result.newState), {
       type: "disputeFinalize", data: { counterpartyEntityId: userId },
     }, env);
     expect(duplicate.newState.jBatchState?.batch.disputeFinalizations).toEqual([finalization]);

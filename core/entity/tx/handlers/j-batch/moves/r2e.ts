@@ -6,46 +6,22 @@
  * operation into the next J-batch. J-broadcast remains the only on-chain commit path.
  */
 
-import type { EntityInput, EntityState } from '../../../../types';
-import type { EntityTx } from '../../../../../types/entity-tx';
-import { prepareEntityTxState } from '../../../../state-clone';
 import { addMessage } from '../../../../frame-events';
 import { MalformedEntityFrameInputError } from '../../../processing/invariant-errors';
 import { batchAddReserveToExternal, initJBatch, reserveToExternalIssue } from '../../../../../jurisdiction/machine/batch';
-import { describeReserveIssue, getReserveCandidateIssue } from '../j-batch-reserve-admission';
+import { requireReserveForCandidate } from '../j-batch-reserve-admission';
+import type { EntityTxHandler } from '../../../apply';
 
-export async function handleR2E(
-  entityState: EntityState,
-  entityTx: Extract<EntityTx, { type: 'r2e' }>,
-  mutableFrameState = false,
-): Promise<{ newState: EntityState; outputs: EntityInput[] }> {
-  const { receivingEntity, tokenId, amount } = entityTx.data;
-  const newState = prepareEntityTxState(entityState, mutableFrameState);
-  const outputs: EntityInput[] = [];
+export const handleR2E: EntityTxHandler<'r2e'> = (newState, { type, data }) => {
+  const { receivingEntity, tokenId, amount } = data;
   const issue = reserveToExternalIssue(receivingEntity, tokenId, amount);
-  if (issue) throw new MalformedEntityFrameInputError('r2e', issue);
+  if (issue) throw new MalformedEntityFrameInputError(type, issue);
+  requireReserveForCandidate(newState, type, { type: 'reserveToExternalToken', receivingEntity, tokenId, amount });
 
-  const reserveIssue = getReserveCandidateIssue(entityState, {
-    type: 'reserveToExternalToken',
-    receivingEntity,
-    tokenId,
-    amount,
-  });
-  if (reserveIssue) {
-    const message = describeReserveIssue(reserveIssue);
-    addMessage(newState, message);
-    throw new MalformedEntityFrameInputError('r2e', message);
-  }
-
-  if (!newState.jBatchState) {
-    newState.jBatchState = initJBatch();
-  }
-
-  batchAddReserveToExternal(newState.jBatchState, receivingEntity, tokenId, amount);
+  batchAddReserveToExternal(newState.jBatchState ??= initJBatch(), receivingEntity, tokenId, amount);
   addMessage(
     newState,
     `📦 Queued R→E: ${amount} token ${tokenId} to ${receivingEntity.slice(-8)} (use jBroadcast to commit)`,
   );
-
-  return { newState, outputs };
-}
+  return { newState, outputs: [] };
+};

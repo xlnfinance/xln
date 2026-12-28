@@ -10,7 +10,7 @@ import { cloneIsolatedAccountTx } from '../../protocol/state/account-input-clone
 
 const shellLog = createStructuredLogger('entity.account.shell');
 
-const ACCOUNT_STATE_COLLECTIONS = [
+export const ACCOUNT_STATE_COLLECTIONS = [
   'deltas',
   'locks',
   'swapOffers',

@@ -238,10 +238,7 @@ export const applyEntityInputToReplica = async (
   const authorityOptions = resolveAccountAuthorityEntityStageOptions(env, {
     ownerEntityId: entityReplica.entityId,
     ownerSignerId: entityReplica.signerId,
-    ...(authorityOccurrence === undefined ? {} : { occurrence: authorityOccurrence }),
-    ...(trustedLocalRuntimeProtocol === undefined ? {} : { trustedLocalRuntimeProtocol }),
-    deferProposal,
-    ...(requiredEntityTxIndex === undefined ? {} : { requiredEntityTxIndex }),
+    occurrence: authorityOccurrence,
   });
   const applyStartedAt = getPerfMs();
   const entityStartedUs = nowMicros();

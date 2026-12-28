@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { describe, expect, test } from 'bun:test';
 import { deriveSignerAddressSync, signAccountFrame } from '../../../account/crypto';
 import { applyEntityInput } from '../../../entity/consensus';
@@ -313,7 +314,7 @@ describe('overlapping finalized J-range consensus', () => {
     expect(leaderAfterSecond.state.jBlockChain).toBeUndefined();
     expect(leaderAfterSecond.state.jHistoryFinality?.finalizedThroughHeight).toBe(12);
 
-    const replay = await applyJEvent(leaderAfterSecond.state, firstRange.data, env);
+    const replay = await applyJEvent(leaderAfterSecond.state, firstRange.data, env, { candidateEffects: [] });
     expect(replay.newState).toBe(leaderAfterSecond.state);
     expect(replay.accountTxs).toEqual([]);
     expect(replay.outputs).toEqual([]);

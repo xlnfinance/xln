@@ -139,8 +139,6 @@ type TokenizedAccountTx = AccountTx & {
   };
 };
 
-export { resolveAutoRebalanceFeePolicy };
-
 /**
  * Auto-rebalance is user-driven by soft limit; the hub never initiates it.
  * Pure skips emit nothing: a debug output per committed Account frame was

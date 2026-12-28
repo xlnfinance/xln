@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { hashHtlcSecret } from '../../../protocol/htlc/utils';
 import { initCrontab } from '../../../entity/scheduler';
 import { earliestDerivedDeadline } from '../../../entity/scheduler/derived-deadlines';
@@ -138,14 +139,14 @@ test.each(['none', 'ingress', 'seal'] as const)('review 2: Alice exits certified
           result.newState.crontabState!.hooks.get(`dispute-deadline:${bob.id}`)!.triggerAt);
         result.newState.timestamp = Math.max(result.newState.timestamp, due);
         const at = result.newState.timestamp;
-        const wake = await handleScheduledWakeEntityTx(env, result.newState, {
+        const wake = await handleScheduledWakeEntityTx(result.newState, {
           type: 'scheduledWake', data: { version: 1, proposerSignerId: signer, dueAt: due,
             jobs: collectDueScheduledWakeJobs(result.newState, at, true) },
-        }, false, createBookIntentProgram().openSlot());
+        }, env, { bookIntentSlot: createBookIntentProgram().openSlot(), manualBroadcastInInput: false });
         result.newState = wake.newState;
         const broadcastTx = wake.approvedEntityTxs?.find(tx => tx.type === 'j_broadcast');
         if (broadcastTx?.type !== 'j_broadcast') continue;
-        const broadcast = await handleJBroadcast(wake.newState, broadcastTx, env);
+        const broadcast = await handleJBroadcast(createEntityFrameCandidateState(wake.newState), broadcastTx, env);
         expect(broadcast.jOutputs).toHaveLength(1);
         result.newState = broadcast.newState;
         return;
@@ -154,7 +155,7 @@ test.each(['none', 'ingress', 'seal'] as const)('review 2: Alice exits certified
     if (secretAt !== 'none') {
       // The secret goes out at once, although the exit queued before it waits for the reveal deadline.
       if (result.newState.jBatchState!.batch.revealSecrets.length > 0) {
-        const broadcast = await handleJBroadcast(result.newState, { type: 'j_broadcast', data: {} }, env);
+        const broadcast = await handleJBroadcast(createEntityFrameCandidateState(result.newState), { type: 'j_broadcast', data: {} }, env);
         expect(broadcast.jOutputs).toHaveLength(1);
         result.newState = broadcast.newState;
       } else {
@@ -174,8 +175,8 @@ test.each(['none', 'ingress', 'seal'] as const)('review 2: Alice exits certified
     if (secretAt === 'none') {
       // The first exit never reaches the chain. It closes Alice's own unacknowledged frame, so state cannot draft it again.
       const abort = { type: 'j_abort_sent_batch', data: { requeueToCurrent: true } } as const;
-      result.newState = (await handleJAbortSentBatch(result.newState, abort, env)).newState;
-      result.newState = (await handleJBroadcast(result.newState, { type: 'j_broadcast', data: {} }, env)).newState;
+      result.newState = (await handleJAbortSentBatch(createEntityFrameCandidateState(result.newState), abort, env)).newState;
+      result.newState = (await handleJBroadcast(createEntityFrameCandidateState(result.newState), { type: 'j_broadcast', data: {} }, env)).newState;
     }
     const exit = await mineSent();
     expect(exit.batch.revealSecrets).toHaveLength(0);

@@ -1,6 +1,5 @@
 import { MalformedEntityFrameInputError } from '../../processing/invariant-errors';
-import { haltRuntimeFailure, rejectFailure } from "../../../../protocol/errors/failure-taxonomy";
-
+import { halt, refuse } from '../../processing/failures';
 import { deterministicEntityTimestamp } from '../../../../books/swap/cross-j/orderbook';
 import {
   cloneCrossJurisdictionRoute,
@@ -12,65 +11,36 @@ import { isCrossJurisdictionOpeningRoute } from '../../../../extensions/cross-j/
 import { validatePreparedCrossJurisdictionRoute } from '../../../../extensions/cross-j/prepared-route';
 import { buildCrossJurisdictionEntityOutput } from '../../j-events-htlc/cross-j-outputs';
 import {
-  isCrossJurisdictionRouteParticipant,
   isSameCrossJurisdictionOpening,
   mergeCrossJurisdictionRoute,
   validateCrossJurisdictionLocalBinding,
   validateCrossJurisdictionRouteTransition,
 } from '../../j-events-htlc/cross-jurisdiction-helpers';
+import { isCrossJurisdictionRouteParticipant } from '../../../../extensions/cross-j/boundary';
 import { crossJOpeningTimeError } from '../../../../extensions/cross-j/deadlines';
 import { LIMITS } from '../../../../config/constants';
 import { armCrossJurisdictionRoute, endCrossJurisdictionOpening, storeCrossJurisdictionRoute } from './route-lifetime';
 import { openingWithoutRoom } from '../../../../account/consensus/opening-refusal';
 import { normalizeEntityRef , findAccountKey } from '../../account-key';
-import { prepareEntityTxState } from '../../../state-clone';
+import { noteOnly, requireDefaultProposer, wakeLocalProposer } from '../../processing/results';
 import { ensureEntityCollectionCandidate } from '../../../state/persistent-collection-map';
 import { addMessage } from '../../../frame-events';
 import { safeStringify } from '../../../../protocol/serialization';
 import { assertCrossJurisdictionRouteTokensKnown, withoutRegistryEvidence } from './peer-route';
 import type { AccountTx } from '../../../../types/account';
-import type { CrossJurisdictionPullBinding, CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
-import type { EntityInput, EntityState } from '../../../types';
+import type { CrossJurisdictionOpeningRefusal, CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
+import type { EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
 import type { EntityTx } from '../../../../types/entity-tx';
-import type { ApplyEntityTxOptions } from '../../apply';
-import type { AccountTxTarget } from '../account';
+import type { EntityTxHandler, EntityTxReducerResult } from '../../apply';
 import {
   getCrossJurisdictionLocalUsdCapError,
   isCrossJurisdictionBookRiskRejection,
 } from '../../../../extensions/cross-j/orderbook';
 import { getPullLockAdmissionError } from '../../../../account/tx/handlers/settlement/pull';
 import { crossJurisdictionOrderTermsError } from '../../../../extensions/cross-j/market';
+import { uncommittedAccountTxs } from '../../../../account/input/mempool';
 import { queuedTokenDebit } from '../account/orderbook/same/pass';
-
-type EntityTxOf<T extends EntityTx['type']> = Extract<EntityTx, { type: T }>;
-
-type CrossJSetupResult = {
-  newState: EntityState;
-  outputs: EntityInput[];
-  accountTxs?: AccountTxTarget[];
-};
-
-/**
- * Registration and Account proposal are deliberately separate Entity frames.
- * Runtime observes the actually committed post-frame Account work index and
- * creates H+1 causally. Doing that here lost the wake between proposal and
- * final commit for multi-signer Entities.
- */
-const registeredAccountWork = (
-  state: EntityState,
-  accountTxs: AccountTxTarget[],
-): CrossJSetupResult => {
-  return {
-    newState: state,
-    accountTxs,
-    outputs: [],
-  };
-};
-
-
-const stateForEntityTx = (entityState: EntityState, options?: ApplyEntityTxOptions): EntityState =>
-  prepareEntityTxState(entityState, options?.mutableFrameState);
 
 const exactRouteBytes = (route: CrossJurisdictionSwapRoute): string =>
   safeStringify(cloneCrossJurisdictionRoute(route));
@@ -91,31 +61,30 @@ const authorizeCrossJurisdictionIntent = (
   env: EntityRuntimeContext,
   state: EntityState,
   route: CrossJurisdictionSwapRoute,
-  outputs: EntityInput[],
   role: 'source' | 'target',
-): CrossJSetupResult => {
+): EntityTxReducerResult => {
   if (route.status !== 'intent' || route.sourcePull || route.targetPull) {
-    throw rejectFailure("CROSS_J_USER_AUTH_INTENT_INVALID", `CROSS_J_USER_AUTH_INTENT_INVALID:${route.orderId}`);
+    throw refuse('CROSS_J_USER_AUTH_INTENT_INVALID', route.orderId);
   }
   const timeError = crossJOpeningTimeError(route, deterministicEntityTimestamp(state, env));
-  if (timeError) throw rejectFailure('CROSS_J_USER_AUTH_TIME', `CROSS_J_USER_AUTH_TIME:${route.orderId}:${timeError}`);
+  if (timeError) throw refuse('CROSS_J_USER_AUTH_TIME', route.orderId, timeError);
   if (role === 'source' && !findAccountKey(state, route.source.counterpartyEntityId)) {
-    throw rejectFailure('CROSS_J_USER_AUTH_ACCOUNT_MISSING', `CROSS_J_USER_AUTH_ACCOUNT_MISSING:${route.orderId}`);
+    throw refuse('CROSS_J_USER_AUTH_ACCOUNT_MISSING', route.orderId);
   }
   // Sibling-dispute fanout needs every participant's signer. Admitting a route
   // with a blank targetSignerId (or hub signer) lets DisputeStarted throw inside
   // j_event apply and permanently wedge the victim's watcher redelivery.
-  const sourceSignerId = normalizeEntityRef(route.sourceSignerId || '');
-  const sourceHubSignerId = normalizeEntityRef(route.sourceHubSignerId || '');
-  const targetHubSignerId = normalizeEntityRef(route.targetHubSignerId || '');
-  const targetSignerId = normalizeEntityRef(route.targetSignerId || '');
-  if (!sourceSignerId) throw rejectFailure("CROSS_J_SOURCE_SIGNER_MISSING", `CROSS_J_SOURCE_SIGNER_MISSING:${route.orderId}`);
-  if (!sourceHubSignerId) throw rejectFailure("CROSS_J_SOURCE_HUB_SIGNER_MISSING", `CROSS_J_SOURCE_HUB_SIGNER_MISSING:${route.orderId}`);
-  if (!targetHubSignerId) throw rejectFailure("CROSS_J_TARGET_HUB_SIGNER_MISSING", `CROSS_J_TARGET_HUB_SIGNER_MISSING:${route.orderId}`);
-  if (!targetSignerId) throw rejectFailure("CROSS_J_TARGET_SIGNER_MISSING", `CROSS_J_TARGET_SIGNER_MISSING:${route.orderId}`);
+  for (const [code, signerId] of [
+    ['CROSS_J_SOURCE_SIGNER_MISSING', route.sourceSignerId],
+    ['CROSS_J_SOURCE_HUB_SIGNER_MISSING', route.sourceHubSignerId],
+    ['CROSS_J_TARGET_HUB_SIGNER_MISSING', route.targetHubSignerId],
+    ['CROSS_J_TARGET_SIGNER_MISSING', route.targetSignerId],
+  ] as const) {
+    if (!normalizeEntityRef(signerId || '')) throw refuse(code, route.orderId);
+  }
   // Opening consumed the first permission. A second one would let the same Pulls lock again after their secrets are public.
   if (state.crossJurisdictionSwaps?.has(route.orderId)) {
-    throw rejectFailure('CROSS_J_USER_AUTH_ALREADY_OPENED', `CROSS_J_USER_AUTH_ALREADY_OPENED:${route.orderId}`);
+    throw refuse('CROSS_J_USER_AUTH_ALREADY_OPENED', route.orderId);
   }
   state.crossJurisdictionAuthorizations = ensureEntityCollectionCandidate(
     state.crossJurisdictionAuthorizations,
@@ -129,18 +98,8 @@ const authorizeCrossJurisdictionIntent = (
     // Identical auth is an honest retry (lost certified command / late hub).
     // Re-emit the source→hub prepare; do not absorb as a silent no-op.
   } else {
-    state.crossJurisdictionAuthorizations.set(
-      route.orderId,
-      cloneCrossJurisdictionRoute(route),
-    );
+    state.crossJurisdictionAuthorizations.set(route.orderId, cloneCrossJurisdictionRoute(route));
     armCrossJurisdictionRoute(state, route);
-  }
-  if (role === 'source') {
-    outputs.push(buildCrossJurisdictionEntityOutput(
-      route.source.counterpartyEntityId,
-      sourceHubSignerId,
-      [{ type: 'prepareCrossJurisdictionSwap', data: { route: cloneCrossJurisdictionRoute(route) } }],
-    ));
   }
   addMessage(
     state,
@@ -148,7 +107,14 @@ const authorizeCrossJurisdictionIntent = (
       ? `🌉 Cross-j swap ${route.orderId} auth retry re-emitted by ${role} user`
       : `🌉 Cross-j swap ${route.orderId} authorized by ${role} user`,
   );
-  return { newState: state, outputs };
+  return {
+    newState: state,
+    outputs: role === 'target' ? [] : [buildCrossJurisdictionEntityOutput(
+      route.source.counterpartyEntityId,
+      route.sourceHubSignerId,
+      [{ type: 'prepareCrossJurisdictionSwap', data: { route: cloneCrossJurisdictionRoute(route) } }],
+    )],
+  };
 };
 
 /** Why this user's Account may not leave one more order waiting for its Pulls, or null. */
@@ -171,19 +137,16 @@ const prepareRawCrossJurisdictionIntent = (
   env: EntityRuntimeContext,
   state: EntityState,
   route: CrossJurisdictionSwapRoute,
-  outputs: EntityInput[],
-): CrossJSetupResult => {
-  if (route.status !== 'intent') {
-    throw rejectFailure('CROSS_J_RAW_PREPARE_STATUS_INVALID', `CROSS_J_RAW_PREPARE_STATUS_INVALID:${route.orderId}:${route.status}`);
-  }
+): EntityTxReducerResult => {
+  const unchanged = { newState: state, outputs: [] };
+  const conflict = (code: string) =>
+    new MalformedEntityFrameInputError('prepareCrossJurisdictionSwap', `${code}:${route.orderId}`);
+  if (route.status !== 'intent') throw refuse('CROSS_J_RAW_PREPARE_STATUS_INVALID', route.orderId, route.status);
   assertCrossJurisdictionRouteTokensKnown(route);
   const refusal = crossJurisdictionOrderTermsError(route);
-  if (refusal) throw rejectFailure('CROSS_J_RAW_PREPARE_OFFER_INVALID', `CROSS_J_RAW_PREPARE_OFFER_INVALID:${refusal}`);
+  if (refusal) throw refuse('CROSS_J_RAW_PREPARE_OFFER_INVALID', refusal);
   const timeError = crossJOpeningTimeError(route, deterministicEntityTimestamp(state, env));
-  if (timeError) {
-    addMessage(state, `❌ Cross-j prepare ${route.orderId} blocked: ${timeError}`);
-    return { newState: state, outputs };
-  }
+  if (timeError) return noteOnly(state, `❌ Cross-j prepare ${route.orderId} blocked: ${timeError}`);
   const existing = state.crossJurisdictionSwaps?.get(route.orderId);
   if (
     existing
@@ -192,12 +155,12 @@ const prepareRawCrossJurisdictionIntent = (
     && !existing.targetPull
   ) {
     if (materializedIntentBytes(route, existing) !== exactRouteBytes(existing)) {
-      throw new MalformedEntityFrameInputError('prepareCrossJurisdictionSwap', `CROSS_J_RAW_PREPARE_CONFLICT:${route.orderId}`);
+      throw conflict('CROSS_J_RAW_PREPARE_CONFLICT');
     }
     // A certified retry can outlive the raw intent that Account dispute
     // start/finality cancelled. It carries no exposure and is absorbed only
     // when reconstructing the exact retired intent bytes.
-    return { newState: state, outputs };
+    return unchanged;
   }
   if (existing?.sourcePull || existing?.targetPull) {
     // A duplicate raw intent for a route this hub already materialized is an
@@ -228,164 +191,122 @@ const prepareRawCrossJurisdictionIntent = (
       // a route that actually advanced past `intent`, so it keeps retrying on
       // its own, and each retry is now a cheap no-op instead of a poisoned
       // commit phase.
-      addMessage(state, `🌉 Cross-j prepare ${route.orderId} already materialized; replay ignored`);
-      return { newState: state, outputs };
+      return noteOnly(state, `🌉 Cross-j prepare ${route.orderId} already materialized; replay ignored`);
     }
-    throw new MalformedEntityFrameInputError('prepareCrossJurisdictionSwap', `CROSS_J_RAW_PREPARE_AFTER_MATERIALIZATION:${route.orderId}`);
+    throw conflict('CROSS_J_RAW_PREPARE_AFTER_MATERIALIZATION');
   }
   if (existing) {
     if (exactRouteBytes(existing) !== exactRouteBytes(route)) {
-      throw new MalformedEntityFrameInputError('prepareCrossJurisdictionSwap', `CROSS_J_RAW_PREPARE_CONFLICT:${route.orderId}`);
+      throw conflict('CROSS_J_RAW_PREPARE_CONFLICT');
     }
-    return { newState: state, outputs };
+    return unchanged;
   }
   const placeError = waitingIntentPlaceError(state, route);
-  if (placeError) {
-    addMessage(state, `❌ Cross-j prepare ${route.orderId} blocked: ${placeError}`);
-    return { newState: state, outputs };
-  }
+  if (placeError) return noteOnly(state, `❌ Cross-j prepare ${route.orderId} blocked: ${placeError}`);
   storeCrossJurisdictionRoute(state, cloneCrossJurisdictionRoute(route));
-  const firstValidator = state.config.validators[0];
-  if (!firstValidator) throw haltRuntimeFailure("CROSS_J_SOURCE_HUB_PROPOSER_MISSING", `CROSS_J_SOURCE_HUB_PROPOSER_MISSING:${route.orderId}`);
-  outputs.push({ entityId: state.entityId, signerId: firstValidator, entityTxs: [] });
+  const outputs = wakeLocalProposer(state);
+  if (outputs.length === 0) throw halt('CROSS_J_SOURCE_HUB_PROPOSER_MISSING', route.orderId);
   addMessage(state, `🌉 Cross-j swap ${route.orderId} awaiting source-hub proposer commitments`);
   return { newState: state, outputs };
 };
 
 const prepareMaterializedCrossJurisdictionRoute = (
   state: EntityState,
-  preparedRoute: CrossJurisdictionSwapRoute,
-): CrossJSetupResult => {
-  const outputs: EntityInput[] = [];
-  const existing = state.crossJurisdictionSwaps?.get(preparedRoute.orderId);
-  const transitionError = validateCrossJurisdictionRouteTransition(existing, preparedRoute);
-  if (transitionError) {
-    addMessage(state, `❌ Cross-j prepare ${preparedRoute.orderId} blocked: ${transitionError}`);
-    return { newState: state, outputs };
-  }
-  const publicPreparedRoute = cloneCrossJurisdictionRoute(preparedRoute);
-  storeCrossJurisdictionRoute(state, mergeCrossJurisdictionRoute(existing, publicPreparedRoute));
-  const readyRoute = { ...cloneCrossJurisdictionRoute(publicPreparedRoute), status: 'resting' as const };
+  prepared: CrossJurisdictionSwapRoute,
+): EntityTxReducerResult => {
+  const { orderId, source, target, sourceHubSignerId, targetHubSignerId } = prepared;
+  const existing = state.crossJurisdictionSwaps?.get(orderId);
+  const transitionError = validateCrossJurisdictionRouteTransition(existing, prepared);
+  if (transitionError) return noteOnly(state, `❌ Cross-j prepare ${orderId} blocked: ${transitionError}`);
+  storeCrossJurisdictionRoute(state, mergeCrossJurisdictionRoute(existing, prepared));
   // Both Account legs originate in one committed Entity frame. Routing them
   // together prevents one sibling from observing a half-created swap.
+  const readyRoute = { ...cloneCrossJurisdictionRoute(prepared), status: 'resting' as const };
   const register: EntityTx = { type: 'registerCrossJurisdictionSwap', data: { route: readyRoute } };
-  outputs.push(
-    buildCrossJurisdictionEntityOutput(readyRoute.source.counterpartyEntityId, readyRoute.sourceHubSignerId, [register]),
-    buildCrossJurisdictionEntityOutput(readyRoute.target.entityId, readyRoute.targetHubSignerId, [register]),
-  );
-  addMessage(state, `🌉 Cross-j swap ${preparedRoute.orderId} paired source and target proposals requested by hub`);
-  return { newState: state, outputs };
+  addMessage(state, `🌉 Cross-j swap ${orderId} paired source and target proposals requested by hub`);
+  return {
+    newState: state,
+    outputs: [
+      buildCrossJurisdictionEntityOutput(source.counterpartyEntityId, sourceHubSignerId, [register]),
+      buildCrossJurisdictionEntityOutput(target.entityId, targetHubSignerId, [register]),
+    ],
+  };
 };
 
-export const handlePrepareCrossJurisdictionSwapEntityTx = (
-  env: EntityRuntimeContext,
-  entityState: EntityState,
-  entityTx: EntityTxOf<'prepareCrossJurisdictionSwap'>,
-  options?: ApplyEntityTxOptions,
-): CrossJSetupResult => {
+export const handlePrepareCrossJurisdictionSwapEntityTx: EntityTxHandler<'prepareCrossJurisdictionSwap'> = (
+  newState,
+  { type, data },
+  env,
+) => {
   // A same-stack route has no cross-J market; reject before storing an intent
   // whose later proposer materialization would otherwise halt the Runtime.
-  if (normalizeEntityRef(entityTx.data.route.source.jurisdiction) === normalizeEntityRef(entityTx.data.route.target.jurisdiction)) {
-    throw rejectFailure('DISTINCT_STACKS_REQUIRED');
+  if (normalizeEntityRef(data.route.source.jurisdiction) === normalizeEntityRef(data.route.target.jurisdiction)) {
+    throw refuse('DISTINCT_STACKS_REQUIRED');
   }
   let route: CrossJurisdictionSwapRoute;
-  const newState = stateForEntityTx(entityState, options);
-  const outputs: EntityInput[] = [];
   try {
-    route = withCanonicalCrossJurisdictionRouteHash(entityTx.data.route);
+    route = withCanonicalCrossJurisdictionRouteHash(data.route);
   } catch (error) {
-    addMessage(newState, `❌ Cross-j prepare invalid route: ${error instanceof Error ? error.message : String(error)}`);
-    return { newState, outputs };
+    return noteOnly(newState, `❌ Cross-j prepare invalid route: ${error instanceof Error ? error.message : String(error)}`);
   }
+  const { orderId } = route;
   // Account swap_offer forbids colons. Reject the signed intent before user
   // authorization: otherwise lock admission can survive an evicted offer and
   // leave a financial cohort that transport must refuse to publish.
-  if (route.orderId.includes(':')) {
-    throw new MalformedEntityFrameInputError('prepareCrossJurisdictionSwap', `CROSS_J_ORDER_ID_INVALID:${route.orderId}`);
-  }
-  const localEntityId = normalizeEntityRef(newState.entityId);
-  const sourceUserId = normalizeEntityRef(route.source.entityId);
-  const targetUserId = normalizeEntityRef(route.target.counterpartyEntityId);
-  const sourceHubId = normalizeEntityRef(route.source.counterpartyEntityId);
-  if (localEntityId !== sourceUserId && localEntityId !== targetUserId && localEntityId !== sourceHubId) {
-    addMessage(newState, `❌ Cross-j prepare ${route.orderId} wrong source hub`);
-    return { newState, outputs };
+  if (orderId.includes(':')) throw new MalformedEntityFrameInputError(type, `CROSS_J_ORDER_ID_INVALID:${orderId}`);
+  const local = normalizeEntityRef(newState.entityId);
+  const userRole = local === normalizeEntityRef(route.source.entityId) ? 'source'
+    : local === normalizeEntityRef(route.target.counterpartyEntityId) ? 'target' : undefined;
+  if (!userRole && local !== normalizeEntityRef(route.source.counterpartyEntityId)) {
+    return noteOnly(newState, `❌ Cross-j prepare ${orderId} wrong source hub`);
   }
   const bindingError = validateCrossJurisdictionLocalBinding(newState, route);
-  if (bindingError) {
-    addMessage(newState, `❌ Cross-j prepare ${route.orderId} blocked: ${bindingError}`);
-    return { newState, outputs };
+  if (bindingError) return noteOnly(newState, `❌ Cross-j prepare ${orderId} blocked: ${bindingError}`);
+  const isPrepared = route.sourcePull !== undefined;
+  if (isPrepared !== (route.targetPull !== undefined)) throw refuse('CROSS_J_PREPARED_PAYLOAD_PARTIAL', orderId);
+  if (userRole) {
+    if (isPrepared) throw refuse('CROSS_J_USER_AUTH_PREPARED_FORBIDDEN', orderId);
+    return authorizeCrossJurisdictionIntent(env, newState, route, userRole);
   }
-  const hasSourcePull = route.sourcePull !== undefined;
-  const hasTargetPull = route.targetPull !== undefined;
-  if (hasSourcePull !== hasTargetPull) {
-    throw rejectFailure('CROSS_J_PREPARED_PAYLOAD_PARTIAL', `CROSS_J_PREPARED_PAYLOAD_PARTIAL:${route.orderId}`);
-  }
-  if (localEntityId === sourceUserId || localEntityId === targetUserId) {
-    if (hasSourcePull) throw rejectFailure('CROSS_J_USER_AUTH_PREPARED_FORBIDDEN', `CROSS_J_USER_AUTH_PREPARED_FORBIDDEN:${route.orderId}`);
-    return authorizeCrossJurisdictionIntent(
-      env,
-      newState,
-      route,
-      outputs,
-      localEntityId === sourceUserId ? 'source' : 'target',
-    );
-  }
-  if (hasSourcePull) {
-    // Only the default proposer's materializeCrossJurisdictionSwap brings Pulls: here they would
-    // commit hub collateral to ladder secrets this Hub never derived.
-    addMessage(
-      newState,
-      `❌ Cross-j prepare ${route.orderId} rejected: prepared payloads require the hub proposer lane`,
-    );
-    return { newState, outputs };
-  }
-  return prepareRawCrossJurisdictionIntent(env, newState, route, outputs);
+  // Only the default proposer's materializeCrossJurisdictionSwap brings Pulls: here they would
+  // commit hub collateral to ladder secrets this Hub never derived.
+  return isPrepared
+    ? noteOnly(newState, `❌ Cross-j prepare ${orderId} rejected: prepared payloads require the hub proposer lane`)
+    : prepareRawCrossJurisdictionIntent(env, newState, route);
 };
 
 /** The proposer writes this command and may be late or wrong: that costs the command, never the Entity. */
 const storedIntentFor = (state: EntityState, route: CrossJurisdictionSwapRoute): CrossJurisdictionSwapRoute => {
   const existing = state.crossJurisdictionSwaps?.get(route.orderId);
   // The order was forgotten while this command waited for its frame.
-  if (!existing) throw rejectFailure('CROSS_J_MATERIALIZE_ROUTE_UNKNOWN', `CROSS_J_MATERIALIZE_ROUTE_UNKNOWN:${route.orderId}`);
+  if (!existing) throw refuse('CROSS_J_MATERIALIZE_ROUTE_UNKNOWN', route.orderId);
   const isIntent = existing.status === 'intent' || isCrossJurisdictionTerminalStatus(existing.status);
   if (!isIntent || existing.sourcePull || existing.targetPull) {
-    throw rejectFailure('CROSS_J_MATERIALIZE_INTENT_MISSING', `CROSS_J_MATERIALIZE_INTENT_MISSING:${route.orderId}`);
+    throw refuse('CROSS_J_MATERIALIZE_INTENT_MISSING', route.orderId);
   }
   // The stored intent may already be a newer order with the same id.
   if (materializedIntentBytes(route, existing) !== exactRouteBytes(existing)) {
-    throw rejectFailure('CROSS_J_MATERIALIZE_INTENT_MISMATCH', `CROSS_J_MATERIALIZE_INTENT_MISMATCH:${route.orderId}`);
+    throw refuse('CROSS_J_MATERIALIZE_INTENT_MISMATCH', route.orderId);
   }
   return existing;
 };
 
-const validateMaterialization = (state: EntityState, route: CrossJurisdictionSwapRoute): CrossJurisdictionSwapRoute => {
-  try {
-    return validatePreparedCrossJurisdictionRoute(state, route);
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    throw rejectFailure('CROSS_J_MATERIALIZE_ROUTE_INVALID', `CROSS_J_MATERIALIZE_ROUTE_INVALID:${route.orderId}:${detail}`);
-  }
-};
-
-export const handleMaterializeCrossJurisdictionSwapEntityTx = (
-  entityState: EntityState,
-  entityTx: EntityTxOf<'materializeCrossJurisdictionSwap'>,
-  options?: ApplyEntityTxOptions,
-): CrossJSetupResult => {
-  const expectedProposer = normalizeEntityRef(entityState.config.validators[0] || '');
-  const claimedProposer = normalizeEntityRef(entityTx.data.proposerSignerId);
-  if (!expectedProposer || claimedProposer !== expectedProposer) {
-    // A non-default board member's command: reject it, as clear.ts and Rust
-    // validate_materialize_proposer do, instead of halting every validator.
-    throw new MalformedEntityFrameInputError('materializeCrossJurisdictionSwap', `CROSS_J_MATERIALIZE_PROPOSER_INVALID:${claimedProposer || 'missing'}:${expectedProposer || 'missing'}`);
-  }
-  const existing = storedIntentFor(entityState, entityTx.data.route);
-  const newState = stateForEntityTx(entityState, options);
+export const handleMaterializeCrossJurisdictionSwapEntityTx: EntityTxHandler<'materializeCrossJurisdictionSwap'> = (
+  newState,
+  { type, data },
+) => {
+  requireDefaultProposer(newState, type, 'CROSS_J_MATERIALIZE_PROPOSER_INVALID', data.proposerSignerId);
+  const existing = storedIntentFor(newState, data.route);
   // An earlier J event of this frame may cancel the intent that input admission already materialized.
   if (existing.status !== 'intent') return { newState, outputs: [] };
-  const prepared = validateMaterialization(entityState, entityTx.data.route);
-  const capError = getCrossJurisdictionLocalUsdCapError(entityState, prepared);
+  let prepared: CrossJurisdictionSwapRoute;
+  try {
+    prepared = validatePreparedCrossJurisdictionRoute(newState, data.route);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw refuse('CROSS_J_MATERIALIZE_ROUTE_INVALID', data.route.orderId, detail);
+  }
+  const capError = getCrossJurisdictionLocalUsdCapError(newState, prepared);
   if (capError) {
     if (!isCrossJurisdictionBookRiskRejection(capError)) throw new Error(capError);
     // The source/book Hub is the single opening coordinator and owns the
@@ -399,112 +320,98 @@ export const handleMaterializeCrossJurisdictionSwapEntityTx = (
   return prepareMaterializedCrossJurisdictionRoute(newState, prepared);
 };
 
-/** The opening of one leg, for the Account between this Hub and the user of that leg. */
-const openingWork = (
-  state: EntityState,
-  route: CrossJurisdictionSwapRoute,
-  leg: CrossJurisdictionPullBinding['leg'],
-): AccountTxTarget & { tx: Extract<AccountTx, { type: 'cross_pull_lock' }> } => {
-  const user = leg === 'source' ? route.source.entityId : route.target.counterpartyEntityId;
-  const accountId = findAccountKey(state, user);
-  // The route's user picks this Hub, so a missing Account is its refusal.
-  if (!accountId) {
-    throw rejectFailure('CROSS_J_REGISTER_ACCOUNT_MISSING', `CROSS_J_REGISTER_ACCOUNT_MISSING:${route.orderId}:${user}`);
-  }
-  return { accountId, tx: { type: 'cross_pull_lock', data: { leg, route: cloneCrossJurisdictionRoute(route) } } };
-};
-
 const requireOpeningRoute = (incoming: CrossJurisdictionSwapRoute): void => {
   // The route hash covers no progress, so a Hub learns traded amounts from the book only.
-  if (!isCrossJurisdictionOpeningRoute(incoming)) {
-    throw rejectFailure('CROSS_J_REGISTER_ROUTE_NOT_OPENING', `CROSS_J_REGISTER_ROUTE_NOT_OPENING:${incoming.orderId}`);
-  }
+  if (!isCrossJurisdictionOpeningRoute(incoming)) throw refuse('CROSS_J_REGISTER_ROUTE_NOT_OPENING', incoming.orderId);
   // Preserve the typed peer refusal before the checks that need both legs.
   if (!incoming.sourcePull || !incoming.targetPull) {
-    throw rejectFailure('CROSS_J_REGISTER_OPENING_PULLS_MISSING', `CROSS_J_REGISTER_OPENING_PULLS_MISSING:${incoming.orderId}`);
+    throw refuse('CROSS_J_REGISTER_OPENING_PULLS_MISSING', incoming.orderId);
   }
 };
 
-export const handleRegisterCrossJurisdictionSwapEntityTx = (
+/** Why this Hub cannot lock its leg now, or undefined. The order then ends in both Hub Entities. */
+const hubOpeningRefusal = (
   env: EntityRuntimeContext,
-  entityState: EntityState,
-  entityTx: EntityTxOf<'registerCrossJurisdictionSwap'>,
-  options?: ApplyEntityTxOptions,
-): CrossJSetupResult => {
-  let route: CrossJurisdictionSwapRoute;
-  const newState = stateForEntityTx(entityState, options);
-  const incoming = entityTx.data.route;
+  state: EntityState,
+  route: CrossJurisdictionSwapRoute,
+  accountId: string,
+  tx: Extract<AccountTx, { type: 'cross_pull_lock' }>,
+): { error: string; reason: CrossJurisdictionOpeningRefusal } | undefined => {
+  const { leg } = tx.data;
+  const capError = getCrossJurisdictionLocalUsdCapError(state, route);
+  if (capError) {
+    if (!isCrossJurisdictionBookRiskRejection(capError)) throw new Error(capError);
+    return { error: capError, reason: 'above-limit' };
+  }
+  const account = state.accounts.get(accountId);
+  const pull = crossJurisdictionLegPull(route, leg);
+  if (!account || !pull) return undefined;
+  // Every opening and payment we queued earlier takes its capacity first.
+  const queued = uncommittedAccountTxs(account, env.accountAuthorityEntityStage?.stagedAccountTxs(accountId));
+  const reserved = queuedTokenDebit(account, queued, pull.tokenId, pull.signedAmount < 0n);
+  const error = getPullLockAdmissionError(account.state, tx, reserved);
+  return error ? { error, reason: openingWithoutRoom(leg) } : undefined;
+};
+
+/**
+ * Registration and Account proposal are deliberately separate Entity frames.
+ * Runtime observes the actually committed post-frame Account work index and
+ * creates H+1 causally. Doing that here lost the wake between proposal and
+ * final commit for multi-signer Entities.
+ */
+export const handleRegisterCrossJurisdictionSwapEntityTx: EntityTxHandler<'registerCrossJurisdictionSwap'> = (
+  newState,
+  { data: { route: incoming } },
+  env,
+): EntityTxReducerResult => {
   requireOpeningRoute(incoming);
+  let route: CrossJurisdictionSwapRoute;
   try {
     route = withoutRegistryEvidence(withCanonicalCrossJurisdictionRouteHash(incoming));
   } catch (error) {
-    addMessage(newState, `❌ Cross-j register invalid route: ${error instanceof Error ? error.message : String(error)}`);
-    return { newState, outputs: [] };
+    return noteOnly(newState, `❌ Cross-j register invalid route: ${error instanceof Error ? error.message : String(error)}`);
   }
-  if (!isCrossJurisdictionRouteParticipant(newState.entityId, route)) {
-    addMessage(newState, `❌ Cross-j register ${route.orderId} routed to non-participant entity`);
-    return { newState, outputs: [] };
+  const { orderId, source, target } = route;
+  if (!isCrossJurisdictionRouteParticipant(route, newState.entityId)) {
+    return noteOnly(newState, `❌ Cross-j register ${orderId} routed to non-participant entity`);
   }
   const bindingError = validateCrossJurisdictionLocalBinding(newState, route);
-  if (bindingError) {
-    addMessage(newState, `❌ Cross-j register ${route.orderId} blocked: ${bindingError}`);
-    return { newState, outputs: [] };
-  }
+  if (bindingError) return noteOnly(newState, `❌ Cross-j register ${orderId} blocked: ${bindingError}`);
   assertCrossJurisdictionRouteTokensKnown(route);
-  const localEntityId = normalizeEntityRef(newState.entityId);
-  const sourceHubEntityId = normalizeEntityRef(route.source.counterpartyEntityId);
-  const targetHubEntityId = normalizeEntityRef(route.target.entityId);
-  const existing = newState.crossJurisdictionSwaps?.get(route.orderId);
+  const existing = newState.crossJurisdictionSwaps?.get(orderId);
   // A route hash opens once: an Entity may already have forgotten one that can open no more.
   const transitionError = !existing
     ? crossJOpeningTimeError(route, newState.timestamp)
     : validateCrossJurisdictionRouteTransition(existing, route);
-  if (transitionError) {
-    addMessage(newState, `❌ Cross-j swap ${route.orderId} register blocked: ${transitionError}`);
-    return { newState, outputs: [] };
-  }
+  if (transitionError) return noteOnly(newState, `❌ Cross-j swap ${orderId} register blocked: ${transitionError}`);
   // A repeat changes nothing: the Pulls and the Account work of the first registration stand.
   if (existing && existing.status !== 'intent' && existing.status !== 'target_prepared') {
-    if (!isSameCrossJurisdictionOpening(existing, route)) {
-      throw rejectFailure('CROSS_J_REGISTER_OPENING_CONFLICT', `CROSS_J_REGISTER_OPENING_CONFLICT:${route.orderId}`);
-    }
+    if (!isSameCrossJurisdictionOpening(existing, route)) throw refuse('CROSS_J_REGISTER_OPENING_CONFLICT', orderId);
     return { newState, outputs: [] };
   }
-  const hubLeg = localEntityId === sourceHubEntityId ? 'source' : localEntityId === targetHubEntityId ? 'target' : undefined;
-  const opening = hubLeg && openingWork(newState, route, hubLeg);
-  const account = opening && newState.accounts.get(opening.accountId);
-  const pull = hubLeg && crossJurisdictionLegPull(route, hubLeg);
-  if (opening && hubLeg) {
-    const capError = getCrossJurisdictionLocalUsdCapError(newState, route);
-    if (capError) {
-      if (!isCrossJurisdictionBookRiskRejection(capError)) throw new Error(capError);
-      addMessage(newState, `❌ Cross-j register ${route.orderId} rejected before Account queue: ${capError}`);
-      storeCrossJurisdictionRoute(newState, mergeCrossJurisdictionRoute(existing, route));
-      return { newState, outputs: endCrossJurisdictionOpening(newState, route.orderId, 'above-limit') };
-    }
-  }
-  if (opening && account && pull) {
-    // Every opening and payment we queued earlier takes its capacity first.
-    const queued = [
-      ...(account.pendingFrame?.accountTxs ?? []),
-      ...account.mempool,
-      ...(env.accountAuthorityEntityStage?.stagedAccountTxs(opening.accountId) ?? []),
-    ];
-    const reserved = queuedTokenDebit(account, queued, pull.tokenId, pull.signedAmount < 0n);
-    const admissionError = getPullLockAdmissionError(account.state, opening.tx, reserved);
-    if (admissionError) {
-      addMessage(newState, `❌ Cross-j register ${route.orderId} rejected before Account queue: ${admissionError}`);
-      // The other Hub Entity may queue its half already, so both must know that the order is over.
-      storeCrossJurisdictionRoute(newState, mergeCrossJurisdictionRoute(existing, route));
-      return { newState, outputs: endCrossJurisdictionOpening(newState, route.orderId, openingWithoutRoom(opening.tx.data.leg)) };
-    }
-  }
-  storeCrossJurisdictionRoute(newState, mergeCrossJurisdictionRoute(existing, route));
-  addMessage(newState, `🌉 Cross-j swap ${route.orderId} registered`);
 
-  if (!opening) return { newState, outputs: [] };
-  if (hubLeg === 'source') {
+  const local = normalizeEntityRef(newState.entityId);
+  const leg = local === normalizeEntityRef(source.counterpartyEntityId) ? 'source'
+    : local === normalizeEntityRef(target.entityId) ? 'target' : undefined;
+  if (!leg) {
+    storeCrossJurisdictionRoute(newState, mergeCrossJurisdictionRoute(existing, route));
+    return noteOnly(newState, `🌉 Cross-j swap ${orderId} registered`);
+  }
+  const user = leg === 'source' ? source.entityId : target.counterpartyEntityId;
+  const accountId = findAccountKey(newState, user);
+  // The route's user picks this Hub, so a missing Account is its refusal.
+  if (!accountId) throw refuse('CROSS_J_REGISTER_ACCOUNT_MISSING', orderId, user);
+  const tx: AccountTx = { type: 'cross_pull_lock', data: { leg, route: cloneCrossJurisdictionRoute(route) } };
+  const refusal = hubOpeningRefusal(env, newState, route, accountId, tx);
+  // The other Hub Entity may queue its half already, so both must know that the order is over.
+  storeCrossJurisdictionRoute(newState, mergeCrossJurisdictionRoute(existing, route));
+  if (refusal) {
+    addMessage(newState, `❌ Cross-j register ${orderId} rejected before Account queue: ${refusal.error}`);
+    return { newState, outputs: endCrossJurisdictionOpening(newState, orderId, refusal.reason) };
+  }
+  addMessage(newState, `🌉 Cross-j swap ${orderId} registered`);
+  if (leg === 'source') {
     validatePreparedCrossJurisdictionRoute(newState, { ...cloneCrossJurisdictionRoute(route), status: 'target_prepared' });
   }
-  return registeredAccountWork(newState, [opening]);
+  return { newState, outputs: [], accountTxs: [{ accountId, tx }] };
 };

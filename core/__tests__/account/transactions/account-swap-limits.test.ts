@@ -73,7 +73,7 @@ describe('places for orders in one Account', () => {
     putTestAccountPull(account, 'source-paid', pull('paid-by-left', 'source', -1n));
     putTestAccountPull(account, 'target-paid', pull('target-only', 'target', -1n));
     const cancel = (offerId: string, byLeft: boolean) =>
-      handleSwapCancelRequest(account, { type: 'swap_cancel_request', data: { offerId } }, byLeft, 1);
+      handleSwapCancelRequest(account, { type: 'swap_cancel_request', data: { offerId } }, byLeft);
     expect(await cancel('paid-by-left', true)).toMatchObject({ ok: true });
     expect(message(await cancel('paid-by-left', false))).toBe('Only maker can cancel swap offer');
     expect(message(await cancel('target-only', true))).toBe('Offer target-only not found');

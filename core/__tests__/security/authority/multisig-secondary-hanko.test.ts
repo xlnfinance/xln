@@ -259,7 +259,7 @@ describe('multisig secondary Hanko production', () => {
     replaceLocalDisputeDraft(account, {
       hash: digest('c'),
       proofBodyHash: digest('d'),
-      nonce: 8,
+      proofNonce: 8,
     });
 
     expect(account.currentDisputeHash).toBe(digest('c'));

@@ -1,5 +1,6 @@
 import { toEntityId, toSignerId, type EntityId, type SignerId } from '../../../protocol/identity';
-import { nowMicros, recordPerfUs } from '../../../support/diagnostics/perf-ring';
+import { nowMicros } from '../../../support/diagnostics/perf-ring';
+import { recordNestedPerfUs } from '../frame/profile';
 import type {
   AccountAuthorityInputRequest,
   AccountAuthorityProposalRequest,
@@ -40,12 +41,6 @@ import { MalformedEntityFrameInputError, RefusedInputs } from '../../tx/processi
 import { refusedAccountInput } from '../../account/refused-input';
 import { FailureDispositionError, StorageFailureError } from '../../../protocol/errors/failure-taxonomy';
 
-const isPreRejectedInboundProposal = (
-  entityState: AccountAuthorityFrameBeginRequest['entityState'],
-  account: AccountAuthorityInputRequest['account'],
-  input: AccountInput,
-): boolean => Boolean(getInboundAccountProposalPreRejectError(entityState, account, input));
-
 const inboundGenesisPolicy = (
   created: ReturnType<AccountAuthorityFrameBeginRequest['createInboundAccount']>,
 ): AccountAuthorityInboundGenesisPolicy => {
@@ -67,11 +62,6 @@ const countFrameApplyPhase = (name: string, startedAt: number): void => {
   if (!OP_COUNTERS_ENABLED) return;
   countOp(`entity.phase.frameApply.authority.${name}`, 0, Math.round((getPerfMs() - startedAt) * 1_000));
 };
-
-type TypeScriptAccountExecutionCounts = Readonly<{
-  applyAccountInput: number;
-  proposeAccountFrame: number;
-}>;
 
 export type AccountAuthorityEntityOccurrence =
   | Readonly<{ kind: 'runtime-input'; inputIndex: number }>
@@ -143,9 +133,6 @@ type AccountAuthorityEntityParent = Readonly<{
   ownerSignerId: string;
   unsupportedEntityTxTypes: readonly EntityTx['type'][];
   occurrence: AccountAuthorityEntityOccurrence;
-  trustedLocalRuntimeProtocol?: 'cross-j' | 'account-work';
-  deferProposal: boolean;
-  requiredEntityTxIndex?: number;
 }>;
 
 export type AccountAuthorityEntityBatchInbound = AccountAuthorityEntityParent & Readonly<{
@@ -171,21 +158,11 @@ export type AccountAuthorityEntityBatchOutbound = AccountAuthorityEntityParent &
   materializeAccountIds: readonly string[];
 }>;
 
-interface AccountAuthorityEntityStage extends AccountAuthorityEntityStageCapability {
-  readonly ownerEntityId: EntityId;
-  readonly ownerSignerId: SignerId;
-  typeScriptExecutionCounts(): TypeScriptAccountExecutionCounts;
-  discard(): Promise<void>;
-}
-
 export type AccountAuthorityEntityStageOptions = Readonly<{
   ownerEntityId: string;
   ownerSignerId: string;
   provider: AccountAuthorityEntityStageProvider;
   occurrence: AccountAuthorityEntityOccurrence;
-  trustedLocalRuntimeProtocol?: 'cross-j' | 'account-work';
-  deferProposal: boolean;
-  requiredEntityTxIndex?: number;
 }>;
 
 export type AccountAuthorityEntityStageConfiguration = Readonly<{
@@ -193,18 +170,13 @@ export type AccountAuthorityEntityStageConfiguration = Readonly<{
   accountAuthorityEntityStageProvider?: AccountAuthorityEntityStageProvider | undefined;
 }>;
 
-export type AccountAuthorityEntityTransition = Readonly<{
-  ownerEntityId: string;
-  ownerSignerId: string;
-  occurrence?: AccountAuthorityEntityOccurrence | undefined;
-  trustedLocalRuntimeProtocol?: 'cross-j' | 'account-work';
-  deferProposal: boolean;
-  requiredEntityTxIndex?: number;
-}>;
-
 export const resolveAccountAuthorityEntityStageOptions = (
   configuration: AccountAuthorityEntityStageConfiguration,
-  transition: AccountAuthorityEntityTransition,
+  { ownerEntityId, ownerSignerId, occurrence }: Readonly<{
+    ownerEntityId: string;
+    ownerSignerId: string;
+    occurrence?: AccountAuthorityEntityOccurrence | undefined;
+  }>,
 ): AccountAuthorityEntityStageOptions | null => {
   const mode = configuration.accountAuthorityExecutionMode;
   const provider = configuration.accountAuthorityEntityStageProvider;
@@ -215,36 +187,14 @@ export const resolveAccountAuthorityEntityStageOptions = (
     throw new Error('ACCOUNT_AUTHORITY_ENTITY_STAGE_MODE_REQUIRED');
   }
   if (mode === undefined || provider === undefined) return null;
-  const occurrence = transition.occurrence;
   if (occurrence === undefined) {
     throw new Error(`ACCOUNT_AUTHORITY_ENTITY_OCCURRENCE_REQUIRED:${mode}`);
   }
-  return {
-    ownerEntityId: transition.ownerEntityId,
-    ownerSignerId: transition.ownerSignerId,
-    provider,
-    occurrence,
-    ...(transition.trustedLocalRuntimeProtocol === undefined
-      ? {}
-      : { trustedLocalRuntimeProtocol: transition.trustedLocalRuntimeProtocol }),
-    deferProposal: transition.deferProposal,
-    ...(transition.requiredEntityTxIndex === undefined
-      ? {}
-      : { requiredEntityTxIndex: transition.requiredEntityTxIndex }),
-  };
+  return { ownerEntityId, ownerSignerId, provider, occurrence };
 };
 
-/**
- * Process-wide tally of who executed the Account layer.
- *
- * A cutover is only a cutover if TypeScript stopped executing, and the only
- * proof of that is a count nobody can argue with.
- */
-const executionLedger = {
-  typescriptApplyAccountInput: 0,
-  typescriptProposeAccountFrame: 0,
-  authoritativeOperations: 0,
-};
+/** Process-wide tally of the Account operations that the workers executed. */
+const executionLedger = { authoritativeOperations: 0 };
 
 export const accountAuthorityExecutionLedger = (): Readonly<typeof executionLedger> =>
   ({ ...executionLedger });
@@ -252,7 +202,6 @@ export const accountAuthorityExecutionLedger = (): Readonly<typeof executionLedg
 export const printAccountAuthorityExecutionLedger = (): void => {
   console.error(`RSCORE_ACCOUNT_EXECUTION ${safeStringify(executionLedger)}`);
 };
-
 
 const assertOccurrence = (occurrence: AccountAuthorityEntityOccurrence): void => {
   const value = occurrence.kind === 'runtime-input'
@@ -263,119 +212,90 @@ const assertOccurrence = (occurrence: AccountAuthorityEntityOccurrence): void =>
   }
 };
 
-const assertNoTypeScriptAccountExecution = (
-  scope: Pick<AccountAuthorityEntityStage, 'ownerEntityId' | 'typeScriptExecutionCounts'>,
-): void => {
-  const counts = scope.typeScriptExecutionCounts();
-  if (counts.applyAccountInput === 0 && counts.proposeAccountFrame === 0) return;
-  throw new Error(
-    `ACCOUNT_AUTHORITY_CUTOVER_TS_EXECUTION:${scope.ownerEntityId}:` +
-    `apply=${counts.applyAccountInput}:propose=${counts.proposeAccountFrame}`,
-  );
-};
+/** Identity is the common case: the frame hands over the same `entityTx.data`. A rebuilt value compares by its bytes. */
+const isSameValue = (left: unknown, right: unknown): boolean =>
+  left === right || safeStringify(left) === safeStringify(right);
 
-class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
-  readonly ownerEntityId: EntityId;
-  readonly ownerSignerId: SignerId;
-  private readonly options: AccountAuthorityEntityStageOptions;
-  private readonly nestedPerfUs?: { value: number } | undefined;
+type InboundRow = Readonly<{
+  request: AccountAuthorityInboundBatchRequest;
+  /** Taken before the workers change the Account, so prepareAccountConsensusRun sees the exact pre-state. */
+  preState: AccountAuthorityInboundPreState;
+}>;
+
+/** What one attempt to build or replay an Entity frame gathers. Every attempt starts from an empty one. */
+const createFrameQueues = () => ({
+  startAccounts: undefined as AccountAuthorityFrameBeginRequest['accounts'] | undefined,
+  entityTxTypes: [] as EntityTx['type'][],
+  arrivals: [] as readonly InboundArrival[],
+  inbound: [] as InboundRow[],
+  inboundResults: [] as HandleAccountInputResult[],
+  inboundCursor: 0,
+  refused: new RefusedInputs(),
+  admissions: [] as AccountAuthorityInputRequest[],
+  admissionCausalOrders: [] as number[],
+  outboundEventSeq: 0,
+  outboundGenesisAccounts: new Map<string, AccountReplica>(),
+  stagedTxs: new Map<string, AccountTx[]>(),
+  envelopeUpdates: [] as Array<AccountAuthorityEntityBatchOutbound['envelopeUpdates'][number]>,
+  preparedProposals: new Map<string, AccountAuthorityPreparedOutbound['proposals'][number]>(),
+  preparedProposalIds: [] as string[],
+  proposalCursor: 0,
+  deferredWave1WaitPending: new Map<string, number>(),
+  generatedAdmissions: [] as AccountAuthorityPreparedOutbound['generatedAdmissions'],
+  generatedAdmissionCursor: 0,
+});
+
+/** One Entity frame goes through these phases in this order; 'closed' is before the first one and after a discard. */
+type FramePhase = 'closed' | 'inbound' | 'books' | 'outbound' | 'finished';
+
+class AccountAuthorityEntityStage implements AccountAuthorityEntityStageCapability {
+  private readonly ownerEntityId: EntityId;
+  private readonly ownerSignerId: SignerId;
   private readonly occurrence: AccountAuthorityEntityOccurrence;
-  private unsupportedEntityTxTypes: EntityTx['type'][] | null = null;
-  private discarded = false;
-  private applyAccountInputCount = 0;
-  private proposeAccountFrameCount = 0;
-  private frameOpened = false;
-  private frameFinished = false;
-  private frameOutboundPrepared = false;
-  private frameBooksExecuted = false;
-  private frameStartAccounts?: AccountAuthorityFrameBeginRequest['accounts'];
-  private arrivals: readonly InboundArrival[] = [];
-  private inboundRequests: AccountAuthorityInboundBatchRequest[] = [];
-  private inboundPreStates: AccountAuthorityInboundPreState[] = [];
-  private inboundResults: HandleAccountInputResult[] = [];
-  private inboundCursor = 0;
-  private refused = new RefusedInputs();
-  private admissionRequests: AccountAuthorityInputRequest[] = [];
-  private admissionCausalOrders: number[] = [];
-  private outboundEventSeq = 0;
-  private outboundGenesisAccounts = new Map<string, AccountReplica>();
-  private readonly stagedTxs = new Map<string, AccountTx[]>();
-  private envelopeUpdates: Array<Readonly<{
-    accountId: string;
-    update: AccountEnvelopeUpdate;
-    causalOrder: number;
-  }>> = [];
-  private preparedProposalIds: string[] = [];
-  private readonly deferredWave1WaitPending = new Map<string, number>();
-  private readonly preparedProposals = new Map<string, AccountAuthorityPreparedOutbound['proposals'][number]>();
-  private proposalCursor = 0;
-  private generatedAdmissions: AccountAuthorityPreparedOutbound['generatedAdmissions'] = [];
-  private generatedAdmissionCursor = 0;
+  private readonly provider: AccountAuthorityEntityStageProvider;
+  private phase: FramePhase = 'closed';
+  private queues = createFrameQueues();
 
-  private async discardOpenFrameAttempt(): Promise<void> {
-    if (!this.frameOpened) return;
-    await this.options.provider.discardEntityFrameAttempt({
+  constructor(options: AccountAuthorityEntityStageOptions, private readonly nestedPerfUs?: { value: number }) {
+    assertOccurrence(options.occurrence);
+    this.provider = options.provider;
+    this.ownerEntityId = toEntityId(options.ownerEntityId);
+    this.ownerSignerId = toSignerId(options.ownerSignerId.trim().toLowerCase());
+    this.occurrence = options.occurrence;
+  }
+
+  private isFrameOpen(): boolean {
+    return this.phase !== 'closed' && this.phase !== 'finished';
+  }
+
+  private assertFrameOpen(): void {
+    if (!this.isFrameOpen()) throw new Error(`ACCOUNT_AUTHORITY_FRAME_NOT_OPEN:${this.ownerEntityId}`);
+  }
+
+  private async discardAttempt(): Promise<void> {
+    await this.provider.discardEntityFrameAttempt({
       ownerEntityId: this.ownerEntityId,
       ownerSignerId: this.ownerSignerId,
       occurrence: this.occurrence,
     });
-    this.frameOpened = false;
-    this.frameFinished = false;
+    this.phase = 'closed';
   }
 
-  constructor(options: AccountAuthorityEntityStageOptions, nestedPerfUs?: { value: number }) {
-    assertOccurrence(options.occurrence);
-    this.options = options;
-    this.nestedPerfUs = nestedPerfUs;
-    this.ownerEntityId = toEntityId(options.ownerEntityId);
-    this.ownerSignerId = toSignerId(options.ownerSignerId.trim().toLowerCase());
-    this.occurrence = options.occurrence.kind === 'runtime-input'
-      ? { kind: 'runtime-input', inputIndex: options.occurrence.inputIndex }
-      : { kind: 'local-event', ordinal: options.occurrence.ordinal };
+  async discardOpenAttempt(): Promise<void> {
+    if (this.isFrameOpen()) await this.discardAttempt();
+  }
+
+  async discardFinishedAttempt(): Promise<void> {
+    if (this.phase === 'finished') await this.discardAttempt();
   }
 
   private parentOf(): AccountAuthorityEntityParent {
-    if (this.discarded) throw new Error('ACCOUNT_AUTHORITY_ENTITY_STAGE_DISCARDED');
-    if (this.unsupportedEntityTxTypes === null) {
-      throw new Error(`ACCOUNT_AUTHORITY_ENTITY_FRAME_REQUIRED:${this.ownerEntityId}`);
-    }
     return {
       ownerEntityId: this.ownerEntityId,
       ownerSignerId: this.ownerSignerId,
-      unsupportedEntityTxTypes: this.unsupportedEntityTxTypes,
+      unsupportedEntityTxTypes: this.queues.entityTxTypes,
       occurrence: this.occurrence,
-      ...(this.options.trustedLocalRuntimeProtocol === undefined
-        ? {}
-        : { trustedLocalRuntimeProtocol: this.options.trustedLocalRuntimeProtocol }),
-      deferProposal: this.options.deferProposal,
-      ...(this.options.requiredEntityTxIndex === undefined
-        ? {}
-        : { requiredEntityTxIndex: this.options.requiredEntityTxIndex }),
     };
-  }
-
-  private resetFrameQueues(): void {
-    this.frameOpened = true;
-    this.frameFinished = false;
-    this.frameOutboundPrepared = false;
-    this.frameBooksExecuted = false;
-    this.inboundRequests = [];
-    this.inboundPreStates = [];
-    this.inboundResults = [];
-    this.inboundCursor = 0;
-    this.refused = new RefusedInputs();
-    this.admissionRequests = [];
-    this.admissionCausalOrders = [];
-    this.outboundEventSeq = 0;
-    this.outboundGenesisAccounts = new Map();
-    this.stagedTxs.clear();
-    this.envelopeUpdates = [];
-    this.preparedProposalIds = [];
-    this.deferredWave1WaitPending.clear();
-    this.preparedProposals.clear();
-    this.proposalCursor = 0;
-    this.generatedAdmissions = [];
-    this.generatedAdmissionCursor = 0;
   }
 
   async beginEntityAccountFrame(request: AccountAuthorityFrameBeginRequest): Promise<void> {
@@ -383,102 +303,57 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     try {
       await this.beginEntityAccountFrameInner(request);
     } finally {
-      const elapsedUs = nowMicros() - startedUs;
-      recordPerfUs('accountStep', elapsedUs);
-      if (this.nestedPerfUs) this.nestedPerfUs.value += elapsedUs;
+      recordNestedPerfUs(this.nestedPerfUs, 'accountStep', startedUs);
     }
   }
 
-  private preValidateInboundArrival(arrival: InboundArrival): EntityId | null {
-    let validAccountId: EntityId | null = null;
-    this.refused.judge(arrival.input, () => {
+  /** The peer that an arrival names. Whatever cannot be read as its input refuses that input alone. */
+  private judgeArrival({ accountId, input, frameTx }: InboundArrival): EntityId | null {
+    let sender: EntityId | null = null;
+    const refuse = (peer: string, code: 'ACCOUNT_INPUT_FRAME_STRUCTURE_INVALID' | 'ACCOUNT_INPUT_PARTY_MISMATCH', reason: unknown): never => {
+      const message = reason instanceof Error ? reason.message : String(reason);
+      throw Object.assign(refusedAccountInput(peer, rejectAccountInput(code, message, [])), { frameTx });
+    };
+    this.queues.refused.judge(input, () => {
       try {
-        decodeAccountInput(arrival.input, 'ACCOUNT_AUTHORITY_INBOUND_INPUT');
+        decodeAccountInput(input, 'ACCOUNT_AUTHORITY_INBOUND_INPUT');
       } catch (error) {
         if (
           error instanceof StorageFailureError
           || (error instanceof FailureDispositionError && error.disposition !== 'reject')
         ) throw error;
-        throw Object.assign(
-          refusedAccountInput(
-            arrival.accountId,
-            rejectAccountInput(
-              'ACCOUNT_INPUT_FRAME_STRUCTURE_INVALID',
-              error instanceof Error ? error.message : String(error),
-              [],
-            ),
-          ),
-          { frameTx: arrival.frameTx },
-        );
+        refuse(accountId, 'ACCOUNT_INPUT_FRAME_STRUCTURE_INVALID', error);
       }
-      let fromId: EntityId;
-      let toId: EntityId;
+      let parties: [from: EntityId, to: EntityId];
       try {
-        fromId = toEntityId(arrival.input.fromEntityId);
-        toId = toEntityId(arrival.input.toEntityId);
+        parties = [toEntityId(input.fromEntityId), toEntityId(input.toEntityId)];
       } catch (error) {
-        throw Object.assign(
-          refusedAccountInput(
-            arrival.accountId,
-            rejectAccountInput(
-              'ACCOUNT_INPUT_PARTY_MISMATCH',
-              error instanceof Error ? error.message : String(error),
-              [],
-            ),
-          ),
-          { frameTx: arrival.frameTx },
-        );
+        return refuse(accountId, 'ACCOUNT_INPUT_PARTY_MISMATCH', error);
       }
-      if (toId !== this.ownerEntityId || fromId === this.ownerEntityId) {
-        const reason = toId !== this.ownerEntityId
-          ? `ACCOUNT_INPUT_PARTICIPANTS_MISMATCH:expected=${this.ownerEntityId}:got=${toId}`
-          : `ACCOUNT_INPUT_SELF_SENDER:entity=${this.ownerEntityId}`;
-        throw Object.assign(
-          refusedAccountInput(fromId, rejectAccountInput('ACCOUNT_INPUT_PARTY_MISMATCH', reason, [])),
-          { frameTx: arrival.frameTx },
-        );
+      const [from, to] = parties;
+      if (to !== this.ownerEntityId) {
+        refuse(from, 'ACCOUNT_INPUT_PARTY_MISMATCH', `ACCOUNT_INPUT_PARTICIPANTS_MISMATCH:expected=${this.ownerEntityId}:got=${to}`);
       }
-      validAccountId = fromId;
+      if (from === this.ownerEntityId) {
+        refuse(from, 'ACCOUNT_INPUT_PARTY_MISMATCH', `ACCOUNT_INPUT_SELF_SENDER:entity=${this.ownerEntityId}`);
+      }
+      sender = from;
     });
-    return validAccountId;
+    return sender;
   }
 
-  private buildInboundRequest(
+  private createArrivalAccount(
     request: AccountAuthorityFrameBeginRequest,
-    accountId: EntityId,
-    arrival: InboundArrival,
-    refusedFrames: ReadonlyMap<AccountInput, string>,
-    newAccounts: Map<string, AccountAuthorityInputRequest['account']>,
-  ): AccountAuthorityInboundBatchRequest | null {
-    const existing = request.accountForWrite(accountId) ?? newAccounts.get(accountId);
-    if (existing !== undefined) {
-      if (!acceptsInboundAccountInput(existing, arrival.input)) return null;
-      if (isPreRejectedInboundProposal(request.entityState, existing, arrival.input)) {
-        this.refused.inputs.add(arrival.input);
-        return null;
-      }
-      const refusalReason = refusedFrames.get(arrival.input);
-      return {
-        accountId,
-        account: existing,
-        input: arrival.input,
-        entityTimestamp: request.entityTimestamp,
-        finalizedJHeight: request.finalizedJHeight,
-        ...(refusalReason === undefined ? {} : { refusalReason }),
-      };
+    accountId: string,
+    { input, frameTx }: InboundArrival,
+  ): ReturnType<AccountAuthorityFrameBeginRequest['createInboundAccount']> {
+    let created: ReturnType<AccountAuthorityFrameBeginRequest['createInboundAccount']>;
+    try {
+      created = request.createInboundAccount(input);
+    } catch (error) {
+      if (error instanceof MalformedEntityFrameInputError) error.frameTx = frameTx;
+      throw error;
     }
-    let created: ReturnType<typeof request.createInboundAccount> | undefined;
-    this.refused.judge(arrival.input, () => {
-      try {
-        created = request.createInboundAccount(arrival.input);
-      } catch (error) {
-        if (error instanceof MalformedEntityFrameInputError) {
-          error.frameTx = arrival.frameTx;
-        }
-        throw error;
-      }
-    });
-    if (!created) return null;
     const actualAccountId = toEntityId(created.account.proofHeader.toEntity);
     if (actualAccountId !== accountId) {
       throw new Error(`ACCOUNT_AUTHORITY_INBOUND_CREATE_ACCOUNT_MISMATCH:${accountId}:${actualAccountId}`);
@@ -486,89 +361,106 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     if (created.account.publicPinned === true) {
       throw new Error(`ACCOUNT_AUTHORITY_INBOUND_CREATE_PUBLIC_PINNED:${accountId}`);
     }
-    newAccounts.set(accountId, created.account);
-    return {
-      accountId,
-      account: created.account,
-      input: arrival.input,
-      entityTimestamp: request.entityTimestamp,
-      finalizedJHeight: request.finalizedJHeight,
-      genesisPolicy: inboundGenesisPolicy(created),
-    };
+    return created;
   }
 
   private async beginEntityAccountFrameInner(request: AccountAuthorityFrameBeginRequest): Promise<void> {
     if (toEntityId(request.ownerEntityId) !== this.ownerEntityId) {
       throw new Error(`ACCOUNT_AUTHORITY_FRAME_OWNER_MISMATCH:${this.ownerEntityId}:${request.ownerEntityId}`);
     }
-    await this.discardOpenFrameAttempt();
-    this.unsupportedEntityTxTypes = [...new Set(request.entityTxs
+    await this.discardOpenAttempt();
+    // Entity fitting may reject one transaction after an isolated apply and
+    // rebuild the proposal. A retry is a new attempt against the same parent
+    // head, not a third Account phase. Rust reconciles its held path-copy
+    // candidate from expectedAccountsRoot before applying this batch.
+    const queues = this.queues = createFrameQueues();
+    this.phase = 'inbound';
+    const { refused } = queues;
+    queues.entityTxTypes = [...new Set(request.entityTxs
       .map(tx => tx.type)
       .filter(type => type !== 'accountInput'))].sort();
-    this.resetFrameQueues();
-    this.frameStartAccounts = request.accounts;
+    queues.startAccounts = request.accounts;
     const prepareStartedAt = OP_COUNTERS_ENABLED ? getPerfMs() : 0;
-    const newAccounts = new Map<string, AccountAuthorityInputRequest['account']>();
-    const arrivals = this.arrivals = inboundArrivals(request.entityTxs);
-    const validatedArrivals = arrivals.flatMap(arrival => {
-      const accountId = this.preValidateInboundArrival(arrival);
-      return accountId === null ? [] : [{ accountId, arrival }];
+    const newAccounts = new Map<string, AccountReplica>();
+    queues.arrivals = inboundArrivals(request.entityTxs);
+    const judged = queues.arrivals.flatMap(arrival => {
+      const accountId = this.judgeArrival(arrival);
+      return accountId === null ? [] : [{ ...arrival, accountId }];
     });
-    const refusedFrames = refusedAccountFrames(
-      request.entityState,
-      validatedArrivals.map(entry => entry.arrival.input),
-    );
-    const arrivalFrameTxs: EntityTx[] = [];
-    this.inboundRequests = validatedArrivals.flatMap(({ accountId, arrival }) => {
-      const built = this.buildInboundRequest(request, accountId, arrival, refusedFrames, newAccounts);
-      if (!built) return [];
-      arrivalFrameTxs.push(arrival.frameTx);
-      return [built];
-    });
-    this.refused.throwIfAny();
-    this.inboundPreStates = this.inboundRequests.map(item => ({
-      currentHeight: item.account.currentHeight,
-      locks: item.account.state.locks,
-    }));
+    const refusedFrames = refusedAccountFrames(request.entityState, judged.map(arrival => arrival.input));
+    const requestFrameTxs: EntityTx[] = [];
+    const addRow = (
+      accountId: string,
+      account: AccountReplica,
+      { input, frameTx }: InboundArrival,
+      extra: Pick<AccountAuthorityInboundBatchRequest, 'refusalReason' | 'genesisPolicy'>,
+    ): void => {
+      const { entityTimestamp, finalizedJHeight } = request;
+      requestFrameTxs.push(frameTx);
+      queues.inbound.push({
+        request: { accountId, account, input, entityTimestamp, finalizedJHeight, ...extra },
+        preState: { currentHeight: account.currentHeight, locks: account.state.locks },
+      });
+    };
+    for (const arrival of judged) {
+      const { accountId, input } = arrival;
+      const existing = request.accountForWrite(accountId) ?? newAccounts.get(accountId);
+      if (existing !== undefined) {
+        // Entity owns the frozen-input drop and pre-worker admission guards
+        // before Account consensus. Do not speculatively execute an arrival
+        // which prepareAccountConsensusRun will reject on pre-state.
+        if (!acceptsInboundAccountInput(existing, input)) continue;
+        if (getInboundAccountProposalPreRejectError(request.entityState, existing, input)) {
+          refused.inputs.add(input);
+          continue;
+        }
+        const refusalReason = refusedFrames.get(input);
+        addRow(accountId, existing, arrival, refusalReason === undefined ? {} : { refusalReason });
+        continue;
+      }
+      refused.judge(input, () => {
+        const created = this.createArrivalAccount(request, accountId, arrival);
+        newAccounts.set(accountId, created.account);
+        addRow(accountId, created.account, arrival, { genesisPolicy: inboundGenesisPolicy(created) });
+      });
+    }
+    refused.throwIfAny();
     countFrameApplyPhase('inbound.prepare', prepareStartedAt);
-    const run = this.options.provider.executeAccountInboundBatch;
+    const requests = queues.inbound.map(row => row.request);
     const providerStartedAt = OP_COUNTERS_ENABLED ? getPerfMs() : 0;
-    const materializers = [...await run.call(this.options.provider, {
+    const materializers = await this.provider.executeAccountInboundBatch({
       ...this.parentOf(),
       expectedAccountsRoot: request.expectedAccountsRoot,
       entityState: request.entityState,
       entityContext: request.entityContext,
-      requests: this.inboundRequests,
-    })];
+      requests,
+    });
     countFrameApplyPhase('inbound.provider', providerStartedAt);
-    if (materializers.length !== this.inboundRequests.length) {
-      throw new Error(
-        `ACCOUNT_AUTHORITY_INBOUND_RESULT_ARITY:${this.inboundRequests.length}:${materializers.length}`,
-      );
+    if (materializers.length !== requests.length) {
+      throw new Error(`ACCOUNT_AUTHORITY_INBOUND_RESULT_ARITY:${requests.length}:${materializers.length}`);
     }
     const materializeStartedAt = OP_COUNTERS_ENABLED ? getPerfMs() : 0;
-    this.inboundResults = materializers.map((materializeResult, index) => {
-      const expected = this.inboundRequests[index];
+    queues.inboundResults = materializers.map((materializeResult, index) => {
+      const expected = requests[index];
       if (expected === undefined) throw new Error(`ACCOUNT_AUTHORITY_INBOUND_REQUEST_MISSING:${index}`);
       const result = materializeResult(expected);
-      this.refused.judge(expected.input, () => {
+      refused.judge(expected.input, () => {
         if (!isRefusedWhole(result)) return;
-        const frameTx = arrivalFrameTxs[index];
-        throw Object.assign(refusedAccountInput(expected.accountId, result), { frameTx });
+        throw Object.assign(refusedAccountInput(expected.accountId, result), { frameTx: requestFrameTxs[index] });
       });
       return result;
     });
-    this.refused.throwIfAny();
+    // Before any Entity work, as in Rust: the order of the rebuilds is part of the journal.
+    refused.throwIfAny();
     countFrameApplyPhase('inbound.materialize', materializeStartedAt);
-    executionLedger.authoritativeOperations += this.inboundRequests.length;
+    executionLedger.authoritativeOperations += requests.length;
   }
 
   async executeEntityBooks(request: AccountAuthorityFrameBooksRequest): Promise<void> {
-    if (!this.frameOpened) throw new Error(`ACCOUNT_AUTHORITY_FRAME_NOT_OPEN:${this.ownerEntityId}`);
-    if (this.frameBooksExecuted) throw new Error(`ACCOUNT_AUTHORITY_BOOKS_DUPLICATE:${this.ownerEntityId}`);
-    if (this.frameOutboundPrepared) throw new Error(`ACCOUNT_AUTHORITY_BOOKS_AFTER_OUTBOUND:${this.ownerEntityId}`);
-    this.frameBooksExecuted = true;
-    await this.options.provider.executeEntityBooksBatch({
+    this.assertFrameOpen();
+    if (this.phase !== 'inbound') throw new Error(`ACCOUNT_AUTHORITY_BOOKS_DUPLICATE:${this.ownerEntityId}`);
+    this.phase = 'books';
+    await this.provider.executeEntityBooksBatch({
       ownerEntityId: this.ownerEntityId,
       ownerSignerId: this.ownerSignerId,
       request,
@@ -576,36 +468,30 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
   }
 
   checkpoint(): AccountAuthorityEntityStageCheckpoint {
-    const stagedTxs = new Map<string, readonly AccountTx[]>();
-    for (const [accountId, txs] of this.stagedTxs.entries()) {
-      stagedTxs.set(accountId, [...txs]);
-    }
+    const { queues } = this;
     return {
-      inboundCursor: this.inboundCursor,
-      admissionRequestsLen: this.admissionRequests.length,
-      admissionCausalOrdersLen: this.admissionCausalOrders.length,
-      outboundEventSeq: this.outboundEventSeq,
-      outboundGenesisKeys: new Set(this.outboundGenesisAccounts.keys()),
-      stagedTxs,
-      envelopeUpdatesLen: this.envelopeUpdates.length,
-      generatedAdmissionCursor: this.generatedAdmissionCursor,
+      inboundCursor: queues.inboundCursor,
+      admissionRequestsLen: queues.admissions.length,
+      outboundEventSeq: queues.outboundEventSeq,
+      outboundGenesisKeys: new Set(queues.outboundGenesisAccounts.keys()),
+      stagedTxs: new Map([...queues.stagedTxs].map(([accountId, txs]) => [accountId, [...txs]])),
+      envelopeUpdatesLen: queues.envelopeUpdates.length,
+      generatedAdmissionCursor: queues.generatedAdmissionCursor,
     };
   }
 
   rollbackTo(cp: AccountAuthorityEntityStageCheckpoint): void {
-    this.inboundCursor = cp.inboundCursor;
-    this.admissionRequests.length = cp.admissionRequestsLen;
-    this.admissionCausalOrders.length = cp.admissionCausalOrdersLen;
-    this.outboundEventSeq = cp.outboundEventSeq;
-    for (const key of this.outboundGenesisAccounts.keys()) {
-      if (!cp.outboundGenesisKeys.has(key)) this.outboundGenesisAccounts.delete(key);
+    const { queues } = this;
+    queues.inboundCursor = cp.inboundCursor;
+    queues.admissions.length = cp.admissionRequestsLen;
+    queues.admissionCausalOrders.length = cp.admissionRequestsLen;
+    queues.outboundEventSeq = cp.outboundEventSeq;
+    for (const key of queues.outboundGenesisAccounts.keys()) {
+      if (!cp.outboundGenesisKeys.has(key)) queues.outboundGenesisAccounts.delete(key);
     }
-    this.stagedTxs.clear();
-    for (const [id, txs] of cp.stagedTxs) {
-      this.stagedTxs.set(id, [...txs]);
-    }
-    this.envelopeUpdates.length = cp.envelopeUpdatesLen;
-    this.generatedAdmissionCursor = cp.generatedAdmissionCursor;
+    queues.stagedTxs = new Map([...cp.stagedTxs].map(([accountId, txs]) => [accountId, [...txs]]));
+    queues.envelopeUpdates.length = cp.envelopeUpdatesLen;
+    queues.generatedAdmissionCursor = cp.generatedAdmissionCursor;
   }
 
   recordAccountEnvelopeUpdate(
@@ -613,44 +499,45 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     update: AccountEnvelopeUpdate,
     preUpdateGenesisAccount?: AccountReplica,
   ): void {
-    if (!this.frameOpened) throw new Error(`ACCOUNT_AUTHORITY_FRAME_NOT_OPEN:${this.ownerEntityId}`);
-    if (this.frameOutboundPrepared) {
+    this.assertFrameOpen();
+    if (this.phase === 'outbound') {
       throw new Error(`ACCOUNT_AUTHORITY_ENVELOPE_UPDATE_AFTER_OUTBOUND:${this.ownerEntityId}`);
     }
     const normalizedId = toEntityId(accountId);
-    if (preUpdateGenesisAccount !== undefined && !this.outboundGenesisAccounts.has(normalizedId)) {
-      this.outboundGenesisAccounts.set(normalizedId, preUpdateGenesisAccount);
+    if (preUpdateGenesisAccount !== undefined && !this.queues.outboundGenesisAccounts.has(normalizedId)) {
+      this.queues.outboundGenesisAccounts.set(normalizedId, preUpdateGenesisAccount);
     }
-    this.envelopeUpdates.push({
+    this.queues.envelopeUpdates.push({
       accountId: normalizedId,
       update,
-      causalOrder: this.outboundEventSeq,
+      causalOrder: this.queues.outboundEventSeq,
     });
-    this.outboundEventSeq += 1;
+    this.queues.outboundEventSeq += 1;
     // Mirror applyAccountEnvelopeUpdate's freeze filter on same-frame stagedTxs so a
     // dispute transition clears non-surviving staged proposals before later Stage-2 checks.
     if (update.type === 'replaceDisputeLifecycle') {
-      const staged = this.stagedTxs.get(normalizedId);
+      const staged = this.queues.stagedTxs.get(normalizedId);
       if (staged && staged.length > 0) {
         const filtered = update.status === 'dispute_preparing'
           ? staged.filter(staysThroughFreeze)
           : update.status === 'disputed'
           ? staged.filter(isHeldTrustedForward)
           : staged;
-        if (filtered.length === 0) this.stagedTxs.delete(normalizedId);
-        else if (filtered.length !== staged.length) this.stagedTxs.set(normalizedId, filtered);
+        if (filtered.length === 0) this.queues.stagedTxs.delete(normalizedId);
+        else if (filtered.length !== staged.length) this.queues.stagedTxs.set(normalizedId, filtered);
       }
     }
   }
 
   async prepareEntityAccountOutbound(request: AccountAuthorityFrameOutboundRequest): Promise<void> {
-    if (!this.frameOpened) throw new Error(`ACCOUNT_AUTHORITY_FRAME_NOT_OPEN:${this.ownerEntityId}`);
-    if (this.frameOutboundPrepared) throw new Error(`ACCOUNT_AUTHORITY_OUTBOUND_DUPLICATE:${this.ownerEntityId}`);
-    if (this.inboundCursor !== this.inboundRequests.length) {
-      throw new Error(`ACCOUNT_AUTHORITY_INBOUND_UNCONSUMED:${this.inboundCursor}:${this.inboundRequests.length}`);
+    this.assertFrameOpen();
+    const { queues } = this;
+    if (this.phase === 'outbound') throw new Error(`ACCOUNT_AUTHORITY_OUTBOUND_DUPLICATE:${this.ownerEntityId}`);
+    if (queues.inboundCursor !== queues.inbound.length) {
+      throw new Error(`ACCOUNT_AUTHORITY_INBOUND_UNCONSUMED:${queues.inboundCursor}:${queues.inbound.length}`);
     }
-    if (!this.frameBooksExecuted) throw new Error(`ACCOUNT_AUTHORITY_BOOKS_NOT_EXECUTED:${this.ownerEntityId}`);
-    this.frameOutboundPrepared = true;
+    if (this.phase !== 'books') throw new Error(`ACCOUNT_AUTHORITY_BOOKS_NOT_EXECUTED:${this.ownerEntityId}`);
+    this.phase = 'outbound';
     const prepareStartedAt = OP_COUNTERS_ENABLED ? getPerfMs() : 0;
     const proposalIds = [...new Set(request.proposalAccountIds.map(toEntityId))]
       .filter(accountId => request.accounts.has(accountId));
@@ -669,147 +556,133 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
         ...(forcedIds.has(accountId) ? { force: true } : {}),
       };
     });
-    const run = this.options.provider.executeAccountOutboundBatch;
-    const materializeAccountIds = [...new Set(this.inboundRequests.map(request =>
-      toEntityId(request.account.proofHeader.toEntity)))];
+    const materializeAccountIds = [...new Set(queues.inbound.map(row => row.request.accountId))];
     countFrameApplyPhase('outbound.prepare', prepareStartedAt);
     const providerStartedAt = OP_COUNTERS_ENABLED ? getPerfMs() : 0;
-    const prepared = await run.call(this.options.provider, {
+    const prepared = await this.provider.executeAccountOutboundBatch({
       ...this.parentOf(),
       entityState: request.entityState,
       entityHeight: request.entityHeight,
       accountForWrite: request.accountForWrite,
-      admissions: this.admissionRequests,
-      admissionCausalOrders: this.admissionCausalOrders,
+      admissions: queues.admissions,
+      admissionCausalOrders: queues.admissionCausalOrders,
       proposals,
-      envelopeUpdates: this.envelopeUpdates,
-      genesisAccounts: this.outboundGenesisAccounts,
+      envelopeUpdates: queues.envelopeUpdates,
+      genesisAccounts: queues.outboundGenesisAccounts,
       materializeAccountIds,
     });
     countFrameApplyPhase('outbound.provider', providerStartedAt);
     const materializeStartedAt = OP_COUNTERS_ENABLED ? getPerfMs() : 0;
-    for (const row of prepared.proposals) this.preparedProposals.set(toEntityId(row.accountId), row);
-    if (this.preparedProposals.size !== prepared.proposals.length) {
+    for (const row of prepared.proposals) queues.preparedProposals.set(toEntityId(row.accountId), row);
+    if (queues.preparedProposals.size !== prepared.proposals.length) {
       throw new Error('ACCOUNT_AUTHORITY_PROPOSAL_RESULT_DUPLICATE');
     }
-    this.preparedProposalIds = [...this.preparedProposals.keys()];
-    this.generatedAdmissions = [...prepared.generatedAdmissions];
-    this.deferredWave1WaitPending.clear();
+    queues.preparedProposalIds = [...queues.preparedProposals.keys()];
+    queues.generatedAdmissions = [...prepared.generatedAdmissions];
+    const deferred = queues.deferredWave1WaitPending;
     for (const rawId of prepared.deferredWave1AccountIds ?? []) {
       const id = toEntityId(rawId);
-      this.deferredWave1WaitPending.set(id, (this.deferredWave1WaitPending.get(id) ?? 0) + 1);
+      deferred.set(id, (deferred.get(id) ?? 0) + 1);
     }
-    const deferredWave1 = new Set(this.deferredWave1WaitPending.keys());
-    const originalProposalIds = new Set(proposalIds.filter(id => !deferredWave1.has(toEntityId(id))));
-    const retainedOriginalOrder = this.preparedProposalIds.filter(accountId =>
-      originalProposalIds.has(toEntityId(accountId)));
-    const retainedSet = new Set(retainedOriginalOrder);
-    const expectedRetainedOrder = proposalIds.filter(accountId => retainedSet.has(toEntityId(accountId)));
+    const originalIds = new Set<string>(proposalIds.filter(id => !deferred.has(id)));
+    const retainedOriginalOrder = queues.preparedProposalIds.filter(id => originalIds.has(id));
+    const retained = new Set(retainedOriginalOrder);
+    const expectedRetainedOrder = proposalIds.filter(id => retained.has(id));
     if (safeStringify(retainedOriginalOrder) !== safeStringify(expectedRetainedOrder)) {
       throw new Error(
         `ACCOUNT_AUTHORITY_PROPOSAL_ORDER_MISMATCH:${safeStringify(expectedRetainedOrder)}:${safeStringify(retainedOriginalOrder)}`,
       );
     }
-    const executed = this.admissionRequests.length
-      + this.generatedAdmissions.length
-      + this.preparedProposalIds.length;
     countFrameApplyPhase('outbound.materialize', materializeStartedAt);
-    executionLedger.authoritativeOperations += executed;
+    executionLedger.authoritativeOperations += queues.admissions.length
+      + queues.generatedAdmissions.length
+      + queues.preparedProposalIds.length;
   }
 
   consumeDeferredAccountProposalWait(accountId: string): boolean {
     const key = toEntityId(accountId);
-    const remaining = this.deferredWave1WaitPending.get(key) ?? 0;
+    const pending = this.queues.deferredWave1WaitPending;
+    const remaining = pending.get(key) ?? 0;
     if (remaining <= 0) return false;
-    if (remaining === 1) this.deferredWave1WaitPending.delete(key);
-    else this.deferredWave1WaitPending.set(key, remaining - 1);
+    if (remaining === 1) pending.delete(key);
+    else pending.set(key, remaining - 1);
     return true;
   }
 
   hasPreparedAccountProposal(accountId: string): boolean {
-    return this.preparedProposals.has(toEntityId(accountId));
+    return this.queues.preparedProposals.has(toEntityId(accountId));
   }
 
   preparedAccountProposalTxs(accountId: string): readonly AccountTx[] | undefined {
-    const prepared = this.preparedProposals.get(toEntityId(accountId));
+    const prepared = this.queues.preparedProposals.get(toEntityId(accountId));
     if (!prepared) throw new Error(`ACCOUNT_AUTHORITY_PROPOSAL_NOT_PREPARED:${accountId}`);
     return prepared.selectedMempoolTxs;
   }
 
   refusedAccountInputs(): ReadonlySet<unknown> {
-    return this.refused.inputs;
+    return this.queues.refused.inputs;
   }
 
   refuseStatusChange(
     input: AccountInput,
     acceptsInput: (accountId: string, laterInput: AccountInput) => boolean | undefined,
   ): void {
-    const prepared = new Set<unknown>(this.inboundRequests.map(request => request.input));
-    const first = this.arrivals.findIndex(arrival => arrival.input === input);
-    for (const later of first < 0 ? [] : this.arrivals.slice(first)) {
+    const { arrivals, inbound, refused } = this.queues;
+    const prepared = new Set<unknown>(inbound.map(row => row.request.input));
+    const first = arrivals.findIndex(arrival => arrival.input === input);
+    for (const later of first < 0 ? [] : arrivals.slice(first)) {
       const ran = prepared.has(later.input);
-      if ((acceptsInput(later.accountId, later.input) ?? ran) !== ran) this.refused.inputs.add(later.input);
+      if ((acceptsInput(later.accountId, later.input) ?? ran) !== ran) refused.inputs.add(later.input);
     }
   }
 
-  hasPreparedAccountInput(accountId: string, input: AccountInput): boolean {
+  /** The first request of this Account and input that the Entity has not consumed yet. */
+  private findPrepared(
+    accountId: string,
+    input: AccountInput,
+    accepts: (request: AccountAuthorityInboundBatchRequest) => boolean = () => true,
+  ): AccountAuthorityInboundBatchRequest | undefined {
     const normalized = toEntityId(accountId);
     // Serialize the needle at most once, and only if no arrival is the very
     // object the Entity is holding. The frame hands the engine the same
     // `entityTx.data` references it later dispatches, so the scan is normally
     // a pointer compare over a queue that can be hundreds of arrivals long.
     let serializedInput: string | undefined;
-    for (let index = this.inboundCursor; index < this.inboundRequests.length; index += 1) {
-      const request = this.inboundRequests[index];
-      if (request === undefined) continue;
-      if (request.accountId !== normalized) continue;
-      if (request.input === input) return true;
+    for (let index = this.queues.inboundCursor; index < this.queues.inbound.length; index += 1) {
+      const request = this.queues.inbound[index]?.request;
+      if (request?.accountId !== normalized || !accepts(request)) continue;
+      if (request.input === input) return request;
       serializedInput ??= safeStringify(input);
-      if (safeStringify(request.input) === serializedInput) return true;
+      if (safeStringify(request.input) === serializedInput) return request;
     }
-    return false;
+    return undefined;
   }
 
-  preparedInboundGenesis(accountId: string, input: AccountInput): AccountAuthorityInputRequest['account'] | null {
-    const normalized = toEntityId(accountId);
-    let serializedInput: string | undefined;
-    for (let index = this.inboundCursor; index < this.inboundRequests.length; index += 1) {
-      const request = this.inboundRequests[index];
-      if (request?.genesisPolicy === undefined || request.accountId !== normalized) continue;
-      if (request.input === input) return request.account;
-      serializedInput ??= safeStringify(input);
-      if (safeStringify(request.input) === serializedInput) return request.account;
-    }
-    return null;
+  hasPreparedAccountInput(accountId: string, input: AccountInput): boolean {
+    return this.findPrepared(accountId, input) !== undefined;
+  }
+
+  preparedInboundGenesis(accountId: string, input: AccountInput): AccountReplica | null {
+    return this.findPrepared(accountId, input, request => request.genesisPolicy !== undefined)?.account ?? null;
   }
 
   finishEntityAccountFrame(): void {
-    if (!this.frameOutboundPrepared) throw new Error(`ACCOUNT_AUTHORITY_OUTBOUND_NOT_PREPARED:${this.ownerEntityId}`);
-    if (this.proposalCursor !== this.preparedProposalIds.length) {
-      throw new Error(`ACCOUNT_AUTHORITY_PROPOSAL_UNCONSUMED:${this.proposalCursor}:${this.preparedProposalIds.length}`);
+    const { queues } = this;
+    if (this.phase !== 'outbound') throw new Error(`ACCOUNT_AUTHORITY_OUTBOUND_NOT_PREPARED:${this.ownerEntityId}`);
+    if (queues.proposalCursor !== queues.preparedProposalIds.length) {
+      throw new Error(`ACCOUNT_AUTHORITY_PROPOSAL_UNCONSUMED:${queues.proposalCursor}:${queues.preparedProposalIds.length}`);
     }
-    if (this.generatedAdmissionCursor !== this.generatedAdmissions.length) {
+    if (queues.generatedAdmissionCursor !== queues.generatedAdmissions.length) {
       throw new Error(
-        `ACCOUNT_AUTHORITY_GENERATED_ADMISSION_UNCONSUMED:${this.generatedAdmissionCursor}:${this.generatedAdmissions.length}`,
+        `ACCOUNT_AUTHORITY_GENERATED_ADMISSION_UNCONSUMED:${queues.generatedAdmissionCursor}:${queues.generatedAdmissions.length}`,
       );
     }
-    this.frameOpened = false;
-    this.frameFinished = true;
-  }
-
-  async discardFinishedAttempt(): Promise<void> {
-    if (!this.frameFinished) return;
-    await this.options.provider.discardEntityFrameAttempt({
-      ownerEntityId: this.ownerEntityId,
-      ownerSignerId: this.ownerSignerId,
-      occurrence: this.occurrence,
-    });
-    this.frameFinished = false;
+    this.phase = 'finished';
   }
 
   async hasMatchingAccountsRoot(expectedAccountsRoot: string): Promise<boolean> {
-    if (!this.options.provider.hasMatchingAccountsRoot) return true;
-    return this.options.provider.hasMatchingAccountsRoot(
+    if (!this.provider.hasMatchingAccountsRoot) return true;
+    return this.provider.hasMatchingAccountsRoot(
       this.ownerEntityId,
       this.ownerSignerId,
       expectedAccountsRoot,
@@ -822,33 +695,15 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
         `ACCOUNT_AUTHORITY_COMMITTED_HANKO_OWNER_MISMATCH:${this.ownerEntityId}:${request.ownerEntityId}`,
       );
     }
-    this.frameFinished = false;
-    await this.options.provider.installCommittedAccountHankos?.({
+    if (this.phase === 'finished') this.phase = 'closed';
+    await this.provider.installCommittedAccountHankos?.({
       ...request,
       ownerSignerId: this.ownerSignerId,
     });
   }
 
-  async beforeTypeScriptAccountExecution(
-    kind: 'applyAccountInput' | 'proposeAccountFrame',
-    _accountId: string,
-  ): Promise<void> {
-    if (this.discarded) throw new Error('ACCOUNT_AUTHORITY_ENTITY_STAGE_DISCARDED');
-    if (this.unsupportedEntityTxTypes === null) {
-      throw new Error(`ACCOUNT_AUTHORITY_ENTITY_FRAME_REQUIRED:${this.ownerEntityId}`);
-    }
-    if (kind === 'applyAccountInput') {
-      this.applyAccountInputCount += 1;
-      executionLedger.typescriptApplyAccountInput += 1;
-    } else {
-      this.proposeAccountFrameCount += 1;
-      executionLedger.typescriptProposeAccountFrame += 1;
-    }
-    assertNoTypeScriptAccountExecution(this);
-  }
-
   stagedAccountTxs(accountId: string): readonly AccountTx[] {
-    return this.stagedTxs.get(toEntityId(accountId)) ?? [];
+    return this.queues.stagedTxs.get(toEntityId(accountId)) ?? [];
   }
 
   hasPreStage1OutboundLock(accountId: string, hashlock: string, iAmLeft: boolean): boolean {
@@ -856,25 +711,23 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     const key = hashlock.toLowerCase();
     // A settlement can remove a lock even when the peer sent no AccountInput.
     let initialLocks: AccountAuthorityInboundPreState['locks'] | undefined =
-      this.frameStartAccounts?.get(normalizedAccount)?.state.locks;
-    for (let i = 0; i < this.inboundRequests.length; i += 1) {
-      const expected = this.inboundRequests[i];
-      if (!expected || expected.accountId !== normalizedAccount) continue;
-      initialLocks ??= this.inboundPreStates[i]?.locks;
-      const materialized = this.inboundResults[i];
-      if (materialized) {
-        if (materialized.committedFrames?.some(cf =>
-          cf.proposerIsLeft === iAmLeft
-          && cf.frame.accountTxs.some(tx =>
-            tx.type === 'htlc_lock' && tx.data.hashlock.toLowerCase() === key
-          )
-        )) return true;
-        if (
-          materialized.ok
-          && (expected.account.state.leftEntity === this.ownerEntityId) === iAmLeft
-          && materialized.failedHtlcLocks?.some(f => f.hashlock.toLowerCase() === key)
-        ) return true;
-      }
+      this.queues.startAccounts?.get(normalizedAccount)?.state.locks;
+    for (const [index, { request, preState }] of this.queues.inbound.entries()) {
+      if (request.accountId !== normalizedAccount) continue;
+      initialLocks ??= preState.locks;
+      const materialized = this.queues.inboundResults[index];
+      if (!materialized) continue;
+      if (materialized.committedFrames?.some(cf =>
+        cf.proposerIsLeft === iAmLeft
+        && cf.frame.accountTxs.some(tx =>
+          tx.type === 'htlc_lock' && tx.data.hashlock.toLowerCase() === key
+        )
+      )) return true;
+      if (
+        materialized.ok
+        && (request.account.state.leftEntity === this.ownerEntityId) === iAmLeft
+        && materialized.failedHtlcLocks?.some(f => f.hashlock.toLowerCase() === key)
+      ) return true;
     }
     if (!initialLocks) return false;
     const direct = initialLocks.get(key) ?? initialLocks.get(hashlock);
@@ -889,84 +742,76 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     accountId: string,
     input: AccountInput,
   ): AccountAuthorityInboundPreState | undefined {
-    const expected = this.inboundRequests[this.inboundCursor];
-    const preState = this.inboundPreStates[this.inboundCursor];
-    if (expected === undefined || preState === undefined) return undefined;
-    if (expected.accountId !== toEntityId(accountId)) return undefined;
-    const sameInput = expected.input === input || safeStringify(expected.input) === safeStringify(input);
-    return sameInput ? preState : undefined;
+    const row = this.queues.inbound[this.queues.inboundCursor];
+    return row?.request.accountId === toEntityId(accountId) && isSameValue(row.request.input, input)
+      ? row.preState
+      : undefined;
   }
 
-  async executeAccountInput(request: AccountAuthorityInputRequest): Promise<HandleAccountInputResult | null> {
-    if (!this.frameOpened) throw new Error(`ACCOUNT_AUTHORITY_FRAME_NOT_OPEN:${this.ownerEntityId}`);
-    if (request.input.kind === 'enqueue') {
-      if (this.frameOutboundPrepared) {
-        const prepared = this.generatedAdmissions[this.generatedAdmissionCursor];
-        const actualAccount = toEntityId(request.account.proofHeader.toEntity);
-        const sameInput = prepared?.input === request.input
-          || (prepared !== undefined && safeStringify(prepared.input) === safeStringify(request.input));
-        if (
-          prepared === undefined
-          || toEntityId(prepared.accountId) !== actualAccount
-          || !sameInput
-        ) {
-          throw new Error(
-            `ACCOUNT_AUTHORITY_GENERATED_ADMISSION_MISMATCH:${prepared?.accountId ?? 'none'}:${actualAccount}`,
-          );
-        }
-        this.generatedAdmissionCursor += 1;
-        return prepared.result;
-      }
-      const stagedId = toEntityId(request.account.proofHeader.toEntity);
-      // Enforce admissibility, deduplication, and mempool-size rules before staging so Stage-3
-      // worker replay never halts on invalid/duplicate/overflow local AccountTxs.
-      const admissible = !request.input.txs.some(tx => accountTxAdmissionError(tx) !== undefined);
-      if (!admissible) assertAccountTxsAdmissible(request.input.txs);
-      const existingStaged = this.stagedTxs.get(stagedId) ?? [];
-      const virtualAccount = existingStaged.length > 0
-        ? { ...request.account, mempool: [...request.account.mempool, ...existingStaged] }
-        : request.account;
-      const { admitted, rejections } = planLocalAccountTxAdmission(virtualAccount, request.input.txs);
-      assertAccountMempoolAdmission(virtualAccount, admitted.length, 'account:localInput');
-      if (
-        request.account.currentHeight === 0
-        && request.account.currentFrame.height === 0
-        && !this.outboundGenesisAccounts.has(stagedId)
-      ) {
-        this.outboundGenesisAccounts.set(stagedId, forkAccountReplicaShell(request.account));
-      }
-      if (admitted.length > 0) {
-        this.admissionRequests.push({ ...request, input: { kind: 'enqueue', txs: admitted } });
-        this.admissionCausalOrders.push(this.outboundEventSeq);
-        this.outboundEventSeq += 1;
-        const staged = this.stagedTxs.get(stagedId);
-        if (staged) staged.push(...admitted);
-        else this.stagedTxs.set(stagedId, [...admitted]);
-      }
-      return accountInputApplied({
-        events: [],
-        admittedAccountTxCount: admitted.length,
-        ...(rejections.length > 0 ? { admissionRejections: rejections } : {}),
-      });
-    }
-    const expected = this.inboundRequests[this.inboundCursor];
-    const result = this.inboundResults[this.inboundCursor];
+  async executeAccountInput(request: AccountAuthorityInputRequest): Promise<HandleAccountInputResult> {
+    this.assertFrameOpen();
+    const { queues } = this;
+    const accountId = toEntityId(request.account.proofHeader.toEntity);
+    if (request.input.kind === 'enqueue') return this.executeEnqueue(request, request.input, accountId);
+    const expected = queues.inbound[queues.inboundCursor]?.request;
+    const result = queues.inboundResults[queues.inboundCursor];
     if (expected === undefined || result === undefined) {
       throw new Error(`ACCOUNT_AUTHORITY_INBOUND_UNPREPARED:${request.account.proofHeader.toEntity}`);
     }
-    const expectedAccount = expected.accountId;
-    const actualAccount = toEntityId(request.account.proofHeader.toEntity);
-    // Identity is the common case and is exactly as strong as comparing the
-    // canonical bytes: both sides hold the same `entityTx.data`. A frame that
-    // rebuilt its inputs still gets the full byte comparison.
-    const sameInput = expected.input === request.input
-      || safeStringify(expected.input) === safeStringify(request.input);
-    if (expectedAccount !== actualAccount || !sameInput) {
-      throw new Error(`ACCOUNT_AUTHORITY_INBOUND_ORDER_MISMATCH:${expectedAccount}:${actualAccount}`);
+    if (expected.accountId !== accountId || !isSameValue(expected.input, request.input)) {
+      throw new Error(`ACCOUNT_AUTHORITY_INBOUND_ORDER_MISMATCH:${expected.accountId}:${accountId}`);
     }
-    this.inboundRequests[this.inboundCursor] = { ...expected, account: request.account };
-    this.inboundCursor += 1;
-    return this.restoreCollisionQueueEvent(result, actualAccount);
+    queues.inboundCursor += 1;
+    return this.restoreCollisionQueueEvent(result, accountId);
+  }
+
+  private executeEnqueue(
+    request: AccountAuthorityInputRequest,
+    { txs }: AccountTxBatch,
+    accountId: EntityId,
+  ): HandleAccountInputResult {
+    const { queues } = this;
+    if (this.phase === 'outbound') {
+      const prepared = queues.generatedAdmissions[queues.generatedAdmissionCursor];
+      if (
+        prepared === undefined
+        || toEntityId(prepared.accountId) !== accountId
+        || !isSameValue(prepared.input, request.input)
+      ) {
+        throw new Error(
+          `ACCOUNT_AUTHORITY_GENERATED_ADMISSION_MISMATCH:${prepared?.accountId ?? 'none'}:${accountId}`,
+        );
+      }
+      queues.generatedAdmissionCursor += 1;
+      return prepared.result;
+    }
+    // Enforce admissibility, deduplication, and mempool-size rules before staging so Stage-3
+    // worker replay never halts on invalid/duplicate/overflow local AccountTxs.
+    if (txs.some(tx => accountTxAdmissionError(tx) !== undefined)) assertAccountTxsAdmissible(txs);
+    const staged = queues.stagedTxs.get(accountId) ?? [];
+    const virtualAccount = staged.length > 0
+      ? { ...request.account, mempool: [...request.account.mempool, ...staged] }
+      : request.account;
+    const { admitted, rejections } = planLocalAccountTxAdmission(virtualAccount, txs);
+    assertAccountMempoolAdmission(virtualAccount, admitted.length, 'account:localInput');
+    if (
+      request.account.currentHeight === 0
+      && request.account.currentFrame.height === 0
+      && !queues.outboundGenesisAccounts.has(accountId)
+    ) {
+      queues.outboundGenesisAccounts.set(accountId, forkAccountReplicaShell(request.account));
+    }
+    if (admitted.length > 0) {
+      queues.admissions.push({ ...request, input: { kind: 'enqueue', txs: admitted } });
+      queues.admissionCausalOrders.push(queues.outboundEventSeq);
+      queues.outboundEventSeq += 1;
+      queues.stagedTxs.set(accountId, [...staged, ...admitted]);
+    }
+    return accountInputApplied({
+      events: [],
+      admittedAccountTxCount: admitted.length,
+      ...(rejections.length > 0 ? { admissionRejections: rejections } : {}),
+    });
   }
 
   private restoreCollisionQueueEvent(
@@ -979,7 +824,7 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     // inbound result made this path quadratic in a busy Entity frame even
     // though the scan can only affect the collision-only diagnostic below.
     if (!collision) return result;
-    const alreadyQueued = this.admissionRequests
+    const alreadyQueued = this.queues.admissions
       .filter(entry => toEntityId(entry.account.proofHeader.toEntity) === accountId)
       .reduce((count, entry) => count + (entry.input.kind === 'enqueue' ? entry.input.txs.length : 0), 0);
     if (alreadyQueued === 0) return result;
@@ -1019,53 +864,34 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
 
   async executeAccountProposal(
     request: AccountAuthorityProposalRequest,
-  ): Promise<ProposeAccountFrameResult | null> {
-    if (!this.frameOpened) throw new Error(`ACCOUNT_AUTHORITY_FRAME_NOT_OPEN:${this.ownerEntityId}`);
-    if (!this.frameOutboundPrepared) throw new Error('ACCOUNT_AUTHORITY_PROPOSAL_BEFORE_OUTBOUND');
+  ): Promise<ProposeAccountFrameResult> {
+    this.assertFrameOpen();
+    if (this.phase !== 'outbound') throw new Error('ACCOUNT_AUTHORITY_PROPOSAL_BEFORE_OUTBOUND');
+    const { queues } = this;
     // The Entity consumes the exact preproposal selection. Re-selecting from
     // the already-published worker mempool would choose the next cross-j cohort.
-    const expectedId = this.preparedProposalIds[this.proposalCursor];
-    const prepared = expectedId === undefined ? undefined : this.preparedProposals.get(expectedId);
-    if (request.selectedMempoolTxs !== prepared?.selectedMempoolTxs
-      && safeStringify(request.selectedMempoolTxs) !== safeStringify(prepared?.selectedMempoolTxs)) {
+    const expectedId = queues.preparedProposalIds[queues.proposalCursor];
+    const prepared = expectedId === undefined ? undefined : this.queues.preparedProposals.get(expectedId);
+    if (!isSameValue(request.selectedMempoolTxs, prepared?.selectedMempoolTxs)) {
       throw new Error('ACCOUNT_AUTHORITY_PROPOSAL_SELECTION_MISMATCH');
     }
     const actualId = toEntityId(request.account.proofHeader.toEntity);
     const result = prepared?.result;
     if (expectedId === undefined || result === undefined || expectedId !== actualId) {
       throw new Error(`ACCOUNT_AUTHORITY_PROPOSAL_ORDER_MISMATCH:${safeStringify({
-        cursor: this.proposalCursor,
+        cursor: queues.proposalCursor,
         expectedId: expectedId ?? null,
         actualId,
-        preparedProposalIds: this.preparedProposalIds,
+        preparedProposalIds: queues.preparedProposalIds,
         mempool: request.account.mempool.map(tx => tx.type),
         currentHeight: request.account.currentHeight,
         pendingFrame: request.account.pendingFrame?.height ?? null,
       })}`);
     }
-    this.proposalCursor += 1;
+    queues.proposalCursor += 1;
     return result;
   }
-
-  typeScriptExecutionCounts(): TypeScriptAccountExecutionCounts {
-    return {
-      applyAccountInput: this.applyAccountInputCount,
-      proposeAccountFrame: this.proposeAccountFrameCount,
-    };
-  }
-
-
-  async discard(): Promise<void> {
-    if (this.discarded) throw new Error('ACCOUNT_AUTHORITY_ENTITY_STAGE_DISCARD_DUPLICATE');
-    await this.discardOpenFrameAttempt();
-    this.discarded = true;
-  }
 }
-
-const createAccountAuthorityEntityStage = (
-  options: AccountAuthorityEntityStageOptions,
-  nestedPerfUs?: { value: number },
-): AccountAuthorityEntityStage => new AccountAuthorityEntityStageImpl(options, nestedPerfUs);
 
 type AccountAuthorityStageHost = EntityRuntimeContext & {
   accountAuthorityEntityStage?: AccountAuthorityEntityStageCapability | undefined;
@@ -1081,39 +907,33 @@ export const runAccountAuthorityEntityStage = async <T>(
     throw new Error('ACCOUNT_AUTHORITY_ENTITY_STAGE_LEAKED');
   }
   if (options === null) return apply();
-  const stage = createAccountAuthorityEntityStage(options, env.nestedPerfUs);
+  const stage = new AccountAuthorityEntityStage(options, env.nestedPerfUs);
   env.accountAuthorityEntityStage = stage;
-  let outcome: Readonly<{ ok: true; value: T }> | Readonly<{ ok: false; error: unknown }>;
   try {
-    outcome = { ok: true, value: await apply() };
-  } catch (error) {
-    outcome = { ok: false, error };
-  }
-  let cleanup: Readonly<{ ok: true }> | Readonly<{ ok: false; error: unknown }>;
-  try {
-    await stage.discard();
-    cleanup = { ok: true };
-  } catch (error) {
-    cleanup = { ok: false, error };
+    let value: T;
+    try {
+      value = await apply();
+    } catch (applyError) {
+      await stage.discardOpenAttempt().catch(discardError => {
+        // Same poisoned coordinator fatal error thrown from both apply and discard:
+        // keep its typed disposition intact instead of erasing it inside AggregateError.
+        if (applyError === discardError) throw applyError;
+        // Runtime and browser logs retain Error.message, not AggregateError.errors.
+        // Keep the failing transition and failed cleanup visible in that evidence;
+        // a generic aggregate label hid the actual lending admission rejection.
+        throw new AggregateError(
+          [applyError, discardError],
+          `ACCOUNT_AUTHORITY_ENTITY_STAGE_APPLY_DISCARD_FAILED:${safeStringify({
+            apply: applyError instanceof Error ? applyError.message : String(applyError),
+            discard: discardError instanceof Error ? discardError.message : String(discardError),
+          })}`,
+        );
+      });
+      throw applyError;
+    }
+    await stage.discardOpenAttempt();
+    return value;
   } finally {
     delete env.accountAuthorityEntityStage;
   }
-  if (!outcome.ok && !cleanup.ok) {
-    // Same poisoned coordinator fatal error thrown from both apply and discard:
-    // keep its typed disposition intact instead of erasing it inside AggregateError.
-    if (outcome.error === cleanup.error) throw outcome.error;
-    // Runtime and browser logs retain Error.message, not AggregateError.errors.
-    // Keep the failing transition and failed cleanup visible in that evidence;
-    // a generic aggregate label hid the actual lending admission rejection.
-    throw new AggregateError(
-      [outcome.error, cleanup.error],
-      `ACCOUNT_AUTHORITY_ENTITY_STAGE_APPLY_DISCARD_FAILED:${safeStringify({
-        apply: outcome.error instanceof Error ? outcome.error.message : String(outcome.error),
-        discard: cleanup.error instanceof Error ? cleanup.error.message : String(cleanup.error),
-      })}`,
-    );
-  }
-  if (!outcome.ok) throw outcome.error;
-  if (!cleanup.ok) throw cleanup.error;
-  return outcome.value;
 };

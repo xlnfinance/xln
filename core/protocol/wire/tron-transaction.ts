@@ -86,17 +86,14 @@ export const tronFeeLimit = (configured: string | undefined): number => {
 };
 const TRIGGER_SMART_CONTRACT = 'type.googleapis.com/protocol.TriggerSmartContract';
 
-type TronFieldSet = { raw: number[]; contract: number[]; call: number[] };
-const SUBMITTED_FIELDS: TronFieldSet = { raw: [1, 4, 8, 11, 14, 18], contract: [1, 2], call: [1, 2, 3, 4] };
-
-const triggerSmartContract = (data: Map<number, Field>, allowed: TronFieldSet): Map<number, Field> => {
-  const contract = parseProtoFields(protoBytes(data, 11), allowed.contract);
+const triggerSmartContract = (data: Map<number, Field>): Map<number, Field> => {
+  const contract = parseProtoFields(protoBytes(data, 11), [1, 2]);
   if (protoNumber(contract, 1) !== 31n) throw new Error('TRON_CONTRACT_TYPE_INVALID');
   const parameter = parseProtoFields(protoBytes(contract, 2), [1, 2]);
   if (ethers.toUtf8String(protoBytes(parameter, 1)) !== TRIGGER_SMART_CONTRACT) {
     throw new Error('TRON_CONTRACT_PARAMETER_INVALID');
   }
-  return parseProtoFields(protoBytes(parameter, 2), allowed.call);
+  return parseProtoFields(protoBytes(parameter, 2), [1, 2, 3, 4]);
 };
 
 /** Validate the native signed wire without inventing an embedded EVM chain id. */
@@ -108,7 +105,7 @@ export const decodeSignedTronTransaction = (rawTransaction: string) => {
   const raw = protoBytes(transaction, 1);
   const signature = protoBytes(transaction, 2, 65);
   if (signature[64] !== 27 && signature[64] !== 28) throw new Error('TRON_SIGNATURE_RECOVERY_INVALID');
-  const data = parseProtoFields(raw, SUBMITTED_FIELDS.raw);
+  const data = parseProtoFields(raw, [1, 4, 8, 11, 14, 18]);
   const refBlockBytes = ethers.hexlify(protoBytes(data, 1, 2));
   const refBlockHash = ethers.hexlify(protoBytes(data, 4, 8));
   const expiration = protoNumber(data, 8);
@@ -122,7 +119,7 @@ export const decodeSignedTronTransaction = (rawTransaction: string) => {
   ) {
     throw new Error('TRON_TRANSACTION_LIFETIME_OR_FEE_INVALID');
   }
-  const call = triggerSmartContract(data, SUBMITTED_FIELDS);
+  const call = triggerSmartContract(data);
   const from = tronAddressToEvmHex(protoBytes(call, 1, 21));
   const to = tronAddressToEvmHex(protoBytes(call, 2, 21));
   const hash = ethers.sha256(raw);

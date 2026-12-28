@@ -8,7 +8,7 @@ import { encodeBoard, generateLazyEntityId, hashBoard } from '../../../entity/fa
 import { initCrontab } from '../../../entity/scheduler';
 import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
-import { generateProposalId } from '../../../entity/tx/processing/proposals';
+import { generateProposalIdentity } from '../../../entity/tx/processing/proposals';
 import { resolveHankoBoardDelays } from '../../../hanko/claims';
 import { encodeSignedHanko } from '../../../hanko/codec';
 import {
@@ -262,10 +262,10 @@ export const buildQuorumAuthorizedFrameTxs = async (
   if (!proposer) throw new Error('TEST_ENTITY_PROPOSER_REQUIRED');
   const proposalTx = buildCollectiveEntityProposalTx(proposer, collectiveTxs);
   if (proposalTx.type !== 'propose') throw new Error('TEST_ENTITY_PROPOSAL_TX_INVALID');
-  const proposalId = generateProposalId(env, proposalTx.data.action, proposer.toLowerCase(), {
+  const proposalId = generateProposalIdentity(env, proposalTx.data.action, proposer.toLowerCase(), {
     ...state,
     timestamp: frameTimestamp,
-  });
+  }).proposalId;
   const frameTxs = [signedEntityCommandTx(buildSignedEntityCommand(env, state, proposer, [proposalTx]))];
   let approvedPower = state.config.shares[proposer] ?? 0n;
   for (const validator of otherValidators) {

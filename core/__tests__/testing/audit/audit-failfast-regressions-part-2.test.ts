@@ -975,10 +975,7 @@ describe('audit fail-fast regressions', () => {
       true,
       100_000,
       5,
-      true,
-      undefined,
-      undefined,
-      { timestamp: 120_000, jHeight: 5 },
+      { htlcEnforcementClock: { timestamp: 120_000, jHeight: 5 } },
     );
     expect(timeout.ok).toBe(true);
     expect(timeoutAccount.state.locks.has('clock-bound-lock')).toBe(false);
@@ -991,10 +988,7 @@ describe('audit fail-fast regressions', () => {
       false,
       120_000,
       5,
-      true,
-      undefined,
-      undefined,
-      { timestamp: 119_999, jHeight: 5 },
+      { htlcEnforcementClock: { timestamp: 119_999, jHeight: 5 } },
     );
     expect(reveal.ok).toBe(true);
     expect(secretAccount.state.locks.has('clock-bound-lock')).toBe(false);
@@ -1181,8 +1175,7 @@ describe('audit fail-fast regressions', () => {
       accountProposerIsLeft(proposer),
       frame.timestamp,
       frame.jHeight,
-      true,
-      createAccountConsensusContext(env),
+      { consensusContext: createAccountConsensusContext(env) },
     );
     expect(replayed.ok).toBe(true);
     expect(computeAccountStateRoot(receiver.state)).toBe(frame.accountStateRoot);

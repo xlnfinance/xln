@@ -1,13 +1,18 @@
 import { toEntityId } from '../protocol/identity';
-import { compareStableText } from '../protocol/serialization';
 import { ethers } from 'ethers';
 
 import { computeBatchHankoHash, encodeJBatch, type JBatch } from '../jurisdiction/machine/batch';
 
-import { encodeSignedHanko } from './codec';
-import { resolveHankoBoardDelays } from './claims';
+import { encodeSignedHanko, signHankoDigest } from './codec';
+import { encodeBoardHanko, resolveHankoBoardDelays } from './claims';
 import { compactHankoForChain } from './short';
-import type { HankoBoardDelays, HankoHex } from '../types/hanko';
+import type { HankoBoardDelays } from '../types/hanko';
+
+type SingleSignerBoard = Readonly<{
+  weight?: bigint;
+  threshold?: bigint;
+  boardDelays?: Partial<HankoBoardDelays>;
+}>;
 
 /**
  * Chain-bound single-signer Hanko. A signer proving its own lazy entity gets
@@ -17,11 +22,7 @@ export function buildSingleSignerHanko(
   entityId: string,
   hash: string,
   privateKey: string | Uint8Array,
-  options?: Readonly<{
-    weight?: bigint;
-    threshold?: bigint;
-    boardDelays?: Partial<HankoBoardDelays>;
-  }>,
+  options?: SingleSignerBoard,
 ): string {
   const paddedEntityId = toEntityId(entityId);
   const weight = options?.weight ?? 1n;
@@ -40,7 +41,6 @@ export function buildSingleSignerHanko(
       threshold,
       ...resolveHankoBoardDelays(options?.boardDelays),
     }],
-    memberSignatures: [],
   });
   return compactHankoForChain(envelope, hash);
 }
@@ -93,45 +93,20 @@ export function buildBoardQuorumHanko(input: Readonly<{
     }
     return { address, share };
   });
-  const signing = board.filter(v => normalizedKeys.has(v.address))
-    .sort((a, b) => compareStableText(a.address, b.address));
-  const missing = board.filter(v => !normalizedKeys.has(v.address))
-    .sort((a, b) => compareStableText(a.address, b.address));
-  const signedWeight = signing.reduce((sum, v) => sum + v.share, 0n);
+  const signedWeight = board.reduce((sum, v) => normalizedKeys.has(v.address) ? sum + v.share : sum, 0n);
   if (signedWeight < input.threshold) {
     throw new Error(
       `WATCHTOWER_QUORUM_SIGNERS_INSUFFICIENT:entity=${input.entityId}:weight=${signedWeight}:threshold=${input.threshold}`,
     );
   }
-  const placeholders = missing.map(
-    v => ethers.zeroPadValue(v.address, 32).toLowerCase() as HankoHex,
-  );
-  const privateKeys = signing.map(v => {
-    const key = normalizedKeys.get(v.address);
-    if (!key) throw new Error(`WATCHTOWER_SIGNER_KEY_MISSING:${v.address}`);
-    return key;
-  });
-  const signerIndexByAddress = new Map(signing.map((v, i) => [v.address, i]));
-  const placeholderIndexByAddress = new Map(missing.map((v, i) => [v.address, i]));
-  const entityIndexes = board.map(v => {
-    const signerIdx = signerIndexByAddress.get(v.address);
-    if (signerIdx !== undefined) return BigInt(placeholders.length + signerIdx);
-    const placeholderIdx = placeholderIndexByAddress.get(v.address);
-    if (placeholderIdx === undefined) throw new Error(`WATCHTOWER_BOARD_INDEX_MISSING:${v.address}`);
-    return BigInt(placeholderIdx);
-  });
-  const envelope = encodeSignedHanko({
-    digest: input.hash,
-    privateKeys,
-    placeholders,
-    claims: [{
-      entityId: toEntityId(input.entityId),
-      entityIndexes,
-      weights: board.map(v => v.share),
-      threshold: input.threshold,
-      ...resolveHankoBoardDelays(input.boardDelays),
-    }],
-    memberSignatures: [],
+  const envelope = encodeBoardHanko({
+    entityId: toEntityId(input.entityId),
+    threshold: input.threshold,
+    delays: input.boardDelays,
+    members: board.map(({ address, share }) => {
+      const key = normalizedKeys.get(address);
+      return { address, share, signature: key && signHankoDigest(input.hash, key) };
+    }),
   });
   return compactHankoForChain(envelope, input.hash);
 }
@@ -143,11 +118,7 @@ export function prepareSignedBatch(
   chainId: bigint,
   depositoryAddress: string,
   currentNonce: bigint,
-  options?: Readonly<{
-    weight?: bigint;
-    threshold?: bigint;
-    boardDelays?: Partial<HankoBoardDelays>;
-  }>,
+  options?: SingleSignerBoard,
 ): {
   encodedBatch: string;
   hankoData: string;

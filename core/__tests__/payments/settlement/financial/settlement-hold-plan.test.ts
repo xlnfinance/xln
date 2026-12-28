@@ -26,10 +26,7 @@ const upsert = (account: AccountReplica, byLeft: boolean, ops: SettlementOp[]) =
     byLeft,
     1_000,
     0,
-    false,
-    undefined,
-    undefined,
-    CLOCK,
+    { htlcEnforcementClock: CLOCK },
   );
 
 const clear = (account: AccountReplica, byLeft: boolean) =>
@@ -42,10 +39,7 @@ const clear = (account: AccountReplica, byLeft: boolean) =>
     byLeft,
     1_001,
     0,
-    false,
-    undefined,
-    undefined,
-    CLOCK,
+    { htlcEnforcementClock: CLOCK },
   );
 
 const pay = (account: AccountReplica, byLeft: boolean, amount: bigint) => {
@@ -60,7 +54,7 @@ const pay = (account: AccountReplica, byLeft: boolean, amount: bigint) => {
       deliveryMode: 'direct',
     },
   };
-  return applyAccountTxToMutableReplica(account, tx, byLeft, 1_002, 0, false, undefined, undefined, CLOCK);
+  return applyAccountTxToMutableReplica(account, tx, byLeft, 1_002, 0, { htlcEnforcementClock: CLOCK });
 };
 
 const holds = (account: AccountReplica) => {

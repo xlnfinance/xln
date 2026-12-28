@@ -1,10 +1,10 @@
-import { haltRuntimeFailure } from "../../../../../../protocol/errors/failure-taxonomy";
+import { halt } from '../../../../processing/failures';
 
 import { recordAcceptedUsdAskPrice, type BookState } from '../../../../../../books/swap';
 import { createStructuredLogger, shortId, shortOrder } from '../../../../../../support/logger';
 import { HEAVY_LOGS } from '../../../../../../support/debug-flags';
 import {
-  aggregateSameTradeFills,
+  aggregateTradeFills,
   buildSameFillResolvePlan,
   collectTradeEvents,
   extractOfferIdForLog,
@@ -50,7 +50,7 @@ const queueSameTradeFills = (
     });
   }
   const plans = [];
-  for (const [namespacedOrderId, fill] of aggregateSameTradeFills(trades)) {
+  for (const [namespacedOrderId, fill] of aggregateTradeFills(trades)) {
     const { accountId, offerId } = parseNamespacedOrderId(
       namespacedOrderId,
       'ORDERBOOK_FILL_LOOKUP_FAILED',
@@ -63,10 +63,7 @@ const queueSameTradeFills = (
         offerId,
       )
     ) {
-      throw haltRuntimeFailure(
-        'ORDERBOOK_TRADE_PARTICIPANT_ALREADY_RESOLVING',
-        `ORDERBOOK_TRADE_PARTICIPANT_ALREADY_RESOLVING: account=${accountId} offer=${offerId}`,
-      );
+      throw halt('ORDERBOOK_TRADE_PARTICIPANT_ALREADY_RESOLVING', ` account=${accountId} offer=${offerId}`);
     }
     if (HEAVY_LOGS) {
       orderbookSameLog.trace('lookup', {
@@ -76,11 +73,9 @@ const queueSameTradeFills = (
     }
     const account = pass.hubState.accounts.get(accountId);
     if (!account) {
-      throw haltRuntimeFailure("ORDERBOOK_ACCOUNT_LOOKUP_FAILED", `ORDERBOOK_ACCOUNT_LOOKUP_FAILED: offer=${offerId} accountId=${accountId}`);
+      throw halt('ORDERBOOK_ACCOUNT_LOOKUP_FAILED', ` offer=${offerId} accountId=${accountId}`);
     }
     const plan = buildSameFillResolvePlan({
-      accountId,
-      offerId,
       namespacedOrderId,
       fill,
       currentNamespacedOrderId: offer.namespacedOrderId,
@@ -90,7 +85,7 @@ const queueSameTradeFills = (
       ...(resolveComment ? { resolveComment } : {}),
       takerFeeBps: pass.swapTakerFeeBps,
     });
-    plans.push(plan);
+    plans.push({ accountId, offerId, ...plan });
   }
   // Build and authorize every paired Account resolution before queuing any of
   // them. A taker fee rejection must discard the preview atomically; otherwise
@@ -129,7 +124,7 @@ const rejectUnfilledOffer = (
   // outcome, so the pass counts them by reason and reports one summary.
   orderbookSameLog.debug('offer.reject_post_only', {
     offer: shortOrder(offer.offer.offerId, 8),
-    account: shortId(offer.accountId, 8),
+    account: shortId(offer.offer.accountId, 8),
     side: offer.side,
     price: offer.priceTicks.toString(),
     qty: offer.qtyLots.toString(),
@@ -140,7 +135,7 @@ const rejectUnfilledOffer = (
   if (cancelSameOffer(pass, offer.offer, resolveComment ?? reason, reasons || 'unknown')) {
     orderbookSameLog.debug('resolve.queued_cancel_reject', {
       offer: shortOrder(offer.offer.offerId, 8),
-      account: shortId(offer.accountId, 8),
+      account: shortId(offer.offer.accountId, 8),
     });
   }
 };

@@ -8,13 +8,18 @@ import type {
   HankoRecoveredSignature,
   HankoSemanticClaim,
   HankoString,
+  HankoWireClaim,
 } from '../types/hanko';
 import {
+  addressEntityId,
   asHankoBytes32,
   decodeHankoEnvelope,
+  encodeHankoEnvelope,
   invalidHanko,
+  packHankoSignatures,
   recoverHankoSignatures,
 } from './codec';
+import { compareStableText } from '../protocol/serialization';
 
 const BOARD_ABI = ['tuple(uint16,bytes32[],uint16[],uint32,uint32,uint32)'] as const;
 const MAX_BOARD_POWER = 0xffffn;
@@ -101,6 +106,33 @@ export const hashHankoBoardClaim = (claim: HankoSemanticClaim): HankoHex => {
   return hash;
 };
 
+/**
+ * The Hanko of one board whose members are signer addresses. A member without
+ * a signature becomes a placeholder; an index names the placeholders first,
+ * then the signers, each group in address order.
+ */
+export const encodeBoardHanko = (board: Readonly<{
+  entityId: string;
+  threshold: bigint;
+  delays?: Partial<HankoBoardDelays> | undefined;
+  members: readonly Readonly<{ address: string; share: bigint; signature?: Uint8Array | undefined }>[];
+}>): HankoString => {
+  const members = [...board.members].sort((left, right) => compareStableText(left.address, right.address));
+  const placeholders = members.filter(member => !member.signature);
+  const order = [...placeholders, ...members.filter(member => member.signature)];
+  return encodeHankoEnvelope({
+    placeholders: placeholders.map(member => addressEntityId(member.address)),
+    packedSignatures: packHankoSignatures(members.flatMap(member => member.signature ? [member.signature] : [])),
+    claims: [{
+      entityId: asHankoBytes32(board.entityId, 'CLAIM_0_ENTITY_ID'),
+      entityIndexes: board.members.map(member => BigInt(order.indexOf(member))),
+      weights: board.members.map(member => member.share),
+      threshold: board.threshold,
+      ...resolveHankoBoardDelays(board.delays),
+    }],
+  });
+};
+
 const assertUnique = (values: readonly string[], error: string): void => {
   const seen = new Set<string>();
   for (const value of values) {
@@ -112,12 +144,9 @@ const assertUnique = (values: readonly string[], error: string): void => {
 const resolveClaim = (
   envelope: HankoEnvelope,
   signatures: readonly HankoRecoveredSignature[],
+  claim: HankoWireClaim,
   claimIndex: number,
 ): ResolvedClaim => {
-  const claim = envelope.claims[claimIndex];
-  if (!claim || claim.entityIndexes.length === 0 || claim.entityIndexes.length !== claim.weights.length) {
-    invalidHanko(`HANKO_CLAIM_SHAPE_INVALID:${claimIndex}`);
-  }
   const threshold = asBoardPower(claim.threshold, `THRESHOLD:${claimIndex}`);
   const firstClaimIndex = envelope.placeholders.length + signatures.length;
   const totalEntities = firstClaimIndex + envelope.claims.length;
@@ -140,10 +169,8 @@ const resolveClaim = (
       const placeholder = envelope.placeholders[entityIndex];
       if (!placeholder) invalidHanko(`HANKO_ENTITY_INDEX_OOB:${claimIndex}:${memberIndex}`);
       entityId = placeholder;
-      const earlierClaim = envelope.claims.findIndex((candidate, index) => (
-        index < claimIndex && candidate.entityId === entityId
-      ));
-      if (earlierClaim >= 0) invalidHanko(`HANKO_NON_CANONICAL_PLACEHOLDER:${claimIndex}:${memberIndex}`);
+      const claimedEarlier = envelope.claims.slice(0, claimIndex).some(candidate => candidate.entityId === entityId);
+      if (claimedEarlier) invalidHanko(`HANKO_NON_CANONICAL_PLACEHOLDER:${claimIndex}:${memberIndex}`);
     } else if (entityIndex < firstClaimIndex) {
       const recovered = signatures[entityIndex - envelope.placeholders.length];
       if (!recovered) invalidHanko(`HANKO_ENTITY_INDEX_OOB:${claimIndex}:${memberIndex}`);
@@ -177,7 +204,7 @@ const resolveClaim = (
 };
 
 const assertAuthority = (
-  claim: ResolvedClaim,
+  claim: VerifiedHankoClaim,
   claimIndex: number,
   validate?: HankoBoardAuthorityValidator,
 ): void => {
@@ -219,7 +246,7 @@ export const verifyCanonicalHanko = (input: Readonly<{
   // pre-warmed by the worker pool); claim resolution is cheap arithmetic.
   const verified = verifyCanonicalHankoStructure(input.digest, input.hanko);
   for (const [index, claim] of verified.claims.entries()) {
-    assertAuthority(claim as ResolvedClaim, index, input.validateBoardAuthority);
+    assertAuthority(claim, index, input.validateBoardAuthority);
   }
   if (
     input.expectedTargetEntityId &&
@@ -236,7 +263,6 @@ const verifyCanonicalHankoStructure = (
 ): VerifiedHanko => {
   const digest = asHankoBytes32(digestInput, 'DIGEST');
   const envelope = decodeHankoEnvelope(hanko);
-  if (envelope.claims.length === 0) invalidHanko('HANKO_CLAIM_REQUIRED');
   // ERC-1271 member proofs are contract state that only the jurisdiction can
   // evaluate. Off-chain consensus grants no weight it cannot verify, so an
   // envelope that relies on one is rejected here (the chain may still accept it).
@@ -251,15 +277,14 @@ const verifyCanonicalHankoStructure = (
   envelope.placeholders.forEach((placeholder) => {
     if (signerIds.has(placeholder)) invalidHanko(`HANKO_NON_CANONICAL_PLACEHOLDER_SIGNER:${placeholder}`);
   });
-  const claims = envelope.claims.map((_, index) => resolveClaim(envelope, signatures, index));
+  const claims = envelope.claims.map((claim, index) => resolveClaim(envelope, signatures, claim, index));
   claims.forEach((claim, index) => {
     if (claim.votingPower < claim.threshold) {
       invalidHanko(`HANKO_QUORUM_INSUFFICIENT:${index}:${claim.votingPower}:${claim.threshold}`);
     }
   });
   assertMinimalReachability(envelope, signatures, claims);
-  const lastClaim = claims[claims.length - 1];
-  if (!lastClaim) invalidHanko('HANKO_CLAIMS_EMPTY');
-  const target = lastClaim.entityId;
-  return { targetEntityId: target, envelope, signatures, claims };
+  const target = claims.at(-1);
+  if (!target) invalidHanko('HANKO_CLAIM_REQUIRED');
+  return { targetEntityId: target.entityId, envelope, signatures, claims };
 };

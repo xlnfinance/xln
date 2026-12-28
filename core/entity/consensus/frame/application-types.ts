@@ -14,20 +14,12 @@ import type { PreparedHtlcEntry } from '../../../types/entity/htlc-infra-context
 import type { ProposableAccountMap } from '../account/canonical-worklist';
 import type { BookIntentProgram } from '../../books/book-intents';
 import type { ActivatedBoard } from '../authority/board-activation';
+import type { EntityFrameProfile } from './profile';
 
-export type ApplyEntityTxsInOrderContext = {
-  env: EntityRuntimeContext;
-  entityContext: EntityInfraContext;
-  /** Frame-local O(1) view over the already validated HTLC infra entries. */
-  preparedHtlcEntriesByBinding: ReadonlyMap<string, PreparedHtlcEntry>;
-  accountConsensusContext: AccountConsensusContext;
-  /** Unmodified pre-frame accounts map shared across inline and worker execution paths. */
-  entityFrameStartAccounts: EntityState['accounts'];
-  /** Savings deposits of this frame that the bank never countersigns, judged on the state from before it. */
-  refusedFrames: ReadonlyMap<AccountInput, string>;
-  entityTxs: EntityTx[];
-  currentEntityState: EntityState;
-  bookIntents: BookIntentProgram;
+export type PlainTxErrorPolicy = 'halt' | 'reject';
+
+/** What the transactions of one frame, or of one atomic stage inside it, have emitted so far. */
+export type EntityFrameQueues = {
   allOutputs: EntityOutput[];
   allJOutputs: JInput[];
   collectedHashes: Array<{ hash: string; type: HashType; context: string }>;
@@ -39,15 +31,28 @@ export type ApplyEntityTxsInOrderContext = {
   allSwapCancelRequests: SwapCancelRequestEvent[];
   allSwapOffersCancelled: SwapCancelEvent[];
   acknowledgedBookFrames: Map<string, string>;
-  frameProfileTxTotals: Map<string, { count: number; elapsedMs: number }>;
   candidateEffects: EntityCandidateEffect[];
   storageChanges: RuntimeOverlayRecord[];
-  authorizedCommand?: true | undefined;
-  authorizedCollective?: true | undefined;
-  authorizedRuntimeOutput?: true | undefined;
+};
+
+export type ApplyEntityTxsInOrderContext = EntityFrameQueues & {
+  env: EntityRuntimeContext;
+  entityContext: EntityInfraContext;
+  /** Frame-local O(1) view over the already validated HTLC infra entries. */
+  preparedHtlcEntriesByBinding: ReadonlyMap<string, PreparedHtlcEntry>;
+  accountConsensusContext: AccountConsensusContext;
+  /** Unmodified pre-frame accounts map shared across inline and worker execution paths. */
+  entityFrameStartAccounts: EntityState['accounts'];
+  /** Savings deposits of this frame that the bank never countersigns, judged on the state from before it. */
+  refusedFrames: ReadonlyMap<AccountInput, string>;
+  entityTxs: EntityTx[];
+  bookIntents: BookIntentProgram;
+  profile: EntityFrameProfile;
+  /** What allows the ordinary transactions of this list; absent at the top of a frame, where only protocol ones stand. */
+  authorizedBy?: 'command' | 'collective' | 'runtimeOutput';
   atomicCommand?: boolean | undefined;
   /** The board which this frame's own BoardActivated chain puts in charge. */
   activatedBoard?: ActivatedBoard;
   /** Origin/phase guard: pre-commit proposal downgrades unexpected plain Errors to tx reject; certified catch-up halts. */
-  plainTxErrorPolicy?: 'halt' | 'reject';
+  plainTxErrorPolicy?: PlainTxErrorPolicy;
 };

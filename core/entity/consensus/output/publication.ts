@@ -3,17 +3,13 @@ import { haltRuntimeFailure } from '../../../protocol/errors/failure-taxonomy';
 import type { EntityOutput, EntityState } from '../../types';
 import { isSelfRuntimeContinuationOutput, runtimeOutputRouteSigner } from '../../auth/authorization';
 import { cloneIsolatedEntityTxs } from '../../state/input-clone';
+import { hasConsensusEvidence } from '../input/phase-views';
 import { getAccountOnlyEntityTx } from './envelope';
 
 const isNonMutatingWake = (output: EntityOutput): boolean =>
   Array.isArray(output.entityTxs) &&
   output.entityTxs.length === 0 &&
-  output.proposedFrame === undefined &&
-  output.hashPrecommits === undefined &&
-  output.hashPrecommitFrame === undefined &&
-  output.jPrefixAttestations === undefined &&
-  output.leaderTimeoutVote === undefined &&
-  !('bftMessage' in output && output.bftMessage);
+  !hasConsensusEvidence(output);
 
 const requireRawAccountOutput = (
   sourceEntityId: string,

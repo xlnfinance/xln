@@ -7,7 +7,7 @@ import { canonicalEntityBoardSignerId, hashEntityProposalAction } from '../../au
 import { addMessage } from '../../frame-events';
 import { nextEntityCommandNonce, resolveEntityCommandBoard } from '../../command';
 import { LIMITS } from '../../../config/constants';
-import { rejectFailure } from '../../../protocol/errors/failure-taxonomy';
+import { refuse } from './failures';
 
 const proposalLog = createStructuredLogger('entity.basic');
 
@@ -43,32 +43,17 @@ export const generateProposalIdentity = (
   return { proposalId: `prop_${hash}`, actionHash };
 };
 
-export const generateProposalId = (
-  env: EntityRuntimeContext,
-  action: ProposalAction,
-  proposer: string,
-  entityState: EntityState,
-): string => generateProposalIdentity(env, action, proposer, entityState).proposalId;
-
-const MAX_PENDING_ENTITY_PROPOSALS = LIMITS.MAX_PENDING_PROPOSALS_PER_ENTITY;
-
 export const assertEntityProposalCapacity = (state: EntityState, rawProposer: string): void => {
   const proposer = canonicalEntityBoardSignerId(rawProposer);
   const existing = Array.from(state.proposals.values())
     .find(proposal => canonicalEntityBoardSignerId(proposal.proposer) === proposer);
   // The new draft takes the place of a closed one.
   if (existing?.refused !== undefined) return;
-  if (state.proposals.size >= MAX_PENDING_ENTITY_PROPOSALS) {
-    throw rejectFailure(
-      'ENTITY_PROPOSAL_PENDING_LIMIT_EXCEEDED',
-      `ENTITY_PROPOSAL_PENDING_LIMIT_EXCEEDED:${state.proposals.size}:${MAX_PENDING_ENTITY_PROPOSALS}`,
-    );
+  if (state.proposals.size >= LIMITS.MAX_PENDING_PROPOSALS_PER_ENTITY) {
+    throw refuse('ENTITY_PROPOSAL_PENDING_LIMIT_EXCEEDED', state.proposals.size, LIMITS.MAX_PENDING_PROPOSALS_PER_ENTITY);
   }
   if (existing) {
-    throw rejectFailure(
-      'ENTITY_PROPOSAL_PROPOSER_PENDING_LIMIT',
-      `ENTITY_PROPOSAL_PROPOSER_PENDING_LIMIT:${proposer}:${existing.id}`,
-    );
+    throw refuse('ENTITY_PROPOSAL_PROPOSER_PENDING_LIMIT', proposer, existing.id);
   }
 };
 
@@ -101,14 +86,8 @@ export const normalizeEntityProposalBoard = (env: EntityRuntimeContext, state: E
   return proposals ? { ...state, proposals } : state;
 };
 
-export const executeProposal = (entityState: EntityState, proposal: Proposal): EntityState => {
-  if (proposal.action.type === 'collective_message') {
-    const message = `[COLLECTIVE] ${proposal.action.data.message}`;
-    proposalLog.debug('proposal.execute_collective_message', { proposal: shortHash(proposal.id) });
-
-    const nextState = { ...entityState };
-    addMessage(nextState, message);
-    return nextState;
-  }
-  return entityState;
+export const executeProposal = (state: EntityState, { id, action }: Proposal): void => {
+  if (action.type !== 'collective_message') return;
+  proposalLog.debug('proposal.execute_collective_message', { proposal: shortHash(id) });
+  addMessage(state, `[COLLECTIVE] ${action.data.message}`);
 };

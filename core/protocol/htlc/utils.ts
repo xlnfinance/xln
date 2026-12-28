@@ -11,10 +11,6 @@ import { resolveHtlcTimingProfile } from '../../config/constants';
  * Minimal inbound amount whose forward, after `baseFee + floor(in * ppm / 1e6)`,
  * still reaches `desiredForwardAmount`. Parity: Rust `required_htlc_inbound`
  * (entity-kernel prepared_context/htlc.rs).
- *
- * The forward is allowed to go negative while searching. A hub may advertise
- * a base fee far above the payment, so the first probe can already be "fee >=
- * amount"; treating that as an error halted the payer on a valid profile.
  */
 export function calculateRequiredInboundForDesiredForward(
   desiredForwardAmount: bigint,
@@ -28,18 +24,19 @@ export function calculateRequiredInboundForDesiredForward(
   ) {
     throw new Error('HTLC_QUOTE_FEE_INVALID');
   }
-  const ppm = BigInt(feePPM);
-  const forwarded = (amountIn: bigint): bigint => amountIn - (baseFee + (amountIn * ppm) / 1_000_000n);
-  let low = desiredForwardAmount + baseFee;
-  let high = low;
-  while (forwarded(high) < desiredForwardAmount) high *= 2n;
-  while (low < high) {
-    const mid = (low + high) / 2n;
-    if (forwarded(mid) >= desiredForwardAmount) high = mid;
-    else low = mid + 1n;
-  }
-  return low;
+  // `in - floor(in * ppm / 1e6)` is `ceil(in * keptPpm / 1e6)`, so the smallest `in` that reaches
+  // `needed` is the first one whose exact kept share exceeds `needed - 1`.
+  const keptPpm = 1_000_000n - BigInt(feePPM);
+  const needed = desiredForwardAmount + baseFee;
+  return ((needed - 1n) * 1_000_000n) / keptPpm + 1n;
 }
+
+/** No Entity may appear twice, except a payer that pays itself through at least two others. */
+export const routeHasLoop = (route: readonly string[]): boolean => {
+  const paysItself = route[0] === route.at(-1);
+  const distinct = paysItself ? route.slice(1) : route;
+  return new Set(distinct).size !== distinct.length || (paysItself && distinct.length < 3);
+};
 
 /**
  * Hash HTLC secret using the on-chain convention (keccak256(abi.encode(secret))).

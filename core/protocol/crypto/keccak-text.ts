@@ -8,17 +8,10 @@
  * between call sites.
  */
 import { countOp, countOpWithSite } from '../../support/performance/op-counters';
-import { hexToBytes } from '../../support/bytes/hex-bytes';
+import { bytesToHex, hexToBytes } from '../../support/bytes/hex-bytes';
 import { keccak256Bytes } from './fast/fast-keccak';
 
 const textEncoder = new TextEncoder();
-const HEX_BYTE = Array.from({ length: 256 }, (_, value) => value.toString(16).padStart(2, '0'));
-
-const toHexDigest = (digest: Uint8Array): string => {
-  let hex = '0x';
-  for (const byte of digest) hex += HEX_BYTE[byte] ?? '';
-  return hex;
-};
 
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 /** False for a string with a lone surrogate, which has no UTF-8 encoding. */
@@ -41,18 +34,18 @@ export const utf8Bytes = (text: string): Uint8Array => {
 export const keccakTextHash = (text: string): string => {
   const bytes = utf8Bytes(text);
   countOpWithSite('keccak.text', bytes.length, 1);
-  return toHexDigest(keccak256Bytes(bytes));
+  return bytesToHex(keccak256Bytes(bytes));
 };
 
 /** Lowercase `0x`-prefixed keccak256 of raw bytes. */
 export const keccakBytesHash = (bytes: Uint8Array): string => {
   countOpWithSite('keccak.bytes', bytes.length, 1);
-  return toHexDigest(keccak256Bytes(bytes));
+  return bytesToHex(keccak256Bytes(bytes));
 };
 
 /** Lowercase keccak256 of hex-encoded bytes; identical to `ethers.keccak256(hex)` without its BytesLike walk. */
 export const keccakHexHash = (hex: string): string => {
   const bytes = hexToBytes(hex);
   countOp('keccak.hex', bytes.length);
-  return toHexDigest(keccak256Bytes(bytes));
+  return bytesToHex(keccak256Bytes(bytes));
 };

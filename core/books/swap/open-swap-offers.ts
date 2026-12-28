@@ -21,11 +21,7 @@ export function listOpenSwapOffers(state: {
       });
     }
   }
-  return offers.sort((left, right) => {
-    const heightCmp = right.createdHeight - left.createdHeight;
-    if (heightCmp !== 0) return heightCmp;
-    const accountCmp = compareCanonicalText(left.accountId, right.accountId);
-    if (accountCmp !== 0) return accountCmp;
-    return compareCanonicalText(left.offerId, right.offerId);
-  });
+  return offers.sort((left, right) => right.createdHeight - left.createdHeight
+    || compareCanonicalText(left.accountId, right.accountId)
+    || compareCanonicalText(left.offerId, right.offerId));
 }

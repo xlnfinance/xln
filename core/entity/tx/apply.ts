@@ -8,15 +8,16 @@ import type { EntityInfraContext } from '../../types/entity/infra-context';
 import type { PreparedHtlcEntry } from '../../types/entity/htlc-infra-context';
 import type { BookIntentSlotWriter } from '../books/book-intents';
 import type { EntityAccountInputWork } from '../consensus/account/canonical-worklist';
+import { prepareEntityTxState } from '../state-clone';
 import { createAccountConsensusContext } from '../account/account-consensus-context';
 import {
-  applyAccountInputToEntity,
+  handleAccountInputEntityTx,
   type AccountTxTarget,
   type SwapOfferEvent,
   type SwapCancelEvent,
   type SwapCancelRequestEvent,
 } from './handlers/account';
-import { applyJEvent } from './j-events';
+import { handleJEventEntityTx } from './j-events';
 import { applyJAnchor } from './j-anchor/j-anchor-finality';
 import { FailureDispositionError } from '../../protocol/errors/failure-taxonomy';
 import { createStructuredLogger } from '../../support/logger';
@@ -87,7 +88,6 @@ import { handleScheduledWakeEntityTx } from './handlers/system/scheduled-wake';
 import { handleProposeAccountsNowEntityTx } from './handlers/account/propose-accounts-now';
 import {
   handleEntityRegistryCancelAction,
-  handleEntityRegistryReleaseControlShares,
   handleEntityRegistryTransfer,
 } from './handlers/entity-registry-action';
 import {
@@ -134,7 +134,7 @@ export interface ApplyEntityTxOptions {
   /** Unmodified pre-frame accounts map so duplicate-frame replay guards match across worker modes. */
   entityFrameStartAccounts?: EntityState['accounts'];
   /** Fixed positional output slot owned by this Entity transaction. */
-  bookIntentSlot?: BookIntentSlotWriter;
+  bookIntentSlot: BookIntentSlotWriter;
   /** Savings deposits of this frame that the bank never countersigns, with the reason. */
   refusedFrames?: ReadonlyMap<AccountInput, string>;
   accountConsensusContext?: AccountConsensusContext;
@@ -152,312 +152,109 @@ export interface ApplyEntityTxOptions {
   atomicCommand?: boolean;
 }
 
-type EntityTxExecutionOptions = ApplyEntityTxOptions & {
-  accountConsensusContext: AccountConsensusContext;
-};
+/** Both callers in `consensus/frame/application.ts` open the slot, so every handler has one. */
+export type EntityTxExecutionOptions = ApplyEntityTxOptions &
+  Required<Pick<ApplyEntityTxOptions, 'accountConsensusContext' | 'storageChanges' | 'candidateEffects'>>;
 
 export type EntityTxReducerResult = Omit<ApplyEntityTxResult, 'storageChanges' | 'candidateEffects'> & {
   accountChanges?: string[];
   candidateEffects?: EntityCandidateEffect[];
 };
 
-type ReducibleEntityTx = Exclude<EntityTx, { type: 'entityCommand' | 'runtimeOutput' }>;
+export type EntityTxOf<T extends EntityTx['type']> = Extract<EntityTx, { type: T }>;
 
-type EntityTxDispatcherFor<TType extends ReducibleEntityTx['type']> = (
+type ReducibleEntityTxType = Exclude<EntityTx['type'], 'entityCommand' | 'runtimeOutput'>;
+
+/** Changes the given draft in place and returns it. A refusal throws, and the caller drops the draft. */
+export type EntityTxHandler<T extends ReducibleEntityTxType> = (
+  newState: EntityState,
+  entityTx: EntityTxOf<T>,
   env: EntityRuntimeContext,
-  entityState: EntityState,
-  entityTx: Extract<ReducibleEntityTx, { type: TType }>,
   options: EntityTxExecutionOptions,
 ) => Promise<EntityTxReducerResult> | EntityTxReducerResult;
 
-type EntityTxDispatcherMap = {
-  readonly [TType in ReducibleEntityTx['type']]: EntityTxDispatcherFor<TType>;
-};
-
-const handleJEventEntityTx: EntityTxDispatcherFor<'j_event'> = async (env, entityState, entityTx, options) => {
-  const candidateEffects: EntityCandidateEffect[] = [];
-  let emitted = false;
-  for (const block of entityTx.data.blocks ?? []) {
-    for (const event of block.events ?? []) {
-      candidateEffects.push({
-        kind: 'runtimeEvent',
-        eventName: 'JEventReceived',
-        data: {
-          ...(event.data ?? {}),
-          entityId: entityState.entityId,
-          eventType: event.type ?? 'unknown',
-          blockNumber: block.blockNumber,
-          txHash: event.transactionHash,
-        },
-      });
-      emitted = true;
-    }
-  }
-  if (!emitted) {
-    candidateEffects.push({
-      kind: 'runtimeEvent',
-      eventName: 'JEventReceived',
-      data: { entityId: entityState.entityId, eventType: 'liveness' },
-    });
-  }
-  const { newState, accountTxs, outputs, dirtyAccounts, hashesToSign, storageChanges } = await applyJEvent(
-    entityState,
-    entityTx.data,
-    env,
-    options.accountConsensusContext,
-    candidateEffects,
-    options?.mutableFrameState,
-    options?.bookIntentSlot,
-    options?.activatedBoard,
-  );
-  return {
-    newState,
-    outputs: outputs || [],
-    candidateEffects,
-    accountTxs: accountTxs || [],
-    accountChanges: dirtyAccounts,
-    ...(hashesToSign && hashesToSign.length > 0 ? { hashesToSign } : {}),
-    ...(storageChanges && storageChanges.length > 0 ? { storageChanges } : {}),
-  };
-};
-
-const handleJAnchorEntityTx: EntityTxDispatcherFor<'j_anchor'> = (env, entityState, entityTx, options) => ({
-  newState: applyJAnchor(entityState, entityTx.data, env, options?.mutableFrameState),
+const handleJAnchorEntityTx: EntityTxHandler<'j_anchor'> = (newState, { data }, env) => ({
+  newState: applyJAnchor(newState, data, env),
   outputs: [],
 });
 
-const accountHandlerResultToEntityTxResult = (
-  result: Awaited<ReturnType<typeof applyAccountInputToEntity>>,
-  counterpartyId: string,
-): EntityTxReducerResult => ({
-  newState: result.newState,
-  outputs: result.outputs,
-  accountTxs: result.accountTxs,
-  // Rejected unknown-peer genesis never created an Account. Marking it dirty
-  // made Hanko attachment look up a missing leaf and halt the next honest frame.
-  accountChanges: result.newState.accounts.has(counterpartyId) ? [counterpartyId] : [],
-  candidateEffects: result.candidateEffects,
-  swapOffersCreated: result.swapOffersCreated,
-  swapCancelRequests: result.swapCancelRequests,
-  swapOffersCancelled: result.swapOffersCancelled,
-  ...(result.forceAccountFlush === undefined
-    ? {}
-    : {
-        accountInputWorks: [
-          {
-            accountId: counterpartyId,
-            force: result.forceAccountFlush,
-            ...(result.forcedAccountInput === undefined ? {} : { response: result.forcedAccountInput }),
-          },
-        ],
-      }),
-  ...(result.hashesToSign && result.hashesToSign.length > 0 && { hashesToSign: result.hashesToSign }),
-});
-
-const handleAccountInputEntityTx: EntityTxDispatcherFor<'accountInput'> = async (
-  env,
-  entityState,
-  entityTx,
-  options,
-) => {
-  const result = await applyAccountInputToEntity(
-    entityState,
-    entityTx.data,
-    env,
-    options.accountConsensusContext,
-    options,
-  );
-  return accountHandlerResultToEntityTxResult(result, entityTx.data.fromEntityId);
-};
-
-const handleSettleApproveEntityTx: EntityTxDispatcherFor<'settle_approve'> = async (
-  env,
-  entityState,
-  entityTx,
-  options,
-) => {
-  const result = await handleSettleApprove(entityState, entityTx, env, options?.mutableFrameState);
-  return {
-    ...result,
-    ...(result.hashesToSign && result.hashesToSign.length > 0 && { hashesToSign: result.hashesToSign }),
-  };
-};
-
-const handleJBroadcastEntityTx: EntityTxDispatcherFor<'j_broadcast'> = async (
-  env,
-  entityState,
-  entityTx,
-  options,
-) => {
-  const batch = entityState.jBatchState?.batch;
-  entityTxLog.debug(
-    'j_broadcast.apply',
-    batch
-      ? {
-          entity: entityState.entityId.slice(-4),
-          r2r: batch.reserveToReserve.length,
-          r2c: batch.reserveToCollateral.length,
-          c2r: batch.collateralToReserve.length,
-          settlements: batch.settlements.length,
-          starts: batch.disputeStarts.length,
-          finals: batch.disputeFinalizations.length,
-        }
-      : { entity: entityState.entityId.slice(-4), batch: 'missing' },
-  );
-  return handleJBroadcast(entityState, entityTx, env, options?.mutableFrameState);
-};
-
 // Exhaustive mapped dispatch table: adding an EntityTx variant requires one
 // typed row here while domain logic stays inside core/entity/tx/handlers.
-const entityTxDispatchers: EntityTxDispatcherMap = {
-  scheduledWake: (env, state, tx, options) =>
-    handleScheduledWakeEntityTx(env, state, tx, options?.manualBroadcastInInput === true, options?.bookIntentSlot),
-  proposeAccountsNow: (_env, state, tx) => handleProposeAccountsNowEntityTx(state, tx),
-  chat: (_env, state, tx, options) => handleChatEntityTx(state, tx, options?.mutableFrameState),
-  chatMessage: (_env, state, tx, options) => handleChatMessageEntityTx(state, tx, options?.mutableFrameState),
-  propose: (env, state, tx, options) => handleProposeEntityTx(env, state, tx, options?.mutableFrameState),
-  vote: (env, state, tx, options) => handleVoteEntityTx(env, state, tx, options?.mutableFrameState),
-  'profile-update': (env, state, tx, options) => handleProfileUpdateEntityTx(env, state, tx, options?.mutableFrameState),
-  initOrderbookExt: (_env, state, tx, options) => handleInitOrderbookExtEntityTx(state, tx, options?.mutableFrameState),
-  setObservers: (_env, state, tx, options) => handleSetObserversEntityTx(state, tx, options?.mutableFrameState),
+const entityTxHandlers: { readonly [T in ReducibleEntityTxType]: EntityTxHandler<T> } = {
+  scheduledWake: handleScheduledWakeEntityTx,
+  proposeAccountsNow: handleProposeAccountsNowEntityTx,
+  chat: handleChatEntityTx,
+  chatMessage: handleChatMessageEntityTx,
+  propose: handleProposeEntityTx,
+  vote: handleVoteEntityTx,
+  'profile-update': handleProfileUpdateEntityTx,
+  initOrderbookExt: handleInitOrderbookExtEntityTx,
+  setObservers: handleSetObserversEntityTx,
   j_event: handleJEventEntityTx,
   j_anchor: handleJAnchorEntityTx,
   accountInput: handleAccountInputEntityTx,
-  openAccount: (_env, state, tx, options) =>
-    handleOpenAccountEntityTx(
-      state,
-      tx,
-      options.accountConsensusContext,
-      options?.candidateEffects ?? [],
-      options?.mutableFrameState,
-    ),
-  htlcPayment: (env, state, tx, options) =>
-    handleHtlcPayment(
-      state,
-      tx,
-      env,
-      options?.candidateEffects ?? [],
-      options?.mutableFrameState,
-      options?.infraContext,
-      options?.bookIntentSlot,
-    ),
-  resolveHtlcLock: (_env, state, tx, options) =>
-    handleResolveHtlcLockEntityTx(state, tx, options?.mutableFrameState, options?.bookIntentSlot),
-  processHtlcTimeouts: (_env, state, tx, options) =>
-    handleProcessHtlcTimeoutsEntityTx(state, tx, options?.mutableFrameState, options?.bookIntentSlot),
-  directPayment: (env, state, tx, options) =>
-    handleDirectPaymentEntityTx(
-      env,
-      state,
-      tx,
-      options?.candidateEffects ?? [],
-      options?.mutableFrameState,
-      options?.bookIntentSlot,
-      options?.atomicCommand === true,
-    ),
-  r2c: (env, state, tx, options) => handleR2C(env, state, tx, options?.mutableFrameState),
-  e2r: (_env, state, tx, options) => handleE2R(state, tx, options?.mutableFrameState),
-  r2r: (_env, state, tx, options) => handleR2R(state, tx, options?.mutableFrameState),
-  j_broadcast: handleJBroadcastEntityTx,
-  entityRegistryTransfer: (env, state, tx, options) =>
-    handleEntityRegistryTransfer(state, tx, env, options?.mutableFrameState),
-  entityRegistryReleaseControlShares: (env, state, tx, options) =>
-    handleEntityRegistryReleaseControlShares(state, tx, env, options?.mutableFrameState),
-  entityRegistryCancelAction: (env, state, tx, options) =>
-    handleEntityRegistryCancelAction(state, tx, env, options?.mutableFrameState),
-  entityRegistryProposeControlBoard: (env, state, tx, options) =>
-    handleEntityRegistryProposeControlBoard(state, tx, env, options?.mutableFrameState),
-  entityRegistryActivateBoard: (env, state, tx, options) =>
-    handleEntityRegistryActivateBoard(state, tx, env, options.mutableFrameState),
-  j_rebroadcast: (env, state, tx, options) => handleJRebroadcast(state, tx, env, options?.mutableFrameState),
-  j_abort_sent_batch: (env, state, tx, options) => handleJAbortSentBatch(state, tx, env, options?.mutableFrameState),
-  j_clear_batch: (env, state, tx, options) => handleJClearBatch(state, tx, env, options?.mutableFrameState),
-  mintReserves: (env, state, tx, options) => handleMintReserves(state, tx, env, options?.mutableFrameState),
-  settle_propose: (env, state, tx, options) =>
-    handleSettlePropose(state, tx, env, options?.mutableFrameState, options?.candidateEffects ?? []),
-  settle_update: (env, state, tx, options) => handleSettleUpdate(state, tx, env, options?.mutableFrameState),
-  settle_approve: handleSettleApproveEntityTx,
-  settle_execute: (env, state, tx, options) => handleSettleExecute(state, tx, env, options?.mutableFrameState),
-  settle_reject: (env, state, tx, options) => handleSettleReject(state, tx, env, options?.mutableFrameState),
-  extendCredit: (_env, state, tx, options) => handleExtendCreditEntityTx(state, tx, options?.mutableFrameState),
-  requestCredit: (_env, state, tx, options) => handleRequestCreditEntityTx(state, tx, options?.mutableFrameState),
-  lendingOffer: (_env, state, tx, options) => handleLendingOfferEntityTx(state, tx, options?.mutableFrameState),
-  lendingSetTerms: (_env, state, tx, options) => handleLendingPolicy(state, tx, options?.mutableFrameState),
-  lendingApprove: (_env, state, tx, options) => handleLendingPolicy(state, tx, options?.mutableFrameState),
-  lendingRefuse: (_env, state, tx, options) => handleLendingPolicy(state, tx, options?.mutableFrameState),
-  lendingBorrow: (_env, state, tx, options) => handleLendingBorrowEntityTx(state, tx, options?.mutableFrameState),
-  lendingRepay: (_env, state, tx, options) => handleLendingRepayEntityTx(state, tx, options?.mutableFrameState),
-  lendingClosePosition: (_env, state, tx, options) =>
-    handleLendingClosePositionEntityTx(state, tx, options?.mutableFrameState),
-  setAccountCreditPolicy: (_env, state, tx, options) =>
-    handleSetAccountCreditPolicyEntityTx(state, tx, options?.mutableFrameState),
-  setHubConfig: (env, state, tx, options) => handleSetHubConfigEntityTx(env, state, tx, options?.mutableFrameState),
-  setRebalancePolicy: (env, state, tx, options) =>
-    handleSetRebalancePolicyEntityTx(env, state, tx, options?.mutableFrameState),
-  requestCollateral: (_env, state, tx, options) =>
-    handleRequestCollateralEntityTx(state, tx, options?.mutableFrameState),
-  crossPullClose: (env, state, tx, options) => handleCrossPullCloseEntityTx(env, state, tx, options),
-  prepareCrossJurisdictionSwap: (env, state, tx, options) =>
-    handlePrepareCrossJurisdictionSwapEntityTx(env, state, tx, options),
-  materializeCrossJurisdictionSwap: (_env, state, tx, options) =>
-    handleMaterializeCrossJurisdictionSwapEntityTx(state, tx, options),
-  registerCrossJurisdictionSwap: (env, state, tx, options) =>
-    handleRegisterCrossJurisdictionSwapEntityTx(env, state, tx, options),
-  crossJurisdictionFillNotice: (env, state, tx, options) =>
-    handleCrossJurisdictionFillNoticeEntityTx(env, state, tx, options),
-  materializeCrossJurisdictionClear: (env, state, tx, options) =>
-    handleMaterializeCrossJurisdictionClearEntityTx(env, state, tx, options?.mutableFrameState),
-  requestCrossJurisdictionClear: (env, state, tx, options) =>
-    handleRequestCrossJurisdictionClearEntityTx(env, state, tx, options?.storageChanges, options?.mutableFrameState),
-  crossJurisdictionForceSiblingDispute: (env, state, tx, options) =>
-    handleCrossJurisdictionForceSiblingDisputeEntityTx(
-      env,
-      state,
-      tx,
-      options?.storageChanges,
-      options?.mutableFrameState,
-      options?.bookIntentSlot,
-    ),
-  orderbookSweepCrossJurisdiction: (env, state, tx, options) =>
-    handleOrderbookSweepCrossJurisdictionEntityTx(env, state, tx, options?.mutableFrameState),
-  admitCrossJurisdictionBookOrder: (_env, state, tx, options) =>
-    handleAdmitCrossJurisdictionBookOrderEntityTx(state, tx, options),
-  removeCrossJurisdictionBookOrder: (_env, state, tx, options) =>
-    handleRemoveCrossJurisdictionBookOrderEntityTx(state, tx, options),
-  placeSwapOffer: (_env, state, tx, options) => handlePlaceSwapOfferRequest(state, tx, options),
-  proposeCancelSwap: (_env, state, tx, options) => handleCancelSwapRequest(state, tx, options),
-  r2e: (_env, state, tx, options) => handleR2E(state, tx, options?.mutableFrameState),
-  prepareDispute: (env, state, tx, options) =>
-    handlePrepareDispute(state, tx, env, options?.storageChanges, options?.mutableFrameState, options?.bookIntentSlot),
-  disputeStart: (env, state, tx, options) =>
-    handleDisputeStart(state, tx, env, options?.storageChanges, options?.mutableFrameState),
-  disputeFinalize: (env, state, tx, options) => handleDisputeFinalize(state, tx, env, options?.mutableFrameState),
-};
-
-const dispatchReducibleEntityTx = (
-  env: EntityRuntimeContext,
-  entityState: EntityState,
-  entityTx: ReducibleEntityTx,
-  options: EntityTxExecutionOptions,
-): Promise<EntityTxReducerResult> | EntityTxReducerResult => {
-  const dispatcher = entityTxDispatchers[entityTx.type] as (
-    env: EntityRuntimeContext,
-    entityState: EntityState,
-    entityTx: ReducibleEntityTx,
-    options: EntityTxExecutionOptions,
-  ) => Promise<EntityTxReducerResult> | EntityTxReducerResult;
-  return dispatcher(env, entityState, entityTx, options);
+  openAccount: handleOpenAccountEntityTx,
+  htlcPayment: handleHtlcPayment,
+  resolveHtlcLock: handleResolveHtlcLockEntityTx,
+  processHtlcTimeouts: handleProcessHtlcTimeoutsEntityTx,
+  directPayment: handleDirectPaymentEntityTx,
+  r2c: handleR2C,
+  e2r: handleE2R,
+  r2r: handleR2R,
+  r2e: handleR2E,
+  j_broadcast: handleJBroadcast,
+  entityRegistryTransfer: handleEntityRegistryTransfer,
+  entityRegistryReleaseControlShares: handleEntityRegistryTransfer,
+  entityRegistryCancelAction: handleEntityRegistryCancelAction,
+  entityRegistryProposeControlBoard: handleEntityRegistryProposeControlBoard,
+  entityRegistryActivateBoard: handleEntityRegistryActivateBoard,
+  j_rebroadcast: handleJRebroadcast,
+  j_abort_sent_batch: handleJAbortSentBatch,
+  j_clear_batch: handleJClearBatch,
+  mintReserves: handleMintReserves,
+  settle_propose: handleSettlePropose,
+  settle_update: handleSettleUpdate,
+  settle_approve: handleSettleApprove,
+  settle_execute: handleSettleExecute,
+  settle_reject: handleSettleReject,
+  extendCredit: handleExtendCreditEntityTx,
+  requestCredit: handleRequestCreditEntityTx,
+  lendingOffer: handleLendingOfferEntityTx,
+  lendingSetTerms: handleLendingPolicy,
+  lendingApprove: handleLendingPolicy,
+  lendingRefuse: handleLendingPolicy,
+  lendingBorrow: handleLendingBorrowEntityTx,
+  lendingRepay: handleLendingRepayEntityTx,
+  lendingClosePosition: handleLendingClosePositionEntityTx,
+  setAccountCreditPolicy: handleSetAccountCreditPolicyEntityTx,
+  setHubConfig: handleSetHubConfigEntityTx,
+  setRebalancePolicy: handleSetRebalancePolicyEntityTx,
+  requestCollateral: handleRequestCollateralEntityTx,
+  crossPullClose: handleCrossPullCloseEntityTx,
+  prepareCrossJurisdictionSwap: handlePrepareCrossJurisdictionSwapEntityTx,
+  materializeCrossJurisdictionSwap: handleMaterializeCrossJurisdictionSwapEntityTx,
+  registerCrossJurisdictionSwap: handleRegisterCrossJurisdictionSwapEntityTx,
+  crossJurisdictionFillNotice: handleCrossJurisdictionFillNoticeEntityTx,
+  materializeCrossJurisdictionClear: handleMaterializeCrossJurisdictionClearEntityTx,
+  requestCrossJurisdictionClear: handleRequestCrossJurisdictionClearEntityTx,
+  crossJurisdictionForceSiblingDispute: handleCrossJurisdictionForceSiblingDisputeEntityTx,
+  orderbookSweepCrossJurisdiction: handleOrderbookSweepCrossJurisdictionEntityTx,
+  admitCrossJurisdictionBookOrder: handleAdmitCrossJurisdictionBookOrderEntityTx,
+  removeCrossJurisdictionBookOrder: handleRemoveCrossJurisdictionBookOrderEntityTx,
+  placeSwapOffer: handlePlaceSwapOfferRequest,
+  proposeCancelSwap: handleCancelSwapRequest,
+  prepareDispute: handlePrepareDispute,
+  disputeStart: handleDisputeStart,
+  disputeFinalize: handleDisputeFinalize,
 };
 
 export const applyEntityTx = async (
   env: EntityRuntimeContext,
   entityState: EntityState,
   entityTx: EntityTx,
-  options?: ApplyEntityTxOptions,
+  options: ApplyEntityTxOptions,
 ): Promise<ApplyEntityTxResult> => {
-  if (!entityTx) {
-    throw new TypeError('ENTITY_TX_UNDEFINED');
-  }
+  if (!entityTx) throw new TypeError('ENTITY_TX_UNDEFINED');
   if (entityTx.type === 'entityCommand' || entityTx.type === 'runtimeOutput') {
     throw new TypeError(`ENTITY_TX_WRAPPER_REACHED_REDUCER:${entityTx.type}`);
   }
@@ -465,10 +262,16 @@ export const applyEntityTx = async (
   try {
     const reducerStorageChanges: RuntimeOverlayRecord[] = [];
     const reducerCandidateEffects: EntityCandidateEffect[] = [];
-    const { accountChanges = [], ...result } = await dispatchReducibleEntityTx(env, entityState, entityTx, {
-      ...options,
-      accountConsensusContext:
-        options?.accountConsensusContext ?? createAccountConsensusContext(env, entityState),
+    const {
+      mutableFrameState,
+      accountConsensusContext = createAccountConsensusContext(env, entityState),
+      ...execution
+    } = { ...options };
+    const draft = prepareEntityTxState(entityState, mutableFrameState);
+    const handle = entityTxHandlers[entityTx.type] as EntityTxHandler<ReducibleEntityTxType>;
+    const { accountChanges = [], ...result } = await handle(draft, entityTx, env, {
+      ...execution,
+      accountConsensusContext,
       storageChanges: reducerStorageChanges,
       candidateEffects: reducerCandidateEffects,
     });

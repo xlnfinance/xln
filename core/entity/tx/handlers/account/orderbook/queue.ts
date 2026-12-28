@@ -1,5 +1,6 @@
 import type { AccountTx } from '../../../../../types/account';
 import type { EntityState } from '../../../../types';
+import { uncommittedAccountTxs } from '../../../../../account/input/mempool';
 import { swapKey } from '../../../../../books/swap/swap-execution';
 
 export interface AccountTxTarget {
@@ -15,13 +16,10 @@ export function hasQueuedSwapResolveForEntityState(
   accountId: string,
   offerId: string,
 ): boolean {
-  const key = swapKey(accountId, offerId);
-  if (queuedSwapResolutions.has(key)) return true;
+  if (queuedSwapResolutions.has(swapKey(accountId, offerId))) return true;
   const account = hubState.accounts.get(accountId);
-  if (!account) return false;
-  if ((account.mempool ?? []).some((tx) => tx.type === 'swap_resolve' && tx.data.offerId === offerId)) return true;
-  if ((account.pendingFrame?.accountTxs ?? []).some((tx) => tx.type === 'swap_resolve' && tx.data.offerId === offerId)) return true;
-  return false;
+  return account !== undefined
+    && uncommittedAccountTxs(account).some(tx => tx.type === 'swap_resolve' && tx.data.offerId === offerId);
 }
 
 export function queueUniqueSwapResolveForEntityState(
@@ -35,12 +33,6 @@ export function queueUniqueSwapResolveForEntityState(
     return false;
   }
   queuedSwapResolutions.add(swapKey(accountId, data.offerId));
-  accountTxs.push({
-    accountId,
-    tx: {
-      type: 'swap_resolve',
-      data,
-    },
-  });
+  accountTxs.push({ accountId, tx: { type: 'swap_resolve', data } });
   return true;
 }

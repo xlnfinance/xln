@@ -38,10 +38,7 @@ const resolveWithClock = (account: AccountReplica, enforcementTimestamp: number)
     false,
     Number(TIMELOCK) - 1,
     0,
-    false,
-    undefined,
-    undefined,
-    { timestamp: enforcementTimestamp, jHeight: 0 },
+    { htlcEnforcementClock: { timestamp: enforcementTimestamp, jHeight: 0 } },
   );
 
 describe('htlc_resolve enforcement clock', () => {

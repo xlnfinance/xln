@@ -1,7 +1,7 @@
 import type { SameJurisdictionWorkingOrderbookOffer } from '../../../../../../books/swap/swap-execution';
 import { commitBookOverlayInto, getBookOrders } from '../../../../../../books/swap';
 import { markWorkingOrderbookOffer } from '../../../../../../books/swap/swap-execution';
-import { haltRuntimeFailure } from '../../../../../../protocol/errors/failure-taxonomy';
+import { halt } from '../../../../processing/failures';
 import { SwapNetAuthorizationError } from '../../../../../../account/swap/swap-net-authorization';
 import { deriveSameOrderbookMaterialization } from '../helpers';
 import {
@@ -13,7 +13,7 @@ import {
 import { applySameOfferCommand, resumeCrossedSameBook } from './command';
 import { processSameCommandEvents, rejectFeeUnauthorizedOffer } from './results';
 import {
-  containSamePairFailure,
+  samePairFailure,
   buildLiveSameOfferMeta,
   classifySameBookMaker,
   type SameOrderbookPass,
@@ -44,17 +44,8 @@ const commitSameCommandResult = (
     pass.bookCache.set(offer.bookKey, acceptedBook);
     pass.bookUpdates.push({ pairId: offer.bookKey, book: acceptedBook });
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (error instanceof SwapNetAuthorizationError) {
-      rejectFeeUnauthorizedOffer(pass, offer);
-      return;
-    }
-    containSamePairFailure(
-      offer.bookKey,
-      offer.accountId,
-      offer.offer.offerId,
-      message,
-    );
+    if (!(error instanceof SwapNetAuthorizationError)) throw samePairFailure(offer.bookKey, offer.offer, error);
+    rejectFeeUnauthorizedOffer(pass, offer);
   }
 };
 
@@ -74,12 +65,9 @@ const prepareRestingOrder = (
     ? deriveSameOrderbookMaterialization(working, 0n, pass.anchoredTokenIds)
     : null;
   if (!working || working.orderbookKind !== 'same-jurisdiction' || materialized?.kind !== 'ok') {
-    throw haltRuntimeFailure(
-      'ORDERBOOK_CACHE_MISMATCH',
-      `ORDERBOOK_CACHE_MISMATCH: pair=${pairId} order=${orderId}`,
-    );
+    throw halt('ORDERBOOK_CACHE_MISMATCH', ` pair=${pairId} order=${orderId}`);
   }
-  const offer = { ...materialized.order, offer: working, accountId: working.accountId, bookKey: pairId };
+  const offer = { ...materialized.order, offer: working };
   return { ...offer, ...openSweptSameBook(pass, offer) };
 };
 
@@ -93,19 +81,13 @@ const drainCrossedSameBook = (
     const resumed = resumeCrossedSameBook(pass, current);
     if (!resumed) return;
     if (resumedCount >= limit) {
-      throw haltRuntimeFailure(
-        'ORDERBOOK_SAME_DRAIN_NON_TERMINATING',
-        `ORDERBOOK_SAME_DRAIN_NON_TERMINATING: pair=${seed.bookKey} limit=${limit}`,
-      );
+      throw halt('ORDERBOOK_SAME_DRAIN_NON_TERMINATING', ` pair=${seed.bookKey} limit=${limit}`);
     }
     const taker = prepareRestingOrder(pass, seed.bookKey, resumed.takerOrderId);
     commitSameCommandResult(pass, taker, resumed);
     const nextBook = pass.bookCache.get(seed.bookKey);
     if (!nextBook) {
-      throw haltRuntimeFailure(
-        'ORDERBOOK_CACHE_MISMATCH',
-        `ORDERBOOK_CACHE_MISMATCH: pair=${seed.bookKey} missing-after-resume`,
-      );
+      throw halt('ORDERBOOK_CACHE_MISMATCH', ` pair=${seed.bookKey} missing-after-resume`);
     }
     current = { ...current, book: nextBook };
   }

@@ -48,10 +48,24 @@ export const ACCOUNT_TX_REJECTION_CODES = {
   exposureCapacity: 'ACCOUNT_EXPOSURE_CAPACITY',
 } as const satisfies Record<string, string>;
 
+/** Rejections that say everything in their message. */
+export const PLAIN_REJECTION_CODES = {
+  validation: ACCOUNT_TX_REJECTION_CODES.validation,
+  /** Account already holds MAX_ACCOUNT_HTLC_LOCKS live locks; the lock waits in the mempool. */
+  htlc_lock_capacity: ACCOUNT_TX_REJECTION_CODES.htlcLockCapacity,
+  delta_row_limit_exceeded: ACCOUNT_TX_REJECTION_CODES.deltaRowLimitExceeded,
+  dispute_gas_budget_exceeded: ACCOUNT_TX_REJECTION_CODES.disputeGasBudgetExceeded,
+  /** The payer's current capacity or lending exposure cannot carry this debit. */
+  exposure_capacity: ACCOUNT_TX_REJECTION_CODES.exposureCapacity,
+  cross_j_opening_late: ACCOUNT_TX_REJECTION_CODES.crossJOpeningLate,
+} as const;
+
+export type PlainRejectionKind = keyof typeof PLAIN_REJECTION_CODES;
+
 export type AccountTxRejection =
   | Readonly<{
-      kind: 'validation';
-      code: typeof ACCOUNT_TX_REJECTION_CODES.validation;
+      kind: PlainRejectionKind;
+      code: (typeof PLAIN_REJECTION_CODES)[PlainRejectionKind];
       message: string;
     }>
   | Readonly<{
@@ -60,12 +74,6 @@ export type AccountTxRejection =
       message: string;
       status: string;
       txType: AccountTx['type'];
-    }>
-  | Readonly<{
-      /** Account already holds MAX_ACCOUNT_HTLC_LOCKS live locks; the lock waits in the mempool. */
-      kind: 'htlc_lock_capacity';
-      code: typeof ACCOUNT_TX_REJECTION_CODES.htlcLockCapacity;
-      message: string;
     }>
   | Readonly<{
       kind: 'settlement_signed_account_frozen';
@@ -86,38 +94,7 @@ export type AccountTxRejection =
       code: typeof ACCOUNT_TX_REJECTION_CODES.deltaTokenInvalid;
       message: string;
       tokenId: number;
-    }>
-  | Readonly<{
-      kind: 'delta_row_limit_exceeded';
-      code: typeof ACCOUNT_TX_REJECTION_CODES.deltaRowLimitExceeded;
-      message: string;
-    }>
-  | Readonly<{
-      kind: 'dispute_gas_budget_exceeded';
-      code: typeof ACCOUNT_TX_REJECTION_CODES.disputeGasBudgetExceeded;
-      message: string;
-    }>
-  | Readonly<{
-      /** The payer's current capacity or lending exposure cannot carry this debit. */
-      kind: 'exposure_capacity';
-      code: typeof ACCOUNT_TX_REJECTION_CODES.exposureCapacity;
-      message: string;
-    }>
-  | Readonly<{
-      kind: 'cross_j_opening_late';
-      code: typeof ACCOUNT_TX_REJECTION_CODES.crossJOpeningLate;
-      message: string;
     }>;
-
-export const ACCOUNT_TX_FAILURE_DISPOSITIONS = {
-  reject: 'reject',
-  retry: 'retry',
-  dispute: 'dispute',
-  halt_runtime: 'halt_runtime',
-} as const satisfies Record<string, string>;
-
-export type AccountTxFailureDisposition =
-  (typeof ACCOUNT_TX_FAILURE_DISPOSITIONS)[keyof typeof ACCOUNT_TX_FAILURE_DISPOSITIONS];
 
 type AccountTxEvents = {
   events: string[];
@@ -129,7 +106,7 @@ export type ApplyAccountTxApplied = Readonly<AccountTxEvents & {
   outcome: 'applied';
 }>;
 
-export type ApplyAccountTxHtlcSecret = Readonly<AccountTxEvents & {
+type ApplyAccountTxHtlcSecret = Readonly<AccountTxEvents & {
   ok: true;
   outcome: 'htlc_secret';
   lockId: string;
@@ -151,31 +128,10 @@ export type ApplyAccountTxHtlcError = Readonly<AccountTxEvents & {
   reason?: string;
 }>;
 
-export type ApplyAccountTxSwapOfferCreated = Readonly<AccountTxEvents & {
-  ok: true;
-  outcome: 'swap_offer_created';
-  swapOfferCreated: SwapOfferEvent;
-}>;
-
-export type ApplyAccountTxSwapCancelRequested = Readonly<AccountTxEvents & {
-  ok: true;
-  outcome: 'swap_cancel_requested';
-  swapOfferCancelRequested: { offerId: string };
-}>;
-
-export type ApplyAccountTxSwapCancelled = Readonly<AccountTxEvents & {
-  ok: true;
-  outcome: 'swap_cancelled';
-  swapOfferCancelled: { offerId: string; accountId: string; makerId?: string };
-}>;
-
 export type ApplyAccountTxOk =
   | ApplyAccountTxApplied
   | ApplyAccountTxHtlcSecret
-  | ApplyAccountTxHtlcError
-  | ApplyAccountTxSwapOfferCreated
-  | ApplyAccountTxSwapCancelRequested
-  | ApplyAccountTxSwapCancelled;
+  | ApplyAccountTxHtlcError;
 
 export type ApplyAccountTxRejected = Readonly<AccountTxEvents & {
   ok: false;

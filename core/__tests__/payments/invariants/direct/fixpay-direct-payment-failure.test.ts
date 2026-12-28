@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { getEntityAccountForWrite } from '../../../../entity/state/persistent-account-map';
 import { makeAccount, makeState, makeJurisdiction, entity, openWritableEntityAccounts } from '../../../helpers/cross-j';
 import { applyAccountTxToMutableReplica } from '../../../../account/tx/apply';
 import { applyDirectPaymentForwardFollowups } from '../../../../entity/tx/handlers/account/committed-htlc-followups';
@@ -99,6 +100,22 @@ test('fixpay-9 public Entity reducer preserves the full ordered capacity failure
   expect(result.candidateEffects).toEqual([{ kind: 'runtimeEvent', eventName: 'PaymentFailed',
     data: { entityId: alice, targetEntityId: hub, tokenId: 1, amount: 10n ** 31n,
       reason: 'insufficient_capacity' } }]);
+});
+
+test('a trusted payment with invalid sender terms is rejected also while its Account is in dispute', async () => {
+  const { applyEntityTx } = await import('../../../../entity/tx/apply');
+  const pay = (senderAmount: bigint) => {
+    const state = makeState(alice, entity('66'), j, hub);
+    getEntityAccountForWrite(state.accounts, hub)!.status = 'disputed';
+    return applyEntityTx(createEmptyEnv('fixpay-terms-before-dispute'), state, {
+      type: 'directPayment', data: { tokenId: 1, amount: 10n, senderAmount, targetEntityId: bob,
+        route: [alice, hub, bob], deliveryMode: 'trusted', trustedGatewayEntityId: hub },
+    });
+  };
+  const refused = await pay(9n);
+  expect(refused.skippedError).toContain('DIRECT_PAYMENT_SENDER_AMOUNT_INVALID');
+  expect(refused.candidateEffects).toEqual([]);
+  expect((await pay(10n)).candidateEffects).toMatchObject([{ eventName: 'PaymentFailed', data: { reason: 'account_in_dispute' } }]);
 });
 
 // Rust: `a_dispute_that_starts_on_chain_ends_the_payments_of_the_queue`.

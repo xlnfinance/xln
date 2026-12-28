@@ -1,4 +1,4 @@
-import { haltRuntimeFailure } from '../../../../protocol/errors/failure-taxonomy';
+import { halt } from '../../processing/failures';
 import {
   cloneCrossJurisdictionRoute,
   isCrossJurisdictionTerminalStatus,
@@ -7,6 +7,7 @@ import {
 import { crossJurisdictionRouteEdge, crossJurisdictionRouteSigner } from '../../../../extensions/cross-j/boundary';
 import { CROSS_J_ROUTE_RECHECK_MS, crossJOpeningEnd } from '../../../../extensions/cross-j/deadlines';
 import { hasCrossJurisdictionBookOrder } from '../../../../books/swap/cross-j';
+import { uncommittedAccountTxs } from '../../../../account/input/mempool';
 import { openAccountProposal } from '../../../../account/consensus/dispute/policy';
 import { cloneIsolatedAccountInput } from '../../../../protocol/state/account-input-clone';
 import type { AccountInput, AccountReplica, AccountTx } from '../../../../types/account';
@@ -29,7 +30,7 @@ import { buildCrossJurisdictionEntityOutput } from '../../j-events-htlc/cross-j-
  */
 export const armCrossJurisdictionRoute = (state: EntityState, route: CrossJurisdictionSwapRoute): void => {
   if (!state.crontabState) {
-    throw haltRuntimeFailure('CROSS_J_ROUTE_CRONTAB_MISSING', `CROSS_J_ROUTE_CRONTAB_MISSING:${route.orderId}`);
+    throw halt('CROSS_J_ROUTE_CRONTAB_MISSING', route.orderId);
   }
   const end = crossJOpeningEnd(route);
   scheduleHook(state.crontabState, {
@@ -62,14 +63,13 @@ const holdsPullOf = (account: AccountReplica, route: CrossJurisdictionSwapRoute)
 
 const accountNeedsRoute = (
   account: AccountReplica,
-  staged: readonly AccountTx[],
+  staged: readonly AccountTx[] | undefined,
   route: CrossJurisdictionSwapRoute,
 ): boolean =>
   // A dispute still reads the route, and only a reopened Account is done with it.
   account.status !== 'active'
   || holdsPullOf(account, route)
-  || [...(account.pendingFrame?.accountTxs ?? []), ...account.mempool, ...staged]
-    .some(tx => accountTxNamesOrder(tx, route.orderId));
+  || uncommittedAccountTxs(account, staged).some(tx => accountTxNamesOrder(tx, route.orderId));
 
 /** While this is true the route must stay: something in this Entity's own state still names the order. */
 export const isCrossJurisdictionRouteNeeded = (
@@ -85,7 +85,7 @@ export const isCrossJurisdictionRouteNeeded = (
     const accountId = findAccountKey(state, first === local ? second : first);
     const account = accountId ? state.accounts.get(accountId) : undefined;
     if (!accountId || !account) return false;
-    return accountNeedsRoute(account, env.accountAuthorityEntityStage?.stagedAccountTxs(accountId) ?? [], route);
+    return accountNeedsRoute(account, env.accountAuthorityEntityStage?.stagedAccountTxs(accountId), route);
   });
 };
 

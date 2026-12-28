@@ -35,7 +35,6 @@ import { decodeBuffer } from '../../../node/storage/codec/codec';
 import {
   applyCertifiedEntityHeadPlan,
   buildCertifiedEntityHeadPlan,
-  buildRuntimeCheckpointHeadPlan,
 } from '../../../entity/consensus/certified-head-plan';
 import {
   areStorageCheckpointReplicasConverged,
@@ -208,7 +207,7 @@ describe('certified Entity current head', () => {
     const h1 = await certifyNextFrame(env, signerId, genesis);
     installReplica(env, signerId, h1.state, h1.link);
 
-    const checkpoint = buildStorageReplicaMetaCommitment(env, buildRuntimeCheckpointHeadPlan(env));
+    const checkpoint = buildStorageReplicaMetaCommitment(env, buildCertifiedEntityHeadPlan(env));
     const meta = decodeBuffer(checkpoint.entries[0]!.value) as StorageReplicaMeta;
     expect(meta.certifiedFrameHead).toEqual(h1.link);
 
@@ -262,7 +261,7 @@ describe('certified Entity current head', () => {
     envelope['candidate'] = { frameHash: 'candidate-must-not-persist', height: 2 };
 
     const checkpoint = decodeBuffer(
-      buildStorageReplicaMetaCommitment(env, buildRuntimeCheckpointHeadPlan(env)).entries[0]!.value,
+      buildStorageReplicaMetaCommitment(env, buildCertifiedEntityHeadPlan(env)).entries[0]!.value,
     ) as Record<string, unknown>;
     for (const field of ['mempool', 'proposal', 'lockedFrame', 'candidate']) {
       expect(Object.hasOwn(checkpoint, field)).toBe(false);

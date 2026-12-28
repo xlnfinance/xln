@@ -732,14 +732,10 @@ describe('audit fail-fast regressions', () => {
     const env = createEmptyEnv('placeholder-dispute-finalize-runtime');
     env.quietRuntimeLogs = true;
 
-    const { newState } = await handleDisputeFinalize(
-      state,
-      {
+    const { newState } = await handleDisputeFinalize(createEntityFrameCandidateState(state), {
         type: 'disputeFinalize',
         data: { counterpartyEntityId: starterId },
-      },
-      env,
-    );
+      }, env);
 
     expect(newState.jBatchState?.batch.disputeFinalizations ?? []).toEqual([]);
     expect(newState.accounts.get(starterId)?.activeDispute?.finalizeQueued).toBe(false);
@@ -870,14 +866,10 @@ describe('audit fail-fast regressions', () => {
       chainId: 31337,
     });
 
-    const { newState } = await handleDisputeFinalize(
-      state,
-      {
+    const { newState } = await handleDisputeFinalize(createEntityFrameCandidateState(state), {
         type: 'disputeFinalize',
         data: { counterpartyEntityId: starterId },
-      },
-      env,
-    );
+      }, env);
 
     const finalization = newState.jBatchState?.batch.disputeFinalizations[0];
     expect(finalization).toBeDefined();
@@ -930,7 +922,7 @@ describe('audit fail-fast regressions', () => {
     const applied = await applyAccountTx(account, transition, false, 1_000);
     expect(applied.ok).toBe(true);
     const candidateState = createEntityFrameCandidateState(userState);
-    const result = await processCommittedSettlementTransitionFollowup(
+    processCommittedSettlementTransitionFollowup(
       account,
       transition,
       {
@@ -945,8 +937,6 @@ describe('audit fail-fast regressions', () => {
       env,
     );
 
-    expect(result.outputs).toEqual([]);
-    expect(result.accountTxs).toEqual([]);
     expect(candidateState.deferredAccountProposals?.get(hub.entityId)).toBe(account.state.settlementWorkspace?.workspaceHash);
     expect(buildSettlementHankoDraft(account, candidateState, hub.entityId, env).tx).toMatchObject({
       type: 'settle_transition',
@@ -1102,7 +1092,7 @@ describe('audit fail-fast regressions', () => {
       chainId: 31337,
     });
 
-    const result = await handleJRebroadcast(state, { type: 'j_rebroadcast', data: {} }, env);
+    const result = await handleJRebroadcast(createEntityFrameCandidateState(state), { type: 'j_rebroadcast', data: {} }, env);
 
     expect(result.jOutputs.length).toBe(1);
     const rebroadcast = result.jOutputs[0]?.jTxs[0];
@@ -1176,12 +1166,7 @@ describe('audit fail-fast regressions', () => {
     const beforeMessages = readEntityFrameEventMessages(state).length;
     let firstErr: unknown;
     try {
-      await handleJRebroadcast(
-        state,
-        { type: 'j_rebroadcast', data: { gasBumpBps: 1250, expectedBatchHash: `0x${'33'.repeat(32)}` } },
-        env,
-        true,
-      );
+      await handleJRebroadcast(state, { type: 'j_rebroadcast', data: { gasBumpBps: 1250, expectedBatchHash: `0x${'33'.repeat(32)}` } }, env);
     } catch (error) {
       firstErr = error;
     }
@@ -1194,12 +1179,7 @@ describe('audit fail-fast regressions', () => {
 
     let blankErr: unknown;
     try {
-      await handleJRebroadcast(
-        state,
-        { type: 'j_rebroadcast', data: { gasBumpBps: 1250, expectedBatchHash: '   ' } },
-        env,
-        true,
-      );
+      await handleJRebroadcast(state, { type: 'j_rebroadcast', data: { gasBumpBps: 1250, expectedBatchHash: '   ' } }, env);
     } catch (error) {
       blankErr = error;
     }
@@ -1366,22 +1346,14 @@ describe('audit fail-fast regressions', () => {
     ]);
 
     expect(() =>
-      applyCommittedCrossJurisdictionAccountTxFollowup(
-        sourceState,
-        sourceUser,
-        {
+      applyCommittedCrossJurisdictionAccountTxFollowup(sourceState, sourceUser, {
           type: 'cross_pull_close',
           data: {
             pullId: 'source-pull',
             binary: '0x1234',
             crossJurisdiction: { orderId: 'cross-invalid-binary', routeHash: `0x${'ee'.repeat(32)}`, leg: 'source' },
           },
-        },
-        [],
-        1,
-        [],
-        [],
-      ),
+        }, 1, { outputs: [], swapOffersCreated: [], accountTxs: [], candidateEffects: [] } as never),
     ).toThrow();
   });
 });

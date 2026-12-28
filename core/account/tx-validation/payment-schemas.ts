@@ -1,4 +1,11 @@
+import { assertCrossJurisdictionSwapRoute } from '../../extensions/cross-j/route-shape';
+import { requireBoundaryRecord, requireExactBoundaryKeys } from '../../protocol/boundary-validation';
+import type { AccountTx } from '../../types/account';
 import type { AccountTxDataSchema } from './fields';
+
+const requireCrossJLeg = (value: unknown, code: string): void => {
+  if (value !== 'source' && value !== 'target') throw new Error(code);
+};
 
 export const ACCOUNT_TX_PAYMENT_SCHEMAS = {
   direct_payment: {
@@ -32,10 +39,26 @@ export const ACCOUNT_TX_PAYMENT_SCHEMAS = {
       liquidityFeeBps: 'bigint', gasFee: 'bigint',
     },
   },
-  cross_pull_lock: { required: { leg: 'string', route: 'record' } },
+  cross_pull_lock: {
+    required: { leg: 'string', route: 'record' },
+    check: (data, code) => {
+      requireCrossJLeg(data['leg'], `${code}_LEG`);
+      assertCrossJurisdictionSwapRoute(data['route'], `${code}_ROUTE`);
+    },
+  },
   cross_pull_close: {
     required: { pullId: 'boundedId', crossJurisdiction: 'record', binary: 'string' },
     optional: { executionAmount: 'bigint' },
+    check: (data, code) => {
+      const bindingCode = `${code}_CROSSJURISDICTION`;
+      const binding = requireBoundaryRecord(data['crossJurisdiction'], bindingCode);
+      requireExactBoundaryKeys(binding, ['orderId', 'routeHash', 'leg'], [], `${bindingCode}_FIELDS`);
+      if (typeof binding['orderId'] !== 'string' || binding['orderId'].length === 0) {
+        throw new Error(`${bindingCode}_ORDERID`);
+      }
+      if (typeof binding['routeHash'] !== 'string') throw new Error(`${bindingCode}_ROUTEHASH`);
+      requireCrossJLeg(binding['leg'], `${bindingCode}_LEG`);
+    },
   },
   swap_offer: {
     required: {
@@ -55,4 +78,4 @@ export const ACCOUNT_TX_PAYMENT_SCHEMAS = {
     },
     optional: { comment: 'string' },
   },
-} as const satisfies Readonly<Record<string, AccountTxDataSchema>>;
+} as const satisfies Partial<Record<AccountTx['type'], AccountTxDataSchema>>;

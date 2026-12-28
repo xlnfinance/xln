@@ -63,9 +63,7 @@ test('persisted dispute preparation suppresses unbounded settlement claims witho
       },
     };
     applyAccountSettledJEvent({
-      entityState: state,
       newState: state,
-      event,
       env,
       accountConsensusContext: createAccountConsensusContext(env),
       blockNumber,
@@ -73,7 +71,9 @@ test('persisted dispute preparation suppresses unbounded settlement claims witho
       accountTxs,
       outputs: [],
       dirtyAccounts,
-    }, candidateEffects);
+      candidateEffects,
+      ownSentBatchWillAck: false,
+    }, event);
   }
 
   expect(state.reserves.get(1)).toBe(1_001n);
@@ -215,9 +215,7 @@ test('AccountSettled supersedes invalidated sentBatch settlement ops unless own 
 
   const competing = setup();
   applyAccountSettledJEvent({
-    entityState: competing.state,
     newState: competing.state,
-    event: competing.event,
     env: competing.env,
     accountConsensusContext: createAccountConsensusContext(competing.env),
     blockNumber: 1,
@@ -225,7 +223,9 @@ test('AccountSettled supersedes invalidated sentBatch settlement ops unless own 
     accountTxs: [],
     outputs: competing.outputs,
     dirtyAccounts: new Set(),
-  }, [], false);
+      candidateEffects: [],
+      ownSentBatchWillAck: false,
+    }, competing.event);
   expect(competing.state.jBatchState?.sentBatch).toBeUndefined();
   expect(competing.state.jBatchState?.recoveryBatches?.[0]?.reserveToReserve).toHaveLength(1);
   expect(competing.state.jBatchState?.recoveryBatches?.[0]?.collateralToReserve ?? []).toEqual([]);
@@ -233,9 +233,7 @@ test('AccountSettled supersedes invalidated sentBatch settlement ops unless own 
 
   const acked = setup();
   applyAccountSettledJEvent({
-    entityState: acked.state,
     newState: acked.state,
-    event: acked.event,
     env: acked.env,
     accountConsensusContext: createAccountConsensusContext(acked.env),
     blockNumber: 1,
@@ -243,7 +241,9 @@ test('AccountSettled supersedes invalidated sentBatch settlement ops unless own 
     accountTxs: [],
     outputs: acked.outputs,
     dirtyAccounts: new Set(),
-  }, [], true);
+      candidateEffects: [],
+      ownSentBatchWillAck: true,
+    }, acked.event);
   expect(acked.state.jBatchState?.sentBatch).toBeDefined();
   expect(acked.outputs).toEqual([]);
 });

@@ -11,10 +11,12 @@
 import { ethers } from 'ethers';
 
 import type { HankoHex, HankoString } from '../types/hanko';
-import { hashHankoBoardClaim } from './claims';
+import { hashHankoBoardClaim, resolveHankoBoardDelays } from './claims';
 import {
+  addressEntityId,
   asHankoBytes32,
   decodeHankoEnvelope,
+  packHankoSignatures,
   recoverHankoSignatures,
   unpackHankoSignatures,
 } from './codec';
@@ -28,9 +30,9 @@ export const lazySingleSignerEntityId = (signerAddress: string): HankoHex => {
   if (!ethers.isAddress(signerAddress)) throw new Error(`LAZY_SIGNER_ADDRESS_INVALID:${signerAddress}`);
   return hashHankoBoardClaim({
     entityId: ethers.ZeroHash as HankoHex,
-    members: [{ entityId: ethers.zeroPadValue(signerAddress, 32).toLowerCase() as HankoHex, weight: 1n }],
+    members: [{ entityId: addressEntityId(signerAddress), weight: 1n }],
     threshold: 1n,
-    delays: { boardChangeDelay: 0n, controlChangeDelay: 0n, dividendChangeDelay: 0n },
+    delays: resolveHankoBoardDelays(),
   });
 };
 
@@ -48,10 +50,8 @@ const packSingle = (signature: string): HankoHex => {
   if (recovery !== 0 && recovery !== 1 && recovery !== 27 && recovery !== 28) {
     throw new Error('SHORT_HANKO_RECOVERY_INVALID');
   }
-  const packed = new Uint8Array(65);
-  packed.set(bytes.subarray(0, 64), 0);
-  packed[64] = recovery === 28 || recovery === 1 ? 1 : 0;
-  return ethers.hexlify(packed) as HankoHex;
+  bytes[64] = recovery < 27 ? recovery + 27 : recovery;
+  return packHankoSignatures([bytes]);
 };
 
 /**
@@ -66,30 +66,24 @@ export const compactHankoForChain = (hanko: HankoString, digest: string): HankoS
   if (
     envelope.placeholders.length !== 0
     || envelope.memberSignatures.length !== 0
-    || envelope.claims.length !== 1
   ) return hanko;
-  const claim = envelope.claims[0];
-  if (!claim) return hanko;
+  const [claim, ...nestedClaims] = envelope.claims;
   if (
-    claim.entityIndexes.length !== 1 || claim.entityIndexes[0] !== 0n
+    !claim || nestedClaims.length !== 0
+    || claim.entityIndexes.length !== 1 || claim.entityIndexes[0] !== 0n
     || claim.weights.length !== 1 || claim.weights[0] !== 1n
     || claim.threshold !== 1n
     || claim.boardChangeDelay !== 0n || claim.controlChangeDelay !== 0n || claim.dividendChangeDelay !== 0n
   ) return hanko;
-  const signatures = unpackHankoSignatures(envelope.packedSignatures);
-  if (signatures.length !== 1) return hanko;
-  const recovered = recoverHankoSignatures(asHankoBytes32(digest, 'DIGEST'), envelope.packedSignatures);
-  const signerId = recovered[0]?.signerEntityId;
-  const firstSignature = signatures[0];
-  if (!firstSignature || !signerId || lazySingleSignerEntityId(`0x${signerId.slice(-40)}`) !== claim.entityId) return hanko;
-  return firstSignature as HankoString;
+  const [signature, ...others] = unpackHankoSignatures(envelope.packedSignatures);
+  if (!signature || others.length !== 0) return hanko;
+  return recoverShortHankoEntityId(signature, digest) === claim.entityId ? signature : hanko;
 };
 
 /** Target entity id of a chain-bound Hanko (short or full) without verifying it. */
 export const chainHankoTargetEntityId = (hanko: string, digest: string): HankoHex => {
   if (isShortHanko(hanko)) return recoverShortHankoEntityId(hanko, digest);
-  const claims = decodeHankoEnvelope(hanko as HankoString).claims;
-  const target = claims[claims.length - 1];
+  const target = decodeHankoEnvelope(hanko).claims.at(-1);
   if (!target) throw new Error('HANKO_CLAIM_REQUIRED');
   return target.entityId;
 };
@@ -97,5 +91,5 @@ export const chainHankoTargetEntityId = (hanko: string, digest: string): HankoHe
 /** Structural check for a Hanko about to be submitted: short form or a decodable envelope. */
 export const assertChainHankoShape = (hanko: string): void => {
   if (isShortHanko(hanko)) return;
-  decodeHankoEnvelope(hanko as HankoString);
+  decodeHankoEnvelope(hanko);
 };

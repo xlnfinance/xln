@@ -554,10 +554,10 @@ const runWithDeadChain = async (batch: Partial<JBatch>, request: boolean, second
     });
     for (const tx of outputs.flatMap(output => output.entityTxs ?? [])) {
       if (tx.type === 'j_abort_sent_batch') {
-        state = (await handleJAbortSentBatch(state, tx, env, true)).newState;
+        state = (await handleJAbortSentBatch(state, tx, env)).newState;
         aborts.push(second);
       } else if (tx.type === 'j_broadcast') {
-        state = (await handleJBroadcast(state, tx, env, true)).newState;
+        state = (await handleJBroadcast(state, tx, env)).newState;
         if (state.jBatchState?.sentBatch) broadcasts.push({ second, batch: state.jBatchState.sentBatch.batch });
       } else throw new Error(`UNEXPECTED_HUB_TX:${tx.type}`);
     }

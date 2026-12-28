@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../../../entity/state-clone';
 import { expect, test } from 'bun:test';
 import { applyAccountTxToMutableReplica } from '../../../../account/tx/apply';
 import { createDefaultDelta } from '../../../../account/state/delta';
@@ -89,16 +90,16 @@ test('only an explicit cancel closes an unfilled pair, however old the order is'
   }
   for (const at of [yearsLater - 1, yearsLater]) {
     source.timestamp = env.state.timestamp = at;
-    const swept = handleOrderbookSweepCrossJurisdictionEntityTx(env, source, {
+    const swept = handleOrderbookSweepCrossJurisdictionEntityTx(createEntityFrameCandidateState(source), {
       type: 'orderbookSweepCrossJurisdiction',
       data: { orderId: route.orderId },
-    });
+    }, env);
     expect(swept).not.toHaveProperty('accountTxs');
     expect(swept.outputs).toEqual([]);
     expect(swept.newState.crossJurisdictionSwaps?.get(route.orderId)?.status).toBe('resting');
   }
   const request = { type: 'requestCrossJurisdictionClear', data: { orderId: route.orderId, cancelRemainder: true } } as const;
-  const cleared = handleRequestCrossJurisdictionClearEntityTx(env, source, request);
+  const cleared = handleRequestCrossJurisdictionClearEntityTx(createEntityFrameCandidateState(source), request, env, { storageChanges: [] });
   expect(cleared.accountTxs).toHaveLength(1);
   const sourceClose = cleared.accountTxs![0]!;
   expect(sourceClose.tx.type).toBe('cross_pull_close');
@@ -135,7 +136,7 @@ test('only an explicit cancel closes an unfilled pair, however old the order is'
     expect(computeAccountStateRoot(account.state)).not.toBe(beforeRoot);
     const outputs: EntityInput[] = [];
     const told: EntityCandidateEffect[] = [];
-    applyCommittedCrossJurisdictionAccountTxFollowup(state, peer, tx, outputs, state.timestamp, [], [], told);
+    applyCommittedCrossJurisdictionAccountTxFollowup(state, peer, tx, state.timestamp, { outputs: outputs, swapOffersCreated: [], accountTxs: [], candidateEffects: told } as never);
     // Only the user's own record tells a person how the order ended.
     expect(told).toEqual([]);
     expect(isCrossJurisdictionTerminalStatus(state.crossJurisdictionSwaps?.get(route.orderId)?.status)).toBe(true);
@@ -143,7 +144,7 @@ test('only an explicit cancel closes an unfilled pair, however old the order is'
   expect(readEntityFrameEventMessages(cleared.newState)).toContain(
     `🌉 Cross-j clear ${route.orderId} queued atomic Hub pure-cancel close`,
   );
-  const repeated = handleRequestCrossJurisdictionClearEntityTx(env, cleared.newState, request);
+  const repeated = handleRequestCrossJurisdictionClearEntityTx(createEntityFrameCandidateState(cleared.newState), request, env, { storageChanges: [] });
   expect(repeated.accountTxs).toEqual([]);
   expect(repeated.outputs).toHaveLength(0);
 });

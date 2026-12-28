@@ -1,4 +1,4 @@
-import type { AccountReplica, AccountTx } from '../../../../../../types/account';
+import type { AccountReplica, AccountTx, SwapOffer } from '../../../../../../types/account';
 import {
   accountBaseOutCapacity,
   accountProjectedOutRoom,
@@ -12,14 +12,21 @@ import {
 } from '../../../../../../books/swap';
 import {
   awaitsTokenDebit,
+  fixedTokenDebit,
   matchingDebtorLendingClaim,
-  outboundDebit,
   queuedTokenDebit,
   requireSameOfferMeta,
   type SameAccountSubcontractObligations,
   type SameOrderbookPass,
 } from './pass';
+import { uncommittedAccountTxs } from '../../../../../../account/input/mempool';
 import { getAccountPerspective } from '../../../../../../account/state/perspective';
+
+/** One side of an Account that pays one token: every reservation here is counted per payer. */
+type Payer = { key: string; account: AccountReplica; accountId: string; tokenId: number; payerIsLeft: boolean };
+
+const payerOf = (account: AccountReplica, accountId: string, tokenId: number, payerIsLeft: boolean): Payer =>
+  ({ key: `${accountId}:${tokenId}:${payerIsLeft ? 'L' : 'R'}`, account, accountId, tokenId, payerIsLeft });
 
 type LegCheck = {
   accountId: string;
@@ -37,66 +44,86 @@ type LegCheck = {
 const isSubcontractCreationTx = (tx: AccountTx): boolean =>
   tx.type === 'lending_fund' || tx.type === 'lending_disburse';
 
+type OfferObligations = Pick<SameAccountSubcontractObligations, 'offerObligations' | 'offersTotal'>;
+
+/** A queued resolve leaves the resting offer owing less, or nothing. */
+const applyQueuedResolve = (
+  owed: OfferObligations,
+  resting: SwapOffer,
+  { offerId, giveAmount, wantAmount, cancelRemainder }: Extract<AccountTx, { type: 'swap_resolve' }>['data'],
+): void => {
+  const next = postResolveOfferObligation(resting, giveAmount, wantAmount, cancelRemainder);
+  owed.offersTotal += next - (owed.offerObligations.get(offerId) ?? 0n);
+  owed.offerObligations.set(offerId, next);
+};
+
 const initSubcontractObligations = (
-  account: AccountReplica,
+  { account, tokenId, payerIsLeft }: Payer,
   queuedTxs: readonly AccountTx[],
-  tokenId: number,
-  payerIsLeft: boolean,
 ): SameAccountSubcontractObligations => {
-  const offerObligations = new Map<string, bigint>();
-  let offersTotal = 0n;
+  const owed: SameAccountSubcontractObligations = { nonOfferQueued: 0n, offerObligations: new Map(), offersTotal: 0n };
   for (const offer of account.state.swapOffers?.values() ?? []) {
     if (offer.makerIsLeft === payerIsLeft || offer.wantTokenId !== tokenId) continue;
-    offerObligations.set(offer.offerId, offer.wantAmount);
-    offersTotal += offer.wantAmount;
+    owed.offerObligations.set(offer.offerId, offer.wantAmount);
+    owed.offersTotal += offer.wantAmount;
   }
   const { iAmLeft } = getAccountPerspective(account.state, account.proofHeader.fromEntity);
-  let nonOfferQueued = 0n;
   for (const tx of queuedTxs) {
     if (tx.type === 'swap_resolve') {
       if (tx.data.wantAmount <= 0n) continue;
       const resting = account.state.swapOffers?.get(tx.data.offerId);
       if (resting && resting.makerIsLeft !== payerIsLeft && resting.wantTokenId === tokenId) {
-        const prev = offerObligations.get(tx.data.offerId) ?? 0n;
-        const next = postResolveOfferObligation(resting, tx.data.giveAmount, tx.data.wantAmount, tx.data.cancelRemainder);
-        offerObligations.set(tx.data.offerId, next);
-        offersTotal += next - prev;
+        applyQueuedResolve(owed, resting, tx.data);
         continue;
       }
       if (resting) continue;
     }
     if (isSubcontractCreationTx(tx)) {
       // Both lending_disburse and lending_fund create an offsetting creditor TermLoan
-      // principal claim in projectedRisk; ensureBaseQueued still reserves principal cash.
+      // principal claim in projectedRisk; queuedDebitOf still reserves principal cash.
       continue;
     }
     if (matchingDebtorLendingClaim(account, tx, tokenId, payerIsLeft, iAmLeft)) {
       // projectedRisk already reserves lendingMaximumAmount(claim) and settlement caps debit at <= maxClaim.
       continue;
     }
-    const debit = outboundDebit(tx);
-    if (debit && debit !== 'all' && debit.tokenId === tokenId && (debit.payerIsLeft ?? iAmLeft) === payerIsLeft) {
-      nonOfferQueued += debit.amount;
-    }
+    owed.nonOfferQueued += fixedTokenDebit(tx, tokenId, payerIsLeft, iAmLeft);
   }
-  return { nonOfferQueued, offerObligations, offersTotal };
+  return owed;
 };
 
 const accountHasOrCreatesSubcontracts = (
   pass: SameOrderbookPass,
-  accountId: string,
-  account: AccountReplica,
+  { account, accountId }: Payer,
 ): boolean =>
   (account.state.subcontracts?.size ?? 0) > 0
-  || Boolean(account.pendingFrame?.accountTxs.some(isSubcontractCreationTx))
-  || account.mempool.some(isSubcontractCreationTx)
-  || pass.stagedAccountTxs(accountId).some(isSubcontractCreationTx);
+  || uncommittedAccountTxs(account, pass.stagedAccountTxs(accountId)).some(isSubcontractCreationTx);
 
-const syncPassQueuedDebits = (
-  pass: SameOrderbookPass,
-  ensureBaseQueued: (account: AccountReplica, accountId: string, tokenId: number, payerIsLeft: boolean) => bigint,
-  ensureSubObligations: (account: AccountReplica, accountId: string, tokenId: number, payerIsLeft: boolean) => SameAccountSubcontractObligations,
-): void => {
+const uncommittedTxs = (pass: SameOrderbookPass, { account, accountId }: Payer): AccountTx[] =>
+  [...account.mempool, ...pass.stagedAccountTxs(accountId)];
+
+// Our resolve is appended behind everything already in this mempool, and the proposal applies it
+// in that order. An earlier debit the resolve ignores would fail it, and a failed resolve halts
+// the Hub; a debit that gets dropped instead only leaves spare room.
+const queuedDebitOf = (pass: SameOrderbookPass, payer: Payer): bigint => {
+  let total = pass.queuedDebits.get(payer.key);
+  if (total === undefined) {
+    total = queuedTokenDebit(payer.account, uncommittedTxs(pass, payer), payer.tokenId, payer.payerIsLeft);
+    pass.queuedDebits.set(payer.key, total);
+  }
+  return total;
+};
+
+const subcontractObligationsOf = (pass: SameOrderbookPass, payer: Payer): SameAccountSubcontractObligations => {
+  let entry = pass.subcontractObligations.get(payer.key);
+  if (!entry) {
+    entry = initSubcontractObligations(payer, uncommittedTxs(pass, payer));
+    pass.subcontractObligations.set(payer.key, entry);
+  }
+  return entry;
+};
+
+const syncPassQueuedDebits = (pass: SameOrderbookPass): void => {
   for (; pass.nextDebitTx < pass.accountTxs.length; pass.nextDebitTx += 1) {
     const entry = pass.accountTxs[pass.nextDebitTx];
     if (!entry) continue;
@@ -105,16 +132,10 @@ const syncPassQueuedDebits = (
     const account = pass.hubState.accounts.get(accountId);
     const queuedOffer = account?.state.swapOffers.get(tx.data.offerId);
     if (!account || !queuedOffer) continue;
-    const payerIsLeft = !queuedOffer.makerIsLeft;
-    const key = `${accountId}:${queuedOffer.wantTokenId}:${payerIsLeft ? 'L' : 'R'}`;
-    const queued = ensureBaseQueued(account, accountId, queuedOffer.wantTokenId, payerIsLeft);
-    pass.queuedDebits.set(key, queued + tx.data.wantAmount);
-    if (!accountHasOrCreatesSubcontracts(pass, accountId, account)) continue;
-    const sub = ensureSubObligations(account, accountId, queuedOffer.wantTokenId, payerIsLeft);
-    const prev = sub.offerObligations.get(tx.data.offerId) ?? 0n;
-    const next = postResolveOfferObligation(queuedOffer, tx.data.giveAmount, tx.data.wantAmount, tx.data.cancelRemainder);
-    sub.offerObligations.set(tx.data.offerId, next);
-    sub.offersTotal += next - prev;
+    const payer = payerOf(account, accountId, queuedOffer.wantTokenId, !queuedOffer.makerIsLeft);
+    pass.queuedDebits.set(payer.key, queuedDebitOf(pass, payer) + tx.data.wantAmount);
+    if (!accountHasOrCreatesSubcontracts(pass, payer)) continue;
+    applyQueuedResolve(subcontractObligationsOf(pass, payer), queuedOffer, tx.data);
   }
 };
 
@@ -128,8 +149,6 @@ type CapacityScratch = {
 const evaluateLegCapacity = (
   pass: SameOrderbookPass,
   scratch: CapacityScratch,
-  ensureBaseQueued: (account: AccountReplica, accountId: string, tokenId: number, payerIsLeft: boolean) => bigint,
-  ensureSubObligations: (account: AccountReplica, accountId: string, tokenId: number, payerIsLeft: boolean) => SameAccountSubcontractObligations,
   orderId: string,
   price: bigint,
   qty: bigint,
@@ -147,22 +166,23 @@ const evaluateLegCapacity = (
   const giveAmount = ask ? baseAmt : quoteAmt;
   const wantAmount = ask ? quoteAmt : baseAmt;
   const payerIsLeft = !offer.makerIsLeft;
-  const key = `${offer.accountId}:${offer.wantTokenId}:${payerIsLeft ? 'L' : 'R'}`;
+  const payer = payerOf(account, offer.accountId, offer.wantTokenId, payerIsLeft);
+  const { key } = payer;
   const offerKey = `${key}:${offer.offerId}`;
   const awaiting = awaitsTokenDebit(pass, offer.accountId, account, offer.wantTokenId);
   const sameKeyPrior = prior && prior.key === key ? prior : undefined;
   const baseAvailable = awaiting
     ? 0n
     : accountBaseOutCapacity(account, offer.wantTokenId, payerIsLeft)
-      - ensureBaseQueued(account, offer.accountId, offer.wantTokenId, payerIsLeft)
+      - queuedDebitOf(pass, payer)
       - (reserve ? scratch.consumedBase.get(key) ?? 0n : 0n)
       - (sameKeyPrior ? sameKeyPrior.wantAmount : 0n);
 
-  const hasSubcontracts = accountHasOrCreatesSubcontracts(pass, offer.accountId, account);
+  const hasSubcontracts = accountHasOrCreatesSubcontracts(pass, payer);
   if (!hasSubcontracts) {
     return { accountId: offer.accountId, key, offerKey, giveAmount, wantAmount, baseAvailable, hasSubcontracts, subDelta: 0n, nextObl: 0n, subRemaining: 0n };
   }
-  const sub = ensureSubObligations(account, offer.accountId, offer.wantTokenId, payerIsLeft);
+  const sub = subcontractObligationsOf(pass, payer);
   const sameOfferPrior = prior && prior.offerKey === offerKey ? prior : undefined;
   const prevFill = reserve ? scratch.commandOfferFills.get(offerKey) : undefined;
   const cumGive = (prevFill?.filledGive ?? 0n) + (sameOfferPrior?.giveAmount ?? 0n) + giveAmount;
@@ -219,19 +239,14 @@ export type CommandPendingResolves = {
   committedStarted: boolean;
 };
 
-const addPendingResolve = (map: Map<string, Set<string>>, accountId: string, orderId: string): void => {
-  let set = map.get(accountId);
-  if (!set) {
-    set = new Set();
-    map.set(accountId, set);
-  }
-  set.add(orderId);
+const addPendingResolve = (pending: Map<string, Set<string>>, accountId: string, orderId: string): void => {
+  pending.set(accountId, (pending.get(accountId) ?? new Set()).add(orderId));
 };
 
 /** Command-local reservations disappear with a rejected FOK/fee preview. */
 export const sameMatchCapacity = (
   pass: SameOrderbookPass,
-  pendingResolves?: CommandPendingResolves,
+  pendingResolves: CommandPendingResolves = { dryRun: new Map(), committed: new Map(), committedStarted: false },
 ): NonNullable<ApplyCommandOptions['admitMatch']> => {
   const scratch: CapacityScratch = {
     consumedBase: new Map(),
@@ -239,61 +254,24 @@ export const sameMatchCapacity = (
     commandOfferObligations: new Map(),
     commandExtraObligation: new Map(),
   };
-  const { queuedDebits, subcontractObligations } = pass;
-
-  // Our resolve is appended behind everything already in this mempool, and the proposal applies it
-  // in that order. An earlier debit the resolve ignores would fail it, and a failed resolve halts
-  // the Hub; a debit that gets dropped instead only leaves spare room.
-  const ensureBaseQueued = (account: AccountReplica, accountId: string, tokenId: number, payerIsLeft: boolean): bigint => {
-    const key = `${accountId}:${tokenId}:${payerIsLeft ? 'L' : 'R'}`;
-    let total = queuedDebits.get(key);
-    if (total === undefined) {
-      total = queuedTokenDebit(account, [...account.mempool, ...pass.stagedAccountTxs(accountId)], tokenId, payerIsLeft);
-      queuedDebits.set(key, total);
-    }
-    return total;
-  };
-
-  const ensureSubObligations = (
-    account: AccountReplica,
-    accountId: string,
-    tokenId: number,
-    payerIsLeft: boolean,
-  ): SameAccountSubcontractObligations => {
-    const key = `${accountId}:${tokenId}:${payerIsLeft ? 'L' : 'R'}`;
-    let entry = subcontractObligations.get(key);
-    if (!entry) {
-      entry = initSubcontractObligations(
-        account,
-        [...account.mempool, ...pass.stagedAccountTxs(accountId)],
-        tokenId,
-        payerIsLeft,
-      );
-      subcontractObligations.set(key, entry);
-    }
-    return entry;
-  };
-
   return (maker, takerOrderId, price, qty, reserve = true) => {
-    syncPassQueuedDebits(pass, ensureBaseQueued, ensureSubObligations);
-    if (pendingResolves && reserve) pendingResolves.committedStarted = true;
-    const targetMap = pendingResolves ? (reserve ? pendingResolves.committed : pendingResolves.dryRun) : undefined;
-    const makerLeg = evaluateLegCapacity(pass, scratch, ensureBaseQueued, ensureSubObligations, maker.orderId, price, qty, reserve);
+    syncPassQueuedDebits(pass);
+    if (reserve) pendingResolves.committedStarted = true;
+    const pending = reserve ? pendingResolves.committed : pendingResolves.dryRun;
+    const makerLeg = evaluateLegCapacity(pass, scratch, maker.orderId, price, qty, reserve);
     if (!legFits(makerLeg)) {
-      if (targetMap) addPendingResolve(targetMap, makerLeg.accountId, maker.orderId);
+      addPendingResolve(pending, makerLeg.accountId, maker.orderId);
       return 'cancel-maker';
     }
-    const takerLeg = evaluateLegCapacity(pass, scratch, ensureBaseQueued, ensureSubObligations, takerOrderId, price, qty, reserve, makerLeg);
+    const takerLeg = evaluateLegCapacity(pass, scratch, takerOrderId, price, qty, reserve, makerLeg);
     if (!legFits(takerLeg)) return 'cancel-taker';
     // Check both counterparties before reserving either: no one-sided resolve.
     if (reserve) {
       commitLeg(scratch, makerLeg);
       commitLeg(scratch, takerLeg);
     }
-    if (targetMap) {
-      addPendingResolve(targetMap, makerLeg.accountId, maker.orderId);
-      addPendingResolve(targetMap, takerLeg.accountId, takerOrderId);
-    }
+    addPendingResolve(pending, makerLeg.accountId, maker.orderId);
+    addPendingResolve(pending, takerLeg.accountId, takerOrderId);
     return 'fill';
   };
 };

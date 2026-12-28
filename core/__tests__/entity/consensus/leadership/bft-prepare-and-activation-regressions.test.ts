@@ -351,7 +351,7 @@ describe('Board 6.2: activation frames allow view >= 0 with a LeaderCertificate 
   });
 
   test('resolves active proposer from the leaderState of the new board for disjoint and overlapping boards', async () => {
-    const { resolveReplayLeaderBaseState } = await import('../../../../entity/consensus/commit/replay-verify');
+    const { resolveReplayLeaderBaseState } = await import('../../../../entity/consensus/frame/replay');
     const { applyEntityFrame } = await import('../../../../entity/consensus/frame/application');
     const { materializeEntityInfraContext } = await import('../../../../entity/consensus/proposal/infra-context');
     const { getJEventJurisdictionRef } = await import('../../../../jurisdiction/machine/event-observation');

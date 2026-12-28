@@ -141,7 +141,7 @@ const auditDoc = readText(auditDocPath);
 assertNotMatches(accountConsensus, /\bjHeight\s*\|\|/g, accountConsensusPath, 'jHeight || fallback');
 assertNotMatches(accountPropose, /\bjHeight\s*\|\||entityJHeight\s*\|\|/g, accountProposePath, 'jHeight/entityJHeight || fallback');
 assertInitializer(
-  'core/account/consensus/proposal/admission.ts',
+  'core/account/consensus/proposal/propose.ts',
   'frameJHeight',
   'entityJHeight ?? account.state.lastFinalizedJHeight ?? 0',
 );
@@ -150,19 +150,20 @@ assertInitializer(
   'jHeight',
   'frame.jHeight ?? account.state.lastFinalizedJHeight ?? 0',
 );
-assertInitializer(
-  'core/account/consensus/incoming/preflight.ts',
-  'frameJHeight',
-  'receivedFrame.jHeight',
-);
+assertOrder(accountConsensus, accountConsensusPath, [
+  'const applyIncomingFrameTx = async (',
+  'return await applyAccountTx(',
+  'frame.timestamp,',
+  'frame.jHeight,',
+]);
 assertIncludes(accountFrame, 'if (!Number.isSafeInteger(frame.jHeight) || frame.jHeight < 0)', accountFramePath);
 assertIncludes(accountFrame, 'jHeight: frame.jHeight,', accountFramePath);
 
 assertOrder(accountConsensus, accountConsensusPath, [
   'export const preflightIncomingAccountFrame',
-  'await verifyIncomingFrameHanko(input, receivedFrame, events, securityContext)',
+  'await verifyIncomingFrameHanko(session, incoming)',
   "'account.receive.frameHash'",
-  "assertAccountFrameHash(receivedFrame, 'ACCOUNT_INPUT_FRAME_HASH_INVALID')",
+  "assertAccountFrameHash(frame, 'ACCOUNT_INPUT_FRAME_HASH_INVALID')",
   'validateIncomingFrameDeadline(',
   'resolveSameHeightIncomingFrame(',
 ]);
@@ -171,31 +172,29 @@ assertOrder(accountConsensus, accountConsensusPath, [
   'const transition = timePerfPhase(',
   '() => beginAccountTransition(account)',
   'const clonedMachine = accountTransitionView(transition);',
-  'const replayResult = await timePerfPhase(',
+  'const replay = await timePerfPhase(',
   '() => replayIncomingFrameOnClone(',
   'const committed = timePerfPhase(',
   "() => commitAccountTransition(transition, 'incomingValidation')",
   'const validatedMachine = committed.account;',
   'const stateMismatch = validateIncomingCommittedState(',
   'committed.accountStateRoot,',
-  'const proofResult = timePerfPhase(',
+  'const { proofBodyHash } = timePerfPhase(',
   '() => buildAccountProofBodyFromJurisdictions(context, validatedMachine)',
-  'const localProofBodyHash = proofResult.proofBodyHash;',
-  'const frameHankoError = getIncomingFrameDisputeHankoError(',
-  'validatedMachine,',
-  'localProofBodyHash,',
-  'validatedCounterpartyDisputeHanko,',
+  'const frameHankoError = getIncomingFrameDisputeHankoError(validatedMachine, proofBodyHash, dispute);',
   'if (frameHankoError)',
   'accountInputValidationRejected(frameHankoError, events)',
 ]);
 assertOrder(accountConsensus, accountConsensusPath, [
   'const getIncomingFrameDisputeHankoError = (',
-  'getDisputeHankoRequirementError(',
-  'localProofBodyHash,',
-  'account.counterpartyDisputeProofBodyHash,',
-  'account.counterpartyDisputeProofNonce,',
-  'Number(account.state.jNonce ?? 0),',
-  'validated,',
+  'return getDisputeHankoRequirementError(account, localProofBodyHash, dispute);',
+]);
+assertOrder(readText('core/account/consensus/dispute/hanko.ts'), 'core/account/consensus/dispute/hanko.ts', [
+  'export const getDisputeHankoRequirementError = (',
+  'const jNonce = Number(account.state.jNonce ?? 0);',
+  'counterpartyDisputeProofBodyHash: previousBody,',
+  'counterpartyDisputeProofNonce: previousNonce,',
+  'counterpartyDisputeProofProposerIsLeft: previousIsLeft,',
 ]);
 assertDirectCallCount('core/account/consensus/index.ts', 'getIncomingFrameDisputeHankoError', 1);
 
@@ -217,20 +216,14 @@ assertDirectCallCount('core/account/consensus/incoming/ack-commit.ts', 'commitAc
 assertOrder(accountConsensus, accountConsensusPath, [
   'async function handleIncomingAccountFrame',
   'if (preflight.rollbackPendingFrame) {',
-  'applySameHeightIncomingFrameRollback(',
-  'account,',
-  'preflight.receivedFrame,',
-  'preflight.receivedFrame.stateHash,',
-  'events,',
+  'applySameHeightIncomingFrameRollback(session, incoming);',
   'await commitIncomingFrameOnRealState(',
 ]);
 assertOrder(accountConsensus, accountConsensusPath, [
   'async function commitIncomingFrameOnRealState',
   'publishAccountOverlay(account, validation.clonedMachine);',
   'ACCOUNT_OVERLAY_PUBLISH_STATE_IDENTITY_MISMATCH',
-  'installCommittedAccountFrameHead(account, receivedFrame);',
-  'committedFrames.push({',
-  'frame: account.currentFrame,',
+  'installCertifiedAccountFrame(session, receivedFrame, {',
   'proposerIsLeft,',
   'committedViaNewFrame: true,',
 ]);
@@ -241,6 +234,12 @@ assertOrder(
     'export const installCommittedAccountFrameHead = (',
     'account.currentFrame = cloneIsolatedAccountFrame(frame);',
     'account.currentHeight = frame.height;',
+    'export const installCertifiedAccountFrame = (',
+    'installCommittedAccountFrameHead(account, frame);',
+    'committedFrames.push({',
+    'frame: account.currentFrame,',
+    'proposerIsLeft: certificate.proposerIsLeft,',
+    'committedViaNewFrame: certificate.committedViaNewFrame,',
   ],
 );
 assertNotMatches(

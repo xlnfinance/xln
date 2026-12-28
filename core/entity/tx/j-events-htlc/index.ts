@@ -1,6 +1,7 @@
-import { haltRuntimeFailure } from "../../../protocol/errors/failure-taxonomy";
+import { halt } from '../processing/failures';
 
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
+import type { EntityTx } from '../../../types/entity-tx';
 import type { EntityInput, EntityState } from '../../types';
 import { addMessage } from '../../frame-events';
 import {
@@ -17,12 +18,11 @@ import { createStructuredLogger, shortHash } from '../../../support/logger';
 import { sourceAccountOf } from './cross-jurisdiction-helpers';
 import { awaitsCrossJurisdictionBookRemoval, buildCrossJurisdictionEntityOutput } from './cross-j-outputs';
 import { batchAddHashLadderRegistration, initJBatch } from '../../../jurisdiction/machine/batch';
-import type { JEventAccountTx } from '../j-events-types';
+import type { AccountTxTarget } from '../handlers/account';
 import { compareStableText } from '../../../protocol/serialization';
 import type { ProofBodyStruct } from '../../../protocol/dispute/proof-body';
 import { findExactSignedProofBodyPull } from '../../../account/pull-registry-settlement';
-import { hasInboundPayment } from '../../../books/pay/views';
-import { armPaymentSecretAckTimeout } from '../../../books/pay/lifecycle';
+import { htlcSecret, settleRevealedPayment } from '../handlers/account/committed-htlc-followups';
 import { toUnixMs, unixMsToUnixSFloor } from '../../../protocol/units';
 import { getEntityCollectionValueForWrite } from '../../state/persistent-collection-map';
 import type { BookIntentSlotWriter } from '../../books/book-intents';
@@ -62,7 +62,7 @@ export const queueSourceReveal = (
   const routes = state.crossJurisdictionSwaps;
   const route = routes && getEntityCollectionValueForWrite(routes, routeId);
   if (!route?.sourcePull) {
-    throw haltRuntimeFailure('CROSS_J_SOURCE_REVEAL_ROUTE_MISSING', `CROSS_J_SOURCE_REVEAL_ROUTE_MISSING:${routeId}`);
+    throw halt('CROSS_J_SOURCE_REVEAL_ROUTE_MISSING', routeId);
   }
   const { fullHash, partialRoot } = route.sourcePull;
   if (isSourceWindowOver(state, route)) return 'source-window-expired';
@@ -77,12 +77,6 @@ export const queueSourceReveal = (
   return 'queued';
 };
 
-export type SourceHubClaimRegistration = {
-  routeId: string;
-  fillRatio: number;
-  result: SourceRevealQueueResult;
-};
-
 /**
  * Queue every committed Source claim frozen by one Account dispute, at its exact committed ratio.
  *
@@ -95,10 +89,10 @@ export const queueSourceHubClaimRegistrationsForAccount = (
   runtimeSeed: string | undefined,
   signedProofbody: ProofBodyStruct,
   canonicalClauseEvaluatorAddress: string,
-): SourceHubClaimRegistration[] => {
+): { routeId: string; fillRatio: number; result: SourceRevealQueueResult }[] => {
   const self = String(state.entityId).toLowerCase();
   const counterparty = counterpartyId.toLowerCase();
-  const claims: SourceHubClaimRegistration[] = [];
+  const claims: ReturnType<typeof queueSourceHubClaimRegistrationsForAccount> = [];
   const routes = [...(state.crossJurisdictionSwaps?.values() ?? [])]
     .sort((left, right) => compareStableText(left.orderId, right.orderId));
   for (const route of routes) {
@@ -122,59 +116,25 @@ export const queueSourceHubClaimRegistrationsForAccount = (
   return claims;
 };
 
-type SiblingDisputeTarget = {
-  entityId: string;
-  signerId: string;
-  routeId: string;
-};
-
 /**
- * Map this entity's role on a route to the intra-runtime sibling that must
- * start its own dispute clock. Users fan out user↔user; hubs fan out hub↔hub.
+ * The other leg of this order that must start its own dispute clock when this Entity's Account with `counterparty`
+ * is disputed. Users fan out user↔user; hubs fan out hub↔hub. Undefined when the route does not use that Account.
  */
-const siblingDisputeTargetForRoute = (
-  route: CrossJurisdictionSwapRoute,
-  self: string,
-): SiblingDisputeTarget | null => {
-  const sourceUser = String(route.source?.entityId || '').toLowerCase();
-  const sourceHub = String(route.source?.counterpartyEntityId || '').toLowerCase();
-  const targetHub = String(route.target?.entityId || '').toLowerCase();
-  const targetUser = String(route.target?.counterpartyEntityId || '').toLowerCase();
-  if (self === sourceUser) {
-    const signerId = String(route.targetSignerId || '').toLowerCase();
-    return signerId && targetUser ? { entityId: targetUser, signerId, routeId: route.orderId } : null;
-  }
-  if (self === targetUser) {
-    const signerId = String(route.sourceSignerId || '').toLowerCase();
-    return signerId && sourceUser ? { entityId: sourceUser, signerId, routeId: route.orderId } : null;
-  }
-  if (self === sourceHub) {
-    const signerId = String(route.targetHubSignerId || '').toLowerCase();
-    return signerId && targetHub ? { entityId: targetHub, signerId, routeId: route.orderId } : null;
-  }
-  if (self === targetHub) {
-    const signerId = String(route.sourceHubSignerId || '').toLowerCase();
-    return signerId && sourceHub ? { entityId: sourceHub, signerId, routeId: route.orderId } : null;
-  }
-  return null;
-};
-
-const routeTouchesDisputedAccount = (
+const siblingOfDisputedLeg = (
   route: CrossJurisdictionSwapRoute,
   self: string,
   counterparty: string,
-): boolean => {
-  const sourceUser = String(route.source?.entityId || '').toLowerCase();
-  const sourceHub = String(route.source?.counterpartyEntityId || '').toLowerCase();
-  const targetHub = String(route.target?.entityId || '').toLowerCase();
-  const targetUser = String(route.target?.counterpartyEntityId || '').toLowerCase();
-  const sourceLeg =
-    (self === sourceUser && counterparty === sourceHub) ||
-    (self === sourceHub && counterparty === sourceUser);
-  const targetLeg =
-    (self === targetUser && counterparty === targetHub) ||
-    (self === targetHub && counterparty === targetUser);
-  return sourceLeg || targetLeg;
+): { entityId: string; signerId: string | undefined } | undefined => {
+  const { source, target } = route;
+  const parties = [
+    { id: source.entityId, peer: source.counterpartyEntityId, sibling: target.counterpartyEntityId, signerId: route.targetSignerId },
+    { id: target.counterpartyEntityId, peer: target.entityId, sibling: source.entityId, signerId: route.sourceSignerId },
+    { id: source.counterpartyEntityId, peer: source.entityId, sibling: target.entityId, signerId: route.targetHubSignerId },
+    { id: target.entityId, peer: target.counterpartyEntityId, sibling: source.counterpartyEntityId, signerId: route.sourceHubSignerId },
+  ];
+  const own = parties.filter(({ id }) => id.toLowerCase() === self);
+  if (!own.some(({ peer }) => peer.toLowerCase() === counterparty)) return undefined;
+  return own.map(({ sibling, signerId }) => ({ entityId: sibling.toLowerCase(), signerId: signerId?.toLowerCase() }))[0];
 };
 
 /**
@@ -194,70 +154,46 @@ export function queueCrossJurisdictionSiblingDisputeFanout(
   outputs: EntityInput[],
   counterpartyId: string,
 ): number {
-  const self = String(state.entityId || '').toLowerCase();
-  const counterparty = String(counterpartyId || '').toLowerCase();
-  if (!self || !counterparty) return 0;
-  const batches = new Map<string, {
-    entityId: string;
-    signerId: string;
-    txs: NonNullable<EntityInput['entityTxs']>;
-  }>();
+  const self = state.entityId.toLowerCase();
+  const counterparty = counterpartyId.toLowerCase();
+  const batches = new Map<string, { entityId: string; signerId: string; txs: EntityTx[] }>();
   const routes = state.crossJurisdictionSwaps;
-  for (const route of routes?.values?.() ?? []) {
+  for (const route of routes?.values() ?? []) {
     if (isCrossJurisdictionTerminalStatus(route.status)) continue;
-    if (!routeTouchesDisputedAccount(route, self, counterparty)) continue;
+    const sibling = siblingOfDisputedLeg(route, self, counterparty);
+    if (!sibling) continue;
     if (!route.sourcePull || !route.targetPull) {
-      if (route.status === 'intent' && !route.sourcePull && !route.targetPull) {
-        // A persisted raw intent has no bilateral lock and therefore no sibling
-        // clock to start. Authoritative Account dispute start cancels that
-        // zero-exposure preparation instead of wedging J-event ingestion.
-        // The committed leaf is sealed: claim the candidate's writable fork
-        // before transitioning.
-        const writable = Object.isFrozen(route) && routes
-          ? getEntityCollectionValueForWrite(routes, route.orderId)
-          : route;
-        if (!writable) {
-          throw haltRuntimeFailure(
-            'CROSS_J_SIBLING_DISPUTE_ROUTE_FORK_MISSING',
-            `CROSS_J_SIBLING_DISPUTE_ROUTE_FORK_MISSING:${route.orderId}`,
-          );
-        }
-        transitionCrossJurisdictionRouteStatus(
-          writable,
-          'cancelled',
-          Number(state.timestamp || 0),
-        );
-        continue;
+      if (route.status !== 'intent' || route.sourcePull || route.targetPull) {
+        throw halt('CROSS_J_SIBLING_DISPUTE_PULLS_MISSING', route.orderId);
       }
-      throw haltRuntimeFailure("CROSS_J_SIBLING_DISPUTE_PULLS_MISSING", `CROSS_J_SIBLING_DISPUTE_PULLS_MISSING:${route.orderId}`);
+      // A persisted raw intent has no bilateral lock and therefore no sibling
+      // clock to start. Authoritative Account dispute start cancels that
+      // zero-exposure preparation instead of wedging J-event ingestion.
+      // The committed leaf is sealed: claim the candidate's writable fork
+      // before transitioning.
+      const writable = Object.isFrozen(route) && routes
+        ? getEntityCollectionValueForWrite(routes, route.orderId)
+        : route;
+      if (!writable) throw halt('CROSS_J_SIBLING_DISPUTE_ROUTE_FORK_MISSING', route.orderId);
+      transitionCrossJurisdictionRouteStatus(writable, 'cancelled', state.timestamp);
+      continue;
     }
-    const sibling = siblingDisputeTargetForRoute(route, self);
-    if (!sibling) {
-      // Must-close: a live non-terminal route with pulls that touches this
-      // disputed Account must always resolve a sibling binder. Soft-skip left
-      // the other leg's clock unstarted (silence→0 residual). Auth admission
-      // already requires four signers — absence here is state corruption.
-      throw haltRuntimeFailure("CROSS_J_SIBLING_DISPUTE_SIGNER_MISSING", `CROSS_J_SIBLING_DISPUTE_SIGNER_MISSING:${route.orderId}:self=${self}`);
-    }
-    const key = `${sibling.entityId}\0${sibling.signerId}`;
-    const batch = batches.get(key) ?? {
-      entityId: sibling.entityId,
-      signerId: sibling.signerId,
-      txs: [],
-    };
+    const { entityId, signerId } = sibling;
+    // Must-close: a live non-terminal route with pulls that touches this
+    // disputed Account must always resolve a sibling binder. Soft-skip left
+    // the other leg's clock unstarted (silence→0 residual). Auth admission
+    // already requires four signers — absence here is state corruption.
+    if (!entityId || !signerId) throw halt('CROSS_J_SIBLING_DISPUTE_SIGNER_MISSING', `${route.orderId}:self=${self}`);
+    const key = `${entityId}\0${signerId}`;
+    const batch = batches.get(key) ?? { entityId, signerId, txs: [] };
     batch.txs.push({
       type: 'crossJurisdictionForceSiblingDispute',
-      data: {
-        routeId: sibling.routeId,
-        observedCounterpartyEntityId: counterparty,
-      },
+      data: { routeId: route.orderId, observedCounterpartyEntityId: counterparty },
     });
     batches.set(key, batch);
   }
-  for (const batch of [...batches.values()].sort((left, right) =>
-    compareStableText(`${left.entityId}\0${left.signerId}`, `${right.entityId}\0${right.signerId}`),
-  )) {
-    outputs.push(buildCrossJurisdictionEntityOutput(batch.entityId, batch.signerId, batch.txs));
+  for (const [, { entityId, signerId, txs }] of [...batches].sort(([left], [right]) => compareStableText(left, right))) {
+    outputs.push(buildCrossJurisdictionEntityOutput(entityId, signerId, txs));
   }
   if (batches.size > 0) {
     addMessage(
@@ -268,89 +204,42 @@ export function queueCrossJurisdictionSiblingDisputeFanout(
   return batches.size;
 }
 
-function queueInboundResolvesByHashlock(
-  newState: EntityState,
-  accountTxs: JEventAccountTx[],
-  hashlock: string,
-  secret: string,
-): number {
-  let queued = 0;
-  for (const [counterpartyId, account] of newState.accounts.entries()) {
-    const weAreLeft = account.state.leftEntity === newState.entityId;
-    for (const lock of account.state.locks.values()) {
-      if (String(lock.hashlock).toLowerCase() !== hashlock) continue;
-      const senderIsUs = (lock.senderIsLeft && weAreLeft) || (!lock.senderIsLeft && !weAreLeft);
-      if (senderIsUs) continue;
-      accountTxs.push({
-        accountId: counterpartyId,
-        tx: {
-          type: 'htlc_resolve',
-          data: {
-            lockId: lock.lockId,
-            outcome: 'secret' as const,
-            secret,
-          },
-        },
-      });
-      queued++;
+/** The secret pays every lock of a peer that waits for it, also when no payment record is left here. */
+const resolvesOfInboundLocks = (state: EntityState, hashlock: string, secret: string): AccountTxTarget[] => {
+  const resolves: AccountTxTarget[] = [];
+  for (const [counterpartyId, { state: account }] of state.accounts.entries()) {
+    const weAreLeft = account.leftEntity === state.entityId;
+    for (const lock of account.locks.values()) {
+      if (lock.hashlock.toLowerCase() !== hashlock || lock.senderIsLeft === weAreLeft) continue;
+      resolves.push(htlcSecret(counterpartyId, lock.lockId, secret));
     }
   }
-  return queued;
-}
+  return resolves;
+};
 
 export function applyKnownHtlcSecret(
   newState: EntityState,
-  accountTxs: JEventAccountTx[],
+  accountTxs: AccountTxTarget[],
   hashlockRaw: string,
   secretRaw: string,
   blockNumber: number,
-  bookIntentSlot?: BookIntentSlotWriter,
+  bookIntentSlot: BookIntentSlotWriter,
 ): boolean {
-  const hashlock = String(hashlockRaw).toLowerCase();
-  const secret = String(secretRaw).toLowerCase();
-
-  if (!bookIntentSlot) throw new Error('J_EVENT_BOOK_INTENT_SLOT_REQUIRED');
-  const route = bookIntentSlot.getPaybookEntry(newState, hashlock);
-
-  if (!route) {
-    const recovered = queueInboundResolvesByHashlock(newState, accountTxs, hashlock, secret);
-    if (recovered > 0) {
-      addMessage(newState, `🔓 HTLC reveal observed: ${hashlock.slice(0, 10)}... | Block ${blockNumber}`);
-      return true;
+  const hashlock = hashlockRaw.toLowerCase();
+  const secret = secretRaw.toLowerCase();
+  if (!bookIntentSlot.getPaybookEntry(newState, hashlock)) {
+    const recovered = resolvesOfInboundLocks(newState, hashlock, secret);
+    if (recovered.length === 0) {
+      jEventHtlcLog.debug('htlc.secret_unknown', { hashlock: shortHash(hashlock) });
+      return false;
     }
-    jEventHtlcLog.debug('htlc.secret_unknown', { hashlock: shortHash(hashlock) });
-    return false;
+    accountTxs.push(...recovered);
+  } else {
+    const route = bookIntentSlot.getPaybookEntryForWrite(newState, hashlock);
+    if (!route) throw new Error(`PAYBOOK_ENTRY_WRITE_MISSING:${hashlock}`);
+    route.revealedOnChain = true;
+    if (!route.secret) settleRevealedPayment(newState, accountTxs, route, hashlock, secret, bookIntentSlot);
   }
-
-  const writableRoute = bookIntentSlot.getPaybookEntryForWrite(newState, hashlock);
-  if (!writableRoute) throw new Error(`PAYBOOK_ENTRY_WRITE_MISSING:${hashlock}`);
-  writableRoute.revealedOnChain = true;
-  if (writableRoute.secret) {
-    addMessage(newState, `🔓 HTLC reveal observed: ${hashlock.slice(0, 10)}... | Block ${blockNumber}`);
-    return true;
-  }
-  writableRoute.secret = secret;
-
-  if (writableRoute.pendingFee) {
-    bookIntentSlot.addPaybookFees(newState, writableRoute.pendingFee);
-    delete writableRoute.pendingFee;
-  }
-
-  if (hasInboundPayment(writableRoute)) {
-    accountTxs.push({
-      accountId: writableRoute.inboundEntity,
-      tx: {
-        type: 'htlc_resolve',
-        data: {
-          lockId: hashlock,
-          outcome: 'secret' as const,
-          secret,
-        },
-      },
-    });
-    armPaymentSecretAckTimeout(newState, writableRoute);
-  }
-
   addMessage(newState, `🔓 HTLC reveal observed: ${hashlock.slice(0, 10)}... | Block ${blockNumber}`);
   return true;
 }

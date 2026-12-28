@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { bindEntityCandidateToFrame } from '../../../../entity/consensus/candidate-views';
+import { getValidatorExecutionForFrame } from '../../../../entity/consensus/leader/certificates';
 import type { EntityCandidate, EntityFrame } from '../../../../entity/types';
 
 const candidate = {
@@ -12,14 +12,12 @@ const frame = { hash: 'frame', height: 2 } as EntityFrame;
 
 describe('FinTS Entity candidate view', () => {
   test('binds one candidate to its exact frame without cloning', () => {
-    const bound = bindEntityCandidateToFrame(candidate, frame);
-    expect(bound.candidate).toBe(candidate);
-    expect(bound.frame).toBe(frame);
+    expect(getValidatorExecutionForFrame({ candidate }, frame)).toBe(candidate);
   });
 
   test('rejects candidate/frame mixing', () => {
-    expect(() => bindEntityCandidateToFrame(candidate, { ...frame, hash: 'other' })).toThrow(
-      'ENTITY_VALIDATOR_EXECUTION_FRAME_MISMATCH',
-    );
+    expect(getValidatorExecutionForFrame({ candidate }, { ...frame, hash: 'other' })).toBeUndefined();
+    expect(getValidatorExecutionForFrame({ candidate }, { ...frame, height: 3 })).toBeUndefined();
+    expect(getValidatorExecutionForFrame({ candidate: { ...candidate, height: 3 } }, { ...frame, height: 3 })).toBeUndefined();
   });
 });

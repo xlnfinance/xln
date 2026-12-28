@@ -1,22 +1,14 @@
-import type { EntityInput, EntityReplica, EntityState, HashType } from '../../../types';
-import type { EntityRuntimeContext } from '../../../runtime-context';
-import type { JInput } from '../../../../jurisdiction/machine/input';
-import type { EntityTx } from '../../../../types/entity-tx';
-import type { JTx } from '../../../../types/jurisdiction-runtime';
+import type { EntityReplica } from '../../../types';
 import { requireUsableContractAddress } from '../../../../jurisdiction/machine/contract-address';
-import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
-import { batchOpCount, cloneJBatch, computeBatchHankoHash, encodeJBatch, isBatchEmpty, type SentJBatch } from '../../../../jurisdiction/machine/batch';
-import {
-  getJurisdictionConfigName,
-  requireRuntimeJurisdictionConfigByName,
-} from '../../../../jurisdiction/machine/jurisdiction-runtime';
-import type { EntityTxReducerResult } from '../../apply';
+import { computeBatchHankoHash, encodeJBatch, isBatchEmpty } from '../../../../jurisdiction/machine/batch';
+import { submitSentBatch } from './j-broadcast';
+import { readConfiguredJurisdiction } from './configured-jurisdiction';
+import type { EntityTxHandler } from '../../apply';
 import { getEntityLeaderState } from '../../../consensus/leader';
 import { normalizeEntityRef } from '../../../../support/boundary-guards';
-import { rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
+import { refuse } from '../../processing/failures';
 
-const MIN_GAS_BUMP_BPS = 0;
 const MAX_GAS_BUMP_BPS = 20_000; // +200%
 
 /**
@@ -46,78 +38,10 @@ export const assertLocalJRebroadcastAllowed = (replica: EntityReplica): void => 
   );
 };
 
-function normalizeGasBumpBps(value: number | undefined): number | undefined {
-  if (value === undefined) return undefined;
-  const n = Number(value);
-  if (!Number.isFinite(n)) return undefined;
-  const rounded = Math.floor(n);
-  if (rounded < MIN_GAS_BUMP_BPS) return MIN_GAS_BUMP_BPS;
-  if (rounded > MAX_GAS_BUMP_BPS) return MAX_GAS_BUMP_BPS;
-  return rounded;
-}
-
-const resolveRebroadcastJurisdiction = (
-  env: EntityRuntimeContext,
-  state: EntityState,
-): { name: string; chainId: bigint; depositoryAddress: string } | undefined => {
-  const configuredName = getJurisdictionConfigName(state.config.jurisdiction);
-  if (!configuredName) {
-    addMessage(state, '❌ No jurisdiction configured for j_rebroadcast');
-    return undefined;
-  }
-  try {
-    const jurisdiction = requireRuntimeJurisdictionConfigByName(
-      env,
-      configuredName,
-      state.config.jurisdiction,
-    );
-    const chainId = BigInt(jurisdiction.chainId ?? 0);
-    if (!chainId) {
-      addMessage(state, '❌ Missing chainId for j_rebroadcast');
-      return undefined;
-    }
-    return {
-      name: jurisdiction.name,
-      chainId,
-      depositoryAddress: requireUsableContractAddress(
-        'depository',
-        jurisdiction.depositoryAddress,
-      ),
-    };
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    addMessage(state, `❌ Jurisdiction unavailable for j_rebroadcast: ${detail}`);
-    return undefined;
-  }
-};
-
-const buildRebroadcastJTx = (
-  entityState: EntityState,
-  signerId: string,
-  batchGeneration: number,
-  feeOverrides: SentJBatch['feeOverrides'],
-  batch: ReturnType<typeof cloneJBatch>,
-  batchHash: string,
-  encodedBatch: string,
-): JTx => {
-  const sent = entityState.jBatchState?.sentBatch;
-  if (!sent) throw new Error('J_REBROADCAST_SENT_BATCH_MISSING');
-  return {
-    type: 'batch',
-    entityId: entityState.entityId,
-    data: {
-      batch: cloneJBatch(batch),
-      batchHash,
-      encodedBatch,
-      entityNonce: sent.entityNonce,
-      batchGeneration,
-      batchSize: batchOpCount(batch),
-      signerId,
-      ...(feeOverrides ? { feeOverrides: { ...feeOverrides } } : {}),
-    },
-    timestamp: entityState.timestamp,
-  };
-};
+const normalizeGasBumpBps = (value: number | undefined): number | undefined =>
+  value === undefined || !Number.isFinite(value)
+    ? undefined
+    : Math.min(Math.max(Math.floor(value), 0), MAX_GAS_BUMP_BPS);
 
 const assertExpectedBatchHash = (
   expectedBatchHash: string | undefined,
@@ -128,107 +52,85 @@ const assertExpectedBatchHash = (
   const normalizedExpected = expectedBatchHash.trim().toLowerCase();
   const normalizedActual = actualBatchHash.trim().toLowerCase();
   if (!normalizedExpected || normalizedActual !== normalizedExpected) {
-    throw rejectFailure(
-      'J_REBROADCAST_BATCH_HASH_MISMATCH',
-      `J_REBROADCAST_BATCH_HASH_MISMATCH:expected=${normalizedExpected || '<empty>'}:${label}=${normalizedActual}`,
-    );
+    throw refuse('J_REBROADCAST_BATCH_HASH_MISMATCH', `expected=${normalizedExpected || '<empty>'}:${label}=${normalizedActual}`);
   }
   return normalizedExpected;
 };
 
-export async function handleJRebroadcast(
-  entityState: EntityState,
-  entityTx: Extract<EntityTx, { type: 'j_rebroadcast' }>,
-  env: EntityRuntimeContext,
-  mutableFrameState = false,
-): Promise<EntityTxReducerResult> {
-  const newState = prepareEntityTxState(entityState, mutableFrameState);
-  const outputs: EntityInput[] = [];
-  const jOutputs: JInput[] = [];
-
-  if (!newState.jBatchState?.sentBatch) {
-    const msg = '⚠️ j_rebroadcast skipped: no sentBatch';
-    addMessage(newState, msg);
-    return { newState, outputs, jOutputs };
+export const handleJRebroadcast: EntityTxHandler<'j_rebroadcast'> = (newState, { data }, env) => {
+  const { jBatchState, entityId } = newState;
+  const sent = jBatchState?.sentBatch;
+  if (!sent) {
+    addMessage(newState, '⚠️ j_rebroadcast skipped: no sentBatch');
+    return { newState, outputs: [] };
   }
-
-  const sent = newState.jBatchState.sentBatch;
-  const normalizedExpected = assertExpectedBatchHash(entityTx.data.expectedBatchHash, sent.batchHash, 'actual');
+  const { entityNonce } = sent;
+  const normalizedExpected = assertExpectedBatchHash(data.expectedBatchHash, sent.batchHash, 'actual');
   if (sent.terminalFailure) {
-    const msg =
-      `❌ Cannot rebroadcast quarantined jBatch nonce=${sent.entityNonce}: ${sent.terminalFailure.message}`;
-    addMessage(newState, msg);
-    throw new Error(msg);
+    throw new Error(`❌ Cannot rebroadcast quarantined jBatch nonce=${entityNonce}: ${sent.terminalFailure.message}`);
   }
-  const signerId = getEntityLeaderState(entityState).activeValidatorId;
-  if (!signerId) {
-    const msg = '❌ No signerId available for j_rebroadcast';
-    addMessage(newState, msg);
-    throw new Error(msg);
-  }
+  const signerId = getEntityLeaderState(newState).activeValidatorId;
+  if (!signerId) throw new Error('❌ No signerId available for j_rebroadcast');
 
-  const gasBumpBps = normalizeGasBumpBps(entityTx.data.gasBumpBps);
-  const jurisdiction = resolveRebroadcastJurisdiction(env, newState);
-  if (!jurisdiction) return { newState, outputs, jOutputs };
-  const batchGeneration = newState.jBatchState.broadcastCount + 1;
+  const jurisdiction = readConfiguredJurisdiction(env, newState, {
+    missing: 'No jurisdiction configured for j_rebroadcast',
+    unavailable: 'Jurisdiction unavailable for j_rebroadcast',
+  }, ({ name, chainId, depositoryAddress }) => {
+    const id = BigInt(chainId ?? 0);
+    if (!id) {
+      addMessage(newState, '❌ Missing chainId for j_rebroadcast');
+      return undefined;
+    }
+    return {
+      name,
+      chainId: id,
+      depositoryAddress: requireUsableContractAddress('depository', depositoryAddress),
+    };
+  });
+  if (!jurisdiction) return { newState, outputs: [] };
   // j_rebroadcast must stay dumb on purpose:
   // resend the current sentBatch exactly as stored, without revalidation, filtering,
   // or any state-dependent mutation. Stale cleanup belongs to the transition paths
   // that move ops into or out of sentBatch, not to rebroadcast.
-  const rebroadcastBatch = cloneJBatch(sent.batch);
-  if (isBatchEmpty(rebroadcastBatch)) {
-    delete newState.jBatchState.sentBatch;
-    newState.jBatchState.status = isBatchEmpty(newState.jBatchState.batch) ? 'empty' : 'accumulating';
-    addMessage(newState, `🧹 j_rebroadcast cleared empty stale sentBatch nonce=${sent.entityNonce}`);
-    return { newState, outputs, jOutputs };
+  if (isBatchEmpty(sent.batch)) {
+    delete jBatchState.sentBatch;
+    jBatchState.status = isBatchEmpty(jBatchState.batch) ? 'empty' : 'accumulating';
+    addMessage(newState, `🧹 j_rebroadcast cleared empty stale sentBatch nonce=${entityNonce}`);
+    return { newState, outputs: [] };
   }
-  const encodedBatch = encodeJBatch(rebroadcastBatch);
+  const encodedBatch = encodeJBatch(sent.batch);
   const batchHash = computeBatchHankoHash(
     jurisdiction.chainId,
     jurisdiction.depositoryAddress,
-    newState.entityId,
+    entityId,
     encodedBatch,
-    BigInt(sent.entityNonce),
+    BigInt(entityNonce),
   );
   assertExpectedBatchHash(normalizedExpected, batchHash, 'computed');
   // Without a new approval the price that the person signed stays. An earlier raise is not repeated.
+  const gasBumpBps = normalizeGasBumpBps(data.gasBumpBps);
   const approved = sent.feeOverrides?.maxFeePerGasWei ? sent.feeOverrides : undefined;
   const feeOverrides = gasBumpBps === undefined ? approved : { gasBumpBps };
-  const jTx = buildRebroadcastJTx(
-    newState,
-    signerId,
-    batchGeneration,
-    feeOverrides,
-    rebroadcastBatch,
-    batchHash,
-    encodedBatch,
-  );
-
-  jOutputs.push({ jurisdictionName: jurisdiction.name, jTxs: [jTx] });
-
-  sent.batch = cloneJBatch(rebroadcastBatch);
   sent.batchHash = batchHash;
   sent.encodedBatch = encodedBatch;
   // Attempt counters are validator-local and are advanced only by the
   // replayable retryJSubmit RuntimeTx before external I/O.
   if (gasBumpBps !== undefined) sent.feeOverrides = { gasBumpBps };
-  newState.jBatchState.lastBroadcast = newState.timestamp;
-  newState.jBatchState.broadcastCount = batchGeneration;
-  newState.jBatchState.status = 'sent';
+  jBatchState.lastBroadcast = newState.timestamp;
+  jBatchState.broadcastCount += 1;
+  jBatchState.status = 'sent';
 
   addMessage(
     newState,
-    `📤 Rebroadcast intent queued nonce=${sent.entityNonce}` +
+    `📤 Rebroadcast intent queued nonce=${entityNonce}` +
       (gasBumpBps !== undefined ? ` bump=${gasBumpBps}bps` : ''),
   );
-
-  const hashesToSign: Array<{ hash: string; type: HashType; context: string }> = [
-    {
-      hash: batchHash,
-      type: 'jBatch',
-      context: `jBatch:${entityState.entityId.slice(-4)}:nonce:${sent.entityNonce}:rebroadcast`,
-    },
-  ];
-
-  return { newState, outputs, jOutputs, hashesToSign };
-}
+  return {
+    newState,
+    outputs: [],
+    ...submitSentBatch(
+      newState, sent, jBatchState.broadcastCount, feeOverrides,
+      { jurisdictionName: jurisdiction.name, signerId }, ':rebroadcast',
+    ),
+  };
+};

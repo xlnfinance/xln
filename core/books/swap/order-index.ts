@@ -28,10 +28,6 @@ const removePair = (
   else index.set(orderId, filtered);
 };
 
-const requireOrderPairIndex = (ext: OrderbookExtState): Map<string, string[]> => {
-  return ext.orderPairs;
-};
-
 /** Cold recovery-only reconstruction. Production replacement is dirty-key only. */
 export const rebuildOrderbookPairIndex = (
   ext: OrderbookExtState,
@@ -49,7 +45,7 @@ export const replaceOrderbookPair = (
   pairId: string,
   book: BookState,
 ): void => {
-  const index = requireOrderPairIndex(ext);
+  const index = ext.orderPairs;
   const previous = ext.books.get(pairId);
   if (!previous) {
     ext.books.set(pairId, book);
@@ -74,9 +70,7 @@ export const getOrderbookPairsForOrder = (
   ext: OrderbookExtState,
   orderId: string,
 ): string[] => {
-  const index = requireOrderPairIndex(ext);
-  const indexedPairs = index.get(orderId) ?? [];
   // Read paths include MM health checks outside the Entity transition. Never
   // let a getter repair replica state; writes and cold recovery own the index.
-  return indexedPairs.filter(pairId => ext.books.get(pairId)?.orders.has(orderId));
+  return (ext.orderPairs.get(orderId) ?? []).filter(pairId => ext.books.get(pairId)?.orders.has(orderId));
 };

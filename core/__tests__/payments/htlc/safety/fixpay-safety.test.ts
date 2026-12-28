@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../../../entity/state-clone';
 import { HTLC_ENFORCEMENT_RESERVE_MS } from '../../../../config/constants';
 import { PersistentAccountStateMap } from '../../../../account/state/persistent-state-map';
 import { expect, test } from 'bun:test';
@@ -109,15 +110,10 @@ test.each([10, 11, 100])('fixpay-7 %s-hop instant last lock retains enforcement 
 test('fixpay-9 direct payment without capacity emits PaymentFailed before queuing', async () => {
   const state = makeState(self, entity('55'), j, peer);
   const effects: EntityCandidateEffect[] = [];
-  const result = await handleDirectPaymentEntityTx(
-    { quietRuntimeLogs: true } as never,
-    state,
-    {
+  const result = await handleDirectPaymentEntityTx(createEntityFrameCandidateState(state), {
       type: 'directPayment',
       data: { tokenId: 1, amount: 10n ** 31n, targetEntityId: peer, route: [self, peer], deliveryMode: 'direct' },
-    },
-    effects,
-  );
+    }, { quietRuntimeLogs: true } as never, { candidateEffects: effects });
   expect(result.accountTxs ?? []).toHaveLength(0);
   expect(effects).toContainEqual(expect.objectContaining({ kind: 'runtimeEvent', eventName: 'PaymentFailed' }));
 });

@@ -7,27 +7,26 @@ import {
   accountTransitionView,
   beginAccountTransition,
   commitAccountTransition,
-  discardAccountTransition,
+  discardUncommittedTransition,
 } from '../../state/candidate-overlay';
 import { isLeftEntity } from '../../utils';
 import { HEAVY_LOGS } from '../../../support/debug-flags';
 import { applyAccountTx } from '../../tx/apply';
-import { createStructuredLogger, shortHash } from '../../../support/logger';
+import { createStructuredLogger } from '../../../support/logger';
 import { getNextSettlementNonce } from '../../../protocol/settlement/operations';
 import type {
-  AccountEndedOpening,
-  AccountFailedDirectPayment,
   AccountFailedHtlcLock,
-  AccountFailedLendingDisbursement,
-  AccountRefusedTransaction,
+  AccountFailedIntents,
   ProposalDroppedTransaction,
 } from '../types';
-import {
-  ACCOUNT_TX_FAILURE_DISPOSITIONS,
-  type AccountTxFailureDisposition,
-  type AccountTxRejection,
+import { noFailedIntents } from '../result';
+import type {
+  AccountTxRejection,
+  ApplyAccountTxOk,
+  ApplyAccountTxRejected,
+  ApplyAccountTxResult,
 } from '../../tx/apply-types';
-import { accountTxRejectionMessage, assertNever, isLocallySentHtlcFailure } from '../../tx/apply-result';
+import { isLocallySentHtlcFailure } from '../../tx/apply-result';
 import { accountTxFrameDigest } from '../frame/hash';
 import {
   isClockRefusableAccountTx,
@@ -38,26 +37,19 @@ import { isHeldTrustedForward, isTrustedPayerLeg, payeeRefusedLast } from '../he
 
 const accountLog = createStructuredLogger('account');
 
-export type ProposalTransactionEffects = {
-  events: string[];
-  failedHtlcLocks: AccountFailedHtlcLock[];
-  failedDirectPayments: AccountFailedDirectPayment[];
-  failedLendingDisbursements: AccountFailedLendingDisbursement[];
-  /** Every other transaction removed for good. */
-  refusedTransactions: AccountRefusedTransaction[];
-  endedOpenings: AccountEndedOpening[];
-  /** Commit-time effects of the validated txs, kept for the prepared ACK commit. */
-  candidateEffects: AccountOutput[];
-  timedOutHashlocks: AccountFailedHtlcLock[];
-};
-
-export type ValidatedProposalTransactions = ProposalTransactionEffects & {
+export type ValidatedProposalTransactions = {
   clonedMachine: AccountReplica;
   validTxs: AccountTx[];
   txsToRemove: AccountTx[];
   deferredTxCount: number;
   droppedTransactions: ProposalDroppedTransaction[];
   optimisticBatch: boolean;
+  events: string[];
+  /** Transactions removed for good, by the event that tells about them. */
+  failed: AccountFailedIntents;
+  /** Effects of the validated txs, kept for the prepared ACK commit. */
+  candidateEffects: AccountOutput[];
+  timedOutHashlocks: AccountFailedHtlcLock[];
 };
 
 type ProposalTransactionContext = {
@@ -67,22 +59,6 @@ type ProposalTransactionContext = {
   frameTimestamp: number;
   frameJHeight: number;
 };
-
-type AppliedProposalTx = {
-  tx: AccountTx;
-  result: Awaited<ReturnType<typeof applyAccountTx>>;
-};
-
-const createTransactionEffects = (): ProposalTransactionEffects => ({
-  events: [],
-  failedHtlcLocks: [],
-  failedDirectPayments: [],
-  failedLendingDisbursements: [],
-  refusedTransactions: [],
-  endedOpenings: [],
-  candidateEffects: [],
-  timedOutHashlocks: [],
-});
 
 /**
  * One overlay for a multi-tx Account proposal. Mixed HLT sequences swap then
@@ -149,62 +125,50 @@ const isRefreshableStaleSettlementHanko = (
   );
 };
 
-const applyProposalTransaction = async (
-  context: ProposalTransactionContext,
+const applyProposalTransaction = (
+  { account, frameTimestamp, frameJHeight, consensusContext }: ProposalTransactionContext,
   machine: AccountDraftReplica,
   tx: AccountTx,
-): Promise<AppliedProposalTx> => {
-  const result = await applyAccountTx(
-    machine,
-    tx,
-    isLeftEntity(context.account.proofHeader.fromEntity, context.account.proofHeader.toEntity),
-    context.frameTimestamp,
-    context.frameJHeight,
-    true,
-    context.consensusContext,
-  );
-  return { tx, result };
-};
+): Promise<ApplyAccountTxResult> => applyAccountTx(
+  machine,
+  tx,
+  isLeftEntity(account.proofHeader.fromEntity, account.proofHeader.toEntity),
+  frameTimestamp,
+  frameJHeight,
+  { consensusContext },
+);
 
 const collectSuccessfulTransaction = (
-  account: ProposalTransactionContext['account'],
-  effects: ProposalTransactionEffects,
-  validTxs: AccountTx[],
-  applied: AppliedProposalTx,
+  account: AccountReplica,
+  validated: ValidatedProposalTransactions,
+  tx: AccountTx,
+  result: ApplyAccountTxOk,
 ): void => {
-  const { tx, result } = applied;
-  if (!result.ok) throw new Error('ACCOUNT_TX_COLLECT_REJECTED');
-  validTxs.push(tx);
-  effects.events.push(...result.events);
-  effects.candidateEffects.push(...(result.candidateEffects ?? []));
-  if (HEAVY_LOGS) {
-    accountLog.debug('tx.result', {
-      type: tx.type,
-      outcome: result.outcome,
-    });
+  validated.validTxs.push(tx);
+  validated.events.push(...result.events);
+  validated.candidateEffects.push(...(result.candidateEffects ?? []));
+  if (HEAVY_LOGS) accountLog.debug('tx.result', { type: tx.type, outcome: result.outcome });
+  if (result.outcome === 'htlc_error' && isLocallySentHtlcFailure(account, result)) {
+    validated.timedOutHashlocks.push({ hashlock: result.hashlock, reason: result.reason ?? 'unknown' });
   }
-  switch (result.outcome) {
-    case 'htlc_error':
-      if (isLocallySentHtlcFailure(account, result)) {
-        effects.timedOutHashlocks.push({ hashlock: result.hashlock, reason: result.reason ?? 'unknown' });
-      }
-      return;
-    case 'applied':
-    case 'htlc_secret':
-    case 'swap_offer_created':
-    case 'swap_cancel_requested':
-    case 'swap_cancelled':
-      return;
-    default:
-      assertNever(result);
-  }
+};
+
+/** This tx is not in the frame: it waits in the queue, or leaves it for good. */
+const dropTransaction = (
+  validated: ValidatedProposalTransactions,
+  dropped: Omit<ProposalDroppedTransaction, 'txDigest'>,
+  tx: AccountTx,
+): void => {
+  if (dropped.disposition === 'deferred') validated.deferredTxCount += 1;
+  else validated.txsToRemove.push(tx);
+  validated.droppedTransactions.push({ ...dropped, txDigest: accountTxFrameDigest(tx) });
 };
 
 const throwCriticalProposalFailure = (
   tx: AccountTx,
   rejection: AccountTxRejection,
 ): void => {
-  const reason = accountTxRejectionMessage(rejection);
+  const reason = rejection.message;
   // Upserts and user-initiated clears are user-authored proposals. Invalid amounts
   // or clears racing a peer hanko must be evicted with a typed rejection, not poison
   // the Runtime before an honest tx can run.
@@ -236,105 +200,83 @@ const throwCriticalProposalFailure = (
   }
 };
 
-const proposalFailureDisposition = (
-  account: AccountReplica,
-  tx: AccountTx,
-  rejection: AccountTxRejection,
-): Extract<AccountTxFailureDisposition, 'retry' | 'reject'> => {
-  if (
-    (rejection.kind === 'settlement_signed_account_frozen' && tx.type !== 'settle_transition') ||
-    rejection.kind === 'htlc_lock_capacity' ||
-    // The hub owes this money already, whatever keeps the payment back now.
-    isHeldTrustedForward(tx) ||
-    // The peer can spend or revoke the capacity a queued fill was admitted on. The fill waits for it to return.
-    (rejection.kind === 'exposure_capacity' && tx.type === 'swap_resolve') ||
-    isRefreshableStaleSettlementHanko(account, tx, rejection)
-  ) {
-    return ACCOUNT_TX_FAILURE_DISPOSITIONS.retry;
-  }
-  return ACCOUNT_TX_FAILURE_DISPOSITIONS.reject;
-};
+/** What stopped this tx can pass, so it waits in the queue. */
+const waitsForRetry = (account: AccountReplica, tx: AccountTx, rejection: AccountTxRejection): boolean =>
+  (rejection.kind === 'settlement_signed_account_frozen' && tx.type !== 'settle_transition') ||
+  rejection.kind === 'htlc_lock_capacity' ||
+  // The hub owes this money already, whatever keeps the payment back now.
+  isHeldTrustedForward(tx) ||
+  // The peer can spend or revoke the capacity a queued fill was admitted on. The fill waits for it to return.
+  (rejection.kind === 'exposure_capacity' && tx.type === 'swap_resolve') ||
+  isRefreshableStaleSettlementHanko(account, tx, rejection);
 
-const classifyFailedTransaction = (
-  machine: AccountReplica,
-  applied: AppliedProposalTx,
-  effects: ProposalTransactionEffects,
-): 'deferred' | 'remove' => {
-  const { tx, result } = applied;
-  if (result.ok) throw new Error('ACCOUNT_TX_PROPOSAL_CLASSIFY_OK');
-  const disposition = proposalFailureDisposition(machine, tx, result.rejection);
-  if (disposition === ACCOUNT_TX_FAILURE_DISPOSITIONS.retry) {
-    effects.events.push(...result.events);
-    accountLog.info('tx.deferred', { type: tx.type, reason: result.rejection.message });
+const settleFailedTransaction = (
+  validated: ValidatedProposalTransactions,
+  tx: AccountTx,
+  { events, rejection }: ApplyAccountTxRejected,
+): ProposalDroppedTransaction['disposition'] => {
+  if (waitsForRetry(validated.clonedMachine, tx, rejection)) {
+    validated.events.push(...events);
+    accountLog.info('tx.deferred', { type: tx.type, reason: rejection.message });
     return 'deferred';
   }
-  throwCriticalProposalFailure(tx, result.rejection);
-  accountLog.warn('frame.validation_failed', {
-    txType: tx.type,
-    rejection: result.rejection,
-  });
-  if (tx.type === 'direct_payment') effects.failedDirectPayments.push({ data: tx.data, reason: result.rejection.message });
-  else if (tx.type === 'lending_disburse') effects.failedLendingDisbursements.push(tx.data);
-  else if (tx.type === 'cross_pull_lock') {
-    // Nothing waits for room: the other half would stay signed at the Hub without an end.
-    const reason = result.rejection.kind === 'cross_j_opening_late' ? 'too-late' : openingWithoutRoom(tx.data.leg);
-    effects.endedOpenings.push(...endedOpenings([tx], reason));
-  } else if (tx.type !== 'htlc_lock') effects.refusedTransactions.push({ tx, reason: result.rejection.message });
-  else {
-    effects.failedHtlcLocks.push({
-      hashlock: tx.data.hashlock,
-      reason: result.rejection.message,
-    });
-    accountLog.debug('htlc_lock.cancel_queued', { hashlock: shortHash(tx.data.hashlock) });
+  throwCriticalProposalFailure(tx, rejection);
+  accountLog.warn('frame.validation_failed', { txType: tx.type, rejection });
+  const { failed } = validated;
+  const reason = rejection.message;
+  switch (tx.type) {
+    case 'direct_payment': failed.failedDirectPayments.push({ data: tx.data, reason }); break;
+    case 'lending_disburse': failed.failedLendingDisbursements.push(tx.data); break;
+    case 'htlc_lock': failed.failedHtlcLocks.push({ hashlock: tx.data.hashlock, reason }); break;
+    case 'cross_pull_lock':
+      // Nothing waits for room: the other half would stay signed at the Hub without an end.
+      failed.endedOpenings.push(...endedOpenings(
+        [tx], rejection.kind === 'cross_j_opening_late' ? 'too-late' : openingWithoutRoom(tx.data.leg),
+      ));
+      break;
+    default: failed.refusedTransactions.push({ tx, reason });
   }
-  return 'remove';
+  return 'removed';
 };
 
 /** Our own credit policy holds this tx back. An opening ends its order instead: its other half must not wait. */
 const deferCreditorPolicyTx = (
+  validated: ValidatedProposalTransactions,
   index: number,
   tx: AccountTx,
   reason: string,
-  effects: ProposalTransactionEffects,
-  droppedTransactions: ProposalDroppedTransaction[],
-): 'deferred' | 'removed' => {
-  const disposition = isCrossJOpeningAccountTx(tx) ? 'removed' : 'deferred';
-  if (isCrossJOpeningAccountTx(tx)) effects.endedOpenings.push(...endedOpenings([tx], openingWithoutRoom(tx.data.leg)));
-  effects.events.push(reason);
+): void => {
+  const opensOrder = isCrossJOpeningAccountTx(tx);
+  const disposition = opensOrder ? 'removed' : 'deferred';
+  if (opensOrder) validated.failed.endedOpenings.push(...endedOpenings([tx], openingWithoutRoom(tx.data.leg)));
+  validated.events.push(reason);
   accountLog.info('tx.deferred', { type: tx.type, reason, disposition });
-  droppedTransactions.push({
-    index,
-    txDigest: accountTxFrameDigest(tx),
-    code: 'ACCOUNT_CREDIT_POLICY_DEFERRED',
-    message: reason,
-    disposition,
-  });
-  return disposition;
+  dropTransaction(validated, { index, code: 'ACCOUNT_CREDIT_POLICY_DEFERRED', message: reason, disposition }, tx);
 };
 
+/** The whole window on one draft, or false when it has to go one by one. */
 const validateOptimisticBatch = async (
   context: ProposalTransactionContext,
-): Promise<{ machine: AccountReplica; applied: AppliedProposalTx[] } | null> => {
-  if (!shouldUseOptimisticProposalBatch(context.proposalWindow, Boolean(context.consensusContext.validateLocalCreditorRisk))) return null;
+  validated: ValidatedProposalTransactions,
+): Promise<boolean> => {
+  const validateCreditor = context.consensusContext.validateLocalCreditorRisk;
+  if (!shouldUseOptimisticProposalBatch(context.proposalWindow, Boolean(validateCreditor))) return false;
   const transition = beginAccountTransition(context.account);
-  const machine = accountTransitionView(transition);
-  const applied: AppliedProposalTx[] = [];
   try {
+    const machine = accountTransitionView(transition);
+    const results: Array<[AccountTx, ApplyAccountTxOk]> = [];
     for (const tx of context.proposalWindow) {
       if (HEAVY_LOGS) accountLog.debug('batch.optimistic_tx', { type: tx.type });
       const result = await applyProposalTransaction(context, machine, tx);
-      if (!result.result.ok) {
-        discardAccountTransition(transition);
-        return null;
-      }
-      applied.push(result);
+      if (!result.ok) return false;
+      results.push([tx, result]);
     }
-    const committed = commitAccountTransition(transition, 'proposalBatch').account;
-    if (context.consensusContext.validateLocalCreditorRisk?.(context.account, committed)) return null;
-    return { machine: committed, applied };
-  } catch (error) {
-    discardAccountTransition(transition);
-    throw error;
+    validated.clonedMachine = commitAccountTransition(transition, 'proposalBatch').account;
+    validated.optimisticBatch = true;
+    for (const [tx, result] of results) collectSuccessfulTransaction(context.account, validated, tx, result);
+    return true;
+  } finally {
+    discardUncommittedTransition(transition);
   }
 };
 
@@ -364,92 +306,52 @@ const breaksProposalFrameIsolation = (acceptedTxs: readonly AccountTx[], tx: Acc
 export const validateProposalTransactions = async (
   context: ProposalTransactionContext,
 ): Promise<ValidatedProposalTransactions> => {
-  const effects = createTransactionEffects();
-  const validTxs: AccountTx[] = [];
-  const txsToRemove: AccountTx[] = [];
-  const droppedTransactions: ProposalDroppedTransaction[] = [];
-  let deferredTxCount = 0;
-  const holdForwards = payeeRefusedLast(context.account) && context.proposalWindow.some(isHeldTrustedForward);
-  const optimistic = holdForwards ? null : await validateOptimisticBatch(context);
-  if (optimistic) {
-    for (const applied of optimistic.applied) {
-      collectSuccessfulTransaction(
-        context.account,
-        effects,
-        validTxs,
-        applied,
-      );
-    }
-    return {
-      ...effects,
-      clonedMachine: optimistic.machine,
-      validTxs,
-      txsToRemove,
-      deferredTxCount,
-      droppedTransactions,
-      optimisticBatch: true,
-    };
-  }
+  const { account } = context;
+  const validateCreditor = context.consensusContext.validateLocalCreditorRisk;
+  const validated: ValidatedProposalTransactions = {
+    clonedMachine: account,
+    validTxs: [],
+    txsToRemove: [],
+    deferredTxCount: 0,
+    droppedTransactions: [],
+    optimisticBatch: false,
+    events: [],
+    failed: noFailedIntents(),
+    candidateEffects: [],
+    timedOutHashlocks: [],
+  };
+  const holdForwards = payeeRefusedLast(account) && context.proposalWindow.some(isHeldTrustedForward);
+  if (!holdForwards && await validateOptimisticBatch(context, validated)) return validated;
 
-  let clonedMachine = context.account;
   for (const [index, tx] of context.proposalWindow.entries()) {
     // Enforce pairwise frame isolation across every already-accepted tx so a
     // neutral prefix never lets settlement Hanko mix with debt growth.
-    if (breaksProposalFrameIsolation(validTxs, tx)) break;
+    if (breaksProposalFrameIsolation(validated.validTxs, tx)) break;
     if (holdForwards && isHeldTrustedForward(tx)) {
-      deferCreditorPolicyTx(index, tx, 'TRUSTED_FORWARD_WAITS_FOR_PAYEE', effects, droppedTransactions);
-      deferredTxCount += 1;
+      deferCreditorPolicyTx(validated, index, tx, 'TRUSTED_FORWARD_WAITS_FOR_PAYEE');
       continue;
     }
     if (HEAVY_LOGS) accountLog.debug('tx.process', { type: tx.type });
-    const transition = beginAccountTransition(clonedMachine);
-    const txMachine = accountTransitionView(transition);
-    let applied: AppliedProposalTx;
+    const transition = beginAccountTransition(validated.clonedMachine);
     try {
-      applied = await applyProposalTransaction(context, txMachine, tx);
-    } catch (error) {
-      discardAccountTransition(transition);
-      throw error;
+      const machine = accountTransitionView(transition);
+      const result = await applyProposalTransaction(context, machine, tx);
+      if (!result.ok) {
+        const disposition = settleFailedTransaction(validated, tx, result);
+        const { code, message } = result.rejection;
+        dropTransaction(validated, { index, code, message, disposition }, tx);
+        continue;
+      }
+      const creditorError = validateCreditor?.(validated.clonedMachine, machine) ?? validateCreditor?.(account, machine);
+      if (creditorError) {
+        deferCreditorPolicyTx(validated, index, tx, creditorError);
+        continue;
+      }
+      validated.clonedMachine = commitAccountTransition(transition, 'proposalTx').account;
+      collectSuccessfulTransaction(account, validated, tx, result);
+    } finally {
+      discardUncommittedTransition(transition);
     }
-    if (!applied.result.ok) {
-      discardAccountTransition(transition);
-      const disposition = classifyFailedTransaction(clonedMachine, applied, effects);
-      if (disposition === 'deferred') deferredTxCount += 1;
-      else txsToRemove.push(tx);
-      droppedTransactions.push({
-        index,
-        txDigest: accountTxFrameDigest(tx),
-        code: applied.result.rejection.code,
-        message: applied.result.rejection.message,
-        disposition: disposition === 'deferred' ? 'deferred' : 'removed',
-      });
-      continue;
-    }
-    const creditorError =
-      context.consensusContext.validateLocalCreditorRisk?.(clonedMachine, txMachine)
-      ?? context.consensusContext.validateLocalCreditorRisk?.(context.account, txMachine);
-    if (creditorError) {
-      discardAccountTransition(transition);
-      const disposition = deferCreditorPolicyTx(index, tx, creditorError, effects, droppedTransactions);
-      if (disposition === 'deferred') deferredTxCount += 1;
-      else txsToRemove.push(tx);
-      continue;
-    }
-    clonedMachine = commitAccountTransition(transition, 'proposalTx').account;
-    collectSuccessfulTransaction(
-      context.account,
-      effects,
-      validTxs,
-      applied,
-    );
   }
-  return {
-    ...effects,
-    clonedMachine,
-    validTxs,
-    txsToRemove,
-    deferredTxCount,
-    droppedTransactions,
-    optimisticBatch: false,
-  };
+  return validated;
 };

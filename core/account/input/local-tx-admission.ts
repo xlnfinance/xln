@@ -82,6 +82,7 @@ export const planLocalAccountTxAdmission = (
     }
     const fingerprint = txFingerprint(tx);
     if (seenLifecycle.has(fingerprint)) continue;
+    let conflict: string | null = null;
     if (tx.type === 'j_event_claim') {
       const plan = planAccountJClaimLocalAdmission(
         account.state,
@@ -90,25 +91,13 @@ export const planLocalAccountTxAdmission = (
         isLeftEntity(account.proofHeader.fromEntity, account.proofHeader.toEntity),
       );
       if (plan.verdict === 'duplicate') continue;
-      if (plan.verdict === 'conflict') {
-        rejections.push({
-          index,
-          code: ACCOUNT_TX_REJECTION_CODES.validation,
-          message: plan.message,
-        });
-        continue;
-      }
+      if (plan.verdict === 'conflict') conflict = plan.message;
+    } else if (tx.type === 'cross_pull_lock') {
+      conflict = crossPullLockConflict(account, [...queued, ...admitted], tx);
     }
-    if (tx.type === 'cross_pull_lock') {
-      const conflict = crossPullLockConflict(account, [...queued, ...admitted], tx);
-      if (conflict) {
-        rejections.push({
-          index,
-          code: ACCOUNT_TX_REJECTION_CODES.validation,
-          message: conflict,
-        });
-        continue;
-      }
+    if (conflict !== null) {
+      rejections.push({ index, code: ACCOUNT_TX_REJECTION_CODES.validation, message: conflict });
+      continue;
     }
     seenLifecycle.add(fingerprint);
     admitted.push(tx);

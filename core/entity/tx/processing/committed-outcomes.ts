@@ -72,7 +72,7 @@ export const endWorkDroppedByFreeze = (
   counterpartyId: string,
   { mempool, rollbackCount }: AccountReplica,
   staged: readonly AccountTx[],
-  bookIntentSlot: BookIntentSlotWriter | undefined,
+  bookIntentSlot: BookIntentSlotWriter,
 ): { candidateEffects: RuntimeEvent[]; accountTxs: Array<{ accountId: string; tx: AccountTx }> } => {
   const reason = 'account_in_dispute';
   const candidateEffects: RuntimeEvent[] = [];
@@ -86,7 +86,6 @@ export const endWorkDroppedByFreeze = (
         : { refusedTransactions: [{ tx, reason }] }));
       continue;
     }
-    if (!bookIntentSlot) throw new Error('DISPUTE_BOOK_INTENT_SLOT_REQUIRED');
     const { hashlock } = tx.data;
     const entry = bookIntentSlot.getPaybookEntry(state, hashlock);
     if (!entry) continue;

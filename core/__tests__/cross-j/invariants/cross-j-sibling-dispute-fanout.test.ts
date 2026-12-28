@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { describe, expect, test } from 'bun:test';
 
 import {
@@ -219,15 +220,13 @@ describe('cross-j sibling dispute fanout', () => {
     const sourceSigner = registerTestSigner(env, 'force-sibling-missing-route', 'source');
     const state = makeState(sourceUser, sourceSigner, eth, sourceHub);
     addReplica(env, state, sourceSigner);
-    await expect(
-      handleCrossJurisdictionForceSiblingDisputeEntityTx(env, state, {
+    await expect((async () => handleCrossJurisdictionForceSiblingDisputeEntityTx(createEntityFrameCandidateState(state), {
         type: 'crossJurisdictionForceSiblingDispute',
         data: {
           routeId: 'missing-route',
           observedCounterpartyEntityId: entity('63'),
         },
-      }),
-    ).rejects.toThrow(/CROSS_J_SIBLING_DISPUTE_ROUTE_MISSING/);
+      }, env, { storageChanges: [], candidateEffects: [] }))()).rejects.toThrow(/CROSS_J_SIBLING_DISPUTE_ROUTE_MISSING/);
   });
 
   test('force-sibling handler rejects observed peer that is not on the other leg', async () => {
@@ -254,15 +253,13 @@ describe('cross-j sibling dispute fanout', () => {
     });
     state.crossJurisdictionSwaps = new Map([[route.orderId, route]]);
     // Local peer is not other-leg evidence (what the broken equality check required).
-    await expect(
-      handleCrossJurisdictionForceSiblingDisputeEntityTx(env, state, {
+    await expect((async () => handleCrossJurisdictionForceSiblingDisputeEntityTx(createEntityFrameCandidateState(state), {
         type: 'crossJurisdictionForceSiblingDispute',
         data: {
           routeId: route.orderId,
           observedCounterpartyEntityId: sourceHub,
         },
-      }),
-    ).rejects.toThrow(/CROSS_J_SIBLING_DISPUTE_OBSERVED_LEG_INVALID/);
+      }, env, { storageChanges: [], candidateEffects: [] }))()).rejects.toThrow(/CROSS_J_SIBLING_DISPUTE_OBSERVED_LEG_INVALID/);
   });
 
   test('force-sibling handler prepares local dispute from live fanout observed peer', async () => {
@@ -294,17 +291,13 @@ describe('cross-j sibling dispute fanout', () => {
     markPeerSigned(getTestAccountForWrite(state, sourceHub));
     state.crossJurisdictionSwaps = new Map([[route.orderId, route]]);
     // Live fanout from target-user DisputeStarted vs targetHub sends observed=targetHub.
-    const result = await handleCrossJurisdictionForceSiblingDisputeEntityTx(
-      env,
-      state,
-      {
+    const result = await handleCrossJurisdictionForceSiblingDisputeEntityTx(createEntityFrameCandidateState(state), {
         type: 'crossJurisdictionForceSiblingDispute',
         data: {
           routeId: route.orderId,
           observedCounterpartyEntityId: targetHub,
         },
-      },
-    );
+      }, env, { storageChanges: [], candidateEffects: [] });
     const account = result.newState.accounts.get(sourceHub);
     expect(account?.status === 'dispute_preparing' || account?.status === 'disputed').toBe(true);
   });
@@ -335,10 +328,7 @@ describe('cross-j sibling dispute fanout', () => {
     markPeerSigned(getTestAccountForWrite(state, targetUser));
     state.crossJurisdictionSwaps = new Map([[route.orderId, route]]);
 
-    const result = await handleCrossJurisdictionForceSiblingDisputeEntityTx(
-      env,
-      state,
-      {
+    const result = await handleCrossJurisdictionForceSiblingDisputeEntityTx(createEntityFrameCandidateState(state), {
         type: 'crossJurisdictionForceSiblingDispute',
         data: {
           routeId: route.orderId,
@@ -346,8 +336,7 @@ describe('cross-j sibling dispute fanout', () => {
           // this target-side Hub must start its own bilateral clock now.
           observedCounterpartyEntityId: sourceHub,
         },
-      },
-    );
+      }, env, { storageChanges: [], candidateEffects: [] });
 
     const account = result.newState.accounts.get(targetUser);
     expect(account?.status === 'dispute_preparing' || account?.status === 'disputed').toBe(true);
@@ -374,10 +363,10 @@ describe('cross-j sibling dispute fanout', () => {
     state.crossJurisdictionSwaps = PersistentEntityCollectionMap.from(new Map([[route.orderId, route]]));
     const privateSeed = deriveCrossJurisdictionPrivateSeed(runtimeSeed, route);
     const { binary } = buildCrossJurisdictionPullReveal(route, 65_535, privateSeed);
-    const materialize = () => handleMaterializeCrossJurisdictionClearEntityTx(env, state, {
+    const materialize = () => handleMaterializeCrossJurisdictionClearEntityTx(createEntityFrameCandidateState(state), {
       type: 'materializeCrossJurisdictionClear',
       data: { orderId: route.orderId, proposerSignerId: parties.sourceHubSigner, binary },
-    });
+    }, env);
 
     getTestAccountForWrite(state, parties.sourceUser).status = 'disputed';
     expect(materialize).toThrow('CROSS_J_CLEAR_MATERIALIZE_SOURCE_PULL_MISSING');

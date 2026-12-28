@@ -1,5 +1,3 @@
-import { haltRuntimeFailure } from "../../protocol/errors/failure-taxonomy";
-
 import { addMessage } from '../frame-events';
 import {
   applyCertifiedBoardRegistryEvent,
@@ -7,13 +5,17 @@ import {
   getCertifiedBoardNodeStore,
   resolveObserverCertifiedBoardRecord,
 } from '../../jurisdiction/machine/board-registry';
-import { cancelHook, scheduleHook } from '../scheduler';
+import { cancelHook, scheduleDisputeDeadline, scheduleHook } from '../scheduler';
 import {
   BOARD_HANKO_REFRESH_HOOK_ID,
   markBoardRotationHankoRefreshesPending,
   resolveBoardHankoRefreshActivation,
 } from './state-effects/board-rotation-hanko-refresh';
+import type { JurisdictionEvent } from '../../types/jurisdiction-events';
+import type { EntityState } from '../types';
 import type { FinalizedJEventContext } from './j-events';
+
+type BoardActivated = Extract<JurisdictionEvent, { type: 'BoardActivated' }>;
 
 // A counterparty with a new board has a day to sign the Account again. Then this Runtime starts the dispute itself, while
 // the old signature is still valid. No watchtower does it for an offline user: whoever starts a dispute chooses its state.
@@ -48,48 +50,30 @@ export const counterpartyBoardHankoRefreshDeadlineHookId = (
   boardEpoch: number,
 ): string => `counterparty-board-hanko-refresh:${counterpartyId.toLowerCase()}:${boardEpoch}`;
 
-const scheduleBoardHankoRefreshHooks = (
-  newState: FinalizedJEventContext['newState'],
-  event: Extract<FinalizedJEventContext['event'], { type: 'BoardActivated' }>,
-  boardHankoRefresh: ReturnType<typeof markBoardRotationHankoRefreshesPending>,
-  isLocalEntity: boolean,
+const scheduleCounterpartyRefreshDeadline = (
+  newState: EntityState,
+  { entityId, previousBoardValidUntil }: BoardActivated['data'],
+  boardEpoch: number,
 ): void => {
-  if (!isLocalEntity) {
-    const counterpartyId = event.data.entityId.toLowerCase();
-    const account = newState.accounts.get(counterpartyId);
-    if (!account || Number(account.currentHeight) < 1) return;
-    if (!newState.crontabState) throw new Error('COUNTERPARTY_BOARD_HANKO_REFRESH_CRONTAB_MISSING');
-    if (account.activeDispute?.observedOnChain === true && account.activeDispute.selectedCounterNonce === undefined) {
-      scheduleHook(newState.crontabState, {
-        id: `dispute-deadline:${counterpartyId}`,
-        triggerAt: newState.timestamp,
-        type: 'dispute_deadline',
-        data: { accountId: counterpartyId },
-      });
-    }
-    if (account.status === 'disputed' || account.activeDispute !== undefined) return;
-    scheduleHook(newState.crontabState, {
-      id: counterpartyBoardHankoRefreshDeadlineHookId(
-        counterpartyId,
-        boardHankoRefresh.activation.boardEpoch,
-      ),
-      triggerAt: resolveCounterpartyBoardHankoRefreshDeadlineMs(
-        newState.timestamp,
-        event.data.previousBoardValidUntil,
-      ),
-      type: 'counterparty_board_hanko_refresh_deadline',
-      data: {
-        accountId: counterpartyId,
-        boardEpoch: boardHankoRefresh.activation.boardEpoch,
-      },
-    });
-    addMessage(
-      newState,
-      `⏳ Awaiting current-board Account Hanko refresh from ${counterpartyId.slice(-4)} within 24h`,
-    );
-    return;
+  const accountId = entityId.toLowerCase();
+  const account = newState.accounts.get(accountId);
+  if (!account || Number(account.currentHeight) < 1) return;
+  if (!newState.crontabState) throw new Error('COUNTERPARTY_BOARD_HANKO_REFRESH_CRONTAB_MISSING');
+  if (account.activeDispute?.observedOnChain === true && account.activeDispute.selectedCounterNonce === undefined) {
+    scheduleDisputeDeadline(newState.crontabState, accountId, newState.timestamp);
   }
-  if (boardHankoRefresh.dirtyAccounts.length === 0) {
+  if (account.status === 'disputed' || account.activeDispute !== undefined) return;
+  scheduleHook(newState.crontabState, {
+    id: counterpartyBoardHankoRefreshDeadlineHookId(accountId, boardEpoch),
+    triggerAt: resolveCounterpartyBoardHankoRefreshDeadlineMs(newState.timestamp, previousBoardValidUntil),
+    type: 'counterparty_board_hanko_refresh_deadline',
+    data: { accountId, boardEpoch },
+  });
+  addMessage(newState, `⏳ Awaiting current-board Account Hanko refresh from ${accountId.slice(-4)} within 24h`);
+};
+
+const scheduleOwnRefresh = (newState: EntityState, boardEpoch: number, hasStaleAccounts: boolean): void => {
+  if (!hasStaleAccounts) {
     if (newState.crontabState) cancelHook(newState.crontabState, BOARD_HANKO_REFRESH_HOOK_ID);
     return;
   }
@@ -98,10 +82,7 @@ const scheduleBoardHankoRefreshHooks = (
     id: BOARD_HANKO_REFRESH_HOOK_ID,
     triggerAt: newState.timestamp,
     type: 'board_hanko_refresh',
-    data: {
-      boardEpoch: boardHankoRefresh.activation.boardEpoch,
-      afterCounterpartyId: '',
-    },
+    data: { boardEpoch, afterCounterpartyId: '' },
   });
 };
 
@@ -110,16 +91,9 @@ const scheduleBoardHankoRefreshHooks = (
  * EntityRegistry actions are compared only with the newly certified epoch.
  */
 export const applyCertifiedBoardJEvent = (
-  context: FinalizedJEventContext,
+  { newState, env, blockNumber, dirtyAccounts }: FinalizedJEventContext,
+  event: BoardActivated | Extract<JurisdictionEvent, { type: 'FoundationBootstrapped' | 'EntityRegistered' }>,
 ): void => {
-  const { newState, event, env, blockNumber, dirtyAccounts } = context;
-  if (
-    event.type !== 'FoundationBootstrapped' &&
-    event.type !== 'EntityRegistered' &&
-    event.type !== 'BoardActivated'
-  ) {
-    throw haltRuntimeFailure("J_EVENT_BOARD_ROUTE_MISMATCH", `J_EVENT_BOARD_ROUTE_MISMATCH:${event.type}`);
-  }
   const jurisdiction = newState.config.jurisdiction;
   if (!jurisdiction) throw new Error('CERTIFIED_BOARD_ENTITY_JURISDICTION_MISSING');
   const applied = applyCertifiedBoardRegistryEvent(
@@ -128,15 +102,8 @@ export const applyCertifiedBoardJEvent = (
     jurisdiction,
     event,
   );
-  if (event.type !== 'BoardActivated') {
-    cacheCertifiedBoardNodes(env, applied.newNodes);
-    newState.certifiedBoardState = applied.state;
-    addMessage(newState, `🔐 BOARD AUTHORITY: ${event.type} | Block ${blockNumber}`);
-    return;
-  }
-
-  const isLocalEntity =
-    event.data.entityId.toLowerCase() === newState.entityId.toLowerCase();
+  const isLocalEntity = event.type === 'BoardActivated'
+    && event.data.entityId.toLowerCase() === newState.entityId.toLowerCase();
   const pending = newState.entityRegistryActionState?.pending;
   if (isLocalEntity && pending) {
     const certifiedBoard = resolveObserverCertifiedBoardRecord(
@@ -151,7 +118,7 @@ export const applyCertifiedBoardJEvent = (
     if (pending.boardEpoch > certifiedEpoch) {
       throw new Error(
         `ENTITY_REGISTRY_ACTION_PENDING_BOARD_EPOCH_AHEAD:` +
-        `${pending.boardEpoch.toString()}:${certifiedEpoch.toString()}`,
+        `${pending.boardEpoch}:${certifiedEpoch}`,
       );
     }
     if (pending.boardEpoch < certifiedEpoch) {
@@ -163,6 +130,7 @@ export const applyCertifiedBoardJEvent = (
   cacheCertifiedBoardNodes(env, applied.newNodes);
   newState.certifiedBoardState = applied.state;
   addMessage(newState, `🔐 BOARD AUTHORITY: ${event.type} | Block ${blockNumber}`);
+  if (event.type !== 'BoardActivated') return;
 
   const boardHankoRefresh = markBoardRotationHankoRefreshesPending(
     env,
@@ -170,5 +138,7 @@ export const applyCertifiedBoardJEvent = (
     resolveBoardHankoRefreshActivation(newState, getCertifiedBoardNodeStore(env), event),
   );
   for (const accountId of boardHankoRefresh.dirtyAccounts) dirtyAccounts.add(accountId);
-  scheduleBoardHankoRefreshHooks(newState, event, boardHankoRefresh, isLocalEntity);
+  const { boardEpoch } = boardHankoRefresh.activation;
+  if (isLocalEntity) scheduleOwnRefresh(newState, boardEpoch, boardHankoRefresh.dirtyAccounts.length > 0);
+  else scheduleCounterpartyRefreshDeadline(newState, event.data, boardEpoch);
 };

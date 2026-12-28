@@ -35,9 +35,7 @@ const receiverClock = (entityTimestamp: number) => ({
 const makeFrame = async (account: AccountReplica, txs: AccountTx[], timestamp: number, byLeft = true) => {
   const candidate = forkAccountReplicaShell(account);
   for (const tx of txs) expect((await apply(candidate, tx, timestamp, byLeft)).ok).toBe(true);
-  const built = await buildProposalFrame(account, candidate, txs, timestamp, 0, [], () => {});
-  if (!built.ok) throw new Error('notice frame rejected');
-  return built.frame;
+  return buildProposalFrame(account, txs, timestamp, 0, computeAccountStateRoot(candidate.state));
 };
 
 test.each([10_000, 70_000])('delayed adverse announcement at %s preserves the full receiver notice', async announcedAt => {
@@ -162,13 +160,18 @@ test('authenticated receiver rejects, restarts, accepts re-proposal and retries 
   await certify(await makeFrame(account, [policy(1, 10n)], 1000));
   const stale = await inputFor(await makeFrame(account, [policy(2, 30n)], 2000));
   const root = computeAccountStateRoot(account.state);
-  const preflight = (input: AccountInput, entityTimestamp = 40_001) => preflightIncomingAccountFrame(
-    account, input, undefined, [], [], { ...clock, entityTimestamp },
-  );
+  const preflight = (input: AccountInput, entityTimestamp = 40_001) => {
+    if (input.kind !== 'ack_frame') throw new Error('notice input carries no frame');
+    const { frame, frameHanko } = input.proposal;
+    return preflightIncomingAccountFrame({
+      context: signedContext, account, input, securityContext: { ...clock, entityTimestamp },
+      events: [], timedOutHashlocks: [], committedFrames: [], candidateEffects: [],
+    }, { frame, frameHanko, proposerIsLeft: true, dispute: undefined });
+  };
   for (const restart of [false, true]) {
     if (restart) account = restore(account);
     expect(await preflight(stale)).toMatchObject({
-      kind: 'stale', proposerIsLeft: true, reason: expect.stringContaining('REBALANCE_POLICY_NOTICE_TOO_SHORT'),
+      kind: 'stale', reason: expect.stringContaining('REBALANCE_POLICY_NOTICE_TOO_SHORT'),
     });
     // This frame carries no dispute proof, so there is no nonce to refuse it at.
     expect(await applyAccountInput(signedContext, account, stale, clock)).toMatchObject({
@@ -194,12 +197,7 @@ test('authenticated receiver rejects, restarts, accepts re-proposal and retries 
   const crossing = await makeFrame(account, [{ type: 'add_delta', data: { tokenId: 2 } }], 42_000);
   const crossingInput = await inputFor(crossing);
   for (const early of [crossingInput, await inputFor(await makeFrame(account, [policy(3, 20n)], 42_000))]) {
-    const result = await preflight(early, 40_001);
-    expect(result.kind).toBe('return');
-    if (result.kind !== 'return') throw new Error('early activation accepted');
-    expect(result.result).toMatchObject({ ok: false, disposition: 'rejected', rejection: {
-      code: 'ACCOUNT_INPUT_FRAME_DEADLINE_INVALID',
-    } });
+    await expect(preflight(early, 40_001)).rejects.toMatchObject({ code: 'ACCOUNT_INPUT_FRAME_DEADLINE_INVALID' });
     expect(computeAccountStateRoot(account.state)).toBe(certifiedRoot);
   }
   expect((await preflight(crossingInput, 42_000)).kind).toBe('continue');

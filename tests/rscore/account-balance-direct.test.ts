@@ -399,13 +399,12 @@ const executeTypescript = async (): Promise<WireValue[]> => {
       entry.byLeft,
       entry.context?.committedTimestamp ?? 0,
       entry.context?.enforcementJHeight ?? 0,
-      false,
-      undefined,
-      undefined,
       entry.context
         ? {
-            timestamp: entry.context.enforcementTimestamp,
-            jHeight: entry.context.enforcementJHeight,
+            htlcEnforcementClock: {
+              timestamp: entry.context.enforcementTimestamp,
+              jHeight: entry.context.enforcementJHeight,
+            },
           }
         : undefined,
     );

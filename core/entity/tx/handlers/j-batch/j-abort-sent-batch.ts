@@ -1,8 +1,4 @@
-import type { EntityInput, EntityState } from '../../../types';
-import type { EntityRuntimeContext } from '../../../runtime-context';
-import type { JInput } from '../../../../jurisdiction/machine/input';
-import type { EntityTx } from '../../../../types/entity-tx';
-import { prepareEntityTxState } from '../../../state-clone';
+import type { EntityInput } from '../../../types';
 import { addMessage } from '../../../frame-events';
 import {
   batchOpCount,
@@ -12,25 +8,18 @@ import {
 import { openDisputeWork } from '../dispute/shared';
 import { queueLocalJBatchBroadcast } from '../../j-events-batch';
 import { releaseSubmittedDeposits } from '../../dispute-finalize-guards';
+import type { EntityTxHandler } from '../../apply';
 
-export async function handleJAbortSentBatch(
-  entityState: EntityState,
-  entityTx: Extract<EntityTx, { type: 'j_abort_sent_batch' }>,
-  env: EntityRuntimeContext,
-  mutableFrameState = false,
-): Promise<{ newState: EntityState; outputs: EntityInput[]; jOutputs: JInput[] }> {
-  const newState = prepareEntityTxState(entityState, mutableFrameState);
+export const handleJAbortSentBatch: EntityTxHandler<'j_abort_sent_batch'> = (newState, { data }, env) => {
   const outputs: EntityInput[] = [];
-  const jOutputs: JInput[] = [];
-
-  if (!newState.jBatchState?.sentBatch) {
+  const { jBatchState } = newState;
+  const sent = jBatchState?.sentBatch;
+  if (!sent) {
     addMessage(newState, '⚠️ No sentBatch to abort');
-    return { newState, outputs, jOutputs };
+    return { newState, outputs };
   }
 
-  const sent = newState.jBatchState.sentBatch;
-  const requeue = entityTx.data.requeueToCurrent !== false;
-  const reason = entityTx.data.reason ? ` (${entityTx.data.reason})` : '';
+  const requeue = data.requeueToCurrent !== false;
   const sentSize = batchOpCount(sent.batch);
   const disputeWork = openDisputeWork(newState, sent.batch);
   const retained = requeue
@@ -38,9 +27,9 @@ export async function handleJAbortSentBatch(
     : disputeWork;
 
   if (!requeue) releaseSubmittedDeposits(env, newState, sent.batch.reserveToCollateral);
-  supersedeSentBatch(newState.jBatchState, retained);
+  supersedeSentBatch(jBatchState, retained);
   // Nobody else may be left to send what waits. A draft the operator still collects stays a draft.
-  if (batchOpCount(retained) > 0 || newState.jBatchState.recoveryBatches || newState.jBatchState.autoBroadcastDraft) {
+  if (batchOpCount(retained) > 0 || jBatchState.recoveryBatches || jBatchState.autoBroadcastDraft) {
     queueLocalJBatchBroadcast(newState, outputs);
   }
 
@@ -48,8 +37,7 @@ export async function handleJAbortSentBatch(
     newState,
     `🛑 Aborted sentBatch nonce=${sent.entityNonce} ops=${sentSize}` +
       (requeue ? ' (requeued to current)' : ' (dropped)') +
-      reason,
+      (data.reason ? ` (${data.reason})` : ''),
   );
-
-  return { newState, outputs, jOutputs };
-}
+  return { newState, outputs };
+};

@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { expect, test } from 'bun:test';
 
 import { handleProposeEntityTx, handleVoteEntityTx } from '../../../entity/tx/handlers/system/basic';
@@ -50,7 +51,7 @@ test('basic proposal and vote state transitions are unchanged', () => {
   const initial = makeEntityState(validators, generateLazyEntityId([...validators], 2n, env).toLowerCase());
   const action = { type: 'collective_message' as const, data: { message: 'ship mainnet discipline' } };
   const proposeTx = { type: 'propose' as const, data: { action, proposer: validators[0] } } satisfies EntityTx;
-  const proposed = handleProposeEntityTx(env, initial, proposeTx).newState;
+  const proposed = handleProposeEntityTx(createEntityFrameCandidateState(initial), proposeTx, env).newState;
   const [proposalId, proposal] = Array.from(proposed.proposals.entries())[0]!;
 
   expect(initial.proposals.size).toBe(0);
@@ -59,7 +60,7 @@ test('basic proposal and vote state transitions are unchanged', () => {
   expect(proposal.votes.get(validators[0])).toBe('yes');
 
   const voteTx = { type: 'vote' as const, data: { proposalId, voter: validators[1], choice: 'yes' as const } } satisfies EntityTx;
-  const voted = handleVoteEntityTx(env, proposed, voteTx).newState;
+  const voted = handleVoteEntityTx(createEntityFrameCandidateState(proposed), voteTx, env).newState;
 
   expect(voted.proposals.has(proposalId)).toBe(false);
   expect(readEntityFrameEventMessages(voted)).toEqual(['[COLLECTIVE] ship mainnet discipline']);

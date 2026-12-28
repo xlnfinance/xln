@@ -81,7 +81,6 @@ describe('swap net authorization', () => {
       draft,
       halfFill(100n),
       false,
-      2,
     );
     expect(result.ok).toBe(true);
     expect(draft.state.deltas.get(1)?.offdelta).toBe(INT512_MAX);
@@ -104,7 +103,6 @@ describe('swap net authorization', () => {
       draft,
       halfFill(100n),
       false,
-      2,
     );
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error('TEST_EXPECTED_REPRESENTATION_REJECTION');
@@ -315,7 +313,6 @@ describe('swap net authorization', () => {
       overCap,
       halfFill(101n),
       false,
-      2,
     );
     expect(rejected.ok).toBe(false);
     if (rejected.ok) throw new Error('expected over-cap swap fill');
@@ -327,7 +324,6 @@ describe('swap net authorization', () => {
       accepted,
       halfFill(100n),
       false,
-      2,
     );
     expect(result.ok).toBe(true);
     expect(accepted.state.swapOffers.get('net-authorized-offer')).toMatchObject({

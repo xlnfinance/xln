@@ -6,6 +6,7 @@ import type { ConsensusConfig, EntityReplica, HashToSign, EntityFrame } from '..
 import type { EntityRuntimeContext } from '../../runtime-context';
 import type { EntityConsensusInput } from '../input/types';
 import { recomputeEntityFrameHash, isCanonicalEntityFrameDigest } from '../frame';
+import { calculateQuorumPower } from '../config-validation';
 import { getActivatedFrameConfig } from '../authority/board-activation';
 import { hasValidCommitQC } from '../leader/bft-votes';
 import { getEntityHashManifestMismatch } from '../input/hanko-witness';
@@ -38,12 +39,7 @@ const frameBodyAndLeaderMatchesLocalReplay = (
   localFrame: EntityFrame,
   candidate: EntityFrame,
 ): boolean => {
-  if (
-    !isCanonicalEntityFrameDigest(candidate.hash) ||
-    !isCanonicalEntityFrameDigest(candidate.stateRoot) ||
-    !isCanonicalEntityFrameDigest(candidate.authorityRoot)
-  )
-    return false;
+  if (![candidate.hash, candidate.stateRoot, candidate.authorityRoot].every(isCanonicalEntityFrameDigest)) return false;
   try {
     const recomputed = recomputeEntityFrameHash(replica.state.entityId, candidate);
     if (recomputed !== candidate.hash) return false;
@@ -62,10 +58,13 @@ const frameBodyAndLeaderMatchesLocalReplay = (
   }
 };
 
-const signerShares = (config: ConsensusConfig, signerId: string): bigint | null => {
-  if (!config.validators.some(validator => normalizeEntityRef(validator) === signerId)) return null;
-  const shares = Object.entries(config.shares).find(([candidate]) => normalizeEntityRef(candidate) === signerId)?.[1];
-  return typeof shares === 'bigint' && shares > 0n ? shares : null;
+/** Zero unless every signer has a seat on this board, once. */
+const certifiedPower = (config: ConsensusConfig, signerIds: Iterable<string>): bigint => {
+  try {
+    return calculateQuorumPower(config, [...signerIds]);
+  } catch {
+    return 0n;
+  }
 };
 
 /**
@@ -101,21 +100,12 @@ export const hasVerifiedEntityCommitPrecertificate = (
   ) {
     return false;
   }
-  const seen = new Set<string>();
-  let power = 0n;
-  for (const [rawSignerId, signatures] of frame.collectedSigs) {
-    const signerId = normalizeEntityRef(rawSignerId);
-    const shares = signerShares(authorityConfig, signerId);
-    if (!shares || seen.has(signerId) || !Array.isArray(signatures) || signatures.length !== hashes.length) {
-      return false;
-    }
-    seen.add(signerId);
-    if (hashes.some((hash, index) => {
+  // Power first: a stranger's bundle costs no signature check.
+  if (certifiedPower(authorityConfig, frame.collectedSigs.keys()) < authorityConfig.threshold) return false;
+  return [...frame.collectedSigs].every(([signerId, signatures]) =>
+    Array.isArray(signatures) && signatures.length === hashes.length &&
+    hashes.every((hash, index) => {
       const signature = signatures[index];
-      return !signature || !verifyAccountSignature(env, signerId, hash.hash, signature);
-    }))
-      return false;
-    power += shares;
-  }
-  return power >= authorityConfig.threshold;
+      return !!signature && verifyAccountSignature(env, normalizeEntityRef(signerId), hash.hash, signature);
+    }));
 };

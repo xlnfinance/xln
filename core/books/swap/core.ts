@@ -11,11 +11,14 @@ import {
   appendBookPricePageOrder,
   BookPageSequenceExhaustedError,
   createBookPricePageTree,
-  getBestBookPricePage,
+  firstLiveSlot,
   MAX_BOOK_PAGE_QTY_LOTS,
   reduceBookPricePageOrder,
   removeBookPricePageOrder,
+  replaceSlot,
   type BookPricePage,
+  type BookPricePageEntry,
+  type BookPricePageLocation,
   type BookPricePageTree,
 } from './pages/page';
 import { encodeBookPricePrefix, type BookPricePageKey } from './pages/key';
@@ -110,22 +113,6 @@ type PageView = readonly [BookPricePageKey, BookPricePage];
 const sideTree = (state: BookState, side: Side): BookPricePageTree =>
   side === 0 ? state.bidPages : state.askPages;
 
-const pageOrder = (
-  side: Side,
-  key: BookPricePageKey,
-  page: BookPricePage,
-  slot: number,
-): BookOrderState | null => {
-  const entry = page.slots[slot];
-  return entry ? {
-    ...entry,
-    side,
-    priceTicks: key.priceTicks,
-    pageSequence: key.pageSequence,
-    pageSlot: slot,
-  } : null;
-};
-
 const pagesByDescendingPrice = function* (tree: BookPricePageTree): Generator<PageView> {
   let emittedPrice: bigint | undefined;
   for (const [key, page] of tree.reverseEntries()) {
@@ -147,9 +134,10 @@ function* orderedPages(state: BookState, side: Side): Generator<PageView> {
 }
 
 function* pageOrders(side: Side, key: BookPricePageKey, page: BookPricePage): Generator<BookOrderState> {
+  const { priceTicks, pageSequence } = key;
   for (let slot = page.headSlot; slot < page.nextSlot; slot += 1) {
-    const order = pageOrder(side, key, page, slot);
-    if (order) yield order;
+    const entry = page.slots[slot];
+    if (entry) yield { ...entry, side, priceTicks, pageSequence, pageSlot: slot };
   }
 }
 
@@ -158,12 +146,6 @@ const findBestOrder = (
   side: Side,
   options: Pick<ApplyCommandOptions, 'suspendedOrderIds' | 'makerDisposition'>,
 ): BookOrderState | null => {
-  if (!options.suspendedOrderIds && !options.makerDisposition) {
-    const best = getBestBookPricePage(sideTree(state, side), side === 0 ? 'highest' : 'lowest');
-    if (!best) return null;
-    for (const order of pageOrders(side, best[0], best[1])) return order;
-    throw new Error('BOOK_PAGE_EMPTY_BEST');
-  }
   for (const [key, page] of orderedPages(state, side)) {
     for (const order of pageOrders(side, key, page)) {
       if (options.suspendedOrderIds?.has(order.orderId)) continue;
@@ -176,58 +158,59 @@ const findBestOrder = (
 const crosses = (side: Side, taker: bigint, maker: bigint): boolean =>
   side === 0 ? maker <= taker : maker >= taker;
 
-const bumpHash = (state: MutableBookState, tag: number, a: number | bigint, b: number | bigint): void => {
-  const a32 = Number((typeof a === 'bigint' ? a : BigInt(a)) & 0xffff_ffffn);
-  const b32 = Number((typeof b === 'bigint' ? b : BigInt(b)) & 0xffff_ffffn);
+const bumpHash = (state: MutableBookState, tag: number, a: bigint, b = 0n): void => {
+  const a32 = Number(a & 0xffff_ffffn);
+  const b32 = Number(b & 0xffff_ffffn);
   state.eventHash = (state.eventHash * PRIME + BigInt((tag * 2_654_435_761 >>> 0) ^ a32 ^ (b32 << 7))) & 0x1f_ffff_ffff_ffffn;
   invalidateBookCommitment(state);
 };
 
+const setOrderQuantity = (state: MutableBookState, orderId: string, qtyLots: bigint): void => {
+  const order = getWritableBookOrder(state, orderId);
+  if (!order) throw new Error(`BOOK_ORDER_INDEX_MISSING:${orderId}`);
+  order.qtyLots = qtyLots;
+};
+
 const addOrder = (state: MutableBookState, input: Omit<BookOrderState, 'pageSequence' | 'pageSlot'>): void => {
-  const appended = appendBookPricePageOrder(sideTree(state, input.side), input.priceTicks, {
-    orderId: input.orderId,
-    ownerId: input.ownerId,
-    qtyLots: input.qtyLots,
-    seq: input.seq,
-  });
+  const { orderId, ownerId, qtyLots, seq } = input;
+  const appended = appendBookPricePageOrder(
+    sideTree(state, input.side), input.priceTicks, { orderId, ownerId, qtyLots, seq },
+  );
   setBookPageTree(state, input.side, appended.tree);
-  if (appended.relocated) {
-    for (const moved of appended.relocated) {
-      const existing = getWritableBookOrder(state, moved.orderId);
-      if (existing) existing.pageSlot = moved.slot;
-    }
+  for (const moved of appended.relocated) {
+    const existing = getWritableBookOrder(state, moved.orderId);
+    if (existing) existing.pageSlot = moved.slot;
   }
-  state.orders.set(input.orderId, {
+  state.orders.set(orderId, {
     ...input,
     pageSequence: appended.location.key.pageSequence,
     pageSlot: appended.location.slot,
   });
-  invalidateBookCommitment(state);
 };
 
-const removeOrder = (state: MutableBookState, orderId: string): BookOrderState | null => {
-  const order = state.orders.get(orderId);
-  if (!order) return null;
-  const tree = removeBookPricePageOrder(sideTree(state, order.side), {
-    key: { priceTicks: order.priceTicks, pageSequence: order.pageSequence },
-    slot: order.pageSlot,
-  }, orderId);
-  setBookPageTree(state, order.side, tree);
-  state.orders.delete(orderId);
-  invalidateBookCommitment(state);
-  return order;
+const orderLocation = (order: BookOrderState): BookPricePageLocation => ({
+  key: { priceTicks: order.priceTicks, pageSequence: order.pageSequence },
+  slot: order.pageSlot,
+});
+
+const removeOrder = (state: MutableBookState, order: BookOrderState): void => {
+  setBookPageTree(state, order.side, removeBookPricePageOrder(
+    sideTree(state, order.side), orderLocation(order), order.orderId,
+  ));
+  state.orders.delete(order.orderId);
+};
+
+/** A maker that leaves the book without a trade. */
+const cancelOrder = (state: MutableBookState, order: BookOrderState): void => {
+  removeOrder(state, order);
+  bumpHash(state, 5, order.priceTicks);
 };
 
 const reduceOrder = (state: MutableBookState, order: BookOrderState, qtyLots: bigint): void => {
-  const tree = reduceBookPricePageOrder(sideTree(state, order.side), {
-    key: { priceTicks: order.priceTicks, pageSequence: order.pageSequence },
-    slot: order.pageSlot,
-  }, order.orderId, qtyLots);
-  setBookPageTree(state, order.side, tree);
-  const writable = getWritableBookOrder(state, order.orderId);
-  if (!writable) throw new Error(`BOOK_ORDER_INDEX_MISSING:${order.orderId}`);
-  writable.qtyLots = qtyLots;
-  invalidateBookCommitment(state);
+  setBookPageTree(state, order.side, reduceBookPricePageOrder(
+    sideTree(state, order.side), orderLocation(order), order.orderId, qtyLots,
+  ));
+  setOrderQuantity(state, order.orderId, qtyLots);
 };
 
 /** Canonical quantity reduction used by committed cross-j ACK progress. */
@@ -246,40 +229,10 @@ export const reduceBookOrderQuantity = (
   return mutable;
 };
 
-const execution = (
-  options: ApplyCommandOptions,
-  makerPrice: bigint,
-  takerPrice: bigint,
-  side: Side,
-  candidateQty: bigint,
-): Readonly<{ price: bigint; qty: bigint }> => {
-  const price = options.executionPriceTicksForMatch?.(makerPrice, takerPrice, side) ?? makerPrice;
-  if (price <= 0n) throw new Error('BOOK_EXECUTION_PRICE_INVALID');
-  const multiple = options.executionQtyMultipleAtPrice?.(price) ?? 1n;
+const wholeLotsAtPrice = (options: ApplyCommandOptions, priceTicks: bigint, qtyLots: bigint): bigint => {
+  const multiple = options.executionQtyMultipleAtPrice?.(priceTicks) ?? 1n;
   if (multiple <= 0n) throw new Error('BOOK_EXECUTION_QTY_MULTIPLE_INVALID');
-  return { price, qty: (candidateQty / multiple) * multiple };
-};
-
-const publishMatchedPage = (
-  state: MutableBookState,
-  side: Side,
-  key: BookPricePageKey,
-  page: BookPricePage,
-): void => {
-  const tree = page.liveCount === 0
-    ? sideTree(state, side).removed(key)
-    : sideTree(state, side).updated(key, page);
-  setBookPageTree(state, side, tree);
-  invalidateBookCommitment(state);
-};
-
-const nextLiveSlot = (
-  slots: readonly (BookPricePage['slots'][number])[],
-  start: number,
-): number => {
-  let slot = start;
-  while (slot < slots.length && slots[slot] === null) slot += 1;
-  return slot;
+  return (qtyLots / multiple) * multiple;
 };
 
 const matchPricePages = (
@@ -289,96 +242,92 @@ const matchPricePages = (
   options: ApplyCommandOptions,
 ): Readonly<{ remaining: bigint; blockingOrderId?: string; capacityCancels: readonly { maker: BookOrderState; price: bigint; qty: bigint }[] }> => {
   let remaining = taker.qtyLots;
+  let blocking: { orderId: string; event: BookEvent } | undefined;
   const capacityCancels: { maker: BookOrderState; price: bigint; qty: bigint }[] = [];
   const makerSide: Side = taker.side === 0 ? 1 : 0;
   for (const [key, sourcePage] of orderedPages(state, makerSide)) {
     if (remaining <= 0n || !crosses(taker.side, taker.priceTicks, key.priceTicks)) break;
-    let slots: (typeof sourcePage.slots[number])[] | null = null;
-    const writableSlots = (): (typeof sourcePage.slots[number])[] => (slots ??= [...sourcePage.slots]);
-    let liveCount = sourcePage.liveCount;
-    let totalQtyLots = sourcePage.totalQtyLots;
-    for (let slot = sourcePage.headSlot; slot < sourcePage.nextSlot && remaining > 0n; slot += 1) {
-      const entry = (slots ?? sourcePage.slots)[slot];
-      if (!entry) continue;
-      const maker = pageOrder(makerSide, key, sourcePage, slot);
-      if (!maker) throw new Error('BOOK_PAGE_ORDER_MISSING');
+    let { slots, liveCount, totalQtyLots } = sourcePage;
+    const setEntry = (maker: BookOrderState, entry: BookPricePageEntry | null): void => {
+      slots = replaceSlot(slots, maker.pageSlot, entry);
+      if (entry !== null) return setOrderQuantity(state, maker.orderId, entry.qtyLots);
+      liveCount -= 1;
+      state.orders.delete(maker.orderId);
+    };
+    const cancelMaker = (maker: BookOrderState): void => {
+      setEntry(maker, null);
+      totalQtyLots -= maker.qtyLots;
+      bumpHash(state, 5, maker.priceTicks);
+    };
+    for (const maker of pageOrders(makerSide, key, sourcePage)) {
+      if (remaining <= 0n) break;
       if (options.suspendedOrderIds?.has(maker.orderId)) continue;
       const disposition = options.makerDisposition?.(maker) ?? 'eligible';
       if (disposition === 'suspended') continue;
       if (disposition === 'cancel') {
-        writableSlots()[slot] = null;
-        liveCount -= 1;
-        totalQtyLots -= maker.qtyLots;
-        state.orders.delete(maker.orderId);
-        bumpHash(state, 5, maker.priceTicks, 0);
+        cancelMaker(maker);
         continue;
       }
-      if (maker.ownerId === taker.ownerId && state.params.stpPolicy === 1) {
-        if (slots) publishMatchedPage(state, makerSide, key, {
-          ...sourcePage, headSlot: liveCount === 0 ? 0 : nextLiveSlot(slots, sourcePage.headSlot),
-          liveCount, totalQtyLots, slots,
-        });
-        events.push({ type: 'REJECT', orderId: taker.orderId, ownerId: taker.ownerId, reason: 'STP cancel taker', blockingOrderId: maker.orderId });
-        return { remaining, blockingOrderId: maker.orderId, capacityCancels };
+      const { orderId, ownerId } = taker;
+      if (maker.ownerId === ownerId && state.params.stpPolicy === 1) {
+        blocking = {
+          orderId: maker.orderId,
+          event: { type: 'REJECT', orderId, ownerId, reason: 'STP cancel taker', blockingOrderId: maker.orderId },
+        };
+        break;
       }
-      const fill = execution(options, maker.priceTicks, taker.priceTicks, taker.side,
-        maker.qtyLots < remaining ? maker.qtyLots : remaining);
+      const price = options.executionPriceTicksForMatch?.(maker.priceTicks, taker.priceTicks, taker.side) ?? maker.priceTicks;
+      if (price <= 0n) throw new Error('BOOK_EXECUTION_PRICE_INVALID');
+      const qty = wholeLotsAtPrice(options, price, maker.qtyLots < remaining ? maker.qtyLots : remaining);
       // Dust at one price cannot hide an executable order at a later price.
-      if (fill.qty <= 0n) continue;
-      const admission = options.admitMatch?.(maker, taker.orderId, fill.price, fill.qty) ?? 'fill';
+      if (qty <= 0n) continue;
+      const admission = options.admitMatch?.(maker, orderId, price, qty) ?? 'fill';
       if (admission === 'cancel-maker') {
-        capacityCancels.push({ maker, price: fill.price, qty: fill.qty });
-        writableSlots()[slot] = null;
-        liveCount -= 1;
-        totalQtyLots -= maker.qtyLots;
-        state.orders.delete(maker.orderId);
-        bumpHash(state, 5, maker.priceTicks, 0);
+        capacityCancels.push({ maker, price, qty });
+        cancelMaker(maker);
         events.push({ type: 'CANCELED', orderId: maker.orderId, ownerId: maker.ownerId, reason: 'counterparty-capacity' });
         continue;
       }
       if (admission === 'cancel-taker') {
-        if (slots) publishMatchedPage(state, makerSide, key, {
-          ...sourcePage, headSlot: liveCount === 0 ? 0 : nextLiveSlot(slots, sourcePage.headSlot),
-          liveCount, totalQtyLots, slots,
-        });
-        events.push({ type: 'REJECT', orderId: taker.orderId, ownerId: taker.ownerId, reason: 'counterparty-capacity' });
-        return { remaining, blockingOrderId: maker.orderId, capacityCancels };
+        blocking = {
+          orderId: maker.orderId,
+          event: { type: 'REJECT', orderId, ownerId, reason: 'counterparty-capacity' },
+        };
+        break;
       }
       state.tradeCount += 1;
-      state.tradeQtySum += fill.qty;
-      state.lastTradePriceTicks = fill.price;
-      bumpHash(state, 3, fill.price, fill.qty);
+      state.tradeQtySum += qty;
+      state.lastTradePriceTicks = price;
+      bumpHash(state, 3, price, qty);
       events.push({
-        type: 'TRADE', price: fill.price, qty: fill.qty,
-        makerOwnerId: maker.ownerId, takerOwnerId: taker.ownerId,
-        makerOrderId: maker.orderId, takerOrderId: taker.orderId,
+        type: 'TRADE', price, qty,
+        makerOwnerId: maker.ownerId, takerOwnerId: ownerId,
+        makerOrderId: maker.orderId, takerOrderId: orderId,
         makerQtyBefore: maker.qtyLots, takerQtyTotal: taker.qtyLots,
       });
-      remaining -= fill.qty;
-      totalQtyLots -= fill.qty;
-      if (fill.qty === maker.qtyLots) {
-        writableSlots()[slot] = null;
-        liveCount -= 1;
-        state.orders.delete(maker.orderId);
+      remaining -= qty;
+      totalQtyLots -= qty;
+      if (qty === maker.qtyLots) {
+        setEntry(maker, null);
       } else {
-        const nextQty = maker.qtyLots - fill.qty;
-        writableSlots()[slot] = { ...entry, qtyLots: nextQty };
-        const writable = getWritableBookOrder(state, maker.orderId);
-        if (!writable) throw new Error(`BOOK_ORDER_INDEX_MISSING:${maker.orderId}`);
-        writable.qtyLots = nextQty;
-        events.push({ type: 'REDUCED', orderId: maker.orderId, ownerId: maker.ownerId, delta: -fill.qty, remain: nextQty });
+        const remain = maker.qtyLots - qty;
+        setEntry(maker, { orderId: maker.orderId, ownerId: maker.ownerId, qtyLots: remain, seq: maker.seq });
+        events.push({ type: 'REDUCED', orderId: maker.orderId, ownerId: maker.ownerId, delta: -qty, remain });
         // If lot rounding left remaining > 0 after partially filling this maker,
         // continue scanning eligible liquidity (matching Rust book.rs) instead of
         // aborting FOK prematurely; if remaining === 0n both loops exit cleanly.
       }
     }
-    if (slots) publishMatchedPage(state, makerSide, key, {
-        ...sourcePage,
-        headSlot: liveCount === 0 ? 0 : nextLiveSlot(slots, sourcePage.headSlot),
-        liveCount,
-        totalQtyLots,
-        slots,
-      });
+    if (slots !== sourcePage.slots) {
+      const tree = sideTree(state, makerSide);
+      setBookPageTree(state, makerSide, liveCount === 0
+        ? tree.removed(key)
+        : tree.updated(key, { ...sourcePage, headSlot: firstLiveSlot(slots), liveCount, totalQtyLots, slots }));
+    }
+    if (blocking) {
+      events.push(blocking.event);
+      return { remaining, blockingOrderId: blocking.orderId, capacityCancels };
+    }
   }
   return { remaining, capacityCancels };
 };
@@ -406,7 +355,7 @@ export function recordAcceptedUsdAskPrice(state: BookState, priceTicks: bigint):
   if (state.lastAcceptedUsdAskPriceTicks === priceTicks) return state;
   const mutable = forkBookState(state) as MutableBookState;
   mutable.lastAcceptedUsdAskPriceTicks = priceTicks;
-  bumpHash(mutable, 4, priceTicks, 0);
+  bumpHash(mutable, 4, priceTicks);
   return mutable;
 }
 
@@ -425,38 +374,32 @@ export function materializeCommittedRemainder(
   return mutable;
 }
 
-const quantizeRestingLotsAtPrice = (quantity: bigint, priceTicks: bigint, options: ApplyCommandOptions): bigint => {
-  const multiple = options.executionQtyMultipleAtPrice?.(priceTicks) ?? 1n;
-  if (multiple <= 0n) throw new Error('BOOK_EXECUTION_QTY_MULTIPLE_INVALID');
-  return (quantity / multiple) * multiple;
-};
-
 export function applyCommand(
   state: BookState,
   cmd: OrderCmd,
   options: ApplyCommandOptions = {},
 ): { state: BookState; events: BookEvent[] } {
-  if (cmd.kind === 2) return { state: forkBookState(state), events: [{ type: 'REJECT', orderId: cmd.orderId, ownerId: cmd.ownerId, reason: 'replace unsupported' }] };
   const mutable = forkBookState(state) as MutableBookState;
+  const { ownerId, orderId } = cmd;
+  const reject = (reason: string, unchanged: BookState = mutable): { state: BookState; events: BookEvent[] } =>
+    ({ state: unchanged, events: [{ type: 'REJECT', orderId, ownerId, reason }] });
+  if (cmd.kind === 2) return reject('replace unsupported');
   if (cmd.kind === 1) {
-    const existing = mutable.orders.get(cmd.orderId);
-    if (!existing) return { state: mutable, events: [{ type: 'REJECT', orderId: cmd.orderId, ownerId: cmd.ownerId, reason: 'not found' }] };
-    if (existing.ownerId !== cmd.ownerId) return { state: mutable, events: [{ type: 'REJECT', orderId: cmd.orderId, ownerId: cmd.ownerId, reason: 'not owner' }] };
-    removeOrder(mutable, cmd.orderId);
-    bumpHash(mutable, 5, existing.priceTicks, 0);
-    return { state: mutable, events: [{ type: 'CANCELED', orderId: cmd.orderId, ownerId: cmd.ownerId }] };
+    const existing = mutable.orders.get(orderId);
+    if (!existing) return reject('not found');
+    if (existing.ownerId !== ownerId) return reject('not owner');
+    cancelOrder(mutable, existing);
+    return { state: mutable, events: [{ type: 'CANCELED', orderId, ownerId }] };
   }
-  const { ownerId, orderId, side, tif, postOnly, priceTicks, qtyLots } = cmd;
+  const { side, tif, postOnly, priceTicks, qtyLots } = cmd;
   const commandOptions = cacheMakerDisposition(options);
-  if (qtyLots <= 0n || qtyLots > MAX_ORDERBOOK_QTY_LOTS) return { state: mutable, events: [{ type: 'REJECT', orderId, ownerId, reason: 'qty out of range' }] };
-  if (priceTicks <= 0n) return { state: mutable, events: [{ type: 'REJECT', orderId, ownerId, reason: 'price must be positive' }] };
-  if (mutable.orders.has(orderId)) return { state: mutable, events: [{ type: 'REJECT', orderId, ownerId, reason: 'duplicate orderId' }] };
+  if (qtyLots <= 0n || qtyLots > MAX_ORDERBOOK_QTY_LOTS) return reject('qty out of range');
+  if (priceTicks <= 0n) return reject('price must be positive');
+  if (mutable.orders.has(orderId)) return reject('duplicate orderId');
   const opposite = postOnly
     ? findBestOrder(mutable, side === 0 ? 1 : 0, commandOptions)
     : null;
-  if (postOnly && opposite && crosses(side, priceTicks, opposite.priceTicks)) {
-    return { state: mutable, events: [{ type: 'REJECT', orderId, ownerId, reason: 'postOnly would cross' }] };
-  }
+  if (opposite && crosses(side, priceTicks, opposite.priceTicks)) return reject('postOnly would cross');
   const events: BookEvent[] = [];
   const matched = matchPricePages(
     mutable,
@@ -472,31 +415,28 @@ export function applyCommand(
     // against pre-command capacity, retaining only independently invalid rows.
     for (const { maker, price, qty } of matched.capacityCancels) {
       if (commandOptions.admitMatch?.(maker, orderId, price, qty, false) !== 'cancel-maker') continue;
-      const removed = removeOrder(restored, maker.orderId);
-      if (removed) bumpHash(restored, 5, removed.priceTicks, 0);
+      cancelOrder(restored, maker);
       cancels.push({ type: 'CANCELED', orderId: maker.orderId, ownerId: maker.ownerId, reason: 'counterparty-capacity' });
     }
-    return { state: restored, events: [...cancels, { type: 'REJECT', orderId, ownerId, reason: 'FOK cannot fill entirely' }] };
+    const rejected = reject('FOK cannot fill entirely', restored);
+    return { ...rejected, events: [...cancels, ...rejected.events] };
   }
-  if (matched.remaining > 0n && matched.blockingOrderId === undefined && tif === 0) {
-    const resting = quantizeRestingLotsAtPrice(matched.remaining, priceTicks, options);
-    if (resting > 0n) {
-      if (mutable.orders.size >= mutable.params.maxOrders) throw new OrderbookCapacityError();
-      try {
-        addOrder(mutable, { orderId, ownerId, side, priceTicks, qtyLots: resting, seq: mutable.nextSeq });
-      } catch (error) {
-        if (!(error instanceof BookPageSequenceExhaustedError)) throw error;
-        // Discard any tentative fills together with the unstoreable remainder.
-        return { state: forkBookState(state), events: [{ type: 'REJECT', orderId, ownerId, reason: error.code }] };
-      }
-      mutable.nextSeq += 1;
-      events.push({ type: 'ACK', orderId, ownerId });
-      bumpHash(mutable, 1, priceTicks, resting);
-    } else if (matched.remaining === qtyLots && !events.some(event => event.type === 'REJECT' && event.orderId === orderId)) {
-      events.push({ type: 'REJECT', orderId, ownerId, reason: 'no fill' });
+  const blocked = matched.blockingOrderId !== undefined;
+  const resting = tif === 0 && !blocked ? wholeLotsAtPrice(options, priceTicks, matched.remaining) : 0n;
+  if (resting > 0n) {
+    if (mutable.orders.size >= mutable.params.maxOrders) throw new OrderbookCapacityError();
+    try {
+      addOrder(mutable, { orderId, ownerId, side, priceTicks, qtyLots: resting, seq: mutable.nextSeq });
+    } catch (error) {
+      if (!(error instanceof BookPageSequenceExhaustedError)) throw error;
+      // Discard any tentative fills together with the unstoreable remainder.
+      return reject(error.code, forkBookState(state));
     }
-  // Maker cancellations do not resolve the unfilled IOC taker's hold.
-  } else if (matched.remaining === qtyLots && !events.some(event => event.type === 'REJECT' && event.orderId === orderId)) {
+    mutable.nextSeq += 1;
+    events.push({ type: 'ACK', orderId, ownerId });
+    bumpHash(mutable, 1, priceTicks, resting);
+  } else if (matched.remaining === qtyLots && !blocked) {
+    // Maker cancellations do not resolve the unfilled taker's hold.
     events.push({ type: 'REJECT', orderId, ownerId, reason: 'no fill' });
   }
   return { state: mutable, events };
@@ -514,35 +454,24 @@ export function resumeCrossedBook(state: BookState, options: ApplyCommandOptions
   const events: BookEvent[] = [];
   const matched = matchPricePages(mutable, taker, events, commandOptions);
   if (matched.blockingOrderId !== undefined) {
-    removeOrder(mutable, taker.orderId);
-    bumpHash(mutable, 5, taker.priceTicks, 0);
-  } else if (matched.remaining === 0n) {
-    removeOrder(mutable, taker.orderId);
+    cancelOrder(mutable, taker);
   } else if (matched.remaining < taker.qtyLots) {
     // Account settlement releases residual dust at the taker's limit price.
     // Resumed matching must retain the same exact-quote lots as new admission.
-    const resting = quantizeRestingLotsAtPrice(matched.remaining, taker.priceTicks, options);
-    if (resting === 0n) removeOrder(mutable, taker.orderId);
+    const resting = wholeLotsAtPrice(options, taker.priceTicks, matched.remaining);
+    if (resting === 0n) removeOrder(mutable, taker);
     else reduceOrder(mutable, taker, resting);
   }
   if (events.length === 0) return null;
   return { state: mutable, events, takerOrderId: taker.orderId };
 }
 
-export const getBestBid = (
-  state: BookState,
-  options?: Pick<ApplyCommandOptions, 'suspendedOrderIds' | 'makerDisposition'>,
-): bigint | null =>
-  options
-    ? (findBestOrder(state, 0, options)?.priceTicks ?? null)
-    : (getBestBookPricePage(state.bidPages, 'highest')?.[0].priceTicks ?? null);
-export const getBestAsk = (
-  state: BookState,
-  options?: Pick<ApplyCommandOptions, 'suspendedOrderIds' | 'makerDisposition'>,
-): bigint | null =>
-  options
-    ? (findBestOrder(state, 1, options)?.priceTicks ?? null)
-    : (getBestBookPricePage(state.askPages, 'lowest')?.[0].priceTicks ?? null);
+type MakerFilter = Pick<ApplyCommandOptions, 'suspendedOrderIds' | 'makerDisposition'>;
+/** Without a maker filter the edge page of the tree already carries the best price. */
+export const getBestBid = (state: BookState, options?: MakerFilter): bigint | null =>
+  (options ? findBestOrder(state, 0, options) : state.bidPages.lastEntry()?.[0])?.priceTicks ?? null;
+export const getBestAsk = (state: BookState, options?: MakerFilter): bigint | null =>
+  (options ? findBestOrder(state, 1, options) : state.askPages.firstEntry()?.[0])?.priceTicks ?? null;
 export const getBookOrder = (state: BookState, orderId: string): BookOrderState | null =>
   state.orders.get(orderId) ?? null;
 export const getBookOrders = (state: BookState): BookOrderState[] =>
@@ -576,30 +505,20 @@ export function projectBookDepth(
   maxLevelsPerSide = 5,
   maxOrdersPerLevel = 20,
 ): BookState {
-  const projected = forkBookState(createBook(state.params)) as MutableBookState;
+  const { nextSeq, tradeCount, tradeQtySum, lastTradePriceTicks, lastAcceptedUsdAskPriceTicks, eventHash } = state;
+  const projected = forkBookState({
+    ...createBook(state.params),
+    nextSeq, tradeCount, tradeQtySum, lastTradePriceTicks, lastAcceptedUsdAskPriceTicks, eventHash,
+  }) as MutableBookState;
   for (const side of [0, 1] as const) {
     for (const level of getBookSideLevels(state, side, maxLevelsPerSide)) {
       for (const orderId of level.orderIds.slice(0, maxOrdersPerLevel)) {
         const source = state.orders.get(orderId);
         if (!source) throw new Error(`BOOK_VIEW_ORDER_MISSING:${orderId}`);
-        addOrder(projected, {
-          orderId: source.orderId,
-          ownerId: source.ownerId,
-          side: source.side,
-          priceTicks: source.priceTicks,
-          qtyLots: source.qtyLots,
-          seq: source.seq,
-        });
+        addOrder(projected, source);
       }
     }
   }
-  projected.nextSeq = state.nextSeq;
-  projected.tradeCount = state.tradeCount;
-  projected.tradeQtySum = state.tradeQtySum;
-  projected.lastTradePriceTicks = state.lastTradePriceTicks;
-  projected.lastAcceptedUsdAskPriceTicks = state.lastAcceptedUsdAskPriceTicks;
-  projected.eventHash = state.eventHash;
-  delete projected.commitmentHash;
   return commitBookOverlay(projected);
 }
 

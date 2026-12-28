@@ -17,6 +17,27 @@ import {
 import { entity, makeJurisdiction, makeState } from '../../helpers/cross-j';
 
 describe('Entity frame shell overlay', () => {
+  test('a committed Account that was put back is forked before a write', () => {
+    const counterparty = entity('02');
+    const source = makeState(entity('01'), 'validator', makeJurisdiction('alias', 31_337, 'a1', 'a2'), counterparty);
+    const base = createEntityFrameCandidateState(source).accounts;
+    if (!(base instanceof EntityAccountCandidateMap)) throw new Error('TEST_ENTITY_SHELL_ACCOUNT_OVERLAY_MISSING');
+    const sealed = base.sealCandidate();
+    const candidate = new EntityAccountCandidateMap(sealed);
+    const committed = sealed.get(counterparty)!;
+    candidate.set(counterparty, committed);
+    expect(candidate.getForWrite(counterparty)).not.toBe(committed);
+  });
+
+  test('a sealed candidate refuses clear and never runs a compute callback', () => {
+    const candidate = new EntityCollectionCandidateMap(PersistentEntityCollectionMap.empty<number>(), value => value);
+    candidate.sealCandidate();
+    let calls = 0;
+    expect(() => candidate.clear()).toThrow('ENTITY_COLLECTION_CANDIDATE_SEALED');
+    expect(() => candidate.getOrInsertComputed('a', () => (calls += 1))).toThrow('ENTITY_COLLECTION_CANDIDATE_SEALED');
+    expect(calls).toBe(0);
+  });
+
   test('nested candidates inherit events while clearing and adding stay local', () => {
     const source = makeState(entity('01'), 'validator', makeJurisdiction('events', 31_337, 'a1', 'a2'), entity('02'));
     addMessage(source, 'first');

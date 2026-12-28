@@ -1,18 +1,10 @@
-import { rejectFailure } from '../../../../../protocol/errors/failure-taxonomy';
+import { refuse } from '../../../processing/failures';
 import { asTokenId } from '../../../../../protocol/units';
-import { isLeftEntity } from '../../../../id';
 import { isValidEntityId } from '../../../../../protocol/identity';
-import type { Delta, HtlcLock, PullCommitment, SwapOffer } from '../../../../../types/account';
-import type { RebalanceRequestFeeState } from '../../../../../types/finance/rebalance';
-import {
-  PersistentAccountStateMap,
-  requirePersistentAccountStateMap,
-} from '../../../../../account/state/persistent-state-map';
-import type { EntityCandidateEffect, EntityInput, EntityState } from '../../../../types';
+import { requirePersistentAccountStateMap } from '../../../../../account/state/persistent-state-map';
+import type { EntityState } from '../../../../types';
 import type { AccountConsensusContext } from '../../../../../account/consensus/context';
-import type { EntityTx } from '../../../../../types/entity-tx';
 import { getEntityAccountForWrite, putEntityAccountCandidate } from '../../../../state/persistent-account-map';
-import { prepareEntityTxState } from '../../../../state-clone';
 import { MalformedEntityFrameInputError } from '../../../processing/invariant-errors';
 import { addMessage } from '../../../../frame-events';
 import { findAccountKey, normalizeEntityRef } from '../../../account-key';
@@ -22,7 +14,6 @@ import { createStructuredLogger, shortId } from '../../../../../support/logger';
 import {
   accountStateDomainFromJurisdiction,
   computeAccountStateRoot,
-  EMPTY_ACCOUNT_STATE_ROOT,
   normalizeAccountStateDomain,
   sameAccountStateDomain,
 } from '../../../../../account/commitment/state-root';
@@ -31,14 +22,10 @@ import { MAX_PROFILE_ADVERTISED_ACCOUNTS } from '../../../../profile/profile-des
 import { buildHubRebalancePolicyTxs } from './admin';
 import { entityTokenUsdAnchors } from '../../../../../jurisdiction/machine/jurisdiction-runtime';
 import { canonicalAccountDisputeConfig } from '../../../../../account/config/dispute-config';
+import type { EntityTxHandler, EntityTxOf } from '../../../apply';
+import { createGenesisAccount } from './genesis';
 
-type OpenAccountEntityTx = Extract<EntityTx, { type: 'openAccount' }>;
-
-type OpenAccountResult = {
-  newState: EntityState;
-  outputs: EntityInput[];
-  accountChanges: string[];
-};
+type OpenAccountEntityTx = EntityTxOf<'openAccount'>;
 
 const openAccountLog = createStructuredLogger('account.open');
 
@@ -57,66 +44,6 @@ const assertRequestedRebalancePolicy = (
   ) {
     throw new Error(`REBALANCE_POLICY_INVALID:token=${tokenId}`);
   }
-};
-
-const insertLocalAccount = (
-  state: EntityState,
-  originalEntityId: string,
-  counterpartyId: string,
-  isLeft: boolean,
-  accountDomain: ReturnType<typeof normalizeAccountStateDomain>,
-  watchSeed: ReturnType<typeof normalizeAccountWatchSeed>,
-  disputeConfig: ReturnType<typeof canonicalAccountDisputeConfig>,
-  candidateEffects: EntityCandidateEffect[],
-  publicPinned: boolean,
-): void => {
-  candidateEffects.push({
-    kind: 'runtimeEvent',
-    eventName: 'AccountOpening',
-    data: { entityId: originalEntityId, counterpartyId },
-  });
-  const leftEntity = isLeft ? originalEntityId : counterpartyId;
-  const rightEntity = isLeft ? counterpartyId : originalEntityId;
-  putEntityAccountCandidate(state.accounts, counterpartyId, {
-    state: {
-      leftEntity,
-      rightEntity,
-      domain: accountDomain,
-      watchSeed,
-      deltas: PersistentAccountStateMap.empty<number, Delta>('deltas'),
-      locks: PersistentAccountStateMap.empty<string, HtlcLock>('locks'),
-      swapOffers: PersistentAccountStateMap.empty<string, SwapOffer>('swapOffers'),
-      pulls: PersistentAccountStateMap.empty<string, PullCommitment>('pulls'),
-      pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
-      lastFinalizedJHeight: 0,
-      disputeConfig,
-      jNonce: 0,
-      requestedRebalance: PersistentAccountStateMap.empty<number, bigint>('requestedRebalance'),
-      requestedRebalanceFeeState: PersistentAccountStateMap.empty<number, RebalanceRequestFeeState>('requestedRebalanceFeeState'),
-    },
-    status: 'active',
-    ...(publicPinned ? { publicPinned: true } : {}),
-    mempool: [],
-    currentFrame: {
-      height: 0,
-      timestamp: 0,
-      jHeight: 0,
-      accountTxs: [],
-      prevFrameHash: '',
-      accountStateRoot: EMPTY_ACCOUNT_STATE_ROOT,
-      stateHash: '',
-    },
-    currentHeight: 0,
-    rollbackCount: 0,
-    proofHeader: { fromEntity: originalEntityId, toEntity: counterpartyId, nextProofNonce: 1 },
-    pendingWithdrawals: PersistentAccountStateMap.empty('pendingWithdrawals'),
-    shadow: {
-      rebalance: {
-        policy: PersistentAccountStateMap.empty('rebalanceShadowPolicy'),
-        submittedAtByToken: PersistentAccountStateMap.empty('rebalanceShadowSubmitted'),
-      },
-    },
-  });
 };
 
 /**
@@ -198,75 +125,55 @@ const seedOpenAccountPolicies = async (
   }
 };
 
-export const handleOpenAccountEntityTx = async (
-  entityState: EntityState,
-  entityTx: OpenAccountEntityTx,
-  accountConsensusContext: AccountConsensusContext,
-  candidateEffects: EntityCandidateEffect[] = [],
-  mutableFrameState = false,
-): Promise<OpenAccountResult> => {
+export const handleOpenAccountEntityTx: EntityTxHandler<'openAccount'> = async (
+  newState,
+  entityTx,
+  _env,
+  { accountConsensusContext, candidateEffects },
+) => {
   const targetEntityId = entityTx.data.targetEntityId;
   if (!isValidEntityId(targetEntityId)) {
-    throw rejectFailure(
-      'INVALID_ENTITY_ID',
-      `INVALID_ENTITY_ID: openAccount targetEntityId must be bytes32 hex, got "${String(targetEntityId)}"`,
-    );
+    throw refuse('INVALID_ENTITY_ID', ` openAccount targetEntityId must be bytes32 hex, got "${String(targetEntityId)}"`);
   }
 
   const counterpartyId = normalizeEntityRef(targetEntityId);
-  if (counterpartyId === normalizeEntityRef(entityState.entityId)) {
+  if (counterpartyId === normalizeEntityRef(newState.entityId)) {
     throw new MalformedEntityFrameInputError('openAccount', 'ACCOUNT_PARTIES_INVALID');
   }
-  const isLeft = isLeftEntity(entityState.entityId, counterpartyId);
   if (entityTx.data.watchSeed === undefined) throw new Error('OPEN_ACCOUNT_WATCH_SEED_REQUIRED');
   const watchSeed = normalizeAccountWatchSeed(entityTx.data.watchSeed, 'OPEN_ACCOUNT');
   const disputeConfig = canonicalAccountDisputeConfig(entityTx.data.disputeConfig);
   if (entityTx.data.accountDomain === undefined) throw new Error('OPEN_ACCOUNT_DOMAIN_REQUIRED');
   const accountDomain = normalizeAccountStateDomain(entityTx.data.accountDomain, 'OPEN_ACCOUNT_DOMAIN');
-  const jurisdiction = entityState.config?.jurisdiction;
-  if (!jurisdiction) throw new Error(`ACCOUNT_STATE_DOMAIN_MISSING: entity=${entityState.entityId}`);
+  const jurisdiction = newState.config?.jurisdiction;
+  if (!jurisdiction) throw new Error(`ACCOUNT_STATE_DOMAIN_MISSING: entity=${newState.entityId}`);
   if (!sameAccountStateDomain(accountDomain, accountStateDomainFromJurisdiction(jurisdiction))) {
     throw new Error('OPEN_ACCOUNT_DOMAIN_MISMATCH');
   }
 
-  if (findAccountKey(entityState, counterpartyId)) {
-    const error =
-      `OPEN_ACCOUNT_ALREADY_EXISTS: entity=${entityState.entityId} ` +
-      `counterparty=${counterpartyId}`;
+  if (findAccountKey(newState, counterpartyId)) {
     openAccountLog.warn('already_exists', {
-      entity: shortId(entityState.entityId),
+      entity: shortId(newState.entityId),
       counterparty: shortId(counterpartyId),
     });
     // A second open (a user tab, a host's automatic first-hub open) is a
     // sender-caused reject of this one tx, decided before any mutation; it must
     // never halt the Runtime (docs/reject-policy.md).
-    throw new MalformedEntityFrameInputError('openAccount', error);
-  }
-  const newState = prepareEntityTxState(entityState, mutableFrameState);
-  const outputs: EntityInput[] = [];
-
-  addMessage(newState, `💳 Opening account with Entity ${entityTx.data.targetEntityId}...`);
-
-  if (findAccountKey(newState, counterpartyId)) {
-    throw new Error(
-      `OPEN_ACCOUNT_ALREADY_EXISTS_AFTER_CLONE: entity=${entityState.entityId} ` +
-      `counterparty=${counterpartyId}`,
+    throw new MalformedEntityFrameInputError(
+      'openAccount', `OPEN_ACCOUNT_ALREADY_EXISTS: entity=${newState.entityId} counterparty=${counterpartyId}`,
     );
   }
-  insertLocalAccount(
-    newState,
-    entityState.entityId,
-    counterpartyId,
-    isLeft,
-    accountDomain,
-    watchSeed,
-    disputeConfig,
-    candidateEffects,
-    resolveOpenAccountPublicPin(newState, entityTx),
-  );
+  addMessage(newState, `💳 Opening account with Entity ${targetEntityId}...`);
+  candidateEffects.push({
+    kind: 'runtimeEvent',
+    eventName: 'AccountOpening',
+    data: { entityId: newState.entityId, counterpartyId },
+  });
+  const publicPinned = resolveOpenAccountPublicPin(newState, entityTx);
+  putEntityAccountCandidate(newState.accounts, counterpartyId, createGenesisAccount(
+    newState.entityId, counterpartyId, { domain: accountDomain, watchSeed, disputeConfig }, publicPinned,
+  ));
   await seedOpenAccountPolicies(accountConsensusContext, newState, entityTx, counterpartyId);
-
   addMessage(newState, `✅ Account opening request sent to Entity ${counterpartyId}`);
-
-  return { newState, outputs, accountChanges: [counterpartyId] };
+  return { newState, outputs: [], accountChanges: [counterpartyId] };
 };

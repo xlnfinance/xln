@@ -1,8 +1,9 @@
+import { createBookIntentProgram } from '../../../entity/books/book-intents';
 import { expect, test } from 'bun:test';
 import { readEntityFrameEventMessages } from '../../../entity/frame-events';
 
 import { deriveAccountWatchSeed } from '../../../protocol/identity/account-watch-seed';
-import { applyAccountInputToEntity } from '../../../entity/tx/handlers/account/index';
+import { handleAccountInputEntityTx } from '../../../entity/tx/handlers/account/index';
 import { createEmptyEnv } from '../../../runtime';
 import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
 import type { EntityReplica, EntityState, JurisdictionConfig } from '../../../entity/types';
@@ -77,7 +78,7 @@ test('account input without frame or settlement action fails fast', async () => 
   process.env['XLN_LOG_SCOPES'] = 'none';
 
   try {
-    await expect(applyAccountInputToEntity(state, {
+    await expect(handleAccountInputEntityTx(state, { type: 'accountInput', data: {
       fromEntityId: counterpartyId,
       toEntityId: entityId,
       watchSeed,
@@ -85,7 +86,7 @@ test('account input without frame or settlement action fails fast', async () => 
         chainId: jurisdiction.chainId!,
         depositoryAddress: jurisdiction.depositoryAddress,
       },
-    }, env, createAccountConsensusContext(env))).rejects.toThrow('ACCOUNT_GENESIS_FRAME_REQUIRED');
+    } }, env, { accountConsensusContext: createAccountConsensusContext(env), bookIntentSlot: createBookIntentProgram().openSlot(), candidateEffects: [], storageChanges: [] })).rejects.toThrow('ACCOUNT_GENESIS_FRAME_REQUIRED');
     expect(readEntityFrameEventMessages(state).at(-1)).toContain('ACCOUNT_GENESIS_FRAME_REQUIRED');
   } finally {
     if (previousScopes === undefined) delete process.env['XLN_LOG_SCOPES'];
@@ -115,10 +116,5 @@ test('unknown Account rejects the retired standalone frame input', async () => {
     },
   } as unknown as AccountInput;
 
-  await expect(applyAccountInputToEntity(
-    state,
-    retired,
-    env,
-    createAccountConsensusContext(env),
-  )).rejects.toThrow('ACCOUNT_GENESIS_FRAME_REQUIRED');
+  await expect(handleAccountInputEntityTx(state, { type: 'accountInput', data: retired }, env, { accountConsensusContext: createAccountConsensusContext(env), bookIntentSlot: createBookIntentProgram().openSlot(), candidateEffects: [], storageChanges: [] })).rejects.toThrow('ACCOUNT_GENESIS_FRAME_REQUIRED');
 });

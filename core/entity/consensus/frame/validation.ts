@@ -9,7 +9,7 @@ import {
   validateString,
 } from '../../../protocol/boundary/validation-primitives';
 import type { EntityLeaderTimeoutVote, EntityFrame } from '../../types';
-import { isLocalEntityLeaderTimeoutVote } from '../leader';
+import { isLocalEntityLeaderTimeoutVote, MAX_LEADER_CERT_DEPTH } from '../leader';
 import { validateEntityBftQCShape } from '../leader/bft-votes';
 import { validateEntityTxs } from '../../tx-validation';
 import { assertEntityFrameEventByteBudget } from './events';
@@ -19,6 +19,7 @@ import {
   type DecodedEntityInfraContext,
 } from './infra-context-validation';
 import { assertEntityFrameTotalByteBudget } from '../frame';
+import { validateNonNegativeInteger, validateStringFields } from '../field-validation';
 import { LIMITS } from '../../../config/constants';
 import { packTransportValue } from '../../../protocol/serialization/binary-codec';
 import { toFrameHash, toStateHash, type FrameHash, type StateHash } from '../../../protocol/hashes';
@@ -45,21 +46,9 @@ const validateLeaderVoteBody = (
   context: string,
 ): Record<string, unknown> => {
   const vote = validateObject(value, context);
-  for (const field of [
-    'entityId',
-    'previousFrameHash',
-    'previousLeaderId',
-    'nextLeaderId',
-  ] as const) {
-    validateString(vote[field], `${context}.${field}`);
-  }
+  validateStringFields(vote, ['entityId', 'previousFrameHash', 'previousLeaderId', 'nextLeaderId'], context);
   for (const field of ['targetHeight', 'fromView', 'toView'] as const) {
-    const number = validateNumber(vote[field], `${context}.${field}`);
-    if (!Number.isSafeInteger(number) || number < 0) {
-      throw new FinancialDataCorruptionError(
-        `${context}.${field} must be a non-negative safe integer`,
-      );
-    }
+    validateNonNegativeInteger(vote[field], `${context}.${field}`);
   }
   if (Number(vote['toView']) !== Number(vote['fromView']) + 1) {
     throw new FinancialDataCorruptionError(
@@ -69,7 +58,6 @@ const validateLeaderVoteBody = (
   return vote;
 };
 
-const MAX_LEADER_CERT_DEPTH = 8;
 
 export const validateEntityLeaderVote = (
   value: unknown,
@@ -237,12 +225,7 @@ const validateFrameIdentityAndContext = (
       );
     }
   }
-  const timestamp = validateNumber(frame['timestamp'], `${context}.timestamp`);
-  if (!Number.isSafeInteger(timestamp) || timestamp < 0) {
-    throw new FinancialDataCorruptionError(
-      `${context}.timestamp must be a non-negative safe integer`,
-    );
-  }
+  validateNonNegativeInteger(frame['timestamp'], `${context}.timestamp`);
   let entityContext;
   try {
     entityContext = validateEntityInfraContext(frame['entityContext']);
@@ -264,7 +247,7 @@ const validateFrameLeader = (
   value: unknown,
   entityContext: ReturnType<typeof validateEntityInfraContext>,
   context: string,
-  depth = 0,
+  depth: number,
 ): void => {
   const leader = validateObject(value, `${context}.leader`);
   rejectUnexpectedKeys(
@@ -282,25 +265,11 @@ const validateFrameLeader = (
   ) {
     throw new FinancialDataCorruptionError(`${context}.entityContext proposer mismatch`);
   }
-  const view = validateNumber(leader['view'], `${context}.leader.view`);
-  if (!Number.isSafeInteger(view) || view < 0) {
-    throw new FinancialDataCorruptionError(
-      `${context}.leader.view must be a non-negative safe integer`,
-    );
-  }
-  if (leader['certificate'] !== undefined) {
-    validateEntityLeaderCertificate(
-      leader['certificate'],
-      `${context}.leader.certificate`,
-      depth,
-    );
-  }
-  if (leader['relayCertificate'] !== undefined) {
-    validateEntityLeaderCertificate(
-      leader['relayCertificate'],
-      `${context}.leader.relayCertificate`,
-      depth,
-    );
+  validateNonNegativeInteger(leader['view'], `${context}.leader.view`);
+  for (const field of ['certificate', 'relayCertificate'] as const) {
+    if (leader[field] !== undefined) {
+      validateEntityLeaderCertificate(leader[field], `${context}.leader.${field}`, depth);
+    }
   }
 };
 
@@ -361,7 +330,7 @@ const validateFrameOptionalEvidence = (
 function assertProposedEntityFrame(
   frame: Record<string, unknown>,
   context: string,
-  depth = 0,
+  depth: number,
 ): asserts frame is Record<string, unknown> & DecodedEntityFrame {
   const entityContext = validateFrameIdentityAndContext(frame, context);
   validateEntityTxs(frame['txs'], `${context}.txs`);
@@ -408,28 +377,6 @@ const PLACEHOLDER_ECDSA_SIG = `0x${'11'.repeat(65)}`;
 // attached to their exact Account/dispute/output payloads before commit.
 const PLACEHOLDER_HANKO = `0x${'22'.repeat(2_200)}`;
 
-/**
- * Wire bytes of the unsigned frame plus the signature/Hanko fields a certified
- * frame gains, measured on the MessagePack transport encoding the frame
- * actually travels in. Placeholders stand in for bytes not yet known.
- */
-const estimateCertifiedEntityFrameWireBytes = (
-  frame: Record<string, unknown>,
-  signerId: string,
-  hashCount: number,
-  includeHankos: boolean,
-): number => {
-  if (Object.hasOwn(frame, 'collectedSigs') || Object.hasOwn(frame, 'hankos')) {
-    throw new FinancialDataCorruptionError('ENTITY_FRAME_WIRE_ESTIMATE_REQUIRES_UNSIGNED_FRAME');
-  }
-  const certified = {
-    ...frame,
-    collectedSigs: new Map([[signerId.toLowerCase(), Array.from({ length: hashCount }, () => PLACEHOLDER_ECDSA_SIG)]]),
-    ...(includeHankos ? { hankos: [PLACEHOLDER_HANKO] } : {}),
-  };
-  return packTransportValue(certified).byteLength;
-};
-
 const assertEntityFrameCertifiedWireBudget = (
   frame: Record<string, unknown>,
   context: string,
@@ -446,8 +393,11 @@ const assertEntityFrameCertifiedWireBudget = (
   );
 };
 
-/** Certified bytes include hashesToSign + sigs + the EntityFrame Hanko. Fit measured empty events;
- *  throw here after apply, before sign, so eviction does not pay for a doomed certification. */
+/**
+ * Certified bytes include hashesToSign + sigs + the EntityFrame Hanko, measured on the MessagePack transport encoding
+ * the frame travels in. Placeholders stand in for the signatures not yet made. Fit measured empty events; throw here
+ * after apply, before sign, so eviction does not pay for a doomed certification.
+ */
 export const assertEstimatedCertifiedEntityFrameWire = (
   frame: Record<string, unknown>,
   signerId: string,
@@ -458,16 +408,9 @@ export const assertEstimatedCertifiedEntityFrameWire = (
   if (!Array.isArray(hashes) || hashes.length === 0) {
     throw new FinancialDataCorruptionError(`${context}.hashesToSign cannot be empty`);
   }
-  const estimatedBytes = estimateCertifiedEntityFrameWireBytes(
-    frame,
-    signerId,
-    hashes.length,
-    includeHankos,
-  );
-  if (estimatedBytes <= MAX_CERTIFIED_ENTITY_FRAME_WIRE_BYTES) return estimatedBytes;
-  // Failure path retains the exact historical diagnostics. The hot path uses
-  // byte arithmetic and never builds or encodes thousands of placeholder
-  // Hanko strings merely to prove the same conservative bound.
+  if (Object.hasOwn(frame, 'collectedSigs') || Object.hasOwn(frame, 'hankos')) {
+    throw new FinancialDataCorruptionError('ENTITY_FRAME_WIRE_ESTIMATE_REQUIRES_UNSIGNED_FRAME');
+  }
   return assertEntityFrameCertifiedWireBudget({
     ...frame,
     collectedSigs: new Map([[signerId.toLowerCase(), hashes.map(() => PLACEHOLDER_ECDSA_SIG)]]),

@@ -2,11 +2,13 @@ import { canonicalJurisdictionEventKey } from '../../jurisdiction/machine/events
 import type { JurisdictionEvent } from '../../types/jurisdiction-events';
 import { assertOpaqueHtlcCiphertext } from '../../protocol/htlc/multi-recipient';
 import {
+  requireArray,
   requireBoundaryInteger,
   requireBoundaryRecord,
   requireExactBoundaryKeys,
 } from '../../protocol/boundary-validation';
-import { validateAccountTxDataFields } from './fields';
+import { type AccountTxDataSchema, type AccountTxDataValidator, validateAccountTxDataFields } from './fields';
+import type { AccountTx } from '../../types/account';
 import { assertSettlementTokenId } from '../../protocol/settlement/operations';
 import { LIMITS } from '../../config/constants';
 import { rejectFailure } from '../../protocol/errors/failure-taxonomy';
@@ -23,28 +25,24 @@ const assertBoundedHtlcString = (value: unknown, code: string, maxBytes: number)
   }
 };
 
-const validateHtlcEnvelope = (value: unknown): void => {
-  assertOpaqueHtlcCiphertext(value);
+const BYTES32 = /^0x[0-9a-f]{64}$/;
+const DECIMAL = /^(?:0|-?[1-9][0-9]*)$/;
+
+const HTLC_LOCK_SCHEMA: AccountTxDataSchema = {
+  required: {
+    lockId: 'string', hashlock: 'string', timelock: 'bigint',
+    revealBeforeHeight: 'integer', amount: 'bigint', tokenId: 'tokenId',
+  },
+  optional: { deliveryMode: 'string', envelope: 'recordOrString' },
+  literals: { deliveryMode: ['instant', 'async'] },
+  check: (data, code) => {
+    if (!BYTES32.test(String(data['hashlock']))) throw new Error(`${code}_HASHLOCK`);
+    if (data['lockId'] !== data['hashlock']) throw new Error(`${code}_LOCK_ID_MUST_EQUAL_HASHLOCK`);
+    if (data['envelope'] !== undefined) assertOpaqueHtlcCiphertext(data['envelope']);
+  },
 };
 
-const validateHtlcLock = (value: unknown, code: string): void => {
-  const data = validateAccountTxDataFields(value, {
-    required: {
-      lockId: 'string', hashlock: 'string', timelock: 'bigint',
-      revealBeforeHeight: 'integer', amount: 'bigint', tokenId: 'tokenId',
-    },
-    optional: { deliveryMode: 'string', envelope: 'recordOrString' },
-    literals: { deliveryMode: ['instant', 'async'] },
-  }, code);
-  if (typeof data['hashlock'] !== 'string' || !/^0x[0-9a-f]{64}$/.test(data['hashlock'])) {
-    throw new Error(`${code}_HASHLOCK`);
-  }
-  if (data['lockId'] !== data['hashlock']) throw new Error(`${code}_LOCK_ID_MUST_EQUAL_HASHLOCK`);
-  if (data['envelope'] !== undefined) validateHtlcEnvelope(data['envelope']);
-};
-
-const validateHtlcResolve = (value: unknown, code: string): void => {
-  const data = requireBoundaryRecord(value, code);
+const validateHtlcResolve: AccountTxDataValidator = (data, code) => {
   if (data['outcome'] === 'secret') {
     requireExactBoundaryKeys(data, ['lockId', 'outcome', 'secret'], [], `${code}_FIELDS`);
     if (typeof data['lockId'] !== 'string' || typeof data['secret'] !== 'string') {
@@ -66,92 +64,78 @@ const validateHtlcResolve = (value: unknown, code: string): void => {
   }
 };
 
+const checkOpToken: AccountTxDataValidator = (op, code) => {
+  assertSettlementTokenId(op['tokenId'], code);
+};
+const TOKEN_AMOUNT_OP: AccountTxDataSchema = {
+  required: { type: 'string', tokenId: 'integer', amount: 'bigint' },
+  check: checkOpToken,
+};
+const SETTLEMENT_OP_SCHEMAS = new Map<unknown, AccountTxDataSchema>([
+  ['r2c', TOKEN_AMOUNT_OP],
+  ['c2r', TOKEN_AMOUNT_OP],
+  ['r2r', TOKEN_AMOUNT_OP],
+  ['rawDiff', {
+    required: {
+      type: 'string', tokenId: 'integer', leftDiff: 'bigint', rightDiff: 'bigint',
+      collateralDiff: 'bigint', ondeltaDiff: 'bigint',
+    },
+    check: checkOpToken,
+  }],
+  ['forgive', {
+    required: {
+      type: 'string', leftIsDebtor: 'boolean', tokenId: 'integer', debtIndex: 'integer', createdSeq: 'bigint',
+    },
+    check: (op, code) => {
+      assertSettlementTokenId(op['tokenId'], code);
+      const createdSeq = op['createdSeq'] as bigint;
+      if (createdSeq < 1n || createdSeq > (1n << 192n) - 1n) throw new Error(`${code}_CREATED_SEQ`);
+    },
+  }],
+]);
+
 const validateSettlementOps = (value: unknown, code: string): void => {
   if (!Array.isArray(value) || value.length === 0) throw new Error(code);
   value.forEach((raw, index) => {
     const opCode = `${code}_${index}`;
     const op = requireBoundaryRecord(raw, opCode);
-    if (op['type'] === 'forgive') {
-      validateAccountTxDataFields(
-        op,
-        {
-          required: {
-            type: 'string',
-            leftIsDebtor: 'boolean',
-            tokenId: 'integer',
-            debtIndex: 'integer',
-            createdSeq: 'bigint',
-          },
-        },
-        opCode,
-      );
-      assertSettlementTokenId(op['tokenId'], opCode);
-      if ((op['debtIndex'] as number) < 0) throw new Error(`${opCode}_DEBT_INDEX`);
-      if ((op['createdSeq'] as bigint) < 1n || (op['createdSeq'] as bigint) > (1n << 192n) - 1n) {
-        throw new Error(`${opCode}_CREATED_SEQ`);
-      }
-      return;
-    }
-    if (op['type'] === 'r2c' || op['type'] === 'c2r' || op['type'] === 'r2r') {
-      validateAccountTxDataFields(
-        op,
-        { required: { type: 'string', tokenId: 'integer', amount: 'bigint' } },
-        opCode,
-      );
-      assertSettlementTokenId(op['tokenId'], opCode);
-      return;
-    }
-    if (op['type'] !== 'rawDiff') throw new Error(`${opCode}_TYPE`);
-    validateAccountTxDataFields(op, {
-      required: {
-        type: 'string', tokenId: 'integer', leftDiff: 'bigint', rightDiff: 'bigint',
-        collateralDiff: 'bigint', ondeltaDiff: 'bigint',
-      },
-    }, opCode);
-    assertSettlementTokenId(op['tokenId'], opCode);
+    const schema = SETTLEMENT_OP_SCHEMAS.get(op['type']);
+    if (!schema) throw new Error(`${opCode}_TYPE`);
+    validateAccountTxDataFields(op, schema, opCode);
   });
 };
 
-const validatePostProof = (value: unknown, code: string): void => {
-  validateAccountTxDataFields(value, {
-    required: {
-      nonce: 'integer', proposerIsLeft: 'boolean', proofBodyHash: 'string', disputeHash: 'string',
-    },
-    optional: { hanko: 'string' },
-  }, code);
+const workspaceReference: AccountTxDataSchema = {
+  required: { kind: 'string', revision: 'integer', workspaceHash: 'string' },
 };
-
-const validateSettlementTransition = (value: unknown, code: string): void => {
-  const data = requireBoundaryRecord(value, code);
-  if (data['kind'] === 'upsert') {
-    validateAccountTxDataFields(data, {
-      required: { kind: 'string', revision: 'integer', ops: 'array', executorIsLeft: 'boolean' },
-      optional: { previousWorkspaceHash: 'string', memo: 'string' },
-    }, code);
-    validateSettlementOps(data['ops'], `${code}_OPS`);
-    return;
-  }
-  if (data['kind'] === 'submit' || data['kind'] === 'clear') {
-    validateAccountTxDataFields(
-      data,
-      { required: { kind: 'string', revision: 'integer', workspaceHash: 'string' } },
-      code,
-    );
-    return;
-  }
-  if (data['kind'] !== 'hanko') throw new Error(`${code}_KIND`);
-  validateAccountTxDataFields(data, {
+const SETTLEMENT_TRANSITION_SCHEMAS = new Map<unknown, AccountTxDataSchema>([
+  ['upsert', {
+    required: { kind: 'string', revision: 'integer', ops: 'array', executorIsLeft: 'boolean' },
+    optional: { previousWorkspaceHash: 'string', memo: 'string' },
+    check: (data, code) => validateSettlementOps(data['ops'], `${code}_OPS`),
+  }],
+  ['submit', workspaceReference],
+  ['clear', workspaceReference],
+  ['hanko', {
     required: {
       kind: 'string', revision: 'integer', workspaceHash: 'string',
       settlementNonce: 'integer', postProof: 'record',
     },
     optional: { settlementHash: 'string', settlementHanko: 'string' },
-  }, code);
-  validatePostProof(data['postProof'], `${code}_POST_PROOF`);
-};
+    check: (data, code) => validateAccountTxDataFields(data['postProof'], {
+      required: {
+        nonce: 'integer', proposerIsLeft: 'boolean', proofBodyHash: 'string', disputeHash: 'string',
+      },
+      optional: { hanko: 'string' },
+    }, `${code}_POST_PROOF`),
+  }],
+]);
 
-const BYTES32 = /^0x[0-9a-f]{64}$/;
-const DECIMAL = /^(?:0|-?[1-9][0-9]*)$/;
+const validateSettlementTransition: AccountTxDataValidator = (data, code) => {
+  const schema = SETTLEMENT_TRANSITION_SCHEMAS.get(data['kind']);
+  if (!schema) throw new Error(`${code}_KIND`);
+  validateAccountTxDataFields(data, schema, code);
+};
 
 /**
  * INVARIANT: the peer signs the event that both engines apply, so it has one spelling. The frame hash
@@ -182,34 +166,29 @@ function assertAccountSettledEvent(value: unknown, code: string): asserts value 
   requireBoundaryInteger(data['nonce'], `${code}_nonce`);
 }
 
-const validateJEventClaim = (value: unknown, code: string): void => {
-  const data = validateAccountTxDataFields(value, {
-    required: { jHeight: 'integer', jBlockHash: 'string', events: 'array' },
-  }, code);
+const J_EVENT_CLAIM_SCHEMA: AccountTxDataSchema = {
+  required: { jHeight: 'integer', jBlockHash: 'string', events: 'array' },
   // The claim handler throws on each of these shapes, so a peer's claim is
   // refused here, before the Account transition. Rust: account_input_json.rs.
-  if (requireBoundaryInteger(data['jHeight'], `${code}_JHEIGHT`) < 1) throw new Error(`${code}_JHEIGHT`);
-  if (!BYTES32.test(String(data['jBlockHash']))) throw new Error(`${code}_JBLOCKHASH`);
-  const events = data['events'];
-  if (!Array.isArray(events) || events.length === 0) throw new Error(`${code}_EVENTS`);
-  const keys = new Set<string>();
-  for (const [index, event] of events.entries()) {
-    assertAccountSettledEvent(event, `${code}_EVENT_${index}`);
-    const key = canonicalJurisdictionEventKey(event);
-    if (keys.has(key)) throw new Error(`${code}_EVENT_DUPLICATE_${index}`);
-    keys.add(key);
-  }
+  check: (data, code) => {
+    if (requireBoundaryInteger(data['jHeight'], `${code}_JHEIGHT`) < 1) throw new Error(`${code}_JHEIGHT`);
+    if (!BYTES32.test(String(data['jBlockHash']))) throw new Error(`${code}_JBLOCKHASH`);
+    const events = requireArray(data['events'], `${code}_EVENTS`);
+    if (events.length === 0) throw new Error(`${code}_EVENTS`);
+    const keys = new Set<string>();
+    for (const [index, event] of events.entries()) {
+      assertAccountSettledEvent(event, `${code}_EVENT_${index}`);
+      const key = canonicalJurisdictionEventKey(event);
+      if (keys.has(key)) throw new Error(`${code}_EVENT_DUPLICATE_${index}`);
+      keys.add(key);
+    }
+  },
 };
 
-export const validateSpecialAccountTxData = (
-  type: string,
-  value: unknown,
-  code: string,
-): boolean => {
-  if (type === 'htlc_lock') validateHtlcLock(value, code);
-  else if (type === 'htlc_resolve') validateHtlcResolve(value, code);
-  else if (type === 'settle_transition') validateSettlementTransition(value, code);
-  else if (type === 'j_event_claim') validateJEventClaim(value, code);
-  else return false;
-  return true;
-};
+/** Kinds whose data needs more than one flat field list. */
+export const ACCOUNT_TX_SPECIAL_RULES = {
+  htlc_lock: HTLC_LOCK_SCHEMA,
+  htlc_resolve: validateHtlcResolve,
+  settle_transition: validateSettlementTransition,
+  j_event_claim: J_EVENT_CLAIM_SCHEMA,
+} satisfies Partial<Record<AccountTx['type'], AccountTxDataSchema | AccountTxDataValidator>>;

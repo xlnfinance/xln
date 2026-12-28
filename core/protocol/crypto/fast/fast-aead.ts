@@ -9,6 +9,7 @@
  * nonce (12), AAD and the 16-byte trailing tag keep the exact wire layout.
  */
 import { gcm } from '@noble/ciphers/aes.js';
+import { bytesEqual } from '../../../support/bytes/hex-bytes';
 import { isBrowserRuntime } from '../../../support/platform-crypto';
 
 type NodeCrypto = typeof import('node:crypto');
@@ -25,13 +26,11 @@ const nativeAead = (crypto: NodeCrypto, key: Uint8Array, nonce: Uint8Array, aad?
   encrypt: (plaintext) => {
     const cipher = crypto.createCipheriv(ALGORITHM, key, nonce, { authTagLength: TAG_BYTES });
     if (aad) cipher.setAAD(aad, { plaintextLength: plaintext.length });
-    const body = cipher.update(plaintext);
-    const tail = cipher.final();
-    const tag = cipher.getAuthTag();
-    const out = new Uint8Array(body.length + tail.length + tag.length);
-    out.set(body, 0);
-    out.set(tail, body.length);
-    out.set(tag, body.length + tail.length);
+    // GCM is a stream mode: `update` returns every byte and `final` only closes the tag.
+    const out = new Uint8Array(plaintext.length + TAG_BYTES);
+    out.set(cipher.update(plaintext), 0);
+    cipher.final();
+    out.set(cipher.getAuthTag(), plaintext.length);
     return out;
   },
   decrypt: (ciphertext) => {
@@ -41,11 +40,8 @@ const nativeAead = (crypto: NodeCrypto, key: Uint8Array, nonce: Uint8Array, aad?
     if (aad) decipher.setAAD(aad, { plaintextLength: bodyLength });
     decipher.setAuthTag(ciphertext.subarray(bodyLength));
     const body = decipher.update(ciphertext.subarray(0, bodyLength));
-    const tail = decipher.final();
-    const out = new Uint8Array(body.length + tail.length);
-    out.set(body, 0);
-    out.set(tail, body.length);
-    return out;
+    decipher.final();
+    return new Uint8Array(body);
   },
 });
 
@@ -53,13 +49,6 @@ const probeKey = Uint8Array.from({ length: 32 }, (_, index) => index + 1);
 const probeNonce = Uint8Array.from({ length: 12 }, (_, index) => 255 - index);
 const probeAad = Uint8Array.from({ length: 7 }, (_, index) => index * 3);
 const probePlain = Uint8Array.from({ length: 61 }, (_, index) => (index * 7) & 0xff);
-
-const bytesEqual = (left: Uint8Array, right: Uint8Array): boolean => {
-  if (left.length !== right.length) return false;
-  let diff = 0;
-  for (let index = 0; index < left.length; index += 1) diff |= (left[index] ?? 0) ^ (right[index] ?? 0);
-  return diff === 0;
-};
 
 const nativePassesProbe = (crypto: NodeCrypto): boolean => {
   try {

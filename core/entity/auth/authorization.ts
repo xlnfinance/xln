@@ -6,6 +6,7 @@ import type { ConsensusConfig, EntityState, ProposalAction } from '../types';
 import type { CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction';
 import type { EntityTx } from '../../types/entity-tx';
 import { crossJurisdictionBookOwnerRef } from '../../extensions/cross-j/market';
+import { normalizeEntityRef } from '../../support/boundary-guards';
 import { EntityCommandRejectionError, MalformedEntityFrameInputError } from '../tx/processing/invariant-errors';
 
 import { assertNoConsensusVisibleHtlcPaymentSecrets } from '../../protocol/htlc/consensus-secret-guard';
@@ -144,7 +145,11 @@ export const isIndividualEntityCommandTx = (tx: EntityTx): boolean => individual
 export const isCollectiveEntityActionTx = (tx: EntityTx): boolean =>
   !isEntityProtocolTx(tx) && !isIndividualEntityCommandTx(tx);
 
-const assertTxBatchStructure: (txs: unknown, code: string) => asserts txs is EntityTx[] = (txs, code) => {
+export const assertTxBatchStructure: (
+  txs: unknown,
+  code: string,
+  assertTx?: (tx: EntityTx) => void,
+) => asserts txs is EntityTx[] = (txs, code, assertTx) => {
   if (!Array.isArray(txs) || txs.length === 0 || txs.length > LIMITS.MEMPOOL_SIZE) {
     throw new Error(`${code}_TX_COUNT_INVALID:${Array.isArray(txs) ? txs.length : 'not-array'}`);
   }
@@ -152,23 +157,17 @@ const assertTxBatchStructure: (txs: unknown, code: string) => asserts txs is Ent
     if (!tx || typeof tx !== 'object' || typeof (tx as { type?: unknown }).type !== 'string') {
       throw new Error(`${code}_TX_INVALID`);
     }
+    assertTx?.(tx as EntityTx);
   }
 };
 
-const assertTxBatchShape: (txs: unknown, code: string) => asserts txs is EntityTx[] = (txs, code) => {
-  assertTxBatchStructure(txs, code);
-  const byteLength = encodeCanonicalConsensusBytes({
-    domain: ENTITY_PROPOSAL_ACTION_DOMAIN,
-    txs,
-  }).byteLength;
-  if (byteLength > LIMITS.MAX_FRAME_SIZE_BYTES) {
-    throw new Error(`${code}_BYTE_LIMIT_EXCEEDED:${byteLength}:${LIMITS.MAX_FRAME_SIZE_BYTES}`);
-  }
-};
-
+/** The caller has checked the structure of the batch. */
 const hashCollectiveEntityActionTxs = (txs: EntityTx[]): string => {
   assertNoConsensusVisibleHtlcPaymentSecrets(txs);
-  assertTxBatchShape(txs, 'ENTITY_COLLECTIVE_ACTION');
+  const { byteLength } = encodeCanonicalConsensusBytes({ domain: ENTITY_PROPOSAL_ACTION_DOMAIN, txs });
+  if (byteLength > LIMITS.MAX_FRAME_SIZE_BYTES) {
+    throw new Error(`ENTITY_COLLECTIVE_ACTION_BYTE_LIMIT_EXCEEDED:${byteLength}:${LIMITS.MAX_FRAME_SIZE_BYTES}`);
+  }
   for (const tx of txs) {
     if (!isCollectiveEntityActionTx(tx)) {
       throw new Error(`ENTITY_COLLECTIVE_ACTION_TX_FORBIDDEN:${tx.type}`);
@@ -183,14 +182,13 @@ const hashCollectiveEntityActionTxs = (txs: EntityTx[]): string => {
 
 export const buildEntityTransactionProposalAction = (
   txs: EntityTx[],
-): Extract<ProposalAction, { type: 'entity_transaction' }> => ({
-  type: 'entity_transaction',
-  data: {
-    version: 1,
-    actionHash: hashCollectiveEntityActionTxs(txs),
-    txs: structuredClone(txs),
-  },
-});
+): Extract<ProposalAction, { type: 'entity_transaction' }> => {
+  assertTxBatchStructure(txs, 'ENTITY_COLLECTIVE_ACTION');
+  return {
+    type: 'entity_transaction',
+    data: { version: 1, actionHash: hashCollectiveEntityActionTxs(txs), txs: structuredClone(txs) },
+  };
+};
 
 /** Read each own enumerable field once; an accessor could return a different value per read. */
 export const snapshotOwnDataFields = (value: object, code: string): Record<string, unknown> => {
@@ -203,42 +201,40 @@ export const snapshotOwnDataFields = (value: object, code: string): Record<strin
   return snapshot;
 };
 
+const snapshotExactFields = (
+  value: unknown,
+  sortedKeys: string,
+  invalidCode: string,
+  fieldsCode: string = invalidCode,
+): Record<string, unknown> => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(invalidCode);
+  const snapshot = snapshotOwnDataFields(value, fieldsCode);
+  if (Object.keys(snapshot).sort().join(',') !== sortedKeys) throw new Error(fieldsCode);
+  return snapshot;
+};
+
 export const assertEntityProposalAction = (value: unknown): ProposalAction => {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error('ENTITY_PROPOSAL_ACTION_INVALID');
-  }
-  const action = snapshotOwnDataFields(value, 'ENTITY_PROPOSAL_ACTION_FIELDS_INVALID');
-  if (Object.keys(action).sort().join(',') !== 'data,type') {
-    throw new Error('ENTITY_PROPOSAL_ACTION_FIELDS_INVALID');
-  }
+  const action = snapshotExactFields(
+    value, 'data,type', 'ENTITY_PROPOSAL_ACTION_INVALID', 'ENTITY_PROPOSAL_ACTION_FIELDS_INVALID',
+  );
   if (action['type'] === 'collective_message') {
-    const data = action['data'];
-    if (!data || typeof data !== 'object' || Array.isArray(data)) {
-      throw new Error('ENTITY_PROPOSAL_MESSAGE_DATA_INVALID');
-    }
-    const messageData = snapshotOwnDataFields(data, 'ENTITY_PROPOSAL_MESSAGE_DATA_INVALID');
-    if (Object.keys(messageData).join(',') !== 'message' || typeof messageData['message'] !== 'string') {
-      throw new Error('ENTITY_PROPOSAL_MESSAGE_DATA_INVALID');
-    }
-    return { type: 'collective_message', data: { message: messageData['message'] } };
+    const { message } = snapshotExactFields(action['data'], 'message', 'ENTITY_PROPOSAL_MESSAGE_DATA_INVALID');
+    if (typeof message !== 'string') throw new Error('ENTITY_PROPOSAL_MESSAGE_DATA_INVALID');
+    return { type: 'collective_message', data: { message } };
   }
   if (action['type'] !== 'entity_transaction') {
     throw new Error(`ENTITY_PROPOSAL_ACTION_TYPE_INVALID:${String(action['type'])}`);
   }
-  const data = action['data'];
-  if (!data || typeof data !== 'object' || Array.isArray(data)) {
-    throw new Error('ENTITY_PROPOSAL_TRANSACTION_DATA_INVALID');
-  }
-  const txData = snapshotOwnDataFields(data, 'ENTITY_PROPOSAL_TRANSACTION_DATA_INVALID');
-  if (Object.keys(txData).sort().join(',') !== 'actionHash,txs,version' || txData['version'] !== 1) {
-    throw new Error('ENTITY_PROPOSAL_TRANSACTION_DATA_INVALID');
-  }
+  const data = snapshotExactFields(
+    action['data'], 'actionHash,txs,version', 'ENTITY_PROPOSAL_TRANSACTION_DATA_INVALID',
+  );
+  if (data['version'] !== 1) throw new Error('ENTITY_PROPOSAL_TRANSACTION_DATA_INVALID');
   // Check and hash the owned clone: cloning can drop own properties of exotic objects.
-  const txs = structuredClone(txData['txs']);
+  const txs = structuredClone(data['txs']);
   assertTxBatchStructure(txs, 'ENTITY_COLLECTIVE_ACTION');
   const actionHash = hashCollectiveEntityActionTxs(txs);
   // State keeps one spelling of a hash, so no other spelling is accepted.
-  if (txData['actionHash'] !== actionHash) {
+  if (data['actionHash'] !== actionHash) {
     throw new Error(`ENTITY_PROPOSAL_ACTION_HASH_MISMATCH:${actionHash}`);
   }
   return { type: 'entity_transaction', data: { version: 1, actionHash, txs } };
@@ -268,11 +264,6 @@ export const buildCollectiveEntityProposalTx = (proposer: string, txs: EntityTx[
   data: { proposer, action: buildEntityTransactionProposalAction(txs) },
 });
 
-const normalizeEntityRef = (value: unknown): string =>
-  String(value ?? '')
-    .trim()
-    .toLowerCase();
-
 /**
  * A cross-J Runtime output that fails its route/role binding. Who caused it
  * decides the disposition in assertRuntimeOutputAuthorization: a sibling
@@ -286,32 +277,20 @@ class RuntimeOutputAuthorityError extends Error {
   }
 }
 
-const requireSemanticRoute = (
-  state: EntityState,
-  orderId: string,
-): CrossJurisdictionSwapRoute => {
-  const canonicalOrderId = String(orderId ?? '');
-  const route = state.crossJurisdictionSwaps?.get(canonicalOrderId);
-  if (!route) {
-    throw new RuntimeOutputAuthorityError(`RUNTIME_OUTPUT_ROUTE_MISSING:${canonicalOrderId || 'missing'}`);
-  }
-  return route;
-};
-
 const requireSiblingEdge = (
-  route: CrossJurisdictionSwapRoute | undefined,
+  route: CrossJurisdictionSwapRoute,
   source: string,
 ): CrossJurisdictionRouteEdge => {
-  const edge = route && crossJurisdictionRouteEdge(route, source);
+  const edge = crossJurisdictionRouteEdge(route, source);
   if (!edge) throw new RuntimeOutputAuthorityError(`RUNTIME_OUTPUT_SIBLING_DISPUTE_SOURCE_INVALID:${source}`);
   return edge;
 };
 
-const assertSemanticSource = (txType: string, source: string, expected: readonly string[]): void => {
-  const allowed = new Set(expected.map(normalizeEntityRef).filter(Boolean));
-  if (!allowed.has(source)) {
+const assertSemanticSource = (txType: string, source: string, expected: unknown): void => {
+  const canonicalExpected = normalizeEntityRef(expected);
+  if (!canonicalExpected || source !== canonicalExpected) {
     throw new RuntimeOutputAuthorityError(
-      `RUNTIME_OUTPUT_SEMANTIC_SOURCE_MISMATCH:${txType}:${source || 'missing'}:${Array.from(allowed).join(',') || 'none'}`,
+      `RUNTIME_OUTPUT_SEMANTIC_SOURCE_MISMATCH:${txType}:${source || 'missing'}:${canonicalExpected || 'none'}`,
     );
   }
 };
@@ -325,101 +304,54 @@ const assertSemanticTarget = (txType: string, target: string, expected: unknown)
   }
 };
 
-/** Verify book-owner/source-hub roles carried by certified cross-J outputs. */
-const assertRuntimeBookOutputAuthority = (
+/**
+ * The committed source Runtime binds the emitting Entity and signer. Every
+ * nested variant also binds that Entity to its economic role in `route`, the
+ * order that the tx names; a type allowlist alone would let A submit bytes
+ * whose payload claims source C.
+ */
+const assertRuntimeOutputSemanticAuthority = (
   source: string,
   target: string,
   tx: EntityTx,
-  currentState: EntityState,
-): boolean => {
+  route: CrossJurisdictionSwapRoute,
+): void => {
+  const sourceHub = normalizeEntityRef(route.source.counterpartyEntityId);
   switch (tx.type) {
     case 'admitCrossJurisdictionBookOrder':
-    case 'removeCrossJurisdictionBookOrder': {
-      const route = requireSemanticRoute(currentState, tx.data.orderId);
-      assertSemanticSource(tx.type, source, [route.source.counterpartyEntityId]);
+    case 'removeCrossJurisdictionBookOrder':
+      assertSemanticSource(tx.type, source, sourceHub);
       assertSemanticTarget(tx.type, target, crossJurisdictionBookOwnerRef(route));
-      return true;
-    }
-    case 'crossJurisdictionFillNotice': {
-      const route = requireSemanticRoute(currentState, tx.data.orderId);
-      const sourceHub = normalizeEntityRef(route.source.counterpartyEntityId);
+      return;
+    case 'crossJurisdictionFillNotice':
       if (target !== sourceHub) {
         throw new RuntimeOutputAuthorityError(`RUNTIME_OUTPUT_CROSS_J_PROGRESS_TARGET_INVALID:${target}`);
       }
-      assertSemanticSource(tx.type, source, [crossJurisdictionBookOwnerRef(route)]);
-      return true;
-    }
-    default:
-      return false;
-  }
-};
-
-const assertRuntimeBookLifecycleAuthority = (
-  source: string,
-  target: string,
-  tx: EntityTx,
-  currentState: EntityState,
-): boolean => {
-  switch (tx.type) {
-    case 'crossPullClose': {
-      const route = requireSemanticRoute(currentState, tx.data.orderId);
-      assertSemanticSource(tx.type, source, [route.source.counterpartyEntityId]);
+      assertSemanticSource(tx.type, source, crossJurisdictionBookOwnerRef(route));
+      return;
+    case 'crossPullClose':
+      assertSemanticSource(tx.type, source, sourceHub);
       assertSemanticTarget(tx.type, target, route.target.entityId);
-      return true;
-    }
-    default:
-      return false;
-  }
-};
-
-const assertRuntimeCrossJRecoveryAuthority = (
-  source: string,
-  target: string,
-  tx: EntityTx,
-  currentState: EntityState,
-): boolean => {
-  switch (tx.type) {
+      return;
     case 'crossJurisdictionForceSiblingDispute': {
-      const edge = requireSiblingEdge(requireSemanticRoute(currentState, tx.data.routeId), source);
+      const edge = requireSiblingEdge(route, source);
       assertSemanticTarget(tx.type, target, edge.sibling);
       const observed = normalizeEntityRef(tx.data.observedCounterpartyEntityId);
       if (observed !== edge.partner) {
         throw new RuntimeOutputAuthorityError(`RUNTIME_OUTPUT_SIBLING_DISPUTE_OBSERVED_MISMATCH:${observed}:${edge.partner}`);
       }
-      return true;
+      return;
     }
-    case 'requestCrossJurisdictionClear': {
+    case 'requestCrossJurisdictionClear':
       // The two Entities of one side end an order that did not open together. No other Entity may end it.
-      const edge = requireSiblingEdge(crossJurisdictionOpeningRoute(currentState, tx.data.orderId), source);
-      assertSemanticTarget(tx.type, target, edge.sibling);
-      return true;
-    }
-    default:
-      return false;
-  }
-};
-
-const assertRuntimeOutputSemanticAuthority = (
-  source: string,
-  target: string,
-  tx: EntityTx,
-  currentState: EntityState,
-): void => {
-  // The committed source Runtime binds the emitting Entity and signer. Every
-  // nested variant also binds that Entity to its economic role; a type
-  // allowlist alone would let A submit bytes whose payload claims source C.
-  if (assertRuntimeBookOutputAuthority(source, target, tx, currentState)) return;
-  if (assertRuntimeBookLifecycleAuthority(source, target, tx, currentState)) return;
-  if (assertRuntimeCrossJRecoveryAuthority(source, target, tx, currentState)) return;
-  switch (tx.type) {
+      assertSemanticTarget(tx.type, target, requireSiblingEdge(route, source).sibling);
+      return;
     case 'prepareCrossJurisdictionSwap':
-      assertSemanticSource(tx.type, source, [tx.data.route.source.entityId]);
-      assertSemanticTarget(tx.type, target, tx.data.route.source.counterpartyEntityId);
+      assertSemanticSource(tx.type, source, route.source.entityId);
+      assertSemanticTarget(tx.type, target, sourceHub);
       return;
     case 'registerCrossJurisdictionSwap': {
-      const route = tx.data.route;
-      assertSemanticSource(tx.type, source, [route.source.counterpartyEntityId]);
-      const sourceHub = normalizeEntityRef(route.source.counterpartyEntityId);
+      assertSemanticSource(tx.type, source, sourceHub);
       const targetHub = normalizeEntityRef(route.target.entityId);
       if (target !== sourceHub && target !== targetHub) {
         throw new RuntimeOutputAuthorityError(`RUNTIME_OUTPUT_SEMANTIC_TARGET_MISMATCH:${tx.type}:${target}:${sourceHub},${targetHub}`);
@@ -462,9 +394,6 @@ const assertSelfRuntimeContinuations = (
   }
   const required = new Map<string, { count: number; type: EntityTx['type'] }>();
   for (const tx of txs) {
-    if (protocolTxTypes.has(tx.type)) {
-      throw new RuntimeOutputAuthorityError(`RUNTIME_OUTPUT_NESTED_PROTOCOL_TX_FORBIDDEN:${tx.type}`);
-    }
     const txHash = hashSelfContinuationTx(tx);
     const entry = required.get(txHash);
     required.set(txHash, { count: (entry?.count ?? 0) + 1, type: tx.type });
@@ -481,31 +410,19 @@ const assertSelfRuntimeContinuations = (
   return true;
 };
 
-const runtimeOutputRouteId = (tx: EntityTx): string | undefined => {
+/** The order that a Runtime output names: held by this Entity already, or carried by the output that opens it. */
+const runtimeOutputRoute = (tx: EntityTx, state: EntityState): CrossJurisdictionSwapRoute | undefined => {
   switch (tx.type) {
     case 'crossJurisdictionFillNotice':
     case 'admitCrossJurisdictionBookOrder':
     case 'removeCrossJurisdictionBookOrder':
     case 'crossPullClose':
-      return tx.data.orderId;
+      return state.crossJurisdictionSwaps?.get(tx.data.orderId);
     case 'crossJurisdictionForceSiblingDispute':
-      return tx.data.routeId;
-    default:
-      return undefined;
-  }
-};
-
-const runtimeOutputSemanticRoute = (
-  tx: EntityTx,
-  currentState: EntityState,
-): CrossJurisdictionSwapRoute | undefined => {
-  // A cancel of an open order is never such an output: the user sends it through the Account.
-  if (tx.type === 'requestCrossJurisdictionClear' && tx.data.openingRefusal !== undefined) {
-    return crossJurisdictionOpeningRoute(currentState, tx.data.orderId);
-  }
-  const routeId = runtimeOutputRouteId(tx);
-  if (routeId) return currentState.crossJurisdictionSwaps?.get(routeId);
-  switch (tx.type) {
+      return state.crossJurisdictionSwaps?.get(tx.data.routeId);
+    case 'requestCrossJurisdictionClear':
+      // A cancel of an open order is never such an output: the user sends it through the Account.
+      return tx.data.openingRefusal === undefined ? undefined : crossJurisdictionOpeningRoute(state, tx.data.orderId);
     case 'prepareCrossJurisdictionSwap':
     case 'registerCrossJurisdictionSwap':
     case 'materializeCrossJurisdictionSwap':
@@ -517,7 +434,7 @@ const runtimeOutputSemanticRoute = (
 
 /** The seat that the order of this tx names for `state`'s Entity. The other Entity accepts it from that seat alone. */
 export const runtimeOutputRouteSigner = (state: EntityState, tx: EntityTx): string | null => {
-  const route = runtimeOutputSemanticRoute(tx, state);
+  const route = runtimeOutputRoute(tx, state);
   return route ? crossJurisdictionRouteSigner(route, state.entityId) : null;
 };
 
@@ -560,22 +477,22 @@ const assertSiblingRuntimeOutputs = (
     if (protocolTxTypes.has(tx.type)) {
       throw new RuntimeOutputAuthorityError(`RUNTIME_OUTPUT_NESTED_PROTOCOL_TX_FORBIDDEN:${tx.type}`);
     }
-    const semanticRoute = runtimeOutputSemanticRoute(tx, currentState);
+    const route = runtimeOutputRoute(tx, currentState);
     if (
-      !semanticRoute ||
-      !isCrossJurisdictionRouteParticipant(semanticRoute, source) ||
-      !isCrossJurisdictionRouteParticipant(semanticRoute, target)
+      !route ||
+      !isCrossJurisdictionRouteParticipant(route, source) ||
+      !isCrossJurisdictionRouteParticipant(route, target)
     ) {
       throw new RuntimeOutputAuthorityError(`RUNTIME_OUTPUT_NON_SIBLING_FORBIDDEN:${tx.type}:${source}:${target}`);
     }
-    const expectedSourceSigner = crossJurisdictionRouteSigner(semanticRoute, source);
+    const expectedSourceSigner = crossJurisdictionRouteSigner(route, source);
     if (!expectedSourceSigner || expectedSourceSigner !== sourceSigner) {
       throw new RuntimeOutputAuthorityError(
         `RUNTIME_OUTPUT_SOURCE_SIGNER_MISMATCH:${source}:${sourceSigner}:` +
           `${expectedSourceSigner || 'missing'}`,
       );
     }
-    assertRuntimeOutputSemanticAuthority(source, target, tx, currentState);
+    assertRuntimeOutputSemanticAuthority(source, target, tx, route);
   }
 };
 

@@ -1,9 +1,10 @@
-import { haltRuntimeFailure, rejectFailure } from "../../../protocol/errors/failure-taxonomy";
+import { halt } from '../processing/failures';
+import { haltRuntimeFailure, rejectFailure } from '../../../protocol/errors/failure-taxonomy';
 import { normalizeEntityRef } from '../account-key';
 import { crossJurisdictionPullRole } from '../j-events-htlc/cross-jurisdiction-helpers';
 import type { AccountTx } from '../../../types/account';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
-import type { EntityCandidateEffect, EntityInput, EntityState } from '../../types';
+import type { EntityState } from '../../types';
 import {
   buildCrossJurisdictionPullBinding,
   cloneCrossJurisdictionRoute,
@@ -21,7 +22,7 @@ import { addMessage } from '../../frame-events';
 import { getEntityCollectionValueForWrite } from '../../state/persistent-collection-map';
 import { buildCrossJurisdictionBookAdmissionOutput } from '../j-events-htlc/cross-j-outputs';
 import { armCrossJurisdictionRoute, storeCrossJurisdictionRoute } from './cross-j/route-lifetime';
-import type { AccountTxTarget, SwapOfferEvent } from './account';
+import type { CommittedAccountEffects } from './account/committed-input';
 
 const crossJFollowupLog = createStructuredLogger('crossj.followup');
 
@@ -30,7 +31,7 @@ const isTerminalPullReplay = (route: CrossJurisdictionSwapRoute, fillRatio: numb
   if (!isCrossJurisdictionTerminalStatus(route.status)) return false;
   const closed = getCrossJurisdictionCommittedProofRatio(route);
   if (closed !== fillRatio) {
-    throw haltRuntimeFailure("CROSS_J_TERMINAL_PULL_REPLAY_MISMATCH", `CROSS_J_TERMINAL_PULL_REPLAY_MISMATCH: route=${route.orderId} ratio=${fillRatio} closed=${closed}`);
+    throw halt('CROSS_J_TERMINAL_PULL_REPLAY_MISMATCH', ` route=${route.orderId} ratio=${fillRatio} closed=${closed}`);
   }
   return true;
 };
@@ -59,7 +60,7 @@ const assertCrossPullCloseAllowed = (
     : route.status === 'resting' || route.status === 'partially_filled' ||
       route.status === 'clear_requested' || route.status === 'clearing';
   if (!allowed) {
-    throw haltRuntimeFailure("CROSS_J_PULL_CLOSE_STATE_INVALID", `CROSS_J_PULL_CLOSE_STATE_INVALID: route=${route.orderId} leg=${leg} status=${route.status}`);
+    throw halt('CROSS_J_PULL_CLOSE_STATE_INVALID', ` route=${route.orderId} leg=${leg} status=${route.status}`);
   }
 };
 
@@ -82,8 +83,7 @@ export const transitionTargetLegTerminal = (
 const admitCommittedSourcePullToBook = (
   state: EntityState,
   route: CrossJurisdictionSwapRoute,
-  outputs: EntityInput[],
-  swapOffersCreated: SwapOfferEvent[],
+  { outputs, swapOffersCreated }: CommittedAccountEffects,
 ): void => {
   addMessage(state, `🌉 Cross-j swap ${route.orderId} committed by both Account legs`);
   if (crossJurisdictionBookOwnerRef(route) === normalizeEntityRef(state.entityId)) {
@@ -97,29 +97,27 @@ const queueBookAdmissionOnCommittedPull = (
   newState: EntityState,
   counterpartyId: string,
   accountTx: Extract<AccountTx, { type: 'cross_pull_lock' }>,
-  outputs: EntityInput[],
   committedAt: number,
-  swapOffersCreated: SwapOfferEvent[],
-  accountTxs: AccountTxTarget[],
-): boolean => {
+  effects: CommittedAccountEffects,
+): void => {
   // The Account validated the whole route before it committed this Pull.
   const carried = cloneCrossJurisdictionRoute(accountTx.data.route);
   const existing = newState.crossJurisdictionSwaps?.get(carried.orderId);
   if (existing?.routeHash && carried.routeHash && existing.routeHash.toLowerCase() !== carried.routeHash.toLowerCase()) {
-    throw haltRuntimeFailure('CROSS_J_COMMITTED_PULL_ROUTE_CONFLICT', `CROSS_J_COMMITTED_PULL_ROUTE_CONFLICT:${carried.orderId}`);
+    throw halt('CROSS_J_COMMITTED_PULL_ROUTE_CONFLICT', carried.orderId);
   }
   const route = existing ? cloneCrossJurisdictionRoute({ ...existing, ...carried }) : carried;
   const pullId = crossJurisdictionLegPull(route, accountTx.data.leg)?.pullId;
   const role = pullId === undefined ? undefined : crossJurisdictionPullRole(route, pullId, newState.entityId, counterpartyId);
   if (pullId === undefined || !role) {
     storeCrossJurisdictionRoute(newState, route);
-    return false;
+    return;
   }
   if (role.localIsHub && existing?.openingRefusal !== undefined) {
     // Only a wallet that broke the pair signs one half of an order that did not open. The order stays over: it trades in
     // no book and its secret is never revealed, so the user gets a locked Source back by a zero close.
     if (role.leg === 'source') {
-      accountTxs.push({
+      effects.accountTxs.push({
         accountId: counterpartyId,
         tx: {
           type: 'cross_pull_close',
@@ -127,15 +125,14 @@ const queueBookAdmissionOnCommittedPull = (
         },
       });
     }
-    return true;
+    return;
   }
   if (!role.localIsHub) {
     const authorizations = newState.crossJurisdictionAuthorizations;
     const authorization = authorizations?.get(route.orderId);
     if (!authorizations || !authorization ||
         normalizeEntityRef(authorization.routeHash || '') !== normalizeEntityRef(route.routeHash || '')) {
-      throw haltRuntimeFailure('CROSS_J_COMMITTED_PULL_AUTH_MISSING',
-        `CROSS_J_COMMITTED_PULL_AUTH_MISSING:${route.orderId}:${normalizeEntityRef(newState.entityId)}`);
+      throw halt('CROSS_J_COMMITTED_PULL_AUTH_MISSING', route.orderId, normalizeEntityRef(newState.entityId));
     }
     // Runtime publishes both user candidates together, consuming both authorizations atomically.
     authorizations.delete(route.orderId);
@@ -147,26 +144,25 @@ const queueBookAdmissionOnCommittedPull = (
   // it, because a fill ends in a disclosed witness, and one disclosed before the Source answer pays the user on Target
   // with no Source lock behind it (`eager_reveal_loses` in proofs/lean/CrossJ.lean).
   if (role.leg === 'source' && role.localIsHub) {
-    admitCommittedSourcePullToBook(newState, route, outputs, swapOffersCreated);
+    admitCommittedSourcePullToBook(newState, route, effects);
   }
-  return true;
 };
 
 const applyCrossPullCloseFollowup = (
   newState: EntityState,
   counterpartyId: string,
   accountTx: Extract<AccountTx, { type: 'cross_pull_close' }>,
-  candidateEffects: EntityCandidateEffect[],
-): boolean => {
+  { candidateEffects }: CommittedAccountEffects,
+): void => {
   const { pullId, binary, executionAmount, crossJurisdiction: { orderId } } = accountTx.data;
   const { fillRatio } = decodeHashLadderBinary(binary);
   const routes = newState.crossJurisdictionSwaps;
   const route = routes && getEntityCollectionValueForWrite(routes, orderId);
   const role = route && crossJurisdictionPullRole(route, pullId, newState.entityId, counterpartyId);
   if (!route || !role) {
-    throw haltRuntimeFailure('CROSS_J_PULL_CLOSE_ROUTE_MISSING', `CROSS_J_PULL_CLOSE_ROUTE_MISSING: pull=${pullId} order=${orderId}`);
+    throw halt('CROSS_J_PULL_CLOSE_ROUTE_MISSING', ` pull=${pullId} order=${orderId}`);
   }
-  if (isTerminalPullReplay(route, fillRatio)) return true;
+  if (isTerminalPullReplay(route, fillRatio)) return;
   assertCrossPullCloseAllowed(route, fillRatio, role.leg, role.localIsHub);
   route.cumulativeFillRatio = fillRatio;
   transitionTargetLegTerminal(route, newState.timestamp, fillRatio);
@@ -197,26 +193,18 @@ const applyCrossPullCloseFollowup = (
     route: shortOrder(route.orderId, 12),
     ratio: fillRatio,
   });
-  return true;
 };
 
-export function applyCommittedCrossJurisdictionAccountTxFollowup(
+export const applyCommittedCrossJurisdictionAccountTxFollowup = (
   newState: EntityState,
   counterpartyId: string,
   accountTx: AccountTx,
-  outputs: EntityInput[],
   committedAt: number,
-  swapOffersCreated: SwapOfferEvent[],
-  accountTxs: AccountTxTarget[],
-  candidateEffects: EntityCandidateEffect[] = [],
-): boolean {
+  effects: CommittedAccountEffects,
+): void => {
   if (accountTx.type === 'cross_pull_lock') {
-    return queueBookAdmissionOnCommittedPull(
-      newState, counterpartyId, accountTx, outputs, committedAt, swapOffersCreated, accountTxs,
-    );
+    queueBookAdmissionOnCommittedPull(newState, counterpartyId, accountTx, committedAt, effects);
+  } else if (accountTx.type === 'cross_pull_close') {
+    applyCrossPullCloseFollowup(newState, counterpartyId, accountTx, effects);
   }
-  if (accountTx.type === 'cross_pull_close') {
-    return applyCrossPullCloseFollowup(newState, counterpartyId, accountTx, candidateEffects);
-  }
-  return false;
-}
+};

@@ -88,10 +88,10 @@ const sweep = ({ env }: Fixture, state: EntityState, orderId: string, now: numbe
   state.timestamp = now;
   env.state.timestamp = now;
   cancelHook(state.crontabState!, `cross-j-route:${orderId}`);
-  return handleOrderbookSweepCrossJurisdictionEntityTx(env, state, {
+  return handleOrderbookSweepCrossJurisdictionEntityTx(state, {
     type: 'orderbookSweepCrossJurisdiction',
     data: { orderId },
-  }, true);
+  }, env);
 };
 
 const wakeOf = (state: EntityState, orderId: string): number | undefined =>
@@ -194,17 +194,17 @@ describe('the life of a cross-chain order in Entity state', () => {
     env.state.timestamp = source.timestamp;
     const before = computeCanonicalEntityConsensusStateHash(source);
     expect(sweep(fixture, source, 'late', source.timestamp).outputs).toEqual([]);
-    await expect(handleCrossJurisdictionFillNoticeEntityTx(env, source, {
+    await expect((async () => handleCrossJurisdictionFillNoticeEntityTx(source, {
       type: 'crossJurisdictionFillNotice',
       data: { orderId: 'late', fillSeq: 1, cumulativeExecutionSourceAmount: 1n, cumulativeExecutionTargetAmount: 1n },
-    }, { mutableFrameState: true })).rejects.toThrow('CROSS_J_FILL_ROUTE_MISSING:late');
+    }, env))()).rejects.toThrow('CROSS_J_FILL_ROUTE_MISSING:late');
     expect(computeCanonicalEntityConsensusStateHash(source)).toBe(before);
 
     // The same route cannot open a second time: its secrets may be public by now.
     target.timestamp = crossJOpeningEnd(route);
-    handleRegisterCrossJurisdictionSwapEntityTx(env, target, {
+    handleRegisterCrossJurisdictionSwapEntityTx(target, {
       type: 'registerCrossJurisdictionSwap', data: { route },
-    }, { mutableFrameState: true });
+    }, env);
     expect(target.crossJurisdictionSwaps?.has('late')).toBe(false);
     expect(readEntityFrameEventMessages(target)).toContain('❌ Cross-j swap late register blocked: too late to open its Pulls');
   });
@@ -233,9 +233,9 @@ describe('the life of a cross-chain order in Entity state', () => {
     const fixture = setup('route-lifetime-intents');
     const { env, source, sourceUser } = fixture;
     const prepare = (orderId: string, createdAt?: number): boolean => {
-      handlePrepareCrossJurisdictionSwapEntityTx(env, source, {
+      handlePrepareCrossJurisdictionSwapEntityTx(source, {
         type: 'prepareCrossJurisdictionSwap', data: { route: fixture.intent(orderId, createdAt) },
-      }, { mutableFrameState: true });
+      }, env);
       return source.crossJurisdictionSwaps?.has(orderId) ?? false;
     };
     env.state.timestamp = CREATED_AT;
@@ -291,9 +291,9 @@ describe('the life of a cross-chain order in Entity state', () => {
     const fixture = setup('route-lifetime-pulls');
     const { env, source, sourceHubSigner } = fixture;
     const intent = fixture.intent('intent');
-    handlePrepareCrossJurisdictionSwapEntityTx(env, source, {
+    handlePrepareCrossJurisdictionSwapEntityTx(source, {
       type: 'prepareCrossJurisdictionSwap', data: { route: intent },
-    }, { mutableFrameState: true });
+    }, env);
     const stored = source.crossJurisdictionSwaps!.get('intent')!;
     const good = buildPreparedCrossJurisdictionRoute(stored, { runtimeSeed: env.runtimeSeed!, now: CREATED_AT });
     for (const route of [
@@ -313,9 +313,9 @@ describe('the life of a cross-chain order in Entity state', () => {
     const fixture = setup('route-lifetime-cap');
     const { env, source, target } = fixture;
     const far = fixture.resting('far', CREATED_AT + DAY + 1);
-    handleRegisterCrossJurisdictionSwapEntityTx(env, target, {
+    handleRegisterCrossJurisdictionSwapEntityTx(target, {
       type: 'registerCrossJurisdictionSwap', data: { route: far },
-    }, { mutableFrameState: true });
+    }, env);
     expect(target.crossJurisdictionSwaps?.has('far')).toBe(false);
     expect(readEntityFrameEventMessages(target))
       .toContain('❌ Cross-j swap far register blocked: the order was created in the future');
@@ -415,9 +415,9 @@ describe('the life of a cross-chain order in Entity state', () => {
     for (let index = 0; index < 18; index += 1) {
       storeCrossJurisdictionRoute(source, { ...fixture.resting(`prepared-${index}`), status: 'target_prepared' });
     }
-    handlePrepareCrossJurisdictionSwapEntityTx(env, source, {
+    handlePrepareCrossJurisdictionSwapEntityTx(source, {
       type: 'prepareCrossJurisdictionSwap', data: { route: fixture.intent('one-too-many') },
-    }, { mutableFrameState: true });
+    }, env);
     expect(source.crossJurisdictionSwaps?.has('one-too-many')).toBe(false);
   });
 

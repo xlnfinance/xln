@@ -1,7 +1,6 @@
 import { ethers } from 'ethers';
 
 export const HASHLADDER_MAX_FILL_RATIO = 0xffff;
-const HASHLADDER_NIBBLE_COUNT = 4;
 const HASHLADDER_MAX_NIBBLE = 15;
 
 const HEX_32_RE = /^0x[0-9a-fA-F]{64}$/;
@@ -11,25 +10,23 @@ type HashLadderCommitment = {
   partialRoot: string;
 };
 
+/** One value for each of the four nibbles of a fill ratio, the highest nibble first. */
+type PerNibble = [string, string, string, string];
+
 type HashLadderSecrets = {
   fullSecret: string;
-  nibbleBases: [string, string, string, string];
+  nibbleBases: PerNibble;
 };
 
 export type HashLadderProof = HashLadderCommitment & HashLadderSecrets;
 
-export type HashLadderReveal = {
-  fillRatio: number;
-  binary: string;
-  fullSecret?: string;
-  reveals?: [string, string, string, string];
-};
-
 type DecodedHashLadderBinary = {
   fillRatio: number;
   fullSecret?: string;
-  reveals?: [string, string, string, string];
+  reveals?: PerNibble;
 };
+
+export type HashLadderReveal = DecodedHashLadderBinary & { binary: string };
 
 function hashNode(node: string): string {
   if (!HEX_32_RE.test(node)) throw new Error(`HASHLADDER_INVALID_NODE:${node}`);
@@ -38,9 +35,7 @@ function hashNode(node: string): string {
 
 function hashSteps(node: string, steps: number): string {
   let result = node;
-  for (let i = 0; i < Math.max(0, Math.floor(steps)); i += 1) {
-    result = hashNode(result);
-  }
+  for (let i = 0; i < steps; i += 1) result = hashNode(result);
   return result;
 }
 
@@ -56,45 +51,20 @@ function assertValidFillRatio(fillRatio: number): number {
   return fillRatio;
 }
 
-function nibbles(fillRatio: number): [number, number, number, number] {
-  const ratio = assertValidFillRatio(fillRatio);
-  return [
-    (ratio >> 12) & 0x0f,
-    (ratio >> 8) & 0x0f,
-    (ratio >> 4) & 0x0f,
-    ratio & 0x0f,
-  ];
-}
+const nibbleAt = (fillRatio: number, index: number): number => (fillRatio >> (12 - 4 * index)) & 0x0f;
 
-function partialRootFromRoots(roots: readonly string[]): string {
-  if (roots.length !== HASHLADDER_NIBBLE_COUNT) {
-    throw new Error(`HASHLADDER_INVALID_ROOT_COUNT:${roots.length}`);
-  }
-  return ethers.keccak256(ethers.solidityPacked(['bytes32', 'bytes32', 'bytes32', 'bytes32'], roots));
-}
-
-function buildHashLadderCommitment(secrets: HashLadderSecrets): HashLadderCommitment {
-  const roots = secrets.nibbleBases.map(base => hashSteps(base, HASHLADDER_MAX_NIBBLE));
-  return {
-    fullHash: hashNode(secrets.fullSecret),
-    partialRoot: partialRootFromRoots(roots),
-  };
-}
+const partialRootFromRoots = (roots: readonly string[]): string =>
+  ethers.keccak256(ethers.solidityPacked(['bytes32', 'bytes32', 'bytes32', 'bytes32'], roots));
 
 export function buildHashLadderProof(seed: string): HashLadderProof {
   const secretFor = (suffix: string): string => ethers.keccak256(ethers.toUtf8Bytes(`${seed}:${suffix}`));
-  const secrets: HashLadderSecrets = {
-    fullSecret: secretFor('full'),
-    nibbleBases: [
-      secretFor('n0'),
-      secretFor('n1'),
-      secretFor('n2'),
-      secretFor('n3'),
-    ],
-  };
+  const fullSecret = secretFor('full');
+  const nibbleBases: PerNibble = [secretFor('n0'), secretFor('n1'), secretFor('n2'), secretFor('n3')];
   return {
-    ...secrets,
-    ...buildHashLadderCommitment(secrets),
+    fullSecret,
+    nibbleBases,
+    fullHash: hashNode(fullSecret),
+    partialRoot: partialRootFromRoots(nibbleBases.map(base => hashSteps(base, HASHLADDER_MAX_NIBBLE))),
   };
 }
 
@@ -106,12 +76,8 @@ export function revealHashLadder(proof: HashLadderProof, fillRatio: number): Has
   if (ratio === HASHLADDER_MAX_FILL_RATIO) {
     return { fillRatio: ratio, binary: proof.fullSecret, fullSecret: proof.fullSecret };
   }
-  const digits = nibbles(ratio);
-  const reveals = proof.nibbleBases.map((base, index) => {
-    const digit = digits[index];
-    if (digit === undefined) throw new Error('HASHLADDER_NIBBLE_INDEX_MISSING');
-    return hashSteps(base, HASHLADDER_MAX_NIBBLE - digit);
-  }) as [string, string, string, string];
+  const reveals = proof.nibbleBases.map((base, index) =>
+    hashSteps(base, HASHLADDER_MAX_NIBBLE - nibbleAt(ratio, index))) as PerNibble;
   return {
     fillRatio: ratio,
     binary: encodeHashLadderPartialBinary(ratio, reveals),
@@ -124,7 +90,7 @@ export function encodeHashLadderPartialBinary(fillRatio: number, reveals: readon
   if (ratio <= 0 || ratio >= HASHLADDER_MAX_FILL_RATIO) {
     throw new Error(`HASHLADDER_PARTIAL_RATIO_INVALID:${ratio}`);
   }
-  if (reveals.length !== HASHLADDER_NIBBLE_COUNT || reveals.some(reveal => !HEX_32_RE.test(reveal))) {
+  if (reveals.length !== 4 || reveals.some(reveal => !HEX_32_RE.test(reveal))) {
     throw new Error('HASHLADDER_PARTIAL_REVEALS_INVALID');
   }
   const ratioHex = ratio.toString(16).padStart(4, '0');
@@ -152,37 +118,23 @@ export function decodeHashLadderBinary(binary?: string): DecodedHashLadderBinary
   const reveals = [0, 1, 2, 3].map(index => {
     const start = 6 + index * 64;
     return `0x${value.slice(start, start + 64)}`;
-  }) as [string, string, string, string];
+  }) as PerNibble;
   if (reveals.some(reveal => !HEX_32_RE.test(reveal))) {
     throw new Error('HASHLADDER_PARTIAL_BINARY_REVEALS_INVALID');
   }
   return { fillRatio, reveals };
 }
 
-function verifyHashLadderReveal(
-  commitment: HashLadderCommitment,
-  fillRatio: number,
-  fullSecret?: string,
-  reveals?: readonly string[],
-): boolean {
-  const ratio = assertValidFillRatio(fillRatio);
-  if (ratio === 0) return true;
-  if (ratio === HASHLADDER_MAX_FILL_RATIO) {
-    return !!fullSecret && HEX_32_RE.test(fullSecret) && hashNode(fullSecret).toLowerCase() === commitment.fullHash.toLowerCase();
-  }
-  if (!reveals || reveals.length !== HASHLADDER_NIBBLE_COUNT) return false;
-  const digits = nibbles(ratio);
-  const roots = reveals.map((reveal, index) => {
-    const digit = digits[index];
-    if (digit === undefined) throw new Error('HASHLADDER_NIBBLE_INDEX_MISSING');
-    return hashSteps(reveal, digit);
-  });
-  return partialRootFromRoots(roots).toLowerCase() === commitment.partialRoot.toLowerCase();
-}
-
 export function verifyHashLadderBinary(commitment: HashLadderCommitment, binary?: string): DecodedHashLadderBinary {
   const decoded = decodeHashLadderBinary(binary);
-  const ok = verifyHashLadderReveal(commitment, decoded.fillRatio, decoded.fullSecret, decoded.reveals);
+  const { fillRatio, fullSecret, reveals } = decoded;
+  const matches = (computed: string, committed: string): boolean => computed.toLowerCase() === committed.toLowerCase();
+  // A binary holds one of three forms: nothing filled, the full secret, or one reveal for each nibble.
+  const ok = fullSecret ? matches(hashNode(fullSecret), commitment.fullHash)
+    : !reveals || matches(
+      partialRootFromRoots(reveals.map((reveal, index) => hashSteps(reveal, nibbleAt(fillRatio, index)))),
+      commitment.partialRoot,
+    );
   if (!ok) throw new Error('HASHLADDER_BINARY_VERIFY_FAILED');
   return decoded;
 }

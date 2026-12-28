@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../../../entity/state-clone';
 import { describe, expect, test } from 'bun:test';
 
 import { applyAccountTxToMutableReplica } from '../../../../account/tx/apply';
@@ -127,13 +128,7 @@ describe('settlement collateral protection and post-upsert update guards', () =>
       account.state.settlementWorkspace = { ...base, workspaceHash, ...patch };
       const state = makeState(LEFT, 100);
       openWritableEntityAccounts(state).set(RIGHT, account);
-      await expect(
-        handleSettleUpdate(
-          state,
-          { type: 'settle_update', data: { counterpartyEntityId: RIGHT, ops } },
-          createEmptyEnv('settle-update-post-upsert') as never,
-        ),
-      ).rejects.toBeInstanceOf(FailureDispositionError);
+      await expect((async () => handleSettleUpdate(createEntityFrameCandidateState(state), { type: 'settle_update', data: { counterpartyEntityId: RIGHT, ops } }, createEmptyEnv('settle-update-post-upsert') as never))()).rejects.toBeInstanceOf(FailureDispositionError);
       expect(account.mempool).toHaveLength(0);
     }
   });

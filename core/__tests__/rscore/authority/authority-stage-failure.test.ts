@@ -66,7 +66,7 @@ test('an inadmissible tx rejects cleanly before enqueue when discard succeeds', 
   try {
     await runAccountAuthorityEntityStage(env, {
       ownerEntityId: owner, ownerSignerId: signerId, provider: authority.provider,
-      occurrence: { kind: 'runtime-input', inputIndex: 0 }, deferProposal: false,
+      occurrence: { kind: 'runtime-input', inputIndex: 0 },
     }, async () => {
       const stage = env.accountAuthorityEntityStage;
       if (!stage) throw new Error('ACCOUNT_AUTHORITY_STAGE_MISSING');
@@ -75,7 +75,7 @@ test('an inadmissible tx rejects cleanly before enqueue when discard succeeds', 
         entityTxs: [], accounts: state.accounts,
         accountForWrite: id => getEntityAccountForWrite(state.accounts, id),
         createInboundAccount: input => {
-          const resolution = resolveInboundAccount(state, input, Boolean(accountInputAck(input)), Boolean(accountInputProposal(input)), entityTokenUsdAnchors(state.config.jurisdiction));
+          const resolution = resolveInboundAccount(state, input);
           return { account: resolution.account,
             clauseEvaluator: requireAccountClauseEvaluatorAddress(context, resolution.account.state) };
         },

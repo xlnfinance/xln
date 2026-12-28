@@ -1,19 +1,17 @@
-import { haltRuntimeFailure } from "../../../protocol/errors/failure-taxonomy";
-
 import { addMessage } from '../../frame-events';
 import {
   applySignerEntityExternalWalletDelta,
   applySignerEntityExternalWalletSnapshot,
 } from '../../auth/signer-wallet';
-import { applyKnownHtlcSecret } from '../j-events-htlc';
 import { applyDebtCreated, applyDebtEnforced, applyDebtForgiven } from './debt';
 import type { FinalizedJEventContext } from '../j-events';
 import type { JurisdictionEvent } from '../../../types/jurisdiction-events';
 import type { EntityCandidateEffect, EntityState } from '../../types';
 
-const displayTokenAmount = (tokenId: number, amount: unknown): string => {
-  return `${BigInt(amount as string | number | bigint).toString()} raw units of token #${tokenId}`;
-};
+type JEventOf<T extends JurisdictionEvent['type']> = Extract<JurisdictionEvent, { type: T }>;
+
+const displayTokenAmount = (tokenId: number, amount: string): string =>
+  `${BigInt(amount)} raw units of token #${tokenId}`;
 
 /**
  * Whether another record of this transaction already names this growth of the reserve. The watcher delivers only events
@@ -57,37 +55,26 @@ export const reserveReceivedEvents = (
   return [{ kind: 'runtimeEvent', eventName: 'ReserveReceived', data: { entityId: state.entityId, tokenId, amount, txHash } }];
 };
 
-export const applyReserveUpdatedJEvent = (context: FinalizedJEventContext): void => {
-  const { entityState, newState, event, blockNumber, transactionHash } = context;
-  if (event.type !== 'ReserveUpdated') {
-    throw haltRuntimeFailure("J_EVENT_RESERVE_ROUTE_MISMATCH", `J_EVENT_RESERVE_ROUTE_MISMATCH:${event.type}`);
-  }
-  const tokenId = Number(event.data.tokenId);
-  if (String(event.data.entity).toLowerCase() === entityState.entityId.toLowerCase()) {
-    newState.reserves.set(
-      tokenId,
-      BigInt(event.data.newBalance as string | number | bigint),
-    );
-  }
+export const applyReserveUpdatedJEvent = (
+  { newState, blockNumber, transactionHash }: FinalizedJEventContext,
+  { data: { entity, tokenId, newBalance } }: JEventOf<'ReserveUpdated'>,
+): void => {
+  if (entity.toLowerCase() === newState.entityId.toLowerCase()) newState.reserves.set(tokenId, BigInt(newBalance));
   addMessage(
     newState,
-    `📊 RESERVE: ${displayTokenAmount(tokenId, event.data.newBalance)} | ` +
+    `📊 RESERVE: ${displayTokenAmount(tokenId, newBalance)} | ` +
     `Block ${blockNumber} | Tx ${transactionHash.slice(0, 10)}...`,
   );
 };
 
-export const applyExternalWalletJEvent = (context: FinalizedJEventContext): void => {
-  const { entityState, newState, event, blockNumber, transactionHash } = context;
-  if (event.type !== 'ExternalWalletSnapshot' && event.type !== 'ExternalWalletDelta') {
-    throw haltRuntimeFailure("J_EVENT_EXTERNAL_WALLET_ROUTE_MISMATCH", `J_EVENT_EXTERNAL_WALLET_ROUTE_MISMATCH:${event.type}`);
-  }
-  if (String(event.data.entityId).toLowerCase() !== entityState.entityId.toLowerCase()) {
-    return;
-  }
-  const owner = event.type === 'ExternalWalletSnapshot'
-    ? applySignerEntityExternalWalletSnapshot(newState, event, blockNumber, transactionHash)
-    : applySignerEntityExternalWalletDelta(newState, event, blockNumber, transactionHash);
-  const kind = event.type === 'ExternalWalletSnapshot' ? 'snapshot' : 'delta';
+export const applyExternalWalletJEvent = (
+  { newState, blockNumber, transactionHash }: FinalizedJEventContext,
+  event: JEventOf<'ExternalWalletSnapshot' | 'ExternalWalletDelta'>,
+): void => {
+  if (event.data.entityId.toLowerCase() !== newState.entityId.toLowerCase()) return;
+  const [kind, owner] = event.type === 'ExternalWalletSnapshot'
+    ? ['snapshot', applySignerEntityExternalWalletSnapshot(newState, event, blockNumber, transactionHash)]
+    : ['delta', applySignerEntityExternalWalletDelta(newState, event, blockNumber, transactionHash)];
   addMessage(
     newState,
     `💼 EXTERNAL: ${owner.slice(0, 10)} ${kind} | Block ${blockNumber} | ` +
@@ -95,55 +82,26 @@ export const applyExternalWalletJEvent = (context: FinalizedJEventContext): void
   );
 };
 
-export const applySecretRevealedJEvent = (context: FinalizedJEventContext): void => {
-  const { newState, event, blockNumber, accountTxs, bookIntentSlot } = context;
-  if (event.type !== 'SecretRevealed') {
-    throw haltRuntimeFailure("J_EVENT_SECRET_ROUTE_MISMATCH", `J_EVENT_SECRET_ROUTE_MISMATCH:${event.type}`);
-  }
-  applyKnownHtlcSecret(
-    newState,
-    accountTxs,
-    String(event.data.hashlock),
-    String(event.data.secret),
-    blockNumber,
-    bookIntentSlot,
-  );
-};
-
-export const applyDebtJEvent = (context: FinalizedJEventContext): void => {
-  const { newState, event, blockNumber } = context;
+export const applyDebtJEvent = (
+  { newState, blockNumber }: FinalizedJEventContext,
+  event: JEventOf<'DebtCreated' | 'DebtEnforced' | 'DebtForgiven'>,
+): void => {
+  const { debtor, creditor, tokenId } = event.data;
+  const [from, to] = [debtor.slice(-8), creditor.slice(-8)];
   if (event.type === 'DebtCreated') {
-    const { debtor, creditor, tokenId, amount } = event.data;
     applyDebtCreated(newState, event);
-    addMessage(
-      newState,
-      `🔴 DEBT: ${String(debtor).slice(-8)} owes ` +
-      `${displayTokenAmount(Number(tokenId), amount)} ` +
-      `to ${String(creditor).slice(-8)} | Block ${blockNumber}`,
-    );
-    return;
-  }
-  if (event.type === 'DebtEnforced') {
-    const { creditor, tokenId, amountPaid } = event.data;
+    const owed = displayTokenAmount(tokenId, event.data.amount);
+    addMessage(newState, `🔴 DEBT: ${from} owes ${owed} to ${to} | Block ${blockNumber}`);
+  } else if (event.type === 'DebtEnforced') {
     applyDebtEnforced(newState, event);
-    addMessage(
-      newState,
-      `✅ DEBT PAID: ${displayTokenAmount(Number(tokenId), amountPaid)} to ` +
-      `${String(creditor).slice(-8)} | ` +
-      `Block ${blockNumber}`,
-    );
-    return;
-  }
-  if (event.type === 'DebtForgiven') {
-    const { debtor, creditor, tokenId, amountForgiven, debtIndex } = event.data;
+    const paid = displayTokenAmount(tokenId, event.data.amountPaid);
+    addMessage(newState, `✅ DEBT PAID: ${paid} to ${to} | Block ${blockNumber}`);
+  } else {
     applyDebtForgiven(newState, event);
+    const forgiven = displayTokenAmount(tokenId, event.data.amountForgiven);
     addMessage(
       newState,
-      `🩶 DEBT FORGIVEN: ${displayTokenAmount(Number(tokenId), amountForgiven)} between ` +
-      `${String(debtor).slice(-8)} ` +
-      `and ${String(creditor).slice(-8)} | Block ${blockNumber} · debt #${debtIndex}`,
+      `🩶 DEBT FORGIVEN: ${forgiven} between ${from} and ${to} | Block ${blockNumber} · debt #${event.data.debtIndex}`,
     );
-    return;
   }
-  throw haltRuntimeFailure("J_EVENT_DEBT_ROUTE_MISMATCH", `J_EVENT_DEBT_ROUTE_MISMATCH:${event.type}`);
 };

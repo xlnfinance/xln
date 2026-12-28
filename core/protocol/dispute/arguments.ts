@@ -8,7 +8,6 @@ import {
   J_BATCH_CONTRACT_LIMITS,
   type OptionalDisputeArgumentWarning,
 } from '../../jurisdiction/machine/batch';
-export type DisputeArgumentSide = 'left' | 'right';
 
 export type SwapFillArg = Readonly<{
   give: bigint;
@@ -115,40 +114,27 @@ export function buildDisputeArgumentsFromState(account: AccountReplica): {
   rightArguments: string;
   warnings: readonly OptionalDisputeArgumentWarning[];
 } {
-  const { left: leftSwapFills, right: rightSwapFills } = plannedSwapFills(account);
-  let leftSwapIndex = 0;
-  let rightSwapIndex = 0;
+  const fills = plannedSwapFills(account);
+  const batches = buildCanonicalProofBatches(account);
   // Solidity restarts its counterparty-owned swap indexes in every clause.
   // Keep a 1:1 positional slot for every canonical batch so a pull/loan batch
   // never shifts a later clause's index; trim only trailing empty slots so
   // canonical proofs without trailing arg-bearing subcontracts stay byte-identical.
-  const argumentsByClause = buildCanonicalProofBatches(account).map(batch => {
-    const leftCount = batch.swaps.filter(swap => (swap.flags & 1) === 0).length;
-    const rightCount = batch.swaps.length - leftCount;
-    const leftFills = leftSwapFills.slice(leftSwapIndex, leftSwapIndex + leftCount);
-    const rightFills = rightSwapFills.slice(rightSwapIndex, rightSwapIndex + rightCount);
-    leftSwapIndex += leftCount;
-    rightSwapIndex += rightCount;
-    return {
-      left: batch.swaps.length > 0 ? encodeClauseEvaluatorArgs(leftFills) : '0x',
-      right: batch.swaps.length > 0 ? encodeClauseEvaluatorArgs(rightFills) : '0x',
-    };
-  });
-  const wrapTrimmed = (entries: string[]): string => {
-    const trimmed = [...entries];
-    while (trimmed.length > 0 && trimmed[trimmed.length - 1] === '0x') {
-      trimmed.pop();
-    }
-    return trimmed.length === 0 ? '0x' : wrapTransformerArgs(trimmed);
+  const argumentsOf = (side: 'left' | 'right') => {
+    if (!hasArgumentData(fills[side])) return sanitizeOptionalDisputeArgument('0x', `dispute.state.${side}`);
+    let next = 0;
+    const slots = batches.map(({ swaps }) => {
+      if (swaps.length === 0) return '0x';
+      const first = next;
+      // A side fills the orders that the other side made.
+      next += swaps.filter(swap => ((swap.flags & 1) === 0) === (side === 'left')).length;
+      return encodeClauseEvaluatorArgs(fills[side].slice(first, next));
+    });
+    while (slots.at(-1) === '0x') slots.pop();
+    return sanitizeOptionalDisputeArgument(wrapTransformerArgs(slots), `dispute.state.${side}`);
   };
-  const left = sanitizeOptionalDisputeArgument(
-    hasArgumentData(leftSwapFills) ? wrapTrimmed(argumentsByClause.map(args => args.left)) : '0x',
-    'dispute.state.left',
-  );
-  const right = sanitizeOptionalDisputeArgument(
-    hasArgumentData(rightSwapFills) ? wrapTrimmed(argumentsByClause.map(args => args.right)) : '0x',
-    'dispute.state.right',
-  );
+  const left = argumentsOf('left');
+  const right = argumentsOf('right');
   return {
     leftArguments: left.value,
     rightArguments: right.value,

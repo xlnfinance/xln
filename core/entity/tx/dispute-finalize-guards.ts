@@ -1,3 +1,4 @@
+import type { AccountReplica } from '../../types/account';
 import type { EntityState } from '../types';
 import type { EntityRuntimeContext } from '../runtime-context';
 import {
@@ -14,23 +15,24 @@ import { hashProofBodyStruct } from '../../protocol/dispute/proof-builder';
 import { getJurisdictionStackId } from '../../jurisdiction/machine/jurisdiction-stack';
 import { ladderHashForPull, routeLegOfRegistrySlot } from '../../protocol/htlc/registry-slot';
 
-const normalizeCounterpartyId = (value: unknown): string => String(value || '').trim().toLowerCase();
+type JBatchState = NonNullable<EntityState['jBatchState']>;
+type Deposits = JBatch['reserveToCollateral'];
 
-export function scrubDisputeFinalizationsForCounterparty(
-  batch: JBatch | null | undefined,
-  counterpartyEntityId: unknown,
-): number {
-  if (!batch || !Array.isArray(batch.disputeFinalizations) || batch.disputeFinalizations.length === 0) {
-    return 0;
-  }
-  const counterpartyId = normalizeCounterpartyId(counterpartyEntityId);
-  if (!counterpartyId) return 0;
-  const before = batch.disputeFinalizations.length;
-  batch.disputeFinalizations = batch.disputeFinalizations.filter(
-    (entry) => normalizeCounterpartyId(entry?.counterentity) !== counterpartyId,
-  );
-  return before - batch.disputeFinalizations.length;
-}
+const lower = (id: string): string => id.toLowerCase();
+
+/** Takes the matching operations out of one queue and returns how many there were. */
+const removeOps = <T>(ops: T[], matches: (op: T) => boolean): number => {
+  const kept = ops.filter(op => !matches(op));
+  const removed = ops.length - kept.length;
+  if (removed > 0) ops.splice(0, ops.length, ...kept);
+  return removed;
+};
+
+const removeOpsAgainst = <T extends { counterentity: string }>(ops: T[], peer: string): number =>
+  removeOps(ops, op => lower(op.counterentity) === lower(peer));
+
+export const scrubDisputeFinalizationsForCounterparty = (batch: JBatch, peer: string): number =>
+  removeOpsAgainst(batch.disputeFinalizations, peer);
 
 /**
  * Once either party starts an Account dispute, every queued start for that
@@ -38,49 +40,16 @@ export function scrubDisputeFinalizationsForCounterparty(
  * registrations are independent public evidence and MUST remain untouched:
  * their later financial meaning is decided only by a signed Pull and timestamp.
  */
-export function scrubDisputeStartsForCounterparty(
-  batch: JBatch | null | undefined,
-  counterpartyEntityId: unknown,
-): number {
-  if (!batch) return 0;
-  const counterpartyId = normalizeCounterpartyId(counterpartyEntityId);
-  if (!counterpartyId) return 0;
-  const startsBefore = batch.disputeStarts.length;
-  batch.disputeStarts = batch.disputeStarts.filter(
-    start => normalizeCounterpartyId(start.counterentity) !== counterpartyId,
-  );
-  return startsBefore - batch.disputeStarts.length;
-}
+export const scrubDisputeStartsForCounterparty = (batch: JBatch, peer: string): number =>
+  removeOpsAgainst(batch.disputeStarts, peer);
 
 /** Remove counter-proof responses that cannot bind to the authoritative start. */
-export function scrubCounterDisputesForActiveStart(
-  batch: JBatch | null | undefined,
-  counterpartyEntityId: unknown,
-  activeInitialProofbodyHash: unknown,
-): number {
-  if (!batch) return 0;
-  const counterpartyId = normalizeCounterpartyId(counterpartyEntityId);
-  const initialHash = String(activeInitialProofbodyHash || '').toLowerCase();
-  const before = batch.counterDisputes.length;
-  batch.counterDisputes = batch.counterDisputes.filter(item => !(
-    normalizeCounterpartyId(item.counterentity) === counterpartyId
-    && item.initialProofbodyHash.toLowerCase() !== initialHash
-  ));
-  return before - batch.counterDisputes.length;
-}
+const scrubCounterDisputesForActiveStart = (batch: JBatch, peer: string, initialProofbodyHash: string): number =>
+  removeOps(batch.counterDisputes, op =>
+    lower(op.counterentity) === lower(peer) && lower(op.initialProofbodyHash) !== lower(initialProofbodyHash));
 
-export function scrubCounterDisputesForCounterparty(
-  batch: JBatch | null | undefined,
-  counterpartyEntityId: unknown,
-): number {
-  if (!batch) return 0;
-  const counterpartyId = normalizeCounterpartyId(counterpartyEntityId);
-  const before = batch.counterDisputes.length;
-  batch.counterDisputes = batch.counterDisputes.filter(
-    item => normalizeCounterpartyId(item.counterentity) !== counterpartyId,
-  );
-  return before - batch.counterDisputes.length;
-}
+export const scrubCounterDisputesForCounterparty = (batch: JBatch, peer: string): number =>
+  removeOpsAgainst(batch.counterDisputes, peer);
 
 /**
  * An observed counter-proof does not invalidate a strictly better queued
@@ -88,34 +57,24 @@ export function scrubCounterDisputesForCounterparty(
  * Exact retries are harmless in an immutable sent batch (and may still own its
  * Hanko ACK), but are redundant in editable/recovery queues.
  */
-export function scrubOpsSupersededByObservedCounter(
-  batch: JBatch | null | undefined,
-  counterpartyEntityId: unknown,
+export const scrubOpsSupersededByObservedCounter = (
+  batch: JBatch,
+  peer: string,
   observedNonce: number,
   observedProposerIsLeft: boolean,
   observedProofbodyHash: string,
   preserveExact: boolean,
-): number {
-  if (!batch) return 0;
-  const counterpartyId = normalizeCounterpartyId(counterpartyEntityId);
-  const observedHash = observedProofbodyHash.toLowerCase();
-  const before = batch.counterDisputes.length + batch.disputeFinalizations.length;
+): number => {
+  const isSuperseded = (op: JBatch['counterDisputes'][number]): boolean => {
+    if (op.counterNonce !== observedNonce) return op.counterNonce < observedNonce;
+    if (op.proposerIsLeft !== observedProposerIsLeft) return observedProposerIsLeft;
+    return !preserveExact || lower(hashProofBodyStruct(op.counterProofbody)) !== lower(observedProofbodyHash);
+  };
   // From now on the chain closes this dispute only with the registered proof.
-  batch.disputeFinalizations = batch.disputeFinalizations.filter(item =>
-    normalizeCounterpartyId(item.counterentity) !== counterpartyId
-    || (item.finalNonce === observedNonce && item.proposerIsLeft === observedProposerIsLeft));
-  batch.counterDisputes = batch.counterDisputes.filter(item => {
-    if (normalizeCounterpartyId(item.counterentity) !== counterpartyId) return true;
-    if (item.counterNonce > observedNonce) return true;
-    if (item.counterNonce < observedNonce) return false;
-    if (item.proposerIsLeft !== observedProposerIsLeft) {
-      return item.proposerIsLeft && !observedProposerIsLeft;
-    }
-    const exact = hashProofBodyStruct(item.counterProofbody).toLowerCase() === observedHash;
-    return preserveExact && exact;
-  });
-  return before - batch.counterDisputes.length - batch.disputeFinalizations.length;
-}
+  return removeOps(batch.disputeFinalizations, op => lower(op.counterentity) === lower(peer)
+      && (op.finalNonce !== observedNonce || op.proposerIsLeft !== observedProposerIsLeft))
+    + removeOps(batch.counterDisputes, op => lower(op.counterentity) === lower(peer) && isSuperseded(op));
+};
 
 /**
  * The contract accepts a Source write with or without a dispute, but once this
@@ -131,78 +90,48 @@ export function scrubSourceHashLadderRegistrationsForCounterparty(
   const stackId = getJurisdictionStackId(state.config.jurisdiction);
   const routes = [...(state.crossJurisdictionSwaps?.values() ?? [])].filter(route =>
     route.source.counterpartyEntityId.toLowerCase() === self && route.source.entityId.toLowerCase() === counterparty);
-  const before = batch.hashLadderRegistrations.length;
-  batch.hashLadderRegistrations = batch.hashLadderRegistrations.filter(registration => {
+  return removeOps(batch.hashLadderRegistrations, registration => {
     const ladderHash = ladderHashForPull(registration);
-    return !routes.some(route => routeLegOfRegistrySlot(route, stackId, ladderHash) === 'source');
+    return routes.some(route => routeLegOfRegistrySlot(route, stackId, ladderHash) === 'source');
   });
-  return before - batch.hashLadderRegistrations.length;
 }
-
-type Deposits = JBatch['reserveToCollateral'];
 
 const peerOfSelf = (self: string, left: string, right: string): string | undefined => {
   const [a, b] = [left.toLowerCase(), right.toLowerCase()];
   return a === self ? b : b === self ? a : undefined;
 };
 
-const scrubExpiredCounterDisputes = (
-  batch: JBatch,
-  state: EntityState,
-  requireObservedOnChain = false,
-): number => {
-  const before = batch.counterDisputes.length;
-  batch.counterDisputes = batch.counterDisputes.filter(({ counterentity }) => {
-    const account = state.accounts.get(counterentity.toLowerCase());
-    if (requireObservedOnChain) {
-      if (!account) return true;
-      const active = account.activeDispute;
-      if (!active) return false;
-      if (active.observedOnChain !== true || active.disputeTimeout <= 0) return true;
-      return state.timestamp < Number(active.disputeTimeout) * 1000;
-    }
-    const timeout = account?.activeDispute?.disputeTimeout;
-    return timeout !== undefined && state.timestamp < Number(timeout) * 1000;
-  });
-  return before - batch.counterDisputes.length;
+type AccountOpMatch = {
+  settles: (peer: string | undefined, nonce: number) => boolean;
+  deposits: (peer: string | undefined) => boolean;
 };
 
-/**
- * Scrub collateralToReserve, settlements, and (when `includeDeposits` is true)
- * reserveToCollateral targeting `counterpartyEntityId`. When `maxNonce` is set,
- * only nonce-bound withdrawals/settlements with `op.nonce <= maxNonce` are dropped.
- */
-export function scrubSettlementOpsForCounterparty(
-  batch: JBatch | null | undefined,
-  selfEntityId: string,
-  counterpartyEntityId: unknown,
-  options: { maxNonce?: number; includeDeposits?: boolean } = {},
-): { removed: number; droppedDeposits: Deposits } {
+/** Takes withdrawals, settlements and deposits of matching Accounts out. `removed` counts the deposits too. */
+const removeAccountOps = (
+  batch: JBatch,
+  entityId: string,
+  { settles, deposits }: AccountOpMatch,
+): { removed: number; droppedDeposits: Deposits } => {
+  const self = lower(entityId);
   const droppedDeposits: Deposits = [];
-  if (!batch) return { removed: 0, droppedDeposits };
-  const self = normalizeCounterpartyId(selfEntityId);
-  const counterparty = normalizeCounterpartyId(counterpartyEntityId);
-  if (!self || !counterparty) return { removed: 0, droppedDeposits };
-  const { maxNonce, includeDeposits = false } = options;
-  const matchesNonce = (nonce: number): boolean => maxNonce === undefined || nonce <= maxNonce;
-  const c2rBefore = batch.collateralToReserve.length;
-  batch.collateralToReserve = batch.collateralToReserve.filter(op =>
-    !(normalizeCounterpartyId(op.counterparty) === counterparty && matchesNonce(op.nonce)));
-  const settlementsBefore = batch.settlements.length;
-  batch.settlements = batch.settlements.filter(op =>
-    !(peerOfSelf(self, op.leftEntity, op.rightEntity) === counterparty && matchesNonce(op.nonce)));
-  if (includeDeposits) {
-    batch.reserveToCollateral = filterDeposits(batch.reserveToCollateral, (op, pair) => {
-      const refused = peerOfSelf(self, op.receivingEntity, pair.entity) === counterparty;
-      if (refused) droppedDeposits.push({ ...op, pairs: [pair] });
-      return !refused;
-    });
-  }
-  const removed = (c2rBefore - batch.collateralToReserve.length)
-    + (settlementsBefore - batch.settlements.length)
-    + droppedDeposits.length;
+  batch.reserveToCollateral = filterDeposits(batch.reserveToCollateral, (op, pair) => {
+    const matches = deposits(peerOfSelf(self, op.receivingEntity, pair.entity));
+    if (matches) droppedDeposits.push({ ...op, pairs: [pair] });
+    return !matches;
+  });
+  const removed = droppedDeposits.length
+    + removeOps(batch.collateralToReserve, op => settles(lower(op.counterparty), op.nonce))
+    + removeOps(batch.settlements, op => settles(peerOfSelf(self, op.leftEntity, op.rightEntity), op.nonce));
   return { removed, droppedDeposits };
-}
+};
+
+/** Withdrawals and settlements with this peer up to `maxNonce`; a settled nonce or a finished dispute uses them up. */
+export const scrubSettlementOpsForCounterparty = (
+  batch: JBatch, entityId: string, counterpartyId: string, maxNonce: number,
+): number => removeAccountOps(batch, entityId, {
+  settles: (peer, nonce) => peer === lower(counterpartyId) && nonce <= maxNonce,
+  deposits: () => false,
+}).removed;
 
 /** The operations left the queue, so the Hub may serve these requests again. */
 export const releaseSubmittedDeposits = (env: EntityRuntimeContext, state: EntityState, deposits: Deposits): void => {
@@ -215,30 +144,30 @@ export const releaseSubmittedDeposits = (env: EntityRuntimeContext, state: Entit
   }
 };
 
-type RefusedBatchPredicate = {
-  inDispute: (peer: string | undefined) => boolean;
-  settles: (peer: string | undefined, nonce: number) => boolean;
-  self: string;
+/** An open dispute with this peer; with `confirmed`, only one that the chain has reported. */
+const inDispute = (state: EntityState, peer: string | undefined, confirmed: boolean): boolean => {
+  const active = peer === undefined ? undefined : state.accounts.get(peer)?.activeDispute;
+  return active !== undefined && (!confirmed || active.observedOnChain === true);
 };
 
-const makeRefusedBatchPredicate = (
-  state: EntityState,
-  requireObservedOnChain = false,
-): RefusedBatchPredicate => {
-  const self = state.entityId.toLowerCase();
-  const inDispute = (peer: string | undefined): boolean => {
-    if (peer === undefined) return false;
-    const active = state.accounts.get(peer)?.activeDispute;
-    return active !== undefined && (!requireObservedOnChain || active.observedOnChain === true);
-  };
-  const settles = (peer: string | undefined, nonce: number): boolean => {
-    if (inDispute(peer)) return false;
-    if (peer === undefined) return true;
-    const account = state.accounts.get(peer);
-    const settled = Math.max(account?.state.jNonce ?? 0, account?.shadow.observedSettledNonce ?? 0);
-    return nonce > settled;
-  };
-  return { inDispute, settles, self };
+/** The highest settlement nonce of the Account that the chain is known to have used, whether or not both sides claimed it. */
+export const lastSettledNonce = (account: AccountReplica | undefined): number =>
+  Math.max(account?.state.jNonce ?? 0, account?.shadow.observedSettledNonce ?? 0);
+
+const refusedAccountOps = (state: EntityState, confirmed: boolean): AccountOpMatch => ({
+  settles: (peer, nonce) => inDispute(state, peer, confirmed)
+    || (peer !== undefined && nonce <= lastSettledNonce(state.accounts.get(peer))),
+  deposits: peer => inDispute(state, peer, confirmed),
+});
+
+/** An answer is refused from T, or without an open dispute. With `confirmed`, only what the chain reported decides. */
+const isRefusedCounter = (state: EntityState, counterentity: string, confirmed: boolean): boolean => {
+  const account = state.accounts.get(lower(counterentity));
+  if (!account && confirmed) return false;
+  const active = account?.activeDispute;
+  if (!active) return true;
+  if (confirmed && (active.observedOnChain !== true || active.disputeTimeout <= 0)) return false;
+  return state.timestamp >= Number(active.disputeTimeout) * 1000;
 };
 
 /**
@@ -251,53 +180,85 @@ export const chainRefusesSettlement = (
   nonce: number,
   deposit?: { receivingEntityId?: string; counterpartyId: string },
 ): boolean => {
-  const { inDispute, settles, self } = makeRefusedBatchPredicate(state);
-  return !settles(counterpartyId, nonce)
-    || (deposit !== undefined && inDispute(peerOfSelf(self, deposit.receivingEntityId ?? self, deposit.counterpartyId)));
+  const refused = refusedAccountOps(state, false);
+  const self = lower(state.entityId);
+  return refused.settles(counterpartyId, nonce)
+    || (deposit !== undefined
+      && refused.deposits(peerOfSelf(self, deposit.receivingEntityId ?? self, deposit.counterpartyId)));
 };
 
-const dropRefusedOpsFromBatch = (
+type ChainConfirmation = Readonly<{ confirmedCounters: boolean; confirmedDisputes: boolean }>;
+
+const removeRefusedOps = (
   batch: JBatch,
   state: EntityState,
-  pred: RefusedBatchPredicate,
-  droppedDeposits: Deposits,
-  preserveUnconfirmedCounters = false,
-): number => {
-  const expiredCounters = scrubExpiredCounterDisputes(batch, state, preserveUnconfirmedCounters);
-  const { collateralToReserve, settlements, reserveToCollateral } = batch;
-  batch.collateralToReserve = collateralToReserve.filter(op => pred.settles(op.counterparty.toLowerCase(), op.nonce));
-  batch.settlements = settlements.filter(op => pred.settles(peerOfSelf(pred.self, op.leftEntity, op.rightEntity), op.nonce));
-  batch.reserveToCollateral = filterDeposits(reserveToCollateral, (op, pair) => {
-    const refused = pred.inDispute(peerOfSelf(pred.self, op.receivingEntity, pair.entity));
-    if (refused) droppedDeposits.push({ ...op, pairs: [pair] });
-    return !refused;
-  });
-  return expiredCounters
-    + collateralToReserve.length - batch.collateralToReserve.length
-    + settlements.length - batch.settlements.length;
+  { confirmedCounters, confirmedDisputes }: ChainConfirmation,
+): ReturnType<typeof removeAccountOps> => {
+  const counters = removeOps(
+    batch.counterDisputes, ({ counterentity }) => isRefusedCounter(state, counterentity, confirmedCounters),
+  );
+  const { removed, droppedDeposits } = removeAccountOps(
+    batch, state.entityId, refusedAccountOps(state, confirmedDisputes),
+  );
+  return { removed: counters + removed, droppedDeposits };
+};
+
+const scrubRefusedOps = (
+  env: EntityRuntimeContext, state: EntityState, confirmation: ChainConfirmation,
+) => (batch: JBatch): number => {
+  const { removed, droppedDeposits } = removeRefusedOps(batch, state, confirmation);
+  releaseSubmittedDeposits(env, state, droppedDeposits);
+  return removed;
 };
 
 /** Pure check: true when a non-quarantined sentBatch holds any op the chain now refuses. */
-export const hasRefusedSentBatchOps = (
-  state: EntityState,
-  jBatchState: EntityState['jBatchState'],
-): boolean => {
-  const sent = jBatchState?.sentBatch;
+export const hasRefusedSentBatchOps = (state: EntityState): boolean => {
+  const sent = state.jBatchState?.sentBatch;
   if (!sent || sent.terminalFailure) return false;
   // An in-flight sentBatch may still be mined before a local DisputeStarted
-  // placeholder lands on chain, so require observedOnChain === true.
-  const pred = makeRefusedBatchPredicate(state, true);
-  const nowSec = Math.floor(state.timestamp / 1000);
-  if (sent.batch.counterDisputes.some(op => {
-    const account = state.accounts.get(op.counterentity.toLowerCase());
-    if (!account) return false;
-    const active = account.activeDispute;
-    return !active || (active.observedOnChain === true && active.disputeTimeout > 0 && nowSec >= active.disputeTimeout);
-  })) return true;
-  if (sent.batch.collateralToReserve.some(op => !pred.settles(op.counterparty.toLowerCase(), op.nonce))) return true;
-  if (sent.batch.settlements.some(op => !pred.settles(peerOfSelf(pred.self, op.leftEntity, op.rightEntity), op.nonce))) return true;
-  return sent.batch.reserveToCollateral.some(op =>
-    op.pairs.some(pair => pred.inDispute(peerOfSelf(pred.self, op.receivingEntity, pair.entity))));
+  // placeholder lands on chain, so only confirmed disputes count.
+  return removeRefusedOps(
+    cloneJBatch(sent.batch), state, { confirmedCounters: true, confirmedDisputes: true },
+  ).removed > 0;
+};
+
+/**
+ * The signed batch can no longer be mined as it is. What `scrub` leaves of it waits to be signed again, apart from the
+ * draft: merging both could exceed the contract limits and reject the authoritative event itself.
+ */
+export const scrubSentBatch = (jBatchState: JBatchState | undefined, scrub: (batch: JBatch) => number): number => {
+  if (!jBatchState?.sentBatch) return 0;
+  const remaining = cloneJBatch(jBatchState.sentBatch.batch);
+  const removed = scrub(remaining);
+  if (removed > 0) supersedeSentBatch(jBatchState, remaining);
+  return removed;
+};
+
+/** Takes operations that the chain has used up out of every batch that waits and, unless it `keepSent`, of the signed one. */
+export const scrubAllBatches = (
+  { jBatchState }: EntityState,
+  keepSent: boolean,
+  scrub: (batch: JBatch) => number,
+): { removedDraft: number; removedSent: number } => {
+  if (!jBatchState) return { removedDraft: 0, removedSent: 0 };
+  const removedDraft = scrub(jBatchState.batch) + editRecoveryBatches(jBatchState, scrub);
+  return { removedDraft, removedSent: keepSent ? 0 : scrubSentBatch(jBatchState, scrub) };
+};
+
+/** A dispute refuses every deposit, withdrawal and settlement of its Account, and every start but the one that opened it. */
+export const scrubOpsRefusedByStart = (
+  env: EntityRuntimeContext, state: EntityState, batch: JBatch, peer: string, initialProofbodyHash: string,
+): number => {
+  const ofPeer = (other: string | undefined): boolean => other === lower(peer);
+  const { removed, droppedDeposits } = removeAccountOps(batch, state.entityId, { settles: ofPeer, deposits: ofPeer });
+  releaseSubmittedDeposits(env, state, droppedDeposits);
+  return removed
+    + scrubDisputeStartsForCounterparty(batch, peer)
+    + scrubCounterDisputesForActiveStart(batch, peer, initialProofbodyHash);
+};
+
+const reportRefusedOps = (state: EntityState, dropped: number): void => {
+  if (dropped > 0) addMessage(state, `❌ ${dropped} queued on-chain operation(s) dropped: the chain refuses them now`);
 };
 
 /**
@@ -305,24 +266,14 @@ export const hasRefusedSentBatchOps = (
  * (expired counterDispute, disputed account deposit/settlement, or consumed settlement nonce).
  * Leaves healthy sentBatches and quarantined terminalFailure batches untouched.
  */
-export const scrubRefusedSentBatch = (
-  env: EntityRuntimeContext,
-  state: EntityState,
-  jBatchState: NonNullable<EntityState['jBatchState']>,
-): number => {
-  const sent = jBatchState.sentBatch;
+export const scrubRefusedSentBatch = (env: EntityRuntimeContext, state: EntityState): number => {
   // Only a chain refusal can supersede a sent batch. Its replacement must
   // respect local disputes too, while preserving unconfirmed counters.
-  if (!sent || !hasRefusedSentBatchOps(state, jBatchState)) return 0;
-  const pred = makeRefusedBatchPredicate(state);
-  const droppedDeposits: Deposits = [];
-  const remainingBatch = cloneJBatch(sent.batch);
-  const droppedNonDeposits = dropRefusedOpsFromBatch(remainingBatch, state, pred, droppedDeposits, true);
-  const dropped = droppedNonDeposits + droppedDeposits.length;
-  if (dropped === 0) return 0;
-  supersedeSentBatch(jBatchState, remainingBatch);
-  releaseSubmittedDeposits(env, state, droppedDeposits);
-  addMessage(state, `❌ ${dropped} queued on-chain operation(s) dropped: the chain refuses them now`);
+  if (!hasRefusedSentBatchOps(state)) return 0;
+  const dropped = scrubSentBatch(
+    state.jBatchState, scrubRefusedOps(env, state, { confirmedCounters: true, confirmedDisputes: false }),
+  );
+  reportRefusedOps(state, dropped);
   return dropped;
 };
 
@@ -331,17 +282,10 @@ export const scrubRefusedSentBatch = (
  * on every retry, and a peer can cause it at will: from T an answer is late, an open dispute refuses deposits and
  * settlements of its Account, and a settlement nonce counts once.
  */
-export const dropRefusedOps = (
-  env: EntityRuntimeContext,
-  state: EntityState,
-  jBatchState: NonNullable<EntityState['jBatchState']>,
-): void => {
-  const pred = makeRefusedBatchPredicate(state);
-  const droppedDeposits: Deposits = [];
-  const drop = (batch: JBatch): number => dropRefusedOpsFromBatch(batch, state, pred, droppedDeposits);
-  let dropped = drop(jBatchState.batch) + editRecoveryBatches(jBatchState, drop);
-  dropped += droppedDeposits.length;
-  releaseSubmittedDeposits(env, state, droppedDeposits);
-  if (dropped > 0) addMessage(state, `❌ ${dropped} queued on-chain operation(s) dropped: the chain refuses them now`);
-  scrubRefusedSentBatch(env, state, jBatchState);
+export const dropRefusedOps = (env: EntityRuntimeContext, state: EntityState): void => {
+  const { removedDraft } = scrubAllBatches(
+    state, true, scrubRefusedOps(env, state, { confirmedCounters: false, confirmedDisputes: false }),
+  );
+  reportRefusedOps(state, removedDraft);
+  scrubRefusedSentBatch(env, state);
 };

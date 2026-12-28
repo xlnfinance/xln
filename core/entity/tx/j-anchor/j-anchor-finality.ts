@@ -30,7 +30,6 @@ import { haltRuntimeFailure, rejectFailure } from '../../../protocol/errors/fail
 import { encodeCanonicalConsensusBytes } from '../../../protocol/serialization/binary-codec';
 import { getEntityLeaderState } from '../../consensus/leader';
 import { isSingleSignerEntity } from '../../consensus/replica-validation';
-import { prepareEntityTxState } from '../../state-clone';
 
 export type { JHistoryAnchorValues };
 
@@ -87,16 +86,13 @@ export const getJAnchorLocalRefusal = (state: EntityState): string | null => {
  * reproduce the signed root is never committed. Debts stay on full history
  * (identity/provenance is history-only), so any debt fails closed.
  */
-export const applyJHistoryAnchor = (input: {
-  entityState: EntityState;
-  state: EntityState;
-  env: EntityRuntimeContext;
-  validated: Extract<JHistoryAnchorClaimValidationResult, { ok: true }>;
-  signature: string;
-  values: JHistoryAnchorValues;
-  recomputeValuesRoot: (after: EntityState, tokenCount: bigint) => string;
-}): EntityState => {
-  const { state, values, validated } = input;
+export const applyJHistoryAnchor = (
+  state: EntityState,
+  env: EntityRuntimeContext,
+  validated: Extract<JHistoryAnchorClaimValidationResult, { ok: true }>,
+  signature: string,
+  values: JHistoryAnchorValues,
+): EntityState => {
   const refusal = getJAnchorLocalRefusal(state);
   if (refusal) fail(refusal);
   const jurisdiction = state.config.jurisdiction ?? fail('JURISDICTION_MISSING');
@@ -107,9 +103,6 @@ export const applyJHistoryAnchor = (input: {
   }
 
   const empty = createEmptyCertifiedBoardRegistryState(jurisdiction);
-  if (state.certifiedBoardState && state.certifiedBoardState.boardRegistryRoot !== empty.boardRegistryRoot) {
-    fail('BOARD_REGISTRY_NOT_EMPTY');
-  }
   const { root: boardRegistryRoot, nodes } = buildCarriedBoardRegistry(jurisdiction, values.boardRecords);
   const board = { ...empty, boardRegistryRoot };
 
@@ -147,8 +140,8 @@ export const applyJHistoryAnchor = (input: {
     tipBlockHash: anchor.anchorBlockHash,
     eventHistoryRoot: validated.eventHistoryRoot,
     proposerSignerId: validated.signerId,
-    proposerSignature: input.signature,
-    entityHeight: input.entityState.height + 1,
+    proposerSignature: signature,
+    entityHeight: state.height + 1,
   };
   state.certifiedBoardState = advanceCertifiedBoardFinality(
     board,
@@ -157,9 +150,9 @@ export const applyJHistoryAnchor = (input: {
     anchor.anchorBlockHash,
     validated.eventHistoryRoot,
   );
-  const recomputed = input.recomputeValuesRoot(state, values.tokenCount);
+  const recomputed = buildEntityProvenValuesFromFold(state, jurisdiction, values.tokenCount).root;
   if (recomputed !== anchor.provenValuesRoot) fail('VALUES_ROOT_MISMATCH', `${recomputed}:${anchor.provenValuesRoot}`);
-  cacheCertifiedBoardNodes(input.env, nodes);
+  cacheCertifiedBoardNodes(env, nodes);
   return state;
 };
 
@@ -235,7 +228,6 @@ export const applyJAnchor = (
   entityState: EntityState,
   data: JHistoryAnchorTxData,
   env: EntityRuntimeContext,
-  mutableFrameState = false,
 ): EntityState => {
   const reject = (code: string): never => {
     if (code === 'J_ANCHOR_PROPOSER_SIGNATURE_INVALID') {
@@ -285,14 +277,5 @@ export const applyJAnchor = (
     if (validated.anchor.anchorHeight <= Number(entityState.lastFinalizedJHeight ?? 0)) return entityState;
     return reject('J_ANCHOR_FINALITY_EXISTS');
   }
-  return applyJHistoryAnchor({
-    entityState,
-    state: prepareEntityTxState(entityState, mutableFrameState),
-    env,
-    validated,
-    signature: String(data.signature ?? '').trim().toLowerCase(),
-    values: data.values,
-    recomputeValuesRoot: (after, tokenCount) =>
-      buildEntityProvenValuesFromFold(after, jurisdiction, tokenCount).root,
-  });
+  return applyJHistoryAnchor(entityState, env, validated, String(data.signature ?? '').trim().toLowerCase(), data.values);
 };

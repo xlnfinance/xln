@@ -41,6 +41,7 @@
  * - R2B-7 + Opus R4 P3-3: refused `sentBatch` wake broadcasts immediately, `BoardActivated` skips 24h
  *   refresh hook on disputed account, and `RuntimeWsClient` zeroes ephemeral key on failed `sendHello`.
  */
+import { createEntityFrameCandidateState } from '../../entity/state-clone';
 import { expect, test } from 'bun:test';
 import { Wallet, ethers } from 'ethers';
 import { createEmptyEnv } from '../../runtime';
@@ -375,7 +376,7 @@ test('R2B-2 + Neon P1 #2 + Astra P2 #4: stale post selects fresh stored proof, n
     postSettlementDisputeProof: { nonce: 5, proposerIsLeft: false, proofBodyHash: proof.proofBodyHash, disputeHash: stalePost.disputeHash, rightHanko: stalePost.hanko },
   } as never;
 
-  const prepared = await handlePrepareDispute(makeEntityState(fixture, account, nowSec * 1000), { type: 'prepareDispute', data: { counterpartyEntityId: PEER_ENTITY_ID } }, fixture.env, [], true);
+  const prepared = await handlePrepareDispute(makeEntityState(fixture, account, nowSec * 1000), { type: 'prepareDispute', data: { counterpartyEntityId: PEER_ENTITY_ID } }, fixture.env, { storageChanges: [] });
   expect(prepared.newState.jBatchState?.batch.disputeStarts[0]?.nonce).toBe(4);
   expect(prepared.newState.jBatchState?.batch.disputeStarts[0]?.sig).toBe(freshStored.hanko);
 
@@ -394,7 +395,7 @@ test('R2B-2 + Neon P1 #2 + Astra P2 #4: stale post selects fresh stored proof, n
     ops: [], nonceAtSign: 4,
     postSettlementDisputeProof: { nonce: 5, proposerIsLeft: false, proofBodyHash: proof.proofBodyHash, disputeHash: stalePost.disputeHash, rightHanko: stalePost.hanko },
   } as never;
-  const bothRes = await handleDisputeStart(makeEntityState(fixture, bothStale, nowSec * 1000), { type: 'disputeStart', data: { counterpartyEntityId: PEER_ENTITY_ID } }, fixture.env, [], true);
+  const bothRes = await handleDisputeStart(makeEntityState(fixture, bothStale, nowSec * 1000), { type: 'disputeStart', data: { counterpartyEntityId: PEER_ENTITY_ID } }, fixture.env, { storageChanges: [] });
   expect(bothRes.newState.accounts.get(PEER_ENTITY_ID)?.counterpartyDisputeProofNonce).toBe(4);
 
   // Astra P2 #4: valid Hanko with storedNonce === jNonce MUST return usable: false and keep account active.
@@ -407,7 +408,7 @@ test('R2B-2 + Neon P1 #2 + Astra P2 #4: stale post selects fresh stored proof, n
   equalNonce.counterpartyDisputeHash = freshStored.disputeHash;
   const eqState = makeEntityState(fixture, equalNonce, nowSec * 1000);
   expect(resolveUsableCounterpartyDisputeProof(eqState, equalNonce, PEER_ENTITY_ID, fixture.env).usable).toBe(false);
-  const eqPrepared = await handlePrepareDispute(eqState, { type: 'prepareDispute', data: { counterpartyEntityId: PEER_ENTITY_ID } }, fixture.env, [], true);
+  const eqPrepared = await handlePrepareDispute(eqState, { type: 'prepareDispute', data: { counterpartyEntityId: PEER_ENTITY_ID } }, fixture.env, { storageChanges: [] });
   expect(eqPrepared.newState.accounts.get(PEER_ENTITY_ID)?.status).toBe('active');
 });
 
@@ -438,7 +439,7 @@ test('R2B-5 + Grok P1 + Astra P2 #5: pre-T and post-T skip stale N+1 for fresh N
   };
   // Grok P1: before T, stale post N=5 is skipped for current stored N=4.
   const preTState = makeEntityState(fixtureStale, account, (startSec + 10) * 1000);
-  const preT = selectFinalProof(preTState, preTState, account, PEER_ENTITY_ID, fixtureStale.env);
+  const preT = selectFinalProof(preTState, account, PEER_ENTITY_ID, fixtureStale.env);
   expect(preT?.finalNonce).toBe(4);
   expect(preT?.counterDisputeHash).toBe(freshStored.disputeHash);
   expect(() => verifyCounterProofIdentity(preTState, account, PEER_ENTITY_ID, preT!)).not.toThrow();
@@ -446,14 +447,14 @@ test('R2B-5 + Grok P1 + Astra P2 #5: pre-T and post-T skip stale N+1 for fresh N
   // Unexpired grace N=5 before T IS still selected over stored N=4.
   const fixtureGrace = makeFixture(startSec + 60, true);
   const graceBeforeTState = makeEntityState(fixtureGrace, account, (startSec + 10) * 1000);
-  const graceBeforeT = selectFinalProof(graceBeforeTState, graceBeforeTState, account, PEER_ENTITY_ID, fixtureGrace.env);
+  const graceBeforeT = selectFinalProof(graceBeforeTState, account, PEER_ENTITY_ID, fixtureGrace.env);
   expect(graceBeforeT?.finalNonce).toBe(5);
   expect(graceBeforeT?.counterDisputeHash).toBe(stalePost.disputeHash);
   expect(() => verifyCounterProofIdentity(graceBeforeTState, account, PEER_ENTITY_ID, graceBeforeT!)).not.toThrow();
 
   // At/after T when grace expired: falls back to current stored N=4.
   const afterTState = makeEntityState(fixtureGrace, account, (timeoutSec + 1) * 1000);
-  const afterT = selectFinalProof(afterTState, afterTState, account, PEER_ENTITY_ID, fixtureGrace.env);
+  const afterT = selectFinalProof(afterTState, account, PEER_ENTITY_ID, fixtureGrace.env);
   expect(afterT?.finalNonce).toBe(4);
 
   // Astra P2 #5 / Grok P2: missing counterDisputeHash halts loudly.
@@ -503,7 +504,7 @@ test('R2B-6 (Opus A/B/P2, Neon P0/P1 #3, Astra P1 #1/#2/#3): j_broadcast holds b
     });
   }
   // Neon P0 Trigger 1: direct handleJBroadcast BEFORE dispute-deadline MUST hold back both reserve exits.
-  const held = await handleJBroadcast(state, { type: 'j_broadcast', data: { automatic: true } }, fixture.env);
+  const held = await handleJBroadcast(createEntityFrameCandidateState(state), { type: 'j_broadcast', data: { automatic: true } }, fixture.env);
   expect(held.jOutputs ?? []).toHaveLength(0);
 
   // Opus A / Astra P1 #2: both hooks fire in one wake; B claims the single slot, A's reserve stays in draft
@@ -520,17 +521,13 @@ test('R2B-6 (Opus A/B/P2, Neon P0/P1 #3, Astra P1 #1/#2/#3): j_broadcast holds b
     counterNonce: 5, proposerIsLeft: false, counterProofbody: buildAccountProofBodyFromJurisdictions(fixture.env.state, a.acc).proofBodyStruct,
     sig: a.graceN5.hanko,
   });
-  const wake = await handleScheduledWakeEntityTx(
-    fixture.env, wakeState,
-    { type: 'scheduledWake', data: { version: 1, proposerSignerId: localSigner, dueAt: wakeState.timestamp,
-      jobs: [{ kind: 'hook', id: hookA, dueAt: wakeState.timestamp }, { kind: 'hook', id: hookB, dueAt: wakeState.timestamp }] } },
-    false,
-  );
+  const wake = await handleScheduledWakeEntityTx(wakeState, { type: 'scheduledWake', data: { version: 1, proposerSignerId: localSigner, dueAt: wakeState.timestamp,
+      jobs: [{ kind: 'hook', id: hookA, dueAt: wakeState.timestamp }, { kind: 'hook', id: hookB, dueAt: wakeState.timestamp }] } }, fixture.env, { manualBroadcastInInput: false });
   // Apply the approved disputeFinalize(A) and then broadcast: MUST send A's N=5, NOT B's N=4!
   const finTx = (wake.approvedEntityTxs ?? []).find(tx => tx.type === 'disputeFinalize');
   expect(finTx).toBeDefined();
-  const finalized = await handleDisputeFinalize(wake.newState, finTx as never, fixture.env, true);
-  const broadcast = await handleJBroadcast(finalized.newState, { type: 'j_broadcast', data: { automatic: true } }, fixture.env);
+  const finalized = await handleDisputeFinalize(wake.newState, finTx as never, fixture.env);
+  const broadcast = await handleJBroadcast(createEntityFrameCandidateState(finalized.newState), { type: 'j_broadcast', data: { automatic: true } }, fixture.env);
   const sent = broadcast.newState.jBatchState?.sentBatch?.batch.disputeFinalizations ?? [];
   expect(sent).toHaveLength(1);
   expect(sent[0]?.finalNonce).toBe(5);
@@ -545,13 +542,13 @@ test('R2B-6 (Opus A/B/P2, Neon P0/P1 #3, Astra P1 #1/#2/#3): j_broadcast holds b
     submitNotBeforeTimestamp: timeoutSec,
   });
   deferState.jBatchState!.batch.hashLadderRegistrations.push({} as never);
-  const deferredFin = await handleDisputeFinalize(deferState, { type: 'disputeFinalize', data: { counterpartyEntityId: PEER_ENTITY_ID } }, fixture.env, true);
+  const deferredFin = await handleDisputeFinalize(deferState, { type: 'disputeFinalize', data: { counterpartyEntityId: PEER_ENTITY_ID } }, fixture.env);
   expect(deferredFin.newState.jBatchState?.batch.disputeFinalizations).toHaveLength(1);
   expect(deferredFin.newState.jBatchState?.batch.disputeFinalizations[0]?.finalNonce).toBe(4);
   // Clear pending registration and expire grace -> reserve exit N=4 MUST now broadcast cleanly!
   deferredFin.newState.jBatchState!.batch.hashLadderRegistrations = [];
   deferredFin.newState.timestamp = (graceUntilSec + 1) * 1000;
-  const reserveSent = await handleJBroadcast(deferredFin.newState, { type: 'j_broadcast', data: { automatic: true } }, fixture.env);
+  const reserveSent = await handleJBroadcast(createEntityFrameCandidateState(deferredFin.newState), { type: 'j_broadcast', data: { automatic: true } }, fixture.env);
   expect(reserveSent.newState.jBatchState?.sentBatch?.batch.disputeFinalizations[0]?.finalNonce).toBe(4);
   expect(reserveSent.newState.jBatchState?.sentBatch?.batch.disputeFinalizations[0]?.sig).toBe('0x');
 });
@@ -583,11 +580,7 @@ test('R2B-7 & Opus R4 P3-3: scheduled wake broadcasts refused sentBatch, BoardAc
   };
   const hookId = `dispute-deadline:${PEER_ENTITY_ID}`;
   scheduleHook(state.crontabState!, { id: hookId, triggerAt: state.timestamp, type: 'dispute_deadline', data: { accountId: PEER_ENTITY_ID } });
-  const wake = await handleScheduledWakeEntityTx(
-    fixture.env, state,
-    { type: 'scheduledWake', data: { version: 1, proposerSignerId: localSigner, dueAt: state.timestamp, jobs: [{ kind: 'hook', id: hookId, dueAt: state.timestamp }] } },
-    false,
-  );
+  const wake = await handleScheduledWakeEntityTx(state, { type: 'scheduledWake', data: { version: 1, proposerSignerId: localSigner, dueAt: state.timestamp, jobs: [{ kind: 'hook', id: hookId, dueAt: state.timestamp }] } }, fixture.env, { manualBroadcastInInput: false });
   expect((wake.approvedEntityTxs ?? []).some(tx => tx.type === 'j_broadcast')).toBe(true);
 
   const boardState = makeEntityState(fixture, account, (startSec + 10) * 1000);
@@ -684,16 +677,9 @@ test('R3 (Opus R2 P1): swap-bearing same-body proof routes via direct finalize (
   const current = makeSwapAccount(currentFixture, true);
   const currentState = makeEntityState(currentFixture, current.account, (startSec + 10) * 1000);
   expect(
-    canSupersedeInitialBodyExitWithDirectFinalize(
-      currentFixture.env, currentState, current.account, PEER_ENTITY_ID, startSec + 10, timeoutSec,
-    ),
+    canSupersedeInitialBodyExitWithDirectFinalize(currentFixture.env, currentState, current.account, PEER_ENTITY_ID, startSec + 10),
   ).toBe(true);
-  const currentFin = await handleDisputeFinalize(
-    currentState,
-    { type: 'disputeFinalize', data: { counterpartyEntityId: PEER_ENTITY_ID } },
-    currentFixture.env,
-    true,
-  );
+  const currentFin = await handleDisputeFinalize(currentState, { type: 'disputeFinalize', data: { counterpartyEntityId: PEER_ENTITY_ID } }, currentFixture.env);
   expect(currentFin.newState.jBatchState?.batch.disputeFinalizations).toHaveLength(1);
   expect(currentFin.newState.jBatchState?.batch.disputeFinalizations[0]?.finalNonce).toBe(5);
 
@@ -702,9 +688,7 @@ test('R3 (Opus R2 P1): swap-bearing same-body proof routes via direct finalize (
   const grace = makeSwapAccount(graceFixture, false);
   const graceState = makeEntityState(graceFixture, grace.account, (startSec + 10) * 1000);
   expect(
-    canSupersedeInitialBodyExitWithDirectFinalize(
-      graceFixture.env, graceState, grace.account, PEER_ENTITY_ID, startSec + 10, timeoutSec,
-    ),
+    canSupersedeInitialBodyExitWithDirectFinalize(graceFixture.env, graceState, grace.account, PEER_ENTITY_ID, startSec + 10),
   ).toBe(false);
   const hook = {
     id: `dispute-deadline:${PEER_ENTITY_ID}`,
@@ -759,12 +743,7 @@ test('R3 (Opus R2 P2): expired grace counter-finalize is skipped so handleJBroad
     starterArguments: '0x', otherArguments: '0x', sig: '0x', startedByLeft: false, cooperative: false,
     submitNotBeforeTimestamp: timeoutSec,
   });
-  const fin = await handleDisputeFinalize(
-    state,
-    { type: 'disputeFinalize', data: { counterpartyEntityId: PEER_ENTITY_ID } },
-    fixture.env,
-    true,
-  );
+  const fin = await handleDisputeFinalize(state, { type: 'disputeFinalize', data: { counterpartyEntityId: PEER_ENTITY_ID } }, fixture.env);
   const exits = fin.newState.jBatchState?.batch.disputeFinalizations ?? [];
   expect(exits).toHaveLength(2);
   expect(exits.map(e => e.finalNonce)).toEqual([4, 5]);
@@ -772,11 +751,7 @@ test('R3 (Opus R2 P2): expired grace counter-finalize is skipped so handleJBroad
   // Simulate grace expiring between broadcast and inclusion (even if stale N=5 sits ahead of N=4).
   fin.newState.timestamp = (graceUntilSec + 1) * 1000;
   fin.newState.jBatchState!.batch.disputeFinalizations = [exits[1]!, exits[0]!];
-  const broadcast = await handleJBroadcast(
-    fin.newState,
-    { type: 'j_broadcast', data: { automatic: true } },
-    fixture.env,
-  );
+  const broadcast = await handleJBroadcast(createEntityFrameCandidateState(fin.newState), { type: 'j_broadcast', data: { automatic: true } }, fixture.env);
   const sent = broadcast.newState.jBatchState?.sentBatch?.batch.disputeFinalizations ?? [];
   expect(sent).toHaveLength(1);
   expect(sent[0]?.finalNonce).toBe(4);
@@ -830,16 +805,11 @@ test('R3 (Opus R2 P3): end-to-end N3 initial / N4 current / N5 stale post via sc
   scheduleHook(state.crontabState!, {
     id: hookId, triggerAt: state.timestamp, type: 'dispute_deadline', data: { accountId: PEER_ENTITY_ID },
   });
-  const wake = await handleScheduledWakeEntityTx(
-    fixture.env,
-    state,
-    { type: 'scheduledWake', data: { version: 1, proposerSignerId: localSigner, dueAt: state.timestamp, jobs: [{ kind: 'hook', id: hookId, dueAt: state.timestamp }] } },
-    false,
-  );
+  const wake = await handleScheduledWakeEntityTx(state, { type: 'scheduledWake', data: { version: 1, proposerSignerId: localSigner, dueAt: state.timestamp, jobs: [{ kind: 'hook', id: hookId, dueAt: state.timestamp }] } }, fixture.env, { manualBroadcastInInput: false });
   const finTx = (wake.approvedEntityTxs ?? []).find(tx => tx.type === 'disputeFinalize');
   expect(finTx).toBeDefined();
-  const finalized = await handleDisputeFinalize(wake.newState, finTx as never, fixture.env, true);
-  const broadcast = await handleJBroadcast(finalized.newState, { type: 'j_broadcast', data: { automatic: true } }, fixture.env);
+  const finalized = await handleDisputeFinalize(wake.newState, finTx as never, fixture.env);
+  const broadcast = await handleJBroadcast(createEntityFrameCandidateState(finalized.newState), { type: 'j_broadcast', data: { automatic: true } }, fixture.env);
   const sent = broadcast.newState.jBatchState?.sentBatch?.batch.disputeFinalizations ?? [];
   expect(sent).toHaveLength(1);
   expect(sent[0]?.finalNonce).toBe(4);
@@ -893,30 +863,20 @@ test('R4 T1 (I1/I2/I4): N3 initial / N4 current / N5 grace-then-expired recovers
   });
 
   // Queue grace N=5 beside preserved N=3, then broadcast N=5.
-  const fin = await handleDisputeFinalize(
-    state,
-    { type: 'disputeFinalize', data: { counterpartyEntityId: PEER_ENTITY_ID } },
-    fixture.env,
-    true,
-  );
+  const fin = await handleDisputeFinalize(state, { type: 'disputeFinalize', data: { counterpartyEntityId: PEER_ENTITY_ID } }, fixture.env);
   expect((fin.newState.jBatchState?.batch.disputeFinalizations ?? []).map(e => e.finalNonce)).toEqual([3, 5]);
-  const firstSend = await handleJBroadcast(fin.newState, { type: 'j_broadcast', data: { automatic: true } }, fixture.env);
+  const firstSend = await handleJBroadcast(createEntityFrameCandidateState(fin.newState), { type: 'j_broadcast', data: { automatic: true } }, fixture.env);
   expect(firstSend.newState.jBatchState?.sentBatch?.batch.disputeFinalizations[0]?.finalNonce).toBe(5);
   expect(firstSend.newState.jBatchState?.sentBatch?.batch.disputeFinalizations[0]?.sig).toBe(gracePost.hanko);
   expect((firstSend.newState.jBatchState?.batch.disputeFinalizations ?? []).map(e => e.finalNonce)).toEqual([3]);
 
   // Grace expires -> abort requeues N=5 beside N=3.
   firstSend.newState.timestamp = (graceUntilSec + 1) * 1000;
-  const aborted = await handleJAbortSentBatch(
-    firstSend.newState,
-    { type: 'j_abort_sent_batch', data: { reason: 'grace-expired', requeueToCurrent: true } },
-    fixture.env,
-    true,
-  );
+  const aborted = await handleJAbortSentBatch(firstSend.newState, { type: 'j_abort_sent_batch', data: { reason: 'grace-expired', requeueToCurrent: true } }, fixture.env);
   expect((aborted.newState.jBatchState?.batch.disputeFinalizations ?? []).map(e => e.finalNonce)).toEqual([3, 5]);
 
   // Broadcast retires stale N=5, clears finalizeQueued, holds back N=3 (I4), and arms +1ms wake (I2).
-  const retired = await handleJBroadcast(aborted.newState, { type: 'j_broadcast', data: { automatic: true } }, fixture.env);
+  const retired = await handleJBroadcast(createEntityFrameCandidateState(aborted.newState), { type: 'j_broadcast', data: { automatic: true } }, fixture.env);
   expect(retired.jOutputs ?? []).toHaveLength(0);
   expect((retired.newState.jBatchState?.batch.disputeFinalizations ?? []).map(e => e.finalNonce)).toEqual([3]);
   expect(retired.newState.accounts.get(PEER_ENTITY_ID)?.activeDispute?.finalizeQueued).toBe(false);
@@ -925,25 +885,20 @@ test('R4 T1 (I1/I2/I4): N3 initial / N4 current / N5 grace-then-expired recovers
   expect(armed?.triggerAt).toBe(retired.newState.timestamp + 1);
 
   // Repeating broadcast at same timestamp does not loop or send N=3.
-  const repeat = await handleJBroadcast(retired.newState, { type: 'j_broadcast', data: { automatic: true } }, fixture.env);
+  const repeat = await handleJBroadcast(createEntityFrameCandidateState(retired.newState), { type: 'j_broadcast', data: { automatic: true } }, fixture.env);
   expect(repeat.jOutputs ?? []).toHaveLength(0);
   expect((repeat.newState.jBatchState?.batch.disputeFinalizations ?? []).map(e => e.finalNonce)).toEqual([3]);
 
   // Wake at +1ms emits both disputeFinalize and automatic j_broadcast; execute exact approvedEntityTxs in order.
   retired.newState.timestamp = armed!.triggerAt;
-  const wake = await handleScheduledWakeEntityTx(
-    fixture.env,
-    retired.newState,
-    { type: 'scheduledWake', data: { version: 1, proposerSignerId: localSigner, dueAt: retired.newState.timestamp, jobs: [{ kind: 'hook', id: hookId, dueAt: retired.newState.timestamp }] } },
-    false,
-  );
+  const wake = await handleScheduledWakeEntityTx(retired.newState, { type: 'scheduledWake', data: { version: 1, proposerSignerId: localSigner, dueAt: retired.newState.timestamp, jobs: [{ kind: 'hook', id: hookId, dueAt: retired.newState.timestamp }] } }, fixture.env, { manualBroadcastInInput: false });
   const approved = wake.approvedEntityTxs ?? [];
   const finTx = approved.find(tx => tx.type === 'disputeFinalize');
   const bcastTx = approved.find(tx => tx.type === 'j_broadcast');
   expect(finTx).toBeDefined();
   expect(bcastTx).toBeDefined();
-  const finalizedN4 = await handleDisputeFinalize(wake.newState, finTx as never, fixture.env, true);
-  const sentN4 = await handleJBroadcast(finalizedN4.newState, bcastTx as never, fixture.env);
+  const finalizedN4 = await handleDisputeFinalize(wake.newState, finTx as never, fixture.env);
+  const sentN4 = await handleJBroadcast(createEntityFrameCandidateState(finalizedN4.newState), bcastTx as never, fixture.env);
   const finalSent = sentN4.newState.jBatchState?.sentBatch?.batch.disputeFinalizations ?? [];
   expect(finalSent).toHaveLength(1);
   expect(finalSent[0]?.finalNonce).toBe(4);
@@ -964,19 +919,14 @@ test('R4 T2 (I1/I2/I4): reversed draft order [N5, N3] after grace expiry retires
     starterArguments: '0x', otherArguments: '0x', sig: '0x', startedByLeft: false, cooperative: false,
     submitNotBeforeTimestamp: timeoutSec,
   });
-  const fin = await handleDisputeFinalize(
-    state,
-    { type: 'disputeFinalize', data: { counterpartyEntityId: PEER_ENTITY_ID } },
-    fixture.env,
-    true,
-  );
+  const fin = await handleDisputeFinalize(state, { type: 'disputeFinalize', data: { counterpartyEntityId: PEER_ENTITY_ID } }, fixture.env);
   const exits = fin.newState.jBatchState?.batch.disputeFinalizations ?? [];
   expect(exits.map(e => e.finalNonce)).toEqual([3, 5]);
   // Reverse draft order to [N5, N3] and expire grace.
   fin.newState.jBatchState!.batch.disputeFinalizations = [exits[1]!, exits[0]!];
   fin.newState.timestamp = (graceUntilSec + 1) * 1000;
 
-  const retired = await handleJBroadcast(fin.newState, { type: 'j_broadcast', data: { automatic: true } }, fixture.env);
+  const retired = await handleJBroadcast(createEntityFrameCandidateState(fin.newState), { type: 'j_broadcast', data: { automatic: true } }, fixture.env);
   expect(retired.jOutputs ?? []).toHaveLength(0);
   expect((retired.newState.jBatchState?.batch.disputeFinalizations ?? []).map(e => e.finalNonce)).toEqual([3]);
   expect(retired.newState.accounts.get(PEER_ENTITY_ID)?.activeDispute?.finalizeQueued).toBe(false);
@@ -985,19 +935,14 @@ test('R4 T2 (I1/I2/I4): reversed draft order [N5, N3] after grace expiry retires
   expect(armed?.triggerAt).toBe(retired.newState.timestamp + 1);
 
   retired.newState.timestamp = armed!.triggerAt;
-  const wake = await handleScheduledWakeEntityTx(
-    fixture.env,
-    retired.newState,
-    { type: 'scheduledWake', data: { version: 1, proposerSignerId: localSigner, dueAt: retired.newState.timestamp, jobs: [{ kind: 'hook', id: hookId, dueAt: retired.newState.timestamp }] } },
-    false,
-  );
+  const wake = await handleScheduledWakeEntityTx(retired.newState, { type: 'scheduledWake', data: { version: 1, proposerSignerId: localSigner, dueAt: retired.newState.timestamp, jobs: [{ kind: 'hook', id: hookId, dueAt: retired.newState.timestamp }] } }, fixture.env, { manualBroadcastInInput: false });
   const approved = wake.approvedEntityTxs ?? [];
   const finTx = approved.find(tx => tx.type === 'disputeFinalize');
   const bcastTx = approved.find(tx => tx.type === 'j_broadcast');
   expect(finTx).toBeDefined();
   expect(bcastTx).toBeDefined();
-  const finalizedN4 = await handleDisputeFinalize(wake.newState, finTx as never, fixture.env, true);
-  const sentN4 = await handleJBroadcast(finalizedN4.newState, bcastTx as never, fixture.env);
+  const finalizedN4 = await handleDisputeFinalize(wake.newState, finTx as never, fixture.env);
+  const sentN4 = await handleJBroadcast(createEntityFrameCandidateState(finalizedN4.newState), bcastTx as never, fixture.env);
   const finalSent = sentN4.newState.jBatchState?.sentBatch?.batch.disputeFinalizations ?? [];
   expect(finalSent).toHaveLength(1);
   expect(finalSent[0]?.finalNonce).toBe(4);
@@ -1074,14 +1019,14 @@ test('R4 T3 (I1/I2/I4): N4 in grace under previousBoardHash replaces stale N5 ex
     starterArguments: '0x', otherArguments: '0x', sig: '0x', startedByLeft: false, cooperative: false,
     submitNotBeforeTimestamp: timeoutSec,
   });
-  const fin = await handleDisputeFinalize(state, { type: 'disputeFinalize', data: { counterpartyEntityId: PEER_ENTITY_ID } }, env, true);
-  const firstSend = await handleJBroadcast(fin.newState, { type: 'j_broadcast', data: { automatic: true } }, env);
+  const fin = await handleDisputeFinalize(state, { type: 'disputeFinalize', data: { counterpartyEntityId: PEER_ENTITY_ID } }, env);
+  const firstSend = await handleJBroadcast(createEntityFrameCandidateState(fin.newState), { type: 'j_broadcast', data: { automatic: true } }, env);
   expect(firstSend.newState.jBatchState?.sentBatch?.batch.disputeFinalizations[0]?.finalNonce).toBe(5);
 
   // At T+15: B0 (previousBoardHash2, N5) expired, B1 (previousBoardHash, N4) is still inside grace until T+30.
   firstSend.newState.timestamp = (timeoutSec + 15) * 1000;
-  const aborted = await handleJAbortSentBatch(firstSend.newState, { type: 'j_abort_sent_batch', data: { reason: 'b0-expired', requeueToCurrent: true } }, env, true);
-  const retired = await handleJBroadcast(aborted.newState, { type: 'j_broadcast', data: { automatic: true } }, env);
+  const aborted = await handleJAbortSentBatch(firstSend.newState, { type: 'j_abort_sent_batch', data: { reason: 'b0-expired', requeueToCurrent: true } }, env);
+  const retired = await handleJBroadcast(createEntityFrameCandidateState(aborted.newState), { type: 'j_broadcast', data: { automatic: true } }, env);
   expect(retired.jOutputs ?? []).toHaveLength(0);
   expect((retired.newState.jBatchState?.batch.disputeFinalizations ?? []).map(e => e.finalNonce)).toEqual([3]);
   const hookId = `dispute-deadline:${PEER_ENTITY_ID}`;
@@ -1089,21 +1034,16 @@ test('R4 T3 (I1/I2/I4): N4 in grace under previousBoardHash replaces stale N5 ex
   expect(armed?.triggerAt).toBe(retired.newState.timestamp + 1);
 
   retired.newState.timestamp = armed!.triggerAt;
-  const wake = await handleScheduledWakeEntityTx(
-    env,
-    retired.newState,
-    { type: 'scheduledWake', data: { version: 1, proposerSignerId: localSigner, dueAt: retired.newState.timestamp, jobs: [{ kind: 'hook', id: hookId, dueAt: retired.newState.timestamp }] } },
-    false,
-  );
+  const wake = await handleScheduledWakeEntityTx(retired.newState, { type: 'scheduledWake', data: { version: 1, proposerSignerId: localSigner, dueAt: retired.newState.timestamp, jobs: [{ kind: 'hook', id: hookId, dueAt: retired.newState.timestamp }] } }, env, { manualBroadcastInInput: false });
   const approved = wake.approvedEntityTxs ?? [];
   const finTx = approved.find(tx => tx.type === 'disputeFinalize');
   const bcastTx = approved.find(tx => tx.type === 'j_broadcast');
   expect(finTx).toBeDefined();
   expect(bcastTx).toBeDefined();
-  const finalizedN4 = await handleDisputeFinalize(wake.newState, finTx as never, env, true);
+  const finalizedN4 = await handleDisputeFinalize(wake.newState, finTx as never, env);
   // N4 is also 'grace', so N3 stays preserved alongside N4.
   expect((finalizedN4.newState.jBatchState?.batch.disputeFinalizations ?? []).map(e => e.finalNonce)).toEqual([3, 4]);
-  const sentN4 = await handleJBroadcast(finalizedN4.newState, bcastTx as never, env);
+  const sentN4 = await handleJBroadcast(createEntityFrameCandidateState(finalizedN4.newState), bcastTx as never, env);
   const finalSent = sentN4.newState.jBatchState?.sentBatch?.batch.disputeFinalizations ?? [];
   expect(finalSent).toHaveLength(1);
   expect(finalSent[0]?.finalNonce).toBe(4);
@@ -1153,7 +1093,16 @@ test('R4 T4 (I2/I3): reveal-bearing N3 (D > T) with expired reveal-free N5 and n
     },
   );
 
-  const retired = await handleJBroadcast(state, { type: 'j_broadcast', data: { automatic: true } }, fixture.env);
+  // An absent flag already means "not queued". Writing `false` would add a field and change the state hash.
+  const { finalizeQueued: _absent, ...neverQueued } = n5Account.activeDispute;
+  const unflaggedState = makeEntityState(fixture, { ...n5Account, activeDispute: neverQueued }, state.timestamp);
+  unflaggedState.jBatchState!.batch.disputeFinalizations.push(...structuredClone(state.jBatchState!.batch.disputeFinalizations));
+  const unflagged = await handleJBroadcast(createEntityFrameCandidateState(unflaggedState), { type: 'j_broadcast', data: { automatic: true } }, fixture.env);
+  expect((unflagged.newState.jBatchState?.batch.disputeFinalizations ?? []).map(e => e.finalNonce)).toEqual([3]);
+  expect(unflagged.newState.accounts.get(PEER_ENTITY_ID)?.activeDispute).toBeDefined();
+  expect('finalizeQueued' in unflagged.newState.accounts.get(PEER_ENTITY_ID)!.activeDispute!).toBe(false);
+
+  const retired = await handleJBroadcast(createEntityFrameCandidateState(state), { type: 'j_broadcast', data: { automatic: true } }, fixture.env);
   expect(retired.jOutputs ?? []).toHaveLength(0);
   expect((retired.newState.jBatchState?.batch.disputeFinalizations ?? []).map(e => e.finalNonce)).toEqual([3]);
   expect(retired.newState.accounts.get(PEER_ENTITY_ID)?.activeDispute?.finalizeQueued).toBe(false);
@@ -1163,25 +1112,15 @@ test('R4 T4 (I2/I3): reveal-bearing N3 (D > T) with expired reveal-free N5 and n
 
   // Wake at +1ms sees only N3 (due at D+1) and reschedules for exact (D+1)*1000.
   retired.newState.timestamp = armed1!.triggerAt;
-  const wakeWait = await handleScheduledWakeEntityTx(
-    fixture.env,
-    retired.newState,
-    { type: 'scheduledWake', data: { version: 1, proposerSignerId: localSigner, dueAt: retired.newState.timestamp, jobs: [{ kind: 'hook', id: hookId, dueAt: retired.newState.timestamp }] } },
-    false,
-  );
+  const wakeWait = await handleScheduledWakeEntityTx(retired.newState, { type: 'scheduledWake', data: { version: 1, proposerSignerId: localSigner, dueAt: retired.newState.timestamp, jobs: [{ kind: 'hook', id: hookId, dueAt: retired.newState.timestamp }] } }, fixture.env, { manualBroadcastInInput: false });
   const armedDue = wakeWait.newState.crontabState?.hooks.get(hookId);
   expect(armedDue?.triggerAt).toBe((revealDeadlineSec + 1) * 1000);
 
   // Wake at D+1 triggers broadcast of N3 with no unrelated broadcast.
   wakeWait.newState.timestamp = (revealDeadlineSec + 1) * 1000;
-  const wakeDue = await handleScheduledWakeEntityTx(
-    fixture.env,
-    wakeWait.newState,
-    { type: 'scheduledWake', data: { version: 1, proposerSignerId: localSigner, dueAt: wakeWait.newState.timestamp, jobs: [{ kind: 'hook', id: hookId, dueAt: wakeWait.newState.timestamp }] } },
-    false,
-  );
+  const wakeDue = await handleScheduledWakeEntityTx(wakeWait.newState, { type: 'scheduledWake', data: { version: 1, proposerSignerId: localSigner, dueAt: wakeWait.newState.timestamp, jobs: [{ kind: 'hook', id: hookId, dueAt: wakeWait.newState.timestamp }] } }, fixture.env, { manualBroadcastInInput: false });
   expect((wakeDue.approvedEntityTxs ?? []).some(tx => tx.type === 'j_broadcast')).toBe(true);
-  const sentN3 = await handleJBroadcast(wakeDue.newState, { type: 'j_broadcast', data: { automatic: true } }, fixture.env);
+  const sentN3 = await handleJBroadcast(createEntityFrameCandidateState(wakeDue.newState), { type: 'j_broadcast', data: { automatic: true } }, fixture.env);
   const finalSent = sentN3.newState.jBatchState?.sentBatch?.batch.disputeFinalizations ?? [];
   expect(finalSent).toHaveLength(1);
   expect(finalSent[0]?.finalNonce).toBe(3);
@@ -1232,7 +1171,7 @@ test('R5 T4b (Astra R4 P2 / I3): busy sentBatch 500ms before D+1 clamps retryMs 
       starterArguments: '0x', otherArguments: '0x', sig: n5Grace.hanko, startedByLeft: false, cooperative: false,
     },
   );
-  const retired = await handleJBroadcast(state, { type: 'j_broadcast', data: { automatic: true } }, fixture.env);
+  const retired = await handleJBroadcast(createEntityFrameCandidateState(state), { type: 'j_broadcast', data: { automatic: true } }, fixture.env);
   expect(retired.newState.jBatchState?.sentBatch?.batch.revealSecrets).toHaveLength(1);
   expect((retired.newState.jBatchState?.batch.disputeFinalizations ?? []).map(e => e.finalNonce)).toEqual([3]);
   const hookId = `dispute-deadline:${PEER_ENTITY_ID}`;
@@ -1241,26 +1180,16 @@ test('R5 T4b (Astra R4 P2 / I3): busy sentBatch 500ms before D+1 clamps retryMs 
 
   // Wake at +1ms sees busy sentBatch and MUST clamp retryMs to exact readyAtMs (not +1000ms).
   retired.newState.timestamp = armed1!.triggerAt;
-  const wakeBusy = await handleScheduledWakeEntityTx(
-    fixture.env,
-    retired.newState,
-    { type: 'scheduledWake', data: { version: 1, proposerSignerId: localSigner, dueAt: retired.newState.timestamp, jobs: [{ kind: 'hook', id: hookId, dueAt: retired.newState.timestamp }] } },
-    false,
-  );
+  const wakeBusy = await handleScheduledWakeEntityTx(retired.newState, { type: 'scheduledWake', data: { version: 1, proposerSignerId: localSigner, dueAt: retired.newState.timestamp, jobs: [{ kind: 'hook', id: hookId, dueAt: retired.newState.timestamp }] } }, fixture.env, { manualBroadcastInInput: false });
   expect(wakeBusy.newState.crontabState?.hooks.get(hookId)?.triggerAt).toBe(readyAtMs);
 
   // sentBatch confirms before D+1; wake at exact readyAtMs emits j_broadcast and sends N3.
   delete wakeBusy.newState.jBatchState!.sentBatch;
   wakeBusy.newState.timestamp = readyAtMs;
-  const wakeDue = await handleScheduledWakeEntityTx(
-    fixture.env,
-    wakeBusy.newState,
-    { type: 'scheduledWake', data: { version: 1, proposerSignerId: localSigner, dueAt: readyAtMs, jobs: [{ kind: 'hook', id: hookId, dueAt: readyAtMs }] } },
-    false,
-  );
+  const wakeDue = await handleScheduledWakeEntityTx(wakeBusy.newState, { type: 'scheduledWake', data: { version: 1, proposerSignerId: localSigner, dueAt: readyAtMs, jobs: [{ kind: 'hook', id: hookId, dueAt: readyAtMs }] } }, fixture.env, { manualBroadcastInInput: false });
   const bcastTx = (wakeDue.approvedEntityTxs ?? []).find(tx => tx.type === 'j_broadcast');
   expect(bcastTx).toBeDefined();
-  const sentN3 = await handleJBroadcast(wakeDue.newState, bcastTx as never, fixture.env);
+  const sentN3 = await handleJBroadcast(createEntityFrameCandidateState(wakeDue.newState), bcastTx as never, fixture.env);
   expect(sentN3.newState.jBatchState?.sentBatch?.batch.disputeFinalizations[0]?.finalNonce).toBe(3);
   expect(sentN3.newState.jBatchState?.sentBatch?.batch.disputeFinalizations[0]?.sig).toBe('0x');
 });
@@ -1305,7 +1234,7 @@ test('R4 T6 (I2 isolation + guards): unselected A+B isolation, clean selectedCou
     { counterentity: PEER_ENTITY_ID, initialNonce: 3, finalNonce: 5, proposerIsLeft: false, initialProofbodyHash: a.init.proofBodyHash, finalProofbody: a.body.proofBodyStruct, starterArguments: '0x', otherArguments: '0x', sig: a.n5.hanko, startedByLeft: false, cooperative: false, submitNotBeforeTimestamp: timeoutSec },
     { counterentity: PEER_B_ENTITY_ID, initialNonce: 4, finalNonce: 4, proposerIsLeft: false, initialProofbodyHash: b.init.proofBodyHash, finalProofbody: b.init.proofBodyStruct, starterArguments: '0x', otherArguments: '0x', sig: '0x', startedByLeft: false, cooperative: false, submitNotBeforeTimestamp: timeoutSec },
   );
-  const bothRes = await handleJBroadcast(bothState, { type: 'j_broadcast', data: { automatic: true } }, fixture.env);
+  const bothRes = await handleJBroadcast(createEntityFrameCandidateState(bothState), { type: 'j_broadcast', data: { automatic: true } }, fixture.env);
   expect(bothRes.newState.jBatchState?.sentBatch?.batch.disputeFinalizations.map(e => [e.counterentity, e.finalNonce])).toEqual([[PEER_B_ENTITY_ID, 4]]);
   expect((bothRes.newState.jBatchState?.batch.disputeFinalizations ?? []).map(e => [e.counterentity, e.finalNonce])).toEqual([[PEER_ENTITY_ID, 3]]);
   expect(bothRes.newState.accounts.get(PEER_ENTITY_ID)?.activeDispute?.finalizeQueued).toBe(false);
@@ -1317,18 +1246,13 @@ test('R4 T6 (I2 isolation + guards): unselected A+B isolation, clean selectedCou
   delete bothRes.newState.jBatchState!.sentBatch;
   bothRes.newState.timestamp += 1;
   const hookA = `dispute-deadline:${PEER_ENTITY_ID}`;
-  const wakeA = await handleScheduledWakeEntityTx(
-    fixture.env,
-    bothRes.newState,
-    { type: 'scheduledWake', data: { version: 1, proposerSignerId: localSigner, dueAt: bothRes.newState.timestamp, jobs: [{ kind: 'hook', id: hookA, dueAt: bothRes.newState.timestamp }] } },
-    false,
-  );
+  const wakeA = await handleScheduledWakeEntityTx(bothRes.newState, { type: 'scheduledWake', data: { version: 1, proposerSignerId: localSigner, dueAt: bothRes.newState.timestamp, jobs: [{ kind: 'hook', id: hookA, dueAt: bothRes.newState.timestamp }] } }, fixture.env, { manualBroadcastInInput: false });
   const finA = (wakeA.approvedEntityTxs ?? []).find(tx => tx.type === 'disputeFinalize');
   const bcastA = (wakeA.approvedEntityTxs ?? []).find(tx => tx.type === 'j_broadcast');
   expect(finA).toBeDefined();
   expect(bcastA).toBeDefined();
-  const finalizedA = await handleDisputeFinalize(wakeA.newState, finA as never, fixture.env, true);
-  const sentA = await handleJBroadcast(finalizedA.newState, bcastA as never, fixture.env);
+  const finalizedA = await handleDisputeFinalize(wakeA.newState, finA as never, fixture.env);
+  const sentA = await handleJBroadcast(createEntityFrameCandidateState(finalizedA.newState), bcastA as never, fixture.env);
   expect(sentA.newState.jBatchState?.sentBatch?.batch.disputeFinalizations[0]?.counterentity).toBe(PEER_ENTITY_ID);
   expect(sentA.newState.jBatchState?.sentBatch?.batch.disputeFinalizations[0]?.finalNonce).toBe(4);
   expect(sentA.newState.jBatchState?.sentBatch?.batch.disputeFinalizations[0]?.sig).toBe(a.n4.hanko);
@@ -1348,7 +1272,7 @@ test('R4 T6 (I2 isolation + guards): unselected A+B isolation, clean selectedCou
     starterArguments: '0x', otherArguments: '0x', sig: sel.n5.hanko, startedByLeft: false, cooperative: false,
     submitNotBeforeTimestamp: timeoutSec,
   });
-  const selRes = await handleJBroadcast(selState, { type: 'j_broadcast', data: { automatic: true } }, fixture.env);
+  const selRes = await handleJBroadcast(createEntityFrameCandidateState(selState), { type: 'j_broadcast', data: { automatic: true } }, fixture.env);
   expect(selRes.newState.jBatchState?.sentBatch?.batch.disputeFinalizations).toHaveLength(1);
   expect(selRes.newState.jBatchState?.sentBatch?.batch.disputeFinalizations[0]?.finalNonce).toBe(5);
 
@@ -1360,7 +1284,7 @@ test('R4 T6 (I2 isolation + guards): unselected A+B isolation, clean selectedCou
     starterArguments: '0x', otherArguments: '0x', sig: a.n5.hanko, startedByLeft: false, cooperative: false,
     submitNotBeforeTimestamp: timeoutSec,
   });
-  const soloRes = await handleJBroadcast(soloState, { type: 'j_broadcast', data: { automatic: true } }, fixture.env);
+  const soloRes = await handleJBroadcast(createEntityFrameCandidateState(soloState), { type: 'j_broadcast', data: { automatic: true } }, fixture.env);
   expect(soloRes.newState.jBatchState?.sentBatch?.batch.disputeFinalizations).toHaveLength(1);
   expect(soloRes.newState.jBatchState?.sentBatch?.batch.disputeFinalizations[0]?.finalNonce).toBe(5);
 });

@@ -70,31 +70,14 @@ export {
   hubRebalanceReadsAccounts,
 } from './rebalance';
 export {
+  cancelDisputeDeadline,
   cancelHook,
+  scheduleDisputeDeadline,
   scheduleHook,
 } from './hook-state';
 const crontabLog = createStructuredLogger('entity.crontab');
 
 export const HUB_REBALANCE_INTERVAL_MS = TIMING.CRONTAB_INTERVAL_MS; // Keep hub rebalance aligned with the canonical 1s runtime cadence.
-
-type CrontabTaskHandler = (
-  env: EntityRuntimeContext,
-  replica: EntityTransitionContext,
-  task: CrontabTaskState,
-  context: CrontabExecutionContext,
-) => Promise<EntityOutput[]>;
-
-const createTaskState = (
-  method: CrontabTaskMethod,
-  intervalMs: number,
-  params: Record<string, string | number | boolean> = {},
-): CrontabTaskState => ({
-  method,
-  intervalMs,
-  lastRun: 0,
-  enabled: true,
-  params,
-});
 
 const hubTaskWorkAt = (state: EntityState): number | null => {
   const batch = state.jBatchState;
@@ -120,7 +103,13 @@ export const crontabTaskDueAt = (
 export function initCrontab(): CrontabState {
   return {
     tasks: new Map<CrontabTaskMethod, CrontabTaskState>([
-      ['hubRebalance', createTaskState('hubRebalance', HUB_REBALANCE_INTERVAL_MS)],
+      ['hubRebalance', {
+        method: 'hubRebalance',
+        intervalMs: HUB_REBALANCE_INTERVAL_MS,
+        lastRun: 0,
+        enabled: true,
+        params: {},
+      }],
     ]),
     // Hooks are a growing consensus index. Keep the committed empty Patricia
     // root from genesis so the first checkpoint never has to discover or
@@ -128,10 +117,6 @@ export function initCrontab(): CrontabState {
     hooks: PersistentEntityCollectionMap.empty<ScheduledHook>(),
   };
 }
-
-const CRONTAB_TASK_HANDLERS: Record<CrontabTaskMethod, CrontabTaskHandler> = {
-  hubRebalance: hubRebalanceHandler,
-};
 
 /**
  * Execute all due crontab tasks
@@ -153,36 +138,24 @@ export async function executeCrontab(
   // were recorded. A dispute-deadline prepare must precede a same-time
   // secret ACK and count against its start limit; separate drains diverge.
   const dueHooks: Array<ScheduledHook | DerivedDeadline> = collectDerivedDeadlines(replica.state, now);
-  if (crontabState.hooks && crontabState.hooks.size > 0) {
-    for (const [id, hook] of crontabState.hooks) {
-      if (hook.triggerAt <= now) {
-        dueHooks.push(hook);
-        cancelHook(crontabState, id); // One-shot: remove after firing
-      }
-    }
+  for (const [id, hook] of crontabState.hooks) {
+    if (hook.triggerAt > now) continue;
+    dueHooks.push(hook);
+    cancelHook(crontabState, id); // One-shot: remove after firing
   }
   if (dueHooks.length > 0) {
     dueHooks.sort(compareDeadlines);
     crontabLog.debug('hooks.fired', { entity: shortId(replica.entityId), count: dueHooks.length, timestamp: now });
-    const hookOutputs = await processDueHooks(env, dueHooks, replica, context);
-    allOutputs.push(...hookOutputs);
+    allOutputs.push(...processDueHooks(env, dueHooks, replica, context));
   }
 
   // ── 2. Process periodic tasks (setInterval-like, fires repeatedly) ──
   for (const task of crontabState.tasks.values()) {
-    if (!task.enabled) continue;
-    const timeSinceLastRun = now - task.lastRun;
-
-    if (timeSinceLastRun >= task.intervalMs) {
-      const handler = CRONTAB_TASK_HANDLERS[task.method];
-      if (!handler) throw new Error(`Unknown crontab task method: ${task.method}`);
-      const outputs = await handler(env, replica, task, context);
-      allOutputs.push(...outputs);
-      task.lastRun = now;
-      if (outputs.length > 0) {
-        crontabLog.debug('task.outputs', { method: task.method, outputs: outputs.length });
-      }
-    }
+    if (!task.enabled || now - task.lastRun < task.intervalMs) continue;
+    const outputs = await hubRebalanceHandler(env, replica, task, context);
+    allOutputs.push(...outputs);
+    task.lastRun = now;
+    if (outputs.length > 0) crontabLog.debug('task.outputs', { method: task.method, outputs: outputs.length });
   }
 
   return allOutputs;

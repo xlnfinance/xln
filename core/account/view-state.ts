@@ -37,66 +37,22 @@ export function classifyBilateralState(
   peerCurrentHeight: number | undefined,
   isLeft: boolean
 ): BilateralVisualizationState {
-  if (!myAccount) {
-    return {
-      state: 'committed',
-      isLeftEntity: isLeft,
-      shouldRollback: false,
-      pendingHeight: null,
-      mempoolCount: 0,
-    };
-  }
-
-  const myHeight = myAccount.currentFrame?.height ?? 0;
-  const myPendingHeight = myAccount.pendingFrame?.height ?? null;
+  const myHeight = myAccount?.currentFrame?.height ?? 0;
+  const pendingHeight = myAccount?.pendingFrame?.height ?? null;
   const peerHeight = peerCurrentHeight ?? 0;
-  const mempoolCount = myAccount.mempool?.length ?? 0;
+  const mempoolCount = myAccount?.mempool?.length ?? 0;
 
-  // CONFLICT: Both sides have pendingFrame at same height
-  // LEFT wins, RIGHT must rollback (deterministic tie-breaker)
-  const hasPendingFrame = myPendingHeight !== null;
-  const peerAhead = peerHeight > myHeight;
-
-  if (hasPendingFrame && peerAhead && peerHeight === myPendingHeight) {
-    return {
-      state: 'conflict',
-      isLeftEntity: isLeft,
-      shouldRollback: !isLeft, // RIGHT rolls back, LEFT wins
-      pendingHeight: myPendingHeight,
-      mempoolCount,
-    };
-  }
-
-  // PROPOSED: I sent frame, peer hasn't applied yet
-  if (hasPendingFrame && peerHeight < (myPendingHeight ?? 0)) {
-    return {
-      state: 'proposed',
-      isLeftEntity: isLeft,
-      shouldRollback: false,
-      pendingHeight: myPendingHeight,
-      mempoolCount,
-    };
-  }
-
-  // MEMPOOL: Have transactions but haven't proposed yet
-  if (mempoolCount > 0 && !hasPendingFrame) {
-    return {
-      state: 'mempool',
-      isLeftEntity: isLeft,
-      shouldRollback: false,
-      pendingHeight: null,
-      mempoolCount,
-    };
-  }
-
-  // COMMITTED: No pending frames, peer is synced
-  return {
-    state: 'committed',
+  const view = (state: BilateralState): BilateralVisualizationState => ({
+    state,
     isLeftEntity: isLeft,
-    shouldRollback: false,
-    pendingHeight: null,
-    mempoolCount: 0,
-  };
+    shouldRollback: state === 'conflict' && !isLeft, // RIGHT rolls back, LEFT wins
+    pendingHeight: state === 'conflict' || state === 'proposed' ? pendingHeight : null,
+    mempoolCount: state === 'committed' ? 0 : mempoolCount,
+  });
+  if (pendingHeight === null) return view(mempoolCount > 0 ? 'mempool' : 'committed');
+  // Both sides proposed the same height: a deterministic tie-breaker decides.
+  if (peerHeight > myHeight && peerHeight === pendingHeight) return view('conflict');
+  return view(peerHeight < pendingHeight ? 'proposed' : 'committed');
 }
 
 /**
@@ -110,62 +66,22 @@ interface AccountBarVisual {
   pulseSpeed: number;    // ms per pulse cycle (0 = no pulse)
 }
 
+type BarStyle = Omit<AccountBarVisual, 'glowSide'>;
+const CONFLICT_BAR: BarStyle = { glowColor: 'red', glowIntensity: 0.8, isDashed: true, pulseSpeed: 500 };
+const PROPOSED_BAR: BarStyle = { glowColor: 'yellow', glowIntensity: 0.6, isDashed: true, pulseSpeed: 1000 };
+const MEMPOOL_BAR: BarStyle = { glowColor: 'yellow', glowIntensity: 0.2, isDashed: false, pulseSpeed: 2000 };
+const COMMITTED_BAR: BarStyle = { glowColor: null, glowIntensity: 0, isDashed: false, pulseSpeed: 0 };
+
 export function getAccountBarVisual(
   leftState: BilateralVisualizationState,
   rightState: BilateralVisualizationState
 ): AccountBarVisual {
-
-  // CONFLICT: Both proposed simultaneously
-  if (leftState.state === 'conflict' || rightState.state === 'conflict') {
-    return {
-      glowColor: 'red',
-      glowSide: 'both',
-      glowIntensity: 0.8,
-      isDashed: true,
-      pulseSpeed: 500, // Fast pulse indicates conflict
-    };
-  }
-
-  // PROPOSED from left
-  if (leftState.state === 'proposed') {
-    return {
-      glowColor: 'yellow',
-      glowSide: 'left',
-      glowIntensity: 0.6,
-      isDashed: true,
-      pulseSpeed: 1000,
-    };
-  }
-
-  // PROPOSED from right
-  if (rightState.state === 'proposed') {
-    return {
-      glowColor: 'yellow',
-      glowSide: 'right',
-      glowIntensity: 0.6,
-      isDashed: true,
-      pulseSpeed: 1000,
-    };
-  }
-
-  // MEMPOOL on either side (subtle indication)
-  if (leftState.state === 'mempool' || rightState.state === 'mempool') {
-    const side = leftState.state === 'mempool' ? 'left' : 'right';
-    return {
-      glowColor: 'yellow',
-      glowSide: side,
-      glowIntensity: 0.2, // Very subtle
-      isDashed: false,
-      pulseSpeed: 2000,   // Slow pulse
-    };
-  }
-
-  // COMMITTED: Both sides synced
-  return {
-    glowColor: null,
-    glowSide: null,
-    glowIntensity: 0,
-    isDashed: false,
-    pulseSpeed: 0,
-  };
+  const left = leftState.state;
+  const right = rightState.state;
+  if (left === 'conflict' || right === 'conflict') return { ...CONFLICT_BAR, glowSide: 'both' };
+  if (left === 'proposed') return { ...PROPOSED_BAR, glowSide: 'left' };
+  if (right === 'proposed') return { ...PROPOSED_BAR, glowSide: 'right' };
+  if (left === 'mempool') return { ...MEMPOOL_BAR, glowSide: 'left' };
+  if (right === 'mempool') return { ...MEMPOOL_BAR, glowSide: 'right' };
+  return { ...COMMITTED_BAR, glowSide: null };
 }

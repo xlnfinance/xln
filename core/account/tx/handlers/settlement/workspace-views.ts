@@ -58,6 +58,17 @@ type SubmittedSettlementWorkspace = Omit<
   'status'
 > & { status: 'submitted' };
 
+/** The Hanko that this side has given, for a workspace or for the proof that follows its settlement. */
+export const hankoOfSide = (
+  signed: Pick<SettlementWorkspace, 'leftHanko' | 'rightHanko'> | undefined,
+  sideIsLeft: boolean,
+): HankoString | undefined => sideIsLeft ? signed?.leftHanko : signed?.rightHanko;
+
+/** Any evidence of a signature freezes the workspace. */
+export const hasSettlementEvidence = (workspace: SettlementWorkspace): boolean => Boolean(
+  workspace.settlementHash || workspace.leftHanko || workspace.rightHanko || workspace.postSettlementDisputeProof,
+);
+
 type ValidSettlementWorkspacePhase =
   | UnsignedSettlementWorkspace
   | HankoPendingSettlementWorkspace

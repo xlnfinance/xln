@@ -30,7 +30,7 @@ test('default bank terms cover every token and term through the canonical policy
   for (const tx of txs) {
     validateEntityTx(tx, 'DEFAULT_BANK_TERMS');
     if (tx.type !== 'lendingSetTerms') throw new Error('UNEXPECTED_TX');
-    handleLendingPolicy(state, tx, true);
+    handleLendingPolicy(state, tx);
   }
   const terms = state.lending!.terms!;
   expect(terms.size).toBe(12);
@@ -52,7 +52,7 @@ test('withdrawn terms (expired now) stop new savings', () => {
   const state = bank();
   const [demand] = buildDefaultBankTermsTxs(domain, [2], state.timestamp);
   if (demand?.type !== 'lendingSetTerms') throw new Error('UNEXPECTED_TX');
-  handleLendingPolicy(state, { ...demand, data: { ...demand.data, expiresAt: state.timestamp } }, true);
+  handleLendingPolicy(state, { ...demand, data: { ...demand.data, expiresAt: state.timestamp } });
   const account = state.accounts.get(SAVER)!;
   expect(bankSavingsAdmissionError(state, account, fund('demand', 300), state.timestamp)).toBe('LENDING_BANK_TERMS_UNAVAILABLE');
 });
@@ -65,7 +65,7 @@ test('bank rejects a savings position id already owned by another Account', () =
   const state = bank();
   const [terms] = buildDefaultBankTermsTxs(domain, [2], state.timestamp);
   if (terms?.type !== 'lendingSetTerms') throw new Error('UNEXPECTED_TX');
-  handleLendingPolicy(state, terms, true);
+  handleLendingPolicy(state, terms);
   const tx = fund('demand', 300);
   if (tx.type !== 'lending_fund') throw new Error('UNEXPECTED_TX');
   const account = state.accounts.get(SAVER)!;

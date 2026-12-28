@@ -12,8 +12,8 @@ import type { JReplica } from '../../types/jurisdiction-runtime';
  * Entity-owned TypeScript worker delegation inside Account consensus.
  *
  * A prepared worker result installs its post-state on the live replica, so
- * Account consensus consumes that result without executing the transition
- * again. `null` leaves execution with the local TypeScript transition.
+ * Account consensus consumes that result and never executes the transition
+ * again: with this scope present there is no local execution at all.
  */
 export type AccountAuthorityExecutionScope = Readonly<{
   consumeDeferredAccountProposalWait?(accountId: string): boolean;
@@ -37,16 +37,8 @@ export type AccountAuthorityExecutionScope = Readonly<{
    * successful verdict and proves that H=1 committed.
    */
   preparedInboundGenesis?(accountId: string, input: AccountInput): AccountReplica | null;
-  beforeTypeScriptAccountExecution(
-    kind: 'applyAccountInput' | 'proposeAccountFrame',
-    accountId: string,
-  ): Promise<void>;
-  executeAccountInput(
-    request: AccountAuthorityInputRequest,
-  ): Promise<HandleAccountInputResult | null>;
-  executeAccountProposal(
-    request: AccountAuthorityProposalRequest,
-  ): Promise<ProposeAccountFrameResult | null>;
+  executeAccountInput(request: AccountAuthorityInputRequest): Promise<HandleAccountInputResult>;
+  executeAccountProposal(request: AccountAuthorityProposalRequest): Promise<ProposeAccountFrameResult>;
 }>;
 
 export type AccountAuthorityInputRequest = Readonly<{

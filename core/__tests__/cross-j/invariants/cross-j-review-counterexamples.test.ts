@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { expect, test } from 'bun:test';
 import { buildCrossMarketOfferFromBookOrder } from '../../../entity/tx/handlers/account/orderbook/helpers';
 import { swapKey } from '../../../books/swap/swap-execution';
@@ -29,7 +30,7 @@ import { handleRequestCrossJurisdictionClearEntityTx } from '../../../entity/tx/
 import { validateEntityTx } from '../../../entity/tx-validation';
 import { readEntityFrameEvents } from '../../../entity/frame-events';
 import { computeEntityConsensusSectionDigestsCold } from '../../../entity/consensus/state-root';
-import { haltRuntimeFailure, rejectFailure } from '../../../protocol/errors/failure-taxonomy';
+import { halt, refuse } from '../../../entity/tx/processing/failures';
 
 const sourceJ = makeJurisdiction('source', 1, '11', '12');
 const targetJ = makeJurisdiction('target', 2, '21', '22');
@@ -397,7 +398,7 @@ test('review 11: equal sequence and ratio with different amounts is a typed reje
   const route = { ...resting(), fillSeq: 1, cumulativeFillRatio: 100, executionSourceAmount: 1n, executionTargetAmount: 1n };
   state.crossJurisdictionSwaps!.set(route.orderId, route);
   let caught: unknown;
-  try { recordCrossJurisdictionProgress(state, { orderId: route.orderId, fillSeq: 1, cumulativeExecutionSourceAmount: 2n, cumulativeExecutionTargetAmount: 1n }, rejectFailure); } catch (error) { caught = error; }
+  try { recordCrossJurisdictionProgress(state, { orderId: route.orderId, fillSeq: 1, cumulativeExecutionSourceAmount: 2n, cumulativeExecutionTargetAmount: 1n }, refuse); } catch (error) { caught = error; }
   expect(caught).toMatchObject({ disposition: 'reject', code: 'CROSS_J_EXECUTION_NOTICE_CONFLICT' });
 });
 
@@ -411,9 +412,9 @@ test('review 13: a wrong delivered notice is refused alone, the same fault in ou
     [{ cumulativeExecutionSourceAmount: 0n }, 'CROSS_J_FILL_PROGRESS_INVALID'],
     [{ cumulativeExecutionTargetAmount: route.target.amount + 1n }, 'CROSS_J_FILL_PROGRESS_INVALID'],
   ] as const) {
-    for (const [refuse, disposition] of [[rejectFailure, 'reject'], [haltRuntimeFailure, 'halt_runtime']] as const) {
+    for (const [fail, disposition] of [[refuse, 'reject'], [halt, 'halt_runtime']] as const) {
       let caught: unknown;
-      try { recordCrossJurisdictionProgress(state, { ...good, ...wrong }, refuse); } catch (error) { caught = error; }
+      try { recordCrossJurisdictionProgress(state, { ...good, ...wrong }, fail); } catch (error) { caught = error; }
       expect(caught).toMatchObject({ disposition, code });
       expect(state.crossJurisdictionSwaps!.get(route.orderId)).toEqual(route);
     }
@@ -422,7 +423,7 @@ test('review 13: a wrong delivered notice is refused alone, the same fault in ou
     const { state: early } = context('sourceHub');
     early.crossJurisdictionSwaps!.set(route.orderId, { ...route, status });
     let caught: unknown;
-    try { recordCrossJurisdictionProgress(early, { ...good, cancelRemainder }, rejectFailure); } catch (error) { caught = error; }
+    try { recordCrossJurisdictionProgress(early, { ...good, cancelRemainder }, refuse); } catch (error) { caught = error; }
     expect(caught).toMatchObject({ disposition: 'reject', code: 'CROSS_J_FILL_ROUTE_NOT_OPEN' });
   }
 });
@@ -580,9 +581,9 @@ test('a cancelled order in the book of another Entity closes only after the remo
   putTestAccountPull(account, pull.pullId, { ...pull, amount: pull.signedAmount,
     crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'source'), createdHeight: 0, createdTimestamp: 1_000 });
   state.crossJurisdictionSwaps!.set(route.orderId, route);
-  const requested = handleRequestCrossJurisdictionClearEntityTx(env, state, {
+  const requested = handleRequestCrossJurisdictionClearEntityTx(createEntityFrameCandidateState(state), {
     type: 'requestCrossJurisdictionClear', data: { orderId: route.orderId, cancelRemainder: true },
-  });
+  }, env, { storageChanges: [] });
   expect(requested.accountTxs).toEqual([]);
   expect(requested.newState.crossJurisdictionSwaps!.get(route.orderId)!.status).toBe('resting');
   expect(requested.outputs).toMatchObject([{ entityId: entity('03'), entityTxs: [{ type: 'removeCrossJurisdictionBookOrder',

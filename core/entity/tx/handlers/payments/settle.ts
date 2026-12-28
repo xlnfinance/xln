@@ -11,19 +11,20 @@
  * 5. settle_reject: Queue an exact Account-frame clear
  */
 
-import type { AccountFrame, AccountTx, DebtForgiveness, SettlementDiff, SettlementWorkspace , AccountReplica } from '../../../../types/account';
-import type { EntityCandidateEffect, EntityInput, EntityState , HashToSign } from '../../../types';
-import type { EntityTx } from '../../../../types/entity-tx';
+import type { AccountFrame, AccountReplica, AccountTx, SettlementDiff, SettlementWorkspace } from '../../../../types/account';
+import type { EntityState, HashToSign } from '../../../types';
+import { noteOnly } from '../../processing/results';
+import { refuse } from '../../processing/failures';
 import { FailureDispositionError, haltRuntimeFailure, rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
-import { prepareEntityTxState } from '../../../state-clone';
 import { ensureEntityCollectionCandidate } from '../../../state/persistent-collection-map';
+import { uncommittedAccountTxs } from '../../../../account/input/mempool';
 import { getAccountPerspective } from '../../../../account/state/perspective';
 import { addMessage } from '../../../frame-events';
 import { initJBatch, batchAddSettlement } from '../../../../jurisdiction/machine/batch';
 import { isLeftEntity } from '../../../id';
 import type { EntityRuntimeContext } from '../../../runtime-context';
 import { createSettlementHashWithNonce, createDisputeProofHashWithNonce } from '../../../../protocol/dispute/proof-builder';
-import { verifyHankoForHash } from '../../../../hanko/signing';
+import { verifyHankoForHashSync } from '../../../../hanko/signing';
 import {
   compileOps,
   getNextSettlementNonce,
@@ -48,47 +49,51 @@ import {
   projectSettlementDeltaOverrides,
 } from '../../../../account/settlement/settlement-projection';
 import { settlementContinuationIssue } from '../../../account/account-metadata-validation';
-import { assertSettlementHankosDecode, isUnsignedSettlementWorkspace } from '../../../../account/tx/handlers/settlement/workspace-views';
+import { lastSettledNonce } from '../../dispute-finalize-guards';
+import {
+  assertSettlementHankosDecode,
+  hankoOfSide,
+  hasSettlementEvidence,
+  isUnsignedSettlementWorkspace,
+} from '../../../../account/tx/handlers/settlement/workspace-views';
 import { deriveDelta } from '../../../../account/utils';
 import { deriveTransferOffdeltaChange } from '../../../../protocol/transform/delta-movement';
 import { lendingMaximumAmount } from '../../../../protocol/dispute/lending-covenant';
 import { buildAccountProofBodyFromJurisdictions } from '../../../../account/consensus/helpers';
-
+import type { EntityTxHandler } from '../../apply';
 
 const settleLog = createStructuredLogger('entity.settle');
+
+const settlementDomain = ({ config: { jurisdiction } }: EntityState): { chainId: number; depositoryAddress: string } => {
+  if (!jurisdiction?.depositoryAddress) throw new Error('SETTLEMENT_JURISDICTION_MISSING');
+  return { chainId: Number(jurisdiction.chainId), depositoryAddress: jurisdiction.depositoryAddress };
+};
+
+type CompiledOps = ReturnType<typeof compileOps>;
+type PostSettlementProof = { proofBodyHash: string; disputeHash: string; nonce: number; proposerIsLeft: boolean };
 
 const buildPostSettlementDisputeProof = (
   env: EntityRuntimeContext,
   entityState: EntityState,
   account: AccountReplica,
   settlementNonce: number,
-  diffs: readonly SettlementDiff[],
-  forgiveDebts: readonly DebtForgiveness[],
+  { diffs, forgiveDebts }: CompiledOps,
   proposerIsLeft: boolean,
-): { proofBodyHash: string; disputeHash: string; nonce: number; proposerIsLeft: boolean } => {
-  const jurisdiction = entityState.config.jurisdiction;
-  if (!jurisdiction?.depositoryAddress) throw new Error('POST_SETTLEMENT_JURISDICTION_MISSING');
+): PostSettlementProof => {
   const nonce = settlementNonce + 1;
   const projectedDeltas = projectSettlementDeltaOverrides(account, diffs, forgiveDebts);
-  const { proofBodyHash } = buildAccountProofBodyFromJurisdictions(
-    env.state,
-    account,
-    projectedDeltas,
-  );
+  const { proofBodyHash } = buildAccountProofBodyFromJurisdictions(env.state, account, projectedDeltas);
   const disputeHash = createDisputeProofHashWithNonce(
-    account.state,
-    proofBodyHash,
-    { chainId: Number(jurisdiction.chainId), depositoryAddress: jurisdiction.depositoryAddress },
-    nonce,
-    proposerIsLeft,
+    account.state, proofBodyHash, settlementDomain(entityState), nonce, proposerIsLeft,
   );
   return { proofBodyHash, disputeHash, nonce, proposerIsLeft };
 };
 
-type SettlementHankoTx = Extract<
-  Extract<AccountTx, { type: 'settle_transition' }>['data'],
-  { kind: 'hanko' }
->;
+const sameProofHashes = (left: PostSettlementProof, right: PostSettlementProof): boolean =>
+  left.proofBodyHash.toLowerCase() === right.proofBodyHash.toLowerCase()
+  && left.disputeHash.toLowerCase() === right.disputeHash.toLowerCase();
+
+type SettleTransition = Extract<AccountTx, { type: 'settle_transition' }>['data'];
 
 type SettlementHashToSign = HashToSign & { type: 'settlement' | 'dispute' };
 
@@ -108,9 +113,7 @@ export const buildSettlementHankoDraft = (
   const workspaceHash = assertCanonicalSettlementWorkspace(account.state, workspace);
   if (workspace.status === 'submitted') throw new Error('SETTLEMENT_HANKO_SUBMITTED_FORBIDDEN');
   const { iAmLeft } = getAccountPerspective(account.state, entityState.entityId);
-  const existingPostHanko = iAmLeft
-    ? workspace.postSettlementDisputeProof?.leftHanko
-    : workspace.postSettlementDisputeProof?.rightHanko;
+  const existingPostHanko = hankoOfSide(workspace.postSettlementDisputeProof, iAmLeft);
   const releasesSettlement = nonexecutorMayRelease(workspace, iAmLeft);
   if (settlementSideHasSigned(workspace, iAmLeft)) {
     throw new Error('SETTLEMENT_SIDE_HANKO_ALREADY_ATTACHED');
@@ -120,41 +123,22 @@ export const buildSettlementHankoDraft = (
   if (!Number.isSafeInteger(settlementNonce) || settlementNonce < 1 || settlementNonce >= Number.MAX_SAFE_INTEGER - 1) {
     throw new Error(`SETTLEMENT_SIGNED_NONCE_INVALID:${String(settlementNonce)}`);
   }
-  const { diffs, forgiveDebts } = compileOps(workspace.ops, workspace.lastModifiedByLeft);
-  const jurisdiction = entityState.config.jurisdiction;
-  if (!jurisdiction?.depositoryAddress) throw new Error('SETTLEMENT_JURISDICTION_MISSING');
+  const compiled = compileOps(workspace.ops, workspace.lastModifiedByLeft);
   const settlementHash = createSettlementHashWithNonce(
-    account.state,
-    diffs,
-    forgiveDebts,
-    { chainId: Number(jurisdiction.chainId), depositoryAddress: jurisdiction.depositoryAddress },
-    settlementNonce,
+    account.state, compiled.diffs, compiled.forgiveDebts, settlementDomain(entityState), settlementNonce,
   );
   if (workspace.settlementHash && workspace.settlementHash.toLowerCase() !== settlementHash.toLowerCase()) {
     throw new Error(`SETTLEMENT_SIGNED_HASH_MISMATCH:${workspace.settlementHash}:${settlementHash}`);
   }
   const postProof = buildPostSettlementDisputeProof(
-    env,
-    entityState,
-    account,
-    settlementNonce,
-    diffs,
-    forgiveDebts,
-    workspace.lastModifiedByLeft,
+    env, entityState, account, settlementNonce, compiled, workspace.lastModifiedByLeft,
   );
-  const pinnedPostProof = workspace.postSettlementDisputeProof;
-  if (
-    pinnedPostProof &&
-    (
-      pinnedPostProof.nonce !== postProof.nonce ||
-      pinnedPostProof.proofBodyHash.toLowerCase() !== postProof.proofBodyHash.toLowerCase() ||
-      pinnedPostProof.disputeHash.toLowerCase() !== postProof.disputeHash.toLowerCase()
-    )
-  ) {
+  const pinned = workspace.postSettlementDisputeProof;
+  if (pinned && (pinned.nonce !== postProof.nonce || !sameProofHashes(pinned, postProof))) {
     throw new Error('POST_SETTLEMENT_PROOF_PIN_MISMATCH');
   }
 
-  const data: SettlementHankoTx = {
+  const data: Extract<SettleTransition, { kind: 'hanko' }> = {
     kind: 'hanko',
     revision: workspace.revision,
     workspaceHash,
@@ -181,13 +165,11 @@ export const buildSettlementHankoDraft = (
   return { tx: { type: 'settle_transition', data }, hashesToSign };
 };
 
-type AccountTxTarget = { accountId: string; tx: import('../../../../types/account').AccountTx };
-
 // Check only the Stage-1 Account snapshot (mempool + pendingFrame), NOT same-frame Stage-2 stagedTxs.
 // Both Rust (settlement.rs / settlement_ready.rs) and TS cutover keep same-frame settle_execute idempotent
 // and allow [propose, dispute, propose] in one command because Stage-3 deduplicates/filters in causal order.
 const assertNoPendingSettlementTransition = (account: AccountReplica): void => {
-  if (hasPendingSettlementTransition(account)) throw rejectFailure('SETTLEMENT_TRANSITION_ALREADY_PENDING');
+  if (hasPendingSettlementTransition(account)) throw refuse('SETTLEMENT_TRANSITION_ALREADY_PENDING');
 };
 
 /** The stored workspace is judged before the request: a corrupt one stops the Runtime whatever the request says. */
@@ -196,229 +178,143 @@ const committedWorkspace = (account: AccountReplica): { workspace: SettlementWor
   return workspace ? { workspace, workspaceHash: assertCanonicalSettlementWorkspace(account.state, workspace) } : null;
 };
 
+const requireAccount = (state: EntityState, counterpartyId: string): AccountReplica => {
+  const account = state.accounts.get(counterpartyId);
+  if (!account) throw refuse('SETTLEMENT_ACCOUNT_MISSING');
+  return account;
+};
+
+const requireIdleWorkspace = (
+  state: EntityState,
+  counterpartyId: string,
+): { account: AccountReplica; workspace: SettlementWorkspace; workspaceHash: string } => {
+  const account = requireAccount(state, counterpartyId);
+  const committed = committedWorkspace(account);
+  if (!committed) throw refuse('SETTLEMENT_WORKSPACE_MISSING');
+  assertNoPendingSettlementTransition(account);
+  return { account, ...committed };
+};
+
+/** Both sides compile the same operations, so a request that does not compile never reaches the peer. */
+const requireCompilableOps = (ops: SettlementWorkspace['ops'], isLeft: boolean): void => {
+  try { assertSettlementOps(ops); }
+  catch (error) { throw rejectFailure('SETTLEMENT_OPS_INVALID', error instanceof Error ? error.message : String(error)); }
+  compileOps(ops, isLeft);
+};
+
+const queueTransition = (newState: EntityState, accountId: string, data: SettleTransition, message: string) => {
+  settleLog.debug('transition.queued', { counterparty: shortId(accountId), kind: data.kind, revision: data.revision });
+  addMessage(newState, message);
+  return { newState, outputs: [], accountTxs: [{ accountId, tx: { type: 'settle_transition' as const, data } }] };
+};
+
 /**
  * settle_propose: Queue a new settlement workspace for Account consensus
  */
-export async function handleSettlePropose(
-  entityState: EntityState,
-  entityTx: Extract<EntityTx, { type: 'settle_propose' }>,
-  _env: EntityRuntimeContext,
-  mutableFrameState = false,
-  candidateEffects: EntityCandidateEffect[] = [],
-): Promise<{ newState: EntityState; outputs: EntityInput[]; accountTxs: AccountTxTarget[] }> {
-  const { continuation, counterpartyEntityId, executorIsLeft: execParam, memo, ops } = entityTx.data;
-  const newState = prepareEntityTxState(entityState, mutableFrameState);
-  const outputs: EntityInput[] = [];
-  const accountTxs: AccountTxTarget[] = [];
-
-  settleLog.debug('propose.start', { entity: shortId(entityState.entityId), counterparty: shortId(counterpartyEntityId) });
-
-  const account = newState.accounts.get(counterpartyEntityId);
-  if (!account) {
-    throw rejectFailure('SETTLEMENT_ACCOUNT_MISSING');
-  }
+export const handleSettlePropose: EntityTxHandler<'settle_propose'> = (newState, { data }, _env, { candidateEffects }) => {
+  const { continuation, counterpartyEntityId, memo, ops } = data;
+  const account = requireAccount(newState, counterpartyEntityId);
   const committed = committedWorkspace(account);
   if (committed) {
     const { revision } = committed.workspace;
-    addMessage(newState, `⏭️ Settlement propose skipped: workspace already exists (v${revision})`);
     settleLog.warn('propose.skip_workspace_exists', { counterparty: shortId(counterpartyEntityId), revision });
     // The rest of the command stays, so nothing else tells the person that this withdrawal did not start.
     candidateEffects.push({ kind: 'runtimeEvent', eventName: 'SettlementRefused', data: {
       entityId: newState.entityId, counterpartyId: counterpartyEntityId, reason: 'workspace_exists',
     } });
-    return { newState, outputs, accountTxs };
+    return noteOnly(newState, `⏭️ Settlement propose skipped: workspace already exists (v${revision})`);
   }
   assertNoPendingSettlementTransition(account);
-
-  const isLeft = isLeftEntity(entityState.entityId, counterpartyEntityId);
-
-  // Validate: compileOps runs on proposer path (guard 1)
-  try { assertSettlementOps(ops); }
-  catch (error) { throw rejectFailure('SETTLEMENT_OPS_INVALID', error instanceof Error ? error.message : String(error)); }
-  compileOps(ops, isLeft);
+  const isLeft = isLeftEntity(newState.entityId, counterpartyEntityId);
+  requireCompilableOps(ops, isLeft);
   // The proposer executes by default. That makes the counterparty's approval
   // the only settlement Hanko accepted on-chain; the executor never submits a
   // signature it created itself.
-  const executorIsLeft = execParam ?? isLeft;
+  const executorIsLeft = data.executorIsLeft ?? isLeft;
+  const body = { revision: 1, ops, executorIsLeft, ...(memo !== undefined ? { memo } : {}) };
   if (continuation) {
-    const issue = settlementContinuationIssue(continuation, entityState.entityId);
+    const issue = settlementContinuationIssue(continuation, newState.entityId);
     if (issue) throw rejectFailure(issue);
-    if (executorIsLeft !== isLeft) {
-      throw rejectFailure('SETTLEMENT_CONTINUATION_REQUIRES_LOCAL_EXECUTOR');
-    }
+    if (executorIsLeft !== isLeft) throw refuse('SETTLEMENT_CONTINUATION_REQUIRES_LOCAL_EXECUTOR');
     if (newState.settlementContinuations?.has(counterpartyEntityId)) {
-      throw rejectFailure('SETTLEMENT_CONTINUATION_ALREADY_PENDING');
+      throw refuse('SETTLEMENT_CONTINUATION_ALREADY_PENDING');
     }
-    const workspaceHash = createSettlementWorkspaceHash(account.state, {
-      revision: 1,
-      ops,
-      lastModifiedByLeft: isLeft,
-      executorIsLeft,
-      ...(memo !== undefined ? { memo } : {}),
-    });
     newState.settlementContinuations = ensureEntityCollectionCandidate(
       newState.settlementContinuations,
       pending => ({ ...pending, actions: pending.actions.map(action => ({ ...action })) }),
     );
     newState.settlementContinuations.set(counterpartyEntityId, {
-      workspaceHash,
+      workspaceHash: createSettlementWorkspaceHash(account.state, { ...body, lastModifiedByLeft: isLeft }),
       actions: structuredClone(continuation.actions),
       broadcast: continuation.broadcast,
     });
   }
-  accountTxs.push({
-    accountId: counterpartyEntityId,
-    tx: {
-      type: 'settle_transition',
-      data: {
-        kind: 'upsert',
-        revision: 1,
-        ops,
-        executorIsLeft,
-        ...(memo !== undefined ? { memo } : {}),
-      },
-    },
-  });
-
-  settleLog.debug('propose.created', { revision: 1, ops: ops.length });
-  addMessage(newState, `⚖️ Settlement proposal queued for bilateral Account consensus`);
-
-  return { newState, outputs, accountTxs };
-}
+  return queueTransition(newState, counterpartyEntityId, { kind: 'upsert', ...body },
+    `⚖️ Settlement proposal queued for bilateral Account consensus`);
+};
 
 /**
  * settle_update: Queue an atomic old-release/new-add workspace replacement
  */
-export async function handleSettleUpdate(
-  entityState: EntityState,
-  entityTx: Extract<EntityTx, { type: 'settle_update' }>,
-  _env: EntityRuntimeContext,
-  mutableFrameState = false,
-): Promise<{ newState: EntityState; outputs: EntityInput[]; accountTxs: AccountTxTarget[] }> {
-  const { counterpartyEntityId, executorIsLeft: execParam, memo, ops } = entityTx.data;
-  const newState = prepareEntityTxState(entityState, mutableFrameState);
-  const outputs: EntityInput[] = [];
-  const accountTxs: AccountTxTarget[] = [];
+export const handleSettleUpdate: EntityTxHandler<'settle_update'> = (newState, { data }) => {
+  const { counterpartyEntityId, ops } = data;
+  const { workspace, workspaceHash: previousWorkspaceHash } = requireIdleWorkspace(newState, counterpartyEntityId);
+  // Cannot update after any post-upsert field is populated
+  if (!isUnsignedSettlementWorkspace(workspace)) throw refuse('SETTLEMENT_WORKSPACE_ALREADY_SIGNED');
+  requireCompilableOps(ops, isLeftEntity(newState.entityId, counterpartyEntityId));
+  const revision = workspace.revision + 1;
+  const memo = data.memo ?? workspace.memo;
+  return queueTransition(newState, counterpartyEntityId, {
+    kind: 'upsert',
+    revision,
+    previousWorkspaceHash,
+    ops,
+    executorIsLeft: data.executorIsLeft ?? workspace.executorIsLeft,
+    ...(memo !== undefined ? { memo } : {}),
+  }, `⚖️ Settlement update v${revision} queued for bilateral Account consensus`);
+};
 
-  settleLog.debug('update.start', { entity: shortId(entityState.entityId), counterparty: shortId(counterpartyEntityId) });
+/** The Account signs this workspace as soon as its earlier work is done. */
+const deferSettlementApproval = (state: EntityState, counterpartyId: string, workspaceHash: string): void => {
+  state.deferredAccountProposals = ensureEntityCollectionCandidate(state.deferredAccountProposals, value => value);
+  state.deferredAccountProposals.set(counterpartyId, workspaceHash);
+};
 
-  const account = newState.accounts.get(counterpartyEntityId);
-  if (!account) {
-    throw rejectFailure('SETTLEMENT_ACCOUNT_MISSING');
+/** settle_approve: this side signs the current workspace, named by its hash, once the Account is idle. */
+export const handleSettleApprove: EntityTxHandler<'settle_approve'> = (newState, { data }) => {
+  const { counterpartyEntityId, workspaceHash: requestedHash } = data;
+  const { account, workspace, workspaceHash } = requireIdleWorkspace(newState, counterpartyEntityId);
+  if (workspace.status === 'submitted') {
+    return noteOnly(newState, `⏭️ settle_execute skipped: workspace already submitted`);
   }
-  const committed = committedWorkspace(account);
-  if (!committed) throw rejectFailure('SETTLEMENT_WORKSPACE_MISSING');
-  const { workspace, workspaceHash: previousWorkspaceHash } = committed;
-  assertNoPendingSettlementTransition(account);
-
-  // Guard 2: Cannot update after any post-upsert field is populated
-  if (!isUnsignedSettlementWorkspace(workspace)) throw rejectFailure('SETTLEMENT_WORKSPACE_ALREADY_SIGNED');
-
-  const isLeft = isLeftEntity(entityState.entityId, counterpartyEntityId);
-
-  // Validate new ops (guard 1: dual-side validation)
-  try { assertSettlementOps(ops); }
-  catch (error) { throw rejectFailure('SETTLEMENT_OPS_INVALID', error instanceof Error ? error.message : String(error)); }
-  compileOps(ops, isLeft);
-  const newVersion = workspace.revision + 1;
-  const effectiveMemo = memo !== undefined ? memo : workspace.memo;
-  accountTxs.push({
-    accountId: counterpartyEntityId,
-    tx: {
-      type: 'settle_transition',
-      data: {
-        kind: 'upsert',
-        revision: newVersion,
-        previousWorkspaceHash,
-        ops,
-        executorIsLeft: execParam ?? workspace.executorIsLeft,
-        ...(effectiveMemo !== undefined ? { memo: effectiveMemo } : {}),
-      },
-    },
-  });
-
-  settleLog.debug('update.applied', { revision: newVersion, ops: ops.length });
-  addMessage(newState, `⚖️ Settlement update v${newVersion} queued for bilateral Account consensus`);
-
-  return { newState, outputs, accountTxs };
-}
-
-/**
- * settle_approve: Compile ops → diffs, sign, cache compiled result
- *
- * Gate: Cannot approve your own proposal (lastModifiedByLeft === iAmLeft → throw)
- * Guard 3: Lock executorIsLeft after first hanko
- */
-export async function handleSettleApprove(
-  entityState: EntityState,
-  entityTx: Extract<EntityTx, { type: 'settle_approve' }>,
-  _env: EntityRuntimeContext,
-  mutableFrameState = false,
-): Promise<{ newState: EntityState; outputs: EntityInput[]; accountTxs: AccountTxTarget[]; hashesToSign?: Array<{ hash: string; type: 'settlement' | 'dispute'; context: string }> }> {
-  const { counterpartyEntityId, workspaceHash: requestedWorkspaceHash } = entityTx.data;
-  const newState = prepareEntityTxState(entityState, mutableFrameState);
-  const outputs: EntityInput[] = [];
-  const accountTxs: AccountTxTarget[] = [];
-
-  settleLog.debug('approve.start', { entity: shortId(entityState.entityId), counterparty: shortId(counterpartyEntityId) });
-
-  const account = newState.accounts.get(counterpartyEntityId);
-  if (!account) {
-    throw rejectFailure('SETTLEMENT_ACCOUNT_MISSING');
+  if (requestedHash !== workspaceHash) {
+    throw refuse('SETTLEMENT_APPROVAL_WORKSPACE_HASH_MISMATCH', requestedHash, workspaceHash);
   }
-  const committed = committedWorkspace(account);
-  if (!committed) throw rejectFailure('SETTLEMENT_WORKSPACE_MISSING');
-  const canonicalWorkspaceHash = committed.workspaceHash;
-  assertNoPendingSettlementTransition(account);
-  if (committed.workspace.status === 'submitted') {
-    addMessage(newState, `⏭️ settle_execute skipped: workspace already submitted`);
-    settleLog.debug('execute.skip_already_submitted', { counterparty: shortId(counterpartyEntityId) });
-    return { newState, outputs, accountTxs };
+  const { iAmLeft } = getAccountPerspective(account.state, newState.entityId);
+  if (settlementSideHasSigned(workspace, iAmLeft)) {
+    return noteOnly(newState, '⏭️ settle_approve skipped: this side has already signed');
   }
-  if (requestedWorkspaceHash !== canonicalWorkspaceHash) {
-    throw rejectFailure(
-      'SETTLEMENT_APPROVAL_WORKSPACE_HASH_MISMATCH',
-      `SETTLEMENT_APPROVAL_WORKSPACE_HASH_MISMATCH:${requestedWorkspaceHash}:${canonicalWorkspaceHash}`,
-    );
-  }
-  const { iAmLeft } = getAccountPerspective(account.state, entityState.entityId);
-  if (settlementSideHasSigned(committed.workspace, iAmLeft)) {
-    addMessage(newState, '⏭️ settle_approve skipped: this side has already signed');
-    return { newState, outputs, accountTxs };
-  }
-  newState.deferredAccountProposals = ensureEntityCollectionCandidate(
-    newState.deferredAccountProposals,
-    value => value,
-  );
   // The requested hash equals the current workspace, so any other deferred
   // hash names a workspace the peer has since replaced: approve the current one.
-  newState.deferredAccountProposals.set(counterpartyEntityId, canonicalWorkspaceHash);
-  settleLog.debug('approve.deferred_until_account_idle', {
-    side: iAmLeft ? 'left' : 'right',
-    workspaceHash: canonicalWorkspaceHash,
-  });
-  addMessage(newState, `⚖️ Settlement approval accepted; waiting for prior Account work`);
-  return { newState, outputs, accountTxs };
-}
+  deferSettlementApproval(newState, counterpartyEntityId, workspaceHash);
+  return noteOnly(newState, `⚖️ Settlement approval accepted; waiting for prior Account work`);
+};
 
 /**
  * settle_execute: Recompile from ops (guard 4), assert match, submit to jBatch
  */
 const assertCompiledSettlementDiffs = (
-  workspace: SettlementWorkspace,
+  { compiledDiffs: cached }: SettlementWorkspace,
   diffs: readonly SettlementDiff[],
 ): void => {
-  const cached = workspace.compiledDiffs;
   if (!cached) return;
   if (diffs.length !== cached.length) {
     throw new Error(`Recompiled diffs length mismatch: ${diffs.length} vs ${cached.length}`);
   }
-  for (let index = 0; index < diffs.length; index += 1) {
-    const next = diffs[index];
+  for (const [index, next] of diffs.entries()) {
     const previous = cached[index];
-    if (!next || !previous) throw new Error(`Recompiled diff missing at index ${index}`);
     if (
-      next.tokenId !== previous.tokenId ||
+      next.tokenId !== previous?.tokenId ||
       next.leftDiff !== previous.leftDiff ||
       next.rightDiff !== previous.rightDiff ||
       next.collateralDiff !== previous.collateralDiff ||
@@ -463,82 +359,36 @@ const prepareSettlementExecution = (
   workspace: SettlementWorkspace,
   allowSubmitted = false,
 ) => {
-  const { diffs, forgiveDebts } = compileOps(
-    workspace.ops,
-    workspace.lastModifiedByLeft,
-  );
+  const compiled = compileOps(workspace.ops, workspace.lastModifiedByLeft);
+  const { diffs, forgiveDebts } = compiled;
   assertCompiledSettlementDiffs(workspace, diffs);
   const signedNonce = workspace.nonceAtSign;
-  if (
-    typeof signedNonce !== 'number' ||
-    !Number.isSafeInteger(signedNonce) ||
-    signedNonce < 1
-  ) {
+  if (signedNonce === undefined || !Number.isSafeInteger(signedNonce) || signedNonce < 1) {
     throw new Error(`SETTLEMENT_SIGNED_NONCE_MISSING:${String(signedNonce)}`);
   }
   if (!workspace.settlementHash) throw new Error('SETTLEMENT_SIGNED_HASH_MISSING');
-  const jurisdiction = entityState.config.jurisdiction;
-  if (!jurisdiction?.depositoryAddress || !jurisdiction.entityRegistryAddress) {
-    throw new Error('SETTLEMENT_JURISDICTION_MISSING');
-  }
-  const expectedSettlementHash = createSettlementHashWithNonce(
-    account.state,
-    diffs,
-    forgiveDebts,
-    {
-      chainId: Number(jurisdiction.chainId),
-      depositoryAddress: jurisdiction.depositoryAddress,
-    },
-    signedNonce,
+  if (!entityState.config.jurisdiction?.entityRegistryAddress) throw new Error('SETTLEMENT_JURISDICTION_MISSING');
+  const settlementHash = createSettlementHashWithNonce(
+    account.state, diffs, forgiveDebts, settlementDomain(entityState), signedNonce,
   );
-  if (expectedSettlementHash.toLowerCase() !== workspace.settlementHash.toLowerCase()) {
-    throw new Error(
-      `SETTLEMENT_SIGNED_HASH_MISMATCH:${workspace.settlementHash}:` +
-      expectedSettlementHash,
-    );
+  if (settlementHash.toLowerCase() !== workspace.settlementHash.toLowerCase()) {
+    throw new Error(`SETTLEMENT_SIGNED_HASH_MISMATCH:${workspace.settlementHash}:${settlementHash}`);
   }
-  if (
-    workspace.status !== 'ready_to_submit'
-    && !(allowSubmitted && workspace.status === 'submitted')
-  ) {
-    throw rejectFailure('SETTLEMENT_HANKOS_INCOMPLETE', `SETTLEMENT_HANKOS_INCOMPLETE:${workspace.status}`);
+  if (workspace.status !== 'ready_to_submit' && !(allowSubmitted && workspace.status === 'submitted')) {
+    throw refuse('SETTLEMENT_HANKOS_INCOMPLETE', workspace.status);
   }
-  const postProof = workspace.postSettlementDisputeProof;
-  if (!postProof || postProof.nonce !== signedNonce + 1) {
-    throw new Error(
-      `POST_SETTLEMENT_PROOF_NONCE_MISMATCH:${String(postProof?.nonce)}:` +
-      `${signedNonce + 1}`,
-    );
+  const signedProof = workspace.postSettlementDisputeProof;
+  if (signedProof?.nonce !== signedNonce + 1) {
+    throw new Error(`POST_SETTLEMENT_PROOF_NONCE_MISMATCH:${String(signedProof?.nonce)}:${signedNonce + 1}`);
   }
-  const expectedPostProof = buildPostSettlementDisputeProof(
-    env,
-    entityState,
-    account,
-    signedNonce,
-    diffs,
-    forgiveDebts,
-    postProof.proposerIsLeft,
+  const postProof = buildPostSettlementDisputeProof(
+    env, entityState, account, signedNonce, compiled, signedProof.proposerIsLeft,
   );
-  if (
-    postProof.proofBodyHash.toLowerCase() !== expectedPostProof.proofBodyHash.toLowerCase() ||
-    postProof.disputeHash.toLowerCase() !== expectedPostProof.disputeHash.toLowerCase() ||
-    postProof.proposerIsLeft !== expectedPostProof.proposerIsLeft
-  ) {
-    throw new Error('POST_SETTLEMENT_PROOF_HASH_MISMATCH');
-  }
-  if (!postProof.leftHanko || !postProof.rightHanko) {
-    throw new Error('POST_SETTLEMENT_PROOF_HANKO_MISSING');
-  }
+  if (!sameProofHashes(signedProof, postProof)) throw new Error('POST_SETTLEMENT_PROOF_HASH_MISMATCH');
+  const { leftHanko, rightHanko } = signedProof;
+  if (!leftHanko || !rightHanko) throw new Error('POST_SETTLEMENT_PROOF_HANKO_MISSING');
   assertSettlementHankosDecode(workspace);
-  return {
-    diffs,
-    forgiveDebts,
-    signedNonce,
-    expectedSettlementHash,
-    expectedPostProof,
-    postProof,
-    jurisdiction,
-  };
+  return { diffs, forgiveDebts, signedNonce, settlementHash, disputeHash: postProof.disputeHash, leftHanko, rightHanko };
 };
 
 type PreparedSettlementExecution = ReturnType<typeof prepareSettlementExecution>;
@@ -574,296 +424,123 @@ const provenSettlementExecution = (
  */
 type SettlementHankoAuthority = 'freshMovement' | 'historicalEvidence';
 
-const getSettlementHankoError = async (
-  env: EntityRuntimeContext,
-  entityState: EntityState,
-  hanko: string,
-  hash: string,
-  entityId: string,
-  context: string,
-  authority: SettlementHankoAuthority,
-): Promise<string | null> => {
-  const boardHash = resolveObserverCertifiedBoardHash(
-    entityState,
-    getCertifiedBoardNodeStore(env),
-    entityId,
-  );
-  const allowPreviousBoard = authority === 'historicalEvidence';
-  const verified = await verifyHankoForHash(
-    hanko as import('../../../../types/hanko').HankoString,
-    hash,
-    entityId,
-    env,
-    {
-      ...(boardHash ? { registeredBoardHash: boardHash } : {}),
-      allowPreviousBoard,
-      observerState: entityState,
-    },
-  );
-  return verified.valid && verified.entityId?.toLowerCase() === entityId.toLowerCase()
-    ? null
-    : `${context}_HANKO_INVALID`;
-};
-
 /**
  * Every Hanko was verified when the workspace accepted it. A board rotation
  * since then retires it (the chain would reject the batch). The hub scheduler
  * re-emits settle_execute every tick for a ready workspace, so a retired Hanko
  * is a log, never a committed message per tick and never a halt.
  */
-const areSettlementExecutionHankosCurrent = async (
+const areSettlementExecutionHankosCurrent = (
   env: EntityRuntimeContext,
   entityState: EntityState,
-  account: AccountReplica,
+  { state: { leftEntity, rightEntity } }: AccountReplica,
   counterpartyEntityId: string,
   counterpartyHanko: string,
-  prepared: PreparedSettlementExecution,
-): Promise<boolean> => {
-  const error =
-    (await getSettlementHankoError(
-      env,
-      entityState,
-      counterpartyHanko,
-      prepared.expectedSettlementHash,
-      counterpartyEntityId,
-      'SETTLEMENT_NONEXECUTOR',
-      'freshMovement',
-    )) ??
-    (await getSettlementHankoError(
-      env,
-      entityState,
-      prepared.postProof.leftHanko ?? '',
-      prepared.expectedPostProof.disputeHash,
-      account.state.leftEntity,
-      'POST_SETTLEMENT_LEFT',
-      'historicalEvidence',
-    )) ??
-    (await getSettlementHankoError(
-      env,
-      entityState,
-      prepared.postProof.rightHanko ?? '',
-      prepared.expectedPostProof.disputeHash,
-      account.state.rightEntity,
-      'POST_SETTLEMENT_RIGHT',
-      'historicalEvidence',
-    ));
-  if (error) {
-    settleLog.warn('execute.skip_hanko_not_current', { counterparty: shortId(counterpartyEntityId), error });
-  }
-  return !error;
+  { settlementHash, disputeHash, leftHanko, rightHanko }: PreparedSettlementExecution,
+): boolean => {
+  const hankos: [string, SettlementHankoAuthority, string, string, string][] = [
+    ['SETTLEMENT_NONEXECUTOR', 'freshMovement', counterpartyEntityId, counterpartyHanko, settlementHash],
+    ['POST_SETTLEMENT_LEFT', 'historicalEvidence', leftEntity, leftHanko, disputeHash],
+    ['POST_SETTLEMENT_RIGHT', 'historicalEvidence', rightEntity, rightHanko, disputeHash],
+  ];
+  const retired = hankos.find(([, authority, signer, hanko, hash]) => {
+    const boardHash = resolveObserverCertifiedBoardHash(entityState, getCertifiedBoardNodeStore(env), signer);
+    const allowPreviousBoard = authority === 'historicalEvidence';
+    const { valid, entityId } = verifyHankoForHashSync(hanko, hash, signer, env, {
+      ...(boardHash ? { registeredBoardHash: boardHash } : {}),
+      allowPreviousBoard,
+      observerState: entityState,
+    });
+    return !valid || entityId?.toLowerCase() !== signer.toLowerCase();
+  });
+  if (retired) settleLog.warn('execute.skip_hanko_not_current', {
+    counterparty: shortId(counterpartyEntityId), error: `${retired[0]}_HANKO_INVALID`,
+  });
+  return !retired;
 };
 
-const queueSettlementExecution = (
-  state: EntityState,
-  counterpartyEntityId: string,
-  counterpartyHanko: string,
-  disableC2RShortcut: boolean,
-  prepared: PreparedSettlementExecution,
+const isOnlyPendingMatchingSubmit = (
+  account: AccountReplica,
+  { revision }: SettlementWorkspace,
+  workspaceHash: string,
 ): boolean => {
-  state.jBatchState ??= initJBatch();
+  const waiting = uncommittedAccountTxs(account).filter(tx => tx.type === 'settle_transition');
+  return waiting.length > 0 && waiting.every(({ data }) =>
+    data.kind === 'submit' && data.revision === revision && data.workspaceHash === workspaceHash);
+};
+
+export const handleSettleExecute: EntityTxHandler<'settle_execute'> = (newState, { data }, env) => {
+  const { counterpartyEntityId, disableC2RShortcut = false } = data;
+  const skipped = (reason: string) => {
+    settleLog.warn('execute.skip', { counterparty: shortId(counterpartyEntityId), reason });
+    return { ...noteOnly(newState, `⏭️ settle_execute skipped: ${reason}`), settlementQueued: false };
+  };
+  const account = newState.accounts.get(counterpartyEntityId);
+  if (!account) return skipped(`no account with ${counterpartyEntityId.slice(-4)}`);
+  if (account.status !== 'active') return skipped(`account is ${account.status}`);
+  const committed = committedWorkspace(account);
+  if (!committed) return skipped(`no workspace with ${counterpartyEntityId.slice(-4)}`);
+
+  const { workspace, workspaceHash } = committed;
+  const { iAmLeft } = getAccountPerspective(account.state, newState.entityId);
+  const pendingSubmit = isOnlyPendingMatchingSubmit(account, workspace, workspaceHash);
+  const queuedAlready = typeof workspace.nonceAtSign === 'number'
+    && hasQueuedSettlementOp(newState.jBatchState, newState.entityId, counterpartyEntityId, workspace.nonceAtSign);
+  // Reject pending transitions whenever the executor is not resolving its own matching submit.
+  if (!(pendingSubmit && workspace.executorIsLeft === iAmLeft)) assertNoPendingSettlementTransition(account);
+  if (typeof workspace.nonceAtSign === 'number' && lastSettledNonce(account) >= workspace.nonceAtSign) {
+    return skipped('settlement already settled on-chain');
+  }
+  const alreadySubmitted = workspace.status === 'submitted' || pendingSubmit;
+  if (alreadySubmitted && queuedAlready) return skipped('settlement already submitted');
+  if (workspace.executorIsLeft !== iAmLeft) {
+    throw refuse('SETTLEMENT_EXECUTOR_MISMATCH', `expected=${workspace.executorIsLeft ? 'left' : 'right'}`);
+  }
+  const counterpartyHanko = hankoOfSide(workspace, !iAmLeft);
+  if (counterpartyHanko === undefined) return skipped('missing counterparty signature');
+  const prepared = provenSettlementExecution(env, newState, account, workspace, alreadySubmitted);
+  if (!areSettlementExecutionHankosCurrent(env, newState, account, counterpartyEntityId, counterpartyHanko, prepared)) {
+    return { newState, outputs: [], accountTxs: [], settlementQueued: false };
+  }
+  newState.jBatchState ??= initJBatch();
   // A nonce-bound settlement cannot wait behind another on-chain batch:
   // finalizing that batch can invalidate every signature prepared here.
-  if (state.jBatchState.sentBatch) {
-    addMessage(state, '⏭️ settle_execute skipped: jBatch sentBatch pending');
-    settleLog.warn('execute.skip_sent_batch_pending', {
-      counterparty: shortId(counterpartyEntityId),
-    });
-    return false;
-  }
-  const entityIsLeft = isLeftEntity(state.entityId, counterpartyEntityId);
-  const leftEntity = entityIsLeft ? state.entityId : counterpartyEntityId;
-  const rightEntity = entityIsLeft ? counterpartyEntityId : state.entityId;
+  if (newState.jBatchState.sentBatch) return skipped('jBatch sentBatch pending');
+  const { leftEntity, rightEntity } = account.state;
   batchAddSettlement(
-    state.jBatchState,
+    newState.jBatchState,
     leftEntity,
     rightEntity,
     prepared.diffs,
     prepared.forgiveDebts,
     counterpartyHanko,
     prepared.signedNonce,
-    state.entityId,
+    newState.entityId,
     disableC2RShortcut,
   );
-  return true;
-};
-
-const isOnlyPendingMatchingSubmit = (
-  account: AccountReplica,
-  workspace: SettlementWorkspace,
-  workspaceHash: string,
-): boolean => {
-  let found = false;
-  const check = (tx: AccountTx): boolean => {
-    if (tx.type !== 'settle_transition') return true;
-    if (
-      tx.data.kind !== 'submit'
-      || tx.data.revision !== workspace.revision
-      || tx.data.workspaceHash !== workspaceHash
-    ) {
-      return false;
-    }
-    found = true;
-    return true;
+  const queued = `(${prepared.diffs.length} diffs) - use j_broadcast to commit`;
+  return {
+    ...(alreadySubmitted
+      ? noteOnly(newState, `✅ Settlement re-queued ${queued}`)
+      : queueTransition(newState, counterpartyEntityId, { kind: 'submit', revision: workspace.revision, workspaceHash },
+        `✅ Settlement submission queued ${queued}`)),
+    settlementQueued: true,
   };
-  for (const tx of account.mempool) {
-    if (!check(tx)) return false;
-  }
-  for (const tx of account.pendingFrame?.accountTxs ?? []) {
-    if (!check(tx)) return false;
-  }
-  return found;
 };
-
-const skipSettleExecute = (
-  newState: EntityState,
-  outputs: EntityInput[],
-  accountTxs: AccountTxTarget[],
-  message: string,
-  logEvent: string,
-  fields: Record<string, unknown>,
-) => {
-  addMessage(newState, message);
-  settleLog.warn(logEvent, fields);
-  return { newState, outputs, accountTxs, settlementQueued: false };
-};
-
-export async function handleSettleExecute(
-  entityState: EntityState,
-  entityTx: Extract<EntityTx, { type: 'settle_execute' }>,
-  env: EntityRuntimeContext,
-  mutableFrameState = false,
-): Promise<{ newState: EntityState; outputs: EntityInput[]; accountTxs: AccountTxTarget[]; settlementQueued: boolean }> {
-  const { counterpartyEntityId, disableC2RShortcut = false } = entityTx.data;
-  const newState = prepareEntityTxState(entityState, mutableFrameState);
-  const outputs: EntityInput[] = [];
-  const accountTxs: AccountTxTarget[] = [];
-  const skip = (message: string, logEvent: string, fields: Record<string, unknown>) =>
-    skipSettleExecute(newState, outputs, accountTxs, message, logEvent, fields);
-
-  settleLog.debug('execute.start', { entity: shortId(entityState.entityId), counterparty: shortId(counterpartyEntityId) });
-
-  const account = newState.accounts.get(counterpartyEntityId);
-  if (!account) {
-    return skip(`⏭️ settle_execute skipped: no account with ${counterpartyEntityId.slice(-4)}`,
-      'execute.skip_no_account', { counterparty: shortId(counterpartyEntityId) });
-  }
-  if (account.status !== 'active') {
-    return skip(`⏭️ settle_execute skipped: account is ${account.status}`,
-      'execute.skip_non_active', { counterparty: shortId(counterpartyEntityId), status: account.status });
-  }
-  const committed = committedWorkspace(account);
-  if (!committed) {
-    return skip(`⏭️ settle_execute skipped: no workspace with ${counterpartyEntityId.slice(-4)}`,
-      'execute.skip_no_workspace', { counterparty: shortId(counterpartyEntityId) });
-  }
-
-  const { workspace, workspaceHash } = committed;
-  const { iAmLeft } = getAccountPerspective(account.state, entityState.entityId);
-  const pendingSubmit = isOnlyPendingMatchingSubmit(account, workspace, workspaceHash);
-  const queuedAlready = typeof workspace.nonceAtSign === 'number'
-    && hasQueuedSettlementOp(newState.jBatchState, newState.entityId, counterpartyEntityId, workspace.nonceAtSign);
-  const settledNonce = Math.max(account.state.jNonce ?? 0, account.shadow.observedSettledNonce ?? 0);
-  const alreadySettledOnChain = typeof workspace.nonceAtSign === 'number' && settledNonce >= workspace.nonceAtSign;
-  // Reject pending transitions whenever the executor is not resolving its own matching submit.
-  if (!(pendingSubmit && workspace.executorIsLeft === iAmLeft)) assertNoPendingSettlementTransition(account);
-  if (alreadySettledOnChain) {
-    return skip('⏭️ settle_execute skipped: settlement already settled on-chain',
-      'execute.skip_already_settled', { counterparty: shortId(counterpartyEntityId), nonce: workspace.nonceAtSign, settledNonce });
-  }
-  const alreadySubmitted = workspace.status === 'submitted' || pendingSubmit;
-  if (alreadySubmitted && queuedAlready) {
-    return skip('⏭️ settle_execute skipped: settlement already submitted',
-      'execute.skip_already_submitted', { counterparty: shortId(counterpartyEntityId) });
-  }
-  if (workspace.executorIsLeft !== iAmLeft) {
-    throw rejectFailure('SETTLEMENT_EXECUTOR_MISMATCH', `SETTLEMENT_EXECUTOR_MISMATCH:expected=${workspace.executorIsLeft ? 'left' : 'right'}`);
-  }
-  const counterpartyHanko = iAmLeft ? workspace.rightHanko : workspace.leftHanko;
-  if (counterpartyHanko === undefined) {
-    return skip('⏭️ settle_execute skipped: missing counterparty signature',
-      'execute.skip_missing_counterparty_hanko', { counterparty: shortId(counterpartyEntityId), iAmLeft });
-  }
-  const prepared = provenSettlementExecution(env, entityState, account, workspace, alreadySubmitted);
-  if (!(await areSettlementExecutionHankosCurrent(env, entityState, account, counterpartyEntityId, counterpartyHanko, prepared))) {
-    return { newState, outputs, accountTxs, settlementQueued: false };
-  }
-  if (!queueSettlementExecution(newState, counterpartyEntityId, counterpartyHanko, disableC2RShortcut, prepared)) {
-    return { newState, outputs, accountTxs, settlementQueued: false };
-  }
-  settleLog.debug('execute.j_batch_added', { diffs: prepared.diffs.length, requeued: alreadySubmitted });
-  if (!alreadySubmitted) {
-    accountTxs.push({
-      accountId: counterpartyEntityId,
-      tx: { type: 'settle_transition', data: { kind: 'submit', revision: workspace.revision, workspaceHash } },
-    });
-  }
-  addMessage(
-    newState,
-    alreadySubmitted
-      ? `✅ Settlement re-queued (${prepared.diffs.length} diffs) - use j_broadcast to commit`
-      : `✅ Settlement submission queued (${prepared.diffs.length} diffs) - use j_broadcast to commit`,
-  );
-  return { newState, outputs, accountTxs, settlementQueued: true };
-}
 
 /**
  * settle_reject: Queue an exact workspace clear without executing
  */
-export async function handleSettleReject(
-  entityState: EntityState,
-  entityTx: Extract<EntityTx, { type: 'settle_reject' }>,
-  _env: EntityRuntimeContext,
-  mutableFrameState = false,
-): Promise<{ newState: EntityState; outputs: EntityInput[]; accountTxs: AccountTxTarget[] }> {
-  const { counterpartyEntityId, reason } = entityTx.data;
-  const newState = prepareEntityTxState(entityState, mutableFrameState);
-  const outputs: EntityInput[] = [];
-  const accountTxs: AccountTxTarget[] = [];
-
-  settleLog.debug('reject.start', { entity: shortId(entityState.entityId), counterparty: shortId(counterpartyEntityId) });
-
-  const account = newState.accounts.get(counterpartyEntityId);
-  if (!account) {
-    throw rejectFailure('SETTLEMENT_ACCOUNT_MISSING');
-  }
-
+export const handleSettleReject: EntityTxHandler<'settle_reject'> = (newState, { data }) => {
+  const { counterpartyEntityId, reason } = data;
+  const account = requireAccount(newState, counterpartyEntityId);
   const committed = committedWorkspace(account);
-  if (!committed) {
-    settleLog.debug('reject.no_workspace', { counterparty: shortId(counterpartyEntityId) });
-    return { newState, outputs, accountTxs };
-  }
+  if (!committed) return { newState, outputs: [] };
   const { workspace, workspaceHash } = committed;
   assertNoPendingSettlementTransition(account);
-  if (
-    workspace.settlementHash ||
-    workspace.leftHanko ||
-    workspace.rightHanko ||
-    workspace.postSettlementDisputeProof
-  ) {
-    throw rejectFailure('SETTLEMENT_REJECT_SIGNED_FORBIDDEN');
-  }
-  accountTxs.push({
-    accountId: counterpartyEntityId,
-    tx: {
-      type: 'settle_transition',
-      data: {
-        kind: 'clear',
-        revision: workspace.revision,
-        workspaceHash,
-      },
-    },
-  });
-
-  settleLog.debug('reject.queued');
-  addMessage(newState, `❌ Settlement clear queued${reason ? `: ${reason}` : ''}`);
-
-  return { newState, outputs, accountTxs };
-}
-
-type CommittedSettlementFollowup = {
-  outputs: EntityInput[];
-  accountTxs: AccountTxTarget[];
-  hashesToSign: SettlementHashToSign[];
+  if (hasSettlementEvidence(workspace)) throw refuse('SETTLEMENT_REJECT_SIGNED_FORBIDDEN');
+  return queueTransition(newState, counterpartyEntityId, { kind: 'clear', revision: workspace.revision, workspaceHash },
+    `❌ Settlement clear queued${reason ? `: ${reason}` : ''}`);
 };
 
 /**
@@ -871,20 +548,19 @@ type CommittedSettlementFollowup = {
  * frame commits. Before that point the workspace is merely local mempool intent
  * and must not be signed or used as canonical settlement state.
  */
-export async function processCommittedSettlementTransitionFollowup(
+export const processCommittedSettlementTransitionFollowup = (
   account: AccountReplica,
   accountTx: AccountTx,
   committedFrame: AccountFrame,
   proposerIsLeft: boolean,
   counterpartyEntityId: string,
   entityState: EntityState,
-  _env: EntityRuntimeContext,
-): Promise<CommittedSettlementFollowup> {
-  const empty = (): CommittedSettlementFollowup => ({ outputs: [], accountTxs: [], hashesToSign: [] });
+  env: EntityRuntimeContext,
+): void => {
   if (
     accountTx.type !== 'settle_transition' ||
     (accountTx.data.kind !== 'upsert' && accountTx.data.kind !== 'hanko')
-  ) return empty();
+  ) return;
   const transitionIndex = committedFrame.accountTxs.indexOf(accountTx);
   if (transitionIndex < 0) throw new Error('SETTLEMENT_COMMITTED_TX_NOT_IN_FRAME');
   const hasLaterTransition = committedFrame.accountTxs
@@ -894,7 +570,7 @@ export async function processCommittedSettlementTransitionFollowup(
   // a workspace more than once; only its final transition describes committed
   // post-state and may trigger a signature. Signing an earlier upsert against
   // final post-state would either fail the Entity frame or authorize stale ops.
-  if (hasLaterTransition) return empty();
+  if (hasLaterTransition) return;
   const workspace = account.state.settlementWorkspace;
   if (!workspace) throw new Error('SETTLEMENT_COMMITTED_WORKSPACE_MISSING');
   const workspaceHash = assertCanonicalSettlementWorkspace(account.state, workspace);
@@ -902,44 +578,28 @@ export async function processCommittedSettlementTransitionFollowup(
     throw new Error(`SETTLEMENT_COMMITTED_VERSION_MISMATCH:${workspace.revision}:${accountTx.data.revision}`);
   }
   const { iAmLeft } = getAccountPerspective(account.state, entityState.entityId);
-  const staged = _env.accountAuthorityEntityStage?.stagedAccountTxs(counterpartyEntityId) ?? [];
-  if (hasPendingSettlementTransition(account, staged)) return empty();
-  const localPostHanko = iAmLeft
-    ? workspace.postSettlementDisputeProof?.leftHanko
-    : workspace.postSettlementDisputeProof?.rightHanko;
+  const staged = env.accountAuthorityEntityStage?.stagedAccountTxs(counterpartyEntityId) ?? [];
+  if (hasPendingSettlementTransition(account, staged)) return;
+  if (settlementSideHasSigned(workspace, iAmLeft)) return;
   // Our own proof already approved this exact frozen workspace; the executor's
   // proof is what the settlement Hanko was still waiting for.
-  const releaseDue = Boolean(localPostHanko) && nonexecutorMayRelease(workspace, iAmLeft)
-    && !(iAmLeft ? workspace.leftHanko : workspace.rightHanko);
-  if (!releaseDue && (localPostHanko || proposerIsLeft === iAmLeft)) return empty();
+  const releaseDue = Boolean(hankoOfSide(workspace.postSettlementDisputeProof, iAmLeft));
+  if (!releaseDue && proposerIsLeft === iAmLeft) return;
 
   // A side may attach its Hanko automatically only when the exact ops are locally safe, or
   // when that side authored the already-committed workspace body. Forgiveness
   // therefore always waits for one explicit counterparty approval.
   const locallyAuthored = workspace.lastModifiedByLeft === iAmLeft;
-  if (!releaseDue && !locallyAuthored && !canAutoApproveWorkspace(workspace, iAmLeft, account)) return empty();
+  if (!releaseDue && !locallyAuthored && !canAutoApproveWorkspace(workspace, iAmLeft, account)) return;
 
-  settleLog.debug('committed.auto_hanko.start', {
-    from: shortId(counterpartyEntityId),
-    revision: workspace.revision,
-    workspaceHash,
-  });
-  entityState.deferredAccountProposals = ensureEntityCollectionCandidate(
-    entityState.deferredAccountProposals,
-    value => value,
-  );
   // The peer may replace its workspace while our approval still waits for an
   // idle Account. The older hash names a workspace that no longer exists, so
   // the newest committed workspace takes its slot; throwing here halted the
   // Runtime after the peer's frame had committed. Parity: Rust
   // apply_committed_settlement_followup (entity-kernel local_financial).
-  entityState.deferredAccountProposals.set(counterpartyEntityId, workspaceHash);
-  return empty();
-}
+  deferSettlementApproval(entityState, counterpartyEntityId, workspaceHash);
+  };
 
-/**
- * Auto-approve logic for end users (operates on compiled diffs)
- */
 /**
  * Check if workspace ops are safe to auto-approve (compiles then checks)
  */

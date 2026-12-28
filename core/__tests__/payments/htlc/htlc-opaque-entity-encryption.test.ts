@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { x25519 } from '@noble/curves/ed25519.js';
 import { getBytes, keccak256, solidityPacked } from 'ethers';
-import { createOnionEnvelopes, computeHtlcEnvelopeContextHash, unwrapEnvelope } from '../../../protocol/htlc/codec/envelope';
+import { createOnionEnvelopes, computeHtlcEnvelopeContextHash } from '../../../protocol/htlc/codec/envelope';
+import { decodeOnionLayer as unwrapEnvelope } from '../../../protocol/htlc/codec/onion';
 import { assertOpaqueHtlcCiphertext, decryptOpaqueHtlcBytes, hashOpaqueHtlcCiphertext } from '../../../protocol/htlc/multi-recipient';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';

@@ -11,9 +11,9 @@ import { handleJEventClaim } from '../../../account/tx/handlers/j-events/claim';
 import { ACCOUNT_TX_REJECTION_CODES } from '../../../account/tx/apply-types';
 import { canonicalAccountJClaimTx } from '../../../account/j-claims/pending';
 import { mergeJEventClaimOps } from '../../../entity/tx/j-events-account';
-import type { JEventAccountTx } from '../../../entity/tx/j-events-types';
+import type { AccountTxTarget } from '../../../entity/tx/handlers/account';
 import { createEmptyEnv } from '../../../runtime';
-import type { AccountOutput, AccountReplica, AccountTx } from '../../../types/account';
+import type { AccountReplica, AccountTx } from '../../../types/account';
 import type { RuntimeReplica } from '../../../runtime/types';
 import type { JurisdictionEvent } from '../../../types/jurisdiction-events';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
@@ -127,7 +127,7 @@ describe('account J-event validate/commit parity', () => {
     for (const byLeft of [true, false]) {
       const transition = beginAccountTransition(account);
       const draft = accountTransitionView(transition);
-      expect(handleJEventClaim(draft, canonicalAccountJClaimTx(claim), byLeft, LEFT, [], runtime.state).ok).toBe(true);
+      expect(handleJEventClaim(draft, canonicalAccountJClaimTx(claim), byLeft, LEFT, runtime.state).ok).toBe(true);
       account = commitAccountTransition(transition).account;
     }
     expect(account.state.deltas.size).toBe(1);
@@ -143,14 +143,14 @@ describe('account J-event validate/commit parity', () => {
     const claim = canonicalAccountJClaimTx(rawClaim());
     const live = machine();
     const firstTransition = beginAccountTransition(live);
-    expect(handleJEventClaim(accountTransitionView(firstTransition), claim, true, LEFT, [], runtime.state).ok).toBe(true);
+    expect(handleJEventClaim(accountTransitionView(firstTransition), claim, true, LEFT, runtime.state).ok).toBe(true);
     expect(live.state.pendingJClaims.size).toBe(0);
     const initial = commitAccountTransition(firstTransition).account;
     expect([...initial.state.pendingJClaims.keys()]).toEqual([7]);
 
     const [validation, commit] = [0, 1].map(() => {
       const transition = beginAccountTransition(initial);
-      expect(handleJEventClaim(accountTransitionView(transition), claim, false, LEFT, [], runtime.state).ok).toBe(true);
+      expect(handleJEventClaim(accountTransitionView(transition), claim, false, LEFT, runtime.state).ok).toBe(true);
       return commitAccountTransition(transition).account;
     });
     if (!validation || !commit) throw new Error('ACCOUNT_J_PARITY_REPLAY_MISSING');
@@ -171,8 +171,9 @@ describe('account J-event validate/commit parity', () => {
       let account = machine();
       const received = [true, false].map(byLeft => {
         const transition = beginAccountTransition(account);
-        const effects: AccountOutput[] = [];
-        expect(handleJEventClaim(accountTransitionView(transition), claim, byLeft, owner, effects, runtime.state).ok).toBe(true);
+        const result = handleJEventClaim(accountTransitionView(transition), claim, byLeft, owner, runtime.state);
+        expect(result.ok).toBe(true);
+        const effects = result.candidateEffects ?? [];
         account = commitAccountTransition(transition).account;
         return effects.flatMap(effect => effect.kind === 'runtimeEvent' && effect.eventName === 'AccountReceived' ? [effect.data] : []);
       });
@@ -196,8 +197,9 @@ describe('account J-event validate/commit parity', () => {
       }]]);
       return [lock(7, '100', 'a7'), lock(8, '140', 'a8'), lock(9, '150', 'a9')].flatMap(claim => [true, false].flatMap(byLeft => {
         const transition = beginAccountTransition(account);
-        const effects: AccountOutput[] = [];
-        expect(handleJEventClaim(accountTransitionView(transition), claim, byLeft, owner, effects, runtime.state).ok).toBe(true);
+        const result = handleJEventClaim(accountTransitionView(transition), claim, byLeft, owner, runtime.state);
+        expect(result.ok).toBe(true);
+        const effects = result.candidateEffects ?? [];
         account = commitAccountTransition(transition).account;
         return effects.flatMap(effect => effect.kind === 'runtimeEvent' && effect.eventName === 'CollateralLocked' ? [effect.data] : []);
       }));
@@ -218,7 +220,7 @@ describe('account J-event validate/commit parity', () => {
     const at = (jHeight: number) => canonicalAccountJClaimTx({ ...rawClaim(), data: { ...rawClaim().data, jHeight } });
     const apply = (jHeight: number, byLeft: boolean): void => {
       const transition = beginAccountTransition(account);
-      expect(handleJEventClaim(accountTransitionView(transition), at(jHeight), byLeft, LEFT, [], runtime.state).ok).toBe(true);
+      expect(handleJEventClaim(accountTransitionView(transition), at(jHeight), byLeft, LEFT, runtime.state).ok).toBe(true);
       account = commitAccountTransition(transition).account;
     };
     const claimsRoot = (): string => (account.state.pendingJClaims as PersistentAccountStateMap<number, unknown>).rootHash();
@@ -238,7 +240,7 @@ describe('account J-event validate/commit parity', () => {
     const runtime = env();
     const account = accountTransitionView(beginAccountTransition(machine()));
     const apply = (tx: Extract<AccountTx, { type: 'j_event_claim' }>) =>
-      handleJEventClaim(account, canonicalAccountJClaimTx(tx), true, LEFT, [], runtime.state);
+      handleJEventClaim(account, canonicalAccountJClaimTx(tx), true, LEFT, runtime.state);
     expect(apply(rawClaim()).ok).toBe(true);
     const pending = [...account.state.pendingJClaims.entries()];
 
@@ -270,7 +272,7 @@ describe('account J-event validate/commit parity', () => {
     const reordered = rawClaim();
     reordered.data.events = [later, earlier];
     for (const tx of [upper, reordered]) {
-      expect(handleJEventClaim(account, tx, true, LEFT, [], runtime.state)).toMatchObject({
+      expect(handleJEventClaim(account, tx, true, LEFT, runtime.state)).toMatchObject({
         ok: false,
         rejection: { message: 'ACCOUNT_J_CLAIM_NOT_CANONICAL:7' },
       });
@@ -279,7 +281,7 @@ describe('account J-event validate/commit parity', () => {
   });
 
   test('orders claims by account and height without moving unrelated account operations', () => {
-    const claim = (jHeight: number): JEventAccountTx => ({
+    const claim = (jHeight: number): AccountTxTarget => ({
       accountId: RIGHT,
       tx: {
         ...rawClaim(),
@@ -290,7 +292,7 @@ describe('account J-event validate/commit parity', () => {
         },
       },
     });
-    const unrelated: JEventAccountTx = {
+    const unrelated: AccountTxTarget = {
       accountId: RIGHT,
       tx: { type: 'add_delta', data: { tokenId: 1 } },
     };

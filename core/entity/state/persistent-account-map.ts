@@ -8,10 +8,10 @@ import {
   type PersistentRadixNodeCommitment,
   type RadixFoldMutation,
 } from '../../protocol/state/persistent-radix-value-map';
-import { createStructuredLogger } from '../../support/logger';
 import { forkAccountReplicaShell } from '../../account/state/account-replica-shell';
 import { sealCommittedAccountValue } from '../../account/state/commitment/value-seal';
 import { observePerfCount } from '../../support/performance/profile';
+import { CandidateMap, MapView } from '../../protocol/state/overlay-map';
 import { countOp } from '../../support/performance/op-counters';
 import {
   ACCOUNT_WORK_PENDING,
@@ -23,8 +23,6 @@ import {
   type AccountWorkMask,
 } from '../account/account-work-flags';
 
-const candidateLog = createStructuredLogger('entity.account.candidate');
-
 export type AccountValueHash = (account: AccountReplica) => string;
 export type EntityAccountDirtyMutation = RadixFoldMutation<string, AccountReplica>;
 
@@ -32,7 +30,6 @@ const compareAccountKeys = (left: EntityAccountDirtyMutation, right: EntityAccou
   left.key < right.key ? -1 : left.key > right.key ? 1 : 0;
 
 const ACCOUNT_RADIX = 16 as const;
-const ZERO_VALUE_HASH = `0x${'00'.repeat(32)}`;
 
 // Every Account lookup re-parses the 32-byte counterparty id from hex; the
 // id set is small and stable, so memoize the parsed bytes. Callers that store
@@ -61,44 +58,41 @@ const accountMapOptions = (valueHash: AccountValueHash) => ({
   ownValue: sealCommittedAccountValue,
 });
 
-const workMapOptions = () => ({
+/** Scheduler index: RAM only, so it carries no commitment. */
+const WORK_MAP_OPTIONS = {
   radix: ACCOUNT_RADIX,
-  ownKey: (entityId: string): string => entityId.trim().toLowerCase(),
+  ownKey: normalizeAccountKey,
   keyBytes: accountKeyBytes,
-  valueHash: (_value: AccountWorkMask): string => ZERO_VALUE_HASH,
+  valueHash: (): string => { throw new Error('ENTITY_ACCOUNT_WORK_HASH_FORBIDDEN'); },
   ownValue: (value: AccountWorkMask): AccountWorkMask => value,
   commitment: false,
-});
-
-type AccountWorkCounts = Readonly<{
-  queued: number;
-  pending: number;
-  rebalance: number;
-}>;
-
-const emptyWorkCounts = (): AccountWorkCounts => ({ queued: 0, pending: 0, rebalance: 0 });
-
-const countWorkMasks = (masks: Iterable<AccountWorkMask>): AccountWorkCounts => {
-  let queued = 0;
-  let pending = 0;
-  let rebalance = 0;
-  for (const mask of masks) {
-    if (accountWorkMaskHas(mask, ACCOUNT_WORK_QUEUED)) queued += 1;
-    if (accountWorkMaskHas(mask, ACCOUNT_WORK_PENDING)) pending += 1;
-    if (accountWorkMaskHas(mask, ACCOUNT_WORK_REBALANCE)) rebalance += 1;
-  }
-  return { queued, pending, rebalance };
 };
 
-const updateWorkCount = (
-  count: number,
+type AccountWorkCounts = Readonly<Record<AccountWorkFlag, number>>;
+
+const NO_WORK_MASK = 0 as AccountWorkMask;
+const NO_WORK: AccountWorkCounts = {
+  [ACCOUNT_WORK_QUEUED]: 0,
+  [ACCOUNT_WORK_PENDING]: 0,
+  [ACCOUNT_WORK_REBALANCE]: 0,
+};
+
+const moveWorkCounts = (
+  counts: AccountWorkCounts,
   previous: AccountWorkMask | undefined,
-  next: AccountWorkMask | undefined,
-  flag: AccountWorkFlag,
-): number => count - Number(accountWorkMaskHas(previous, flag)) + Number(accountWorkMaskHas(next, flag));
+  next: AccountWorkMask,
+): AccountWorkCounts => {
+  const moved = (flag: AccountWorkFlag): number =>
+    counts[flag] - Number(accountWorkMaskHas(previous, flag)) + Number(accountWorkMaskHas(next, flag));
+  return {
+    [ACCOUNT_WORK_QUEUED]: moved(ACCOUNT_WORK_QUEUED),
+    [ACCOUNT_WORK_PENDING]: moved(ACCOUNT_WORK_PENDING),
+    [ACCOUNT_WORK_REBALANCE]: moved(ACCOUNT_WORK_REBALANCE),
+  };
+};
 
 /** Typed committed view over the one Account value+Merkle radix. */
-export class PersistentEntityAccountMap implements ReadonlyMap<string, AccountReplica> {
+export class PersistentEntityAccountMap extends MapView<string, AccountReplica> {
   readonly #values: PersistentRadixValueMap<string, AccountReplica>;
   readonly #work: PersistentRadixValueMap<string, AccountWorkMask>;
   readonly #workCounts: AccountWorkCounts;
@@ -112,10 +106,11 @@ export class PersistentEntityAccountMap implements ReadonlyMap<string, AccountRe
     ownerEntityId: string,
     valueHash: AccountValueHash,
   ) {
+    super();
     this.#values = values;
     this.#work = work;
     this.#workCounts = workCounts;
-    this.#ownerEntityId = ownerEntityId.trim().toLowerCase();
+    this.#ownerEntityId = normalizeAccountKey(ownerEntityId);
     this.#valueHash = valueHash;
   }
 
@@ -136,27 +131,24 @@ export class PersistentEntityAccountMap implements ReadonlyMap<string, AccountRe
   ): PersistentEntityAccountMap {
     const values = PersistentRadixValueMap.fromMap(source, accountMapOptions(valueHash));
     const work = new Map<string, AccountWorkMask>();
+    let counts = NO_WORK;
     for (const [counterpartyId, account] of values) {
       const mask = classifyAccountWork(ownerEntityId, counterpartyId, account);
-      if (mask !== 0) work.set(counterpartyId, mask);
+      if (mask === 0) continue;
+      work.set(counterpartyId, mask);
+      counts = moveWorkCounts(counts, undefined, mask);
     }
     return new PersistentEntityAccountMap(
       values,
-      PersistentRadixValueMap.fromMap(work, workMapOptions()),
-      countWorkMasks(work.values()),
+      PersistentRadixValueMap.fromMap(work, WORK_MAP_OPTIONS),
+      counts,
       ownerEntityId,
       valueHash,
     );
   }
 
   static empty(ownerEntityId: string, valueHash: AccountValueHash): PersistentEntityAccountMap {
-    return new PersistentEntityAccountMap(
-      PersistentRadixValueMap.empty(accountMapOptions(valueHash)),
-      PersistentRadixValueMap.empty(workMapOptions()),
-      emptyWorkCounts(),
-      ownerEntityId,
-      valueHash,
-    );
+    return PersistentEntityAccountMap.fromEntries([], ownerEntityId, valueHash);
   }
 
   /** Entity whose scheduler owns this Account index. */
@@ -164,39 +156,12 @@ export class PersistentEntityAccountMap implements ReadonlyMap<string, AccountRe
     return this.#ownerEntityId;
   }
 
-  updated(
-    entityId: string,
-    account: AccountReplica,
-  ): PersistentEntityAccountMap {
-    const previous = this.#work.get(entityId);
-    const next = classifyAccountWork(this.#ownerEntityId, entityId, account);
-    const work = next === 0 ? this.#work.removed(entityId) : this.#work.updated(entityId, next);
-    return new PersistentEntityAccountMap(
-      this.#values.updated(entityId, account),
-      work,
-      {
-        queued: updateWorkCount(this.#workCounts.queued, previous, next || undefined, ACCOUNT_WORK_QUEUED),
-        pending: updateWorkCount(this.#workCounts.pending, previous, next || undefined, ACCOUNT_WORK_PENDING),
-        rebalance: updateWorkCount(this.#workCounts.rebalance, previous, next || undefined, ACCOUNT_WORK_REBALANCE),
-      },
-      this.#ownerEntityId,
-      this.#valueHash,
-    );
+  updated(entityId: string, account: AccountReplica): PersistentEntityAccountMap {
+    return this.foldDirty([{ kind: 'put', key: entityId, value: account }]);
   }
 
   removed(entityId: string): PersistentEntityAccountMap {
-    const previous = this.#work.get(entityId);
-    return new PersistentEntityAccountMap(
-      this.#values.removed(entityId),
-      this.#work.removed(entityId),
-      {
-        queued: updateWorkCount(this.#workCounts.queued, previous, undefined, ACCOUNT_WORK_QUEUED),
-        pending: updateWorkCount(this.#workCounts.pending, previous, undefined, ACCOUNT_WORK_PENDING),
-        rebalance: updateWorkCount(this.#workCounts.rebalance, previous, undefined, ACCOUNT_WORK_REBALANCE),
-      },
-      this.#ownerEntityId,
-      this.#valueHash,
-    );
+    return this.foldDirty([{ kind: 'delete', key: entityId }]);
   }
 
   /**
@@ -205,40 +170,29 @@ export class PersistentEntityAccountMap implements ReadonlyMap<string, AccountRe
    * `updated()` per dirty Account would allocate the shared ancestor path for
    * every mutation; one fold groups all dirty children before path-copy.
    */
-  foldDirty(
-    mutations: Iterable<EntityAccountDirtyMutation>,
-    reset = false,
-  ): PersistentEntityAccountMap {
+  foldDirty(mutations: Iterable<EntityAccountDirtyMutation>): PersistentEntityAccountMap {
     const last = new Map<string, EntityAccountDirtyMutation>();
     for (const mutation of mutations) {
-      const entityId = normalizeAccountKey(mutation.key);
-      last.set(entityId, mutation.kind === 'put'
-        ? { kind: 'put', key: entityId, value: mutation.value }
-        : { kind: 'delete', key: entityId });
+      const key = normalizeAccountKey(mutation.key);
+      last.set(key, { ...mutation, key });
     }
     const ordered = [...last.values()].sort(compareAccountKeys);
     countOp('entity.accounts.foldDirty', ordered.length);
-    const workBase = reset ? this.#work.emptied() : this.#work;
-    let counts = reset ? emptyWorkCounts() : this.#workCounts;
+    let counts = this.#workCounts;
     const workMutations: RadixFoldMutation<string, AccountWorkMask>[] = [];
     for (const mutation of ordered) {
-      const previous = workBase.get(mutation.key);
+      const { key } = mutation;
+      const previous = this.#work.get(key);
       const next = mutation.kind === 'put'
-        ? classifyAccountWork(this.#ownerEntityId, mutation.key, mutation.value)
-        : 0;
+        ? classifyAccountWork(this.#ownerEntityId, key, mutation.value)
+        : NO_WORK_MASK;
       if ((previous ?? 0) === next) continue;
-      workMutations.push(next === 0
-        ? { kind: 'delete', key: mutation.key }
-        : { kind: 'put', key: mutation.key, value: next });
-      counts = {
-        queued: updateWorkCount(counts.queued, previous, next || undefined, ACCOUNT_WORK_QUEUED),
-        pending: updateWorkCount(counts.pending, previous, next || undefined, ACCOUNT_WORK_PENDING),
-        rebalance: updateWorkCount(counts.rebalance, previous, next || undefined, ACCOUNT_WORK_REBALANCE),
-      };
+      workMutations.push(next === 0 ? { kind: 'delete', key } : { kind: 'put', key, value: next });
+      counts = moveWorkCounts(counts, previous, next);
     }
     return new PersistentEntityAccountMap(
-      this.#values.foldMutations(ordered, reset),
-      this.#work.foldMutations(workMutations, reset),
+      this.#values.foldMutations(ordered),
+      this.#work.foldMutations(workMutations),
       counts,
       this.#ownerEntityId,
       this.#valueHash,
@@ -249,34 +203,22 @@ export class PersistentEntityAccountMap implements ReadonlyMap<string, AccountRe
    * Candidate keys are normalized and unique. Keep validation in commit order
    * even for discarded previews, without building a temporary scheduler index.
    */
-  previewRoot(mutations: EntityAccountDirtyMutation[], reset: boolean): string {
+  previewRoot(mutations: EntityAccountDirtyMutation[]): string {
     for (const mutation of mutations.sort(compareAccountKeys)) {
       accountKeyBytes(mutation.key);
       if (mutation.kind === 'put') classifyAccountWork(this.#ownerEntityId, mutation.key, mutation.value);
     }
     // Hanko witnesses still need writable shells after the root is signed.
-    return this.#values.foldMutations(mutations, reset, value => value).rootHash();
+    return this.#values.foldMutations(mutations, false, value => value).rootHash();
   }
 
   emptied(): PersistentEntityAccountMap {
-    return new PersistentEntityAccountMap(
-      this.#values.emptied(),
-      this.#work.emptied(),
-      emptyWorkCounts(),
-      this.#ownerEntityId,
-      this.#valueHash,
-    );
+    return PersistentEntityAccountMap.empty(this.#ownerEntityId, this.#valueHash);
   }
 
-  workMask(entityId: string): AccountWorkMask | undefined {
-    return this.#work.get(entityId);
-  }
+  workMask(entityId: string): AccountWorkMask | undefined { return this.#work.get(entityId); }
 
-  workCount(flag: AccountWorkFlag): number {
-    if (flag === ACCOUNT_WORK_QUEUED) return this.#workCounts.queued;
-    if (flag === ACCOUNT_WORK_PENDING) return this.#workCounts.pending;
-    return this.#workCounts.rebalance;
-  }
+  workCount(flag: AccountWorkFlag): number { return this.#workCounts[flag]; }
 
   *workKeys(flag: AccountWorkFlag): IterableIterator<string> {
     for (const [entityId, mask] of this.#work) {
@@ -306,315 +248,110 @@ export class PersistentEntityAccountMap implements ReadonlyMap<string, AccountRe
     return this.#values.nodeRecords();
   }
 
-  get hash(): string {
-    return this.rootHash();
-  }
-
-  get size(): number {
-    return this.#values.size;
-  }
-
-  get(entityId: string): AccountReplica | undefined {
-    return this.#values.get(entityId);
-  }
-
-  has(entityId: string): boolean {
-    return this.#values.has(entityId);
-  }
-
-  entries(): MapIterator<[string, AccountReplica]> {
-    return this.#values.entries();
-  }
-
-  keys(): MapIterator<string> {
-    return this.#values.keys();
-  }
-
-  values(): MapIterator<AccountReplica> {
-    return this.#values.values();
-  }
-
-  [Symbol.iterator](): MapIterator<[string, AccountReplica]> {
-    return this.entries();
-  }
-
-  forEach(
-    callback: (value: AccountReplica, key: string, map: ReadonlyMap<string, AccountReplica>) => void,
-    thisArg?: unknown,
-  ): void {
-    for (const [key, value] of this.entries()) callback.call(thisArg, value, key, this);
-  }
-
+  get hash(): string { return this.rootHash(); }
+  get size(): number { return this.#values.size; }
+  get(entityId: string): AccountReplica | undefined { return this.#values.get(entityId); }
+  has(entityId: string): boolean { return this.#values.has(entityId); }
+  entries(): MapIterator<[string, AccountReplica]> { return this.#values.entries(); }
 }
 
 /**
  * Entity-frame overlay. Owns a bounded writable AccountReplica shell per
  * written Account and shares committed PersistentAccountStateMap roots.
  */
-export class EntityAccountCandidateMap implements ReadonlyMap<string, AccountReplica> {
-  readonly #base: PersistentEntityAccountMap;
-  readonly #shells = new Map<string, AccountReplica>();
-  readonly #deleted = new Set<string>();
-  #cleared = false;
-  #active = true;
+export class EntityAccountCandidateMap extends CandidateMap<string, AccountReplica, PersistentEntityAccountMap> {
+  protected get sealedCode(): string { return 'ENTITY_ACCOUNT_CANDIDATE_SEALED'; }
   // Every write boundary drops both the sealed snapshot and the live root.
-  #projection: PersistentEntityAccountMap | undefined;
   #previewRoot: string | undefined;
   // Operational conflict clock for speculative Account-machine jobs. It is
   // deliberately outside committed state: worker completion order must never
   // affect Entity bytes, while every claimed/replaced Account invalidates a
   // result prepared from an older shell.
   readonly #revisions = new Map<string, number>();
-  #clearRevision = 0;
-  #mutationClock = 0;
 
   constructor(base: PersistentEntityAccountMap) {
-    this.#base = base;
+    super(base, forkAccountReplicaShell);
   }
 
-  get size(): number {
-    if (this.#cleared) return this.#shells.size;
-    let size = this.#base.size - this.#deleted.size;
-    for (const entityId of this.#shells.keys()) {
-      if (!this.#base.has(entityId)) size += 1;
-    }
-    return size;
+  override get(entityId: string): AccountReplica | undefined { return super.get(normalizeAccountKey(entityId)); }
+  override getForWrite(entityId: string): AccountReplica | undefined {
+    return super.getForWrite(normalizeAccountKey(entityId));
+  }
+  override has(entityId: string): boolean {
+    this.requireActive();
+    return super.has(normalizeAccountKey(entityId));
+  }
+  override set(entityId: string, account: AccountReplica): this {
+    return super.set(normalizeAccountKey(entityId), account);
+  }
+  override delete(entityId: string): boolean { return super.delete(normalizeAccountKey(entityId)); }
+  override entries(): MapIterator<[string, AccountReplica]> {
+    this.requireActive();
+    return super.entries();
   }
 
-  get(entityId: string): AccountReplica | undefined {
-    this.#requireActive();
-    const key = normalizeAccountKey(entityId);
-    if (this.#deleted.has(key)) return undefined;
-    const shell = this.#shells.get(key);
-    if (shell) return shell;
-    return this.#cleared ? undefined : this.#base.get(key);
-  }
-
-  getForWrite(entityId: string): AccountReplica | undefined {
+  protected override beforeWrite(key: string): void {
     this.dropCachedProjection();
-    const key = normalizeAccountKey(entityId);
     // A leaf the engine computed certifies bytes this caller is about to
     // change. Drop it here, at the one boundary every write passes through.
-    forgetEngineAccountLeaf(this.#base.ownerEntityId, key);
-    if (this.#deleted.has(key)) return undefined;
-    const existing = this.#shells.get(key);
-    if (existing) {
-      this.#bumpRevision(key);
-      if (existing === this.#base.get(key) || Object.isFrozen(existing)) {
-        const shell = forkAccountReplicaShell(existing);
-        this.#shells.set(key, shell);
-        candidateLog.debug('account.claimed_resealed', { entityId: key.slice(-8) });
-        return shell;
-      }
-      return existing;
-    }
-    if (this.#cleared) return undefined;
-    const committed = this.#base.get(key);
-    if (!committed) return undefined;
-    this.#bumpRevision(key);
-    const shell = forkAccountReplicaShell(committed);
-    this.#shells.set(key, shell);
-    candidateLog.debug('account.claimed', { entityId: key.slice(-8), height: shell.currentHeight });
-    return shell;
-  }
-
-  has(entityId: string): boolean {
-    this.#requireActive();
-    const key = normalizeAccountKey(entityId);
-    if (this.#deleted.has(key)) return false;
-    return this.#shells.has(key) || (!this.#cleared && this.#base.has(key));
-  }
-
-  set(entityId: string, account: AccountReplica): this {
-    this.dropCachedProjection();
-    const key = normalizeAccountKey(entityId);
-    forgetEngineAccountLeaf(this.#base.ownerEntityId, key);
-    this.#deleted.delete(key);
-    this.#shells.set(key, account);
-    this.#bumpRevision(key);
-    candidateLog.debug('account.replaced', { entityId: key.slice(-8), height: account.currentHeight });
-    return this;
-  }
-
-  delete(entityId: string): boolean {
-    this.dropCachedProjection();
-    const key = normalizeAccountKey(entityId);
-    forgetEngineAccountLeaf(this.#base.ownerEntityId, key);
-    const existed = this.has(key);
-    this.#shells.delete(key);
-    if (!this.#cleared && this.#base.has(key)) this.#deleted.add(key);
-    if (existed) this.#bumpRevision(key);
-    return existed;
-  }
-
-  clear(): void {
-    this.dropCachedProjection();
-    this.#shells.clear();
-    this.#deleted.clear();
-    this.#cleared = true;
-    this.#mutationClock += 1;
-    this.#clearRevision = this.#mutationClock;
-  }
-
-  *entries(): MapIterator<[string, AccountReplica]> {
-    this.#requireActive();
-    if (!this.#cleared) {
-      for (const [entityId, account] of this.#base.entries()) {
-        if (this.#deleted.has(entityId)) continue;
-        yield [entityId, this.#shells.get(entityId) ?? account];
-      }
-    }
-    for (const [entityId, account] of this.#shells) {
-      if (!this.#cleared && this.#base.has(entityId)) continue;
-      yield [entityId, account];
-    }
-  }
-
-  *keys(): MapIterator<string> {
-    for (const [key] of this.entries()) yield key;
-  }
-
-  *values(): MapIterator<AccountReplica> {
-    for (const [, value] of this.entries()) yield value;
-  }
-
-  [Symbol.iterator](): MapIterator<[string, AccountReplica]> {
-    return this.entries();
-  }
-
-  forEach(
-    callback: (value: AccountReplica, key: string, map: ReadonlyMap<string, AccountReplica>) => void,
-    thisArg?: unknown,
-  ): void {
-    for (const [key, value] of this.entries()) callback.call(thisArg, value, key, this);
+    forgetEngineAccountLeaf(this.base.ownerEntityId, key);
+    this.#revisions.set(key, this.revision(key) + 1);
   }
 
   /** Keep only the digest until the next write. */
   rootHash(): string {
-    this.#requireActive();
-    this.#previewRoot ??= this.#base.previewRoot(this.#mutations('hash'), this.#cleared);
-    return this.#previewRoot;
-  }
-
-  /** Sealed fold of the live shells for a nested candidate base. */
-  snapshotCandidate(): PersistentEntityAccountMap {
-    this.#requireActive();
-    this.#projection ??= this.#project();
-    return this.#projection;
+    this.requireActive();
+    return this.#previewRoot ??= this.base.previewRoot(this.#countedMutations('hash'));
   }
 
   /** Hash/seal after in-place envelope mutation must not reuse a stale fork. */
-  dropCachedProjection(): void {
-    this.#requireActive();
-    this.#projection = undefined;
+  override dropCachedProjection(): void {
+    super.dropCachedProjection();
     this.#previewRoot = undefined;
   }
 
-  getCertifiedBase(entityId: string): AccountReplica | undefined {
-    const key = normalizeAccountKey(entityId);
-    return this.#cleared ? undefined : this.#base.get(key);
-  }
-
-  sealCandidate(): PersistentEntityAccountMap {
-    // Fold dirty Account shells into the Patricia base. Hash stays lazy until
-    // `.hash` / `rootHash()` is read at the Entity state-root boundary.
-    const committed = this.#projection ?? this.#project();
-    this.#active = false;
-    candidateLog.debug('candidate.sealed', {
-      base: this.#base.size,
-      changed: this.#shells.size,
-      deleted: this.#deleted.size,
-    });
-    return committed;
-  }
-
-  get hash(): string {
-    return this.rootHash();
-  }
-
-  dirtyKeys(): ReadonlySet<string> {
-    return new Set([...this.#shells.keys(), ...this.#deleted]);
-  }
+  getCertifiedBase(entityId: string): AccountReplica | undefined { return this.base.get(entityId); }
 
   /** Exact frame-local revision used only to reject stale worker results. */
-  revision(entityId: string): number {
-    this.#requireActive();
-    const key = normalizeAccountKey(entityId);
-    return Math.max(this.#clearRevision, this.#revisions.get(key) ?? 0);
-  }
+  revision(entityId: string): number { return this.#revisions.get(normalizeAccountKey(entityId)) ?? 0; }
 
   workMask(entityId: string): AccountWorkMask | undefined {
     const key = normalizeAccountKey(entityId);
-    if (this.#deleted.has(key)) return undefined;
-    const account = this.#shells.get(key);
-    if (account) return classifyAccountWork(this.#base.ownerEntityId, key, account) || undefined;
-    return this.#cleared ? undefined : this.#base.workMask(key);
+    if (this.deleted.has(key)) return undefined;
+    const account = this.changes.get(key);
+    if (account) return classifyAccountWork(this.base.ownerEntityId, key, account) || undefined;
+    return this.base.workMask(key);
   }
 
   workCount(flag: AccountWorkFlag): number {
-    if (this.#cleared) {
-      let count = 0;
-      for (const [entityId, account] of this.#shells) {
-        if (accountWorkMaskHas(classifyAccountWork(this.#base.ownerEntityId, entityId, account), flag)) count += 1;
-      }
-      return count;
-    }
-    let count = this.#base.workCount(flag);
+    let count = this.base.workCount(flag);
     for (const entityId of this.dirtyKeys()) {
-      count -= Number(accountWorkMaskHas(this.#base.workMask(entityId), flag));
+      count -= Number(accountWorkMaskHas(this.base.workMask(entityId), flag));
       count += Number(accountWorkMaskHas(this.workMask(entityId), flag));
     }
     return count;
   }
 
   *workKeys(flag: AccountWorkFlag): IterableIterator<string> {
-    const keys = new Set<string>();
-    if (!this.#cleared) {
-      for (const entityId of this.#base.workKeys(flag)) {
-        if (!this.#deleted.has(entityId) && !this.#shells.has(entityId)) keys.add(entityId);
-      }
-    }
-    for (const entityId of this.#shells.keys()) {
-      if (accountWorkMaskHas(this.workMask(entityId), flag)) keys.add(entityId);
-    }
-    yield* [...keys].sort();
+    const dirty = this.dirtyKeys();
+    const keys = [...dirty].filter(entityId => accountWorkMaskHas(this.workMask(entityId), flag));
+    for (const entityId of this.base.workKeys(flag)) if (!dirty.has(entityId)) keys.push(entityId);
+    yield* keys.sort();
   }
 
-  stats(): Readonly<{ base: number; changed: number; deleted: number }> {
-    return {
-      base: this.#base.size,
-      changed: this.#shells.size,
-      deleted: this.#deleted.size,
-    };
+  /** Fold dirty Account shells into the Patricia base. Hash stays lazy until the Entity state-root boundary. */
+  protected fold(): PersistentEntityAccountMap {
+    return this.base.foldDirty(this.#countedMutations('final'));
   }
 
-  #project(): PersistentEntityAccountMap {
-    this.#requireActive();
-    return this.#base.foldDirty(this.#mutations('final'), this.#cleared);
-  }
-
-  #mutations(mode: 'hash' | 'final'): EntityAccountDirtyMutation[] {
-    const mutations: EntityAccountDirtyMutation[] = [];
-    for (const key of this.#deleted) mutations.push({ kind: 'delete', key });
-    for (const [entityId, account] of this.#shells) {
-      mutations.push({ kind: 'put', key: entityId, value: account });
-    }
+  #countedMutations(mode: 'hash' | 'final'): EntityAccountDirtyMutation[] {
+    const mutations = this.mutations();
     observePerfCount('entity.accountProjection.calls');
     observePerfCount('entity.accountProjection.mutations', mutations.length);
     observePerfCount(`entity.accountProjection.${mode}`);
     countOp(`entity.accountProjection.${mode}`, mutations.length);
     return mutations;
   }
-
-  #requireActive(): void {
-    if (!this.#active) throw new Error('ENTITY_ACCOUNT_CANDIDATE_SEALED');
-  }
-
-  #bumpRevision(entityId: string): void {
-    this.#mutationClock += 1;
-    this.#revisions.set(entityId, this.#mutationClock);
-  }
-
 }
 
 export const ENTITY_ACCOUNT_VALUE_MAP_RADIX = ACCOUNT_RADIX;

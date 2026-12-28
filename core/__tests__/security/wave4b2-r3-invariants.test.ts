@@ -24,12 +24,13 @@
  *
  * INV-W4B2-3 (Non-empty Hanko gate):
  *   Placeholder Hanko values (`undefined`, `''`, `'0x'`, length <= 2) never shadow a real Hanko in
- *   `resolveEffectiveCounterpartyDisputeProof` and never pass `handlePrepareDispute` freeze checks.
+ *   `heldPeerDisputeProofs` and never pass `handlePrepareDispute` freeze checks.
  *
  * INV-W4B2-4 (Transport error preservation & ephemeral wipe):
  *   When `ws.close(4011, ...)` throws on a broken socket, the original send error is preserved while
  *   the client refuses subsequent unkeyed sends.
  */
+import { createEntityFrameCandidateState } from '../../entity/state-clone';
 import { expect, test } from 'bun:test';
 import { Wallet, ethers } from 'ethers';
 import { createEmptyEnv } from '../../runtime';
@@ -52,7 +53,7 @@ import { createDueHookPlan } from '../../entity/scheduler/due-hook-types';
 import { handleDisputeFinalize } from '../../entity/tx/handlers/dispute/finalize';
 import { handlePrepareDispute } from '../../entity/tx/handlers/dispute';
 import { handleJBroadcast } from '../../entity/tx/handlers/j-batch/j-broadcast';
-import { resolveEffectiveCounterpartyDisputeProof } from '../../account/tx/handlers/j-events/finality';
+import { heldPeerDisputeProofs } from '../../account/tx/handlers/j-events/finality';
 import {
   EntityAccountCandidateMap,
   PersistentEntityAccountMap,
@@ -429,12 +430,7 @@ test('CE-2b (INV-W4B2-1 / Astra P1): late DisputeStarted at/after T with reveal-
   expect(applied.newState.jBatchState?.batch.disputeFinalizations ?? []).toHaveLength(1);
   expect(applied.newState.jBatchState?.batch.disputeFinalizations[0]?.finalNonce).toBe(4);
   expect(plan.disputeFinalizeCounterparties.has(PEER_ENTITY_ID)).toBe(true);
-  const finalized = await handleDisputeFinalize(
-    applied.newState,
-    { type: 'disputeFinalize', data: { counterpartyEntityId: PEER_ENTITY_ID } },
-    fixture.env,
-    true,
-  );
+  const finalized = await handleDisputeFinalize(applied.newState, { type: 'disputeFinalize', data: { counterpartyEntityId: PEER_ENTITY_ID } }, fixture.env);
   // R3 (Opus R2 P2): queueing a `'grace'` counter-finalize preserves the initial-body reserve exit
   // alongside `N=5`, and `handleJBroadcast` sends `N=5` while grace is live.
   const exits = finalized.newState.jBatchState?.batch.disputeFinalizations ?? [];
@@ -443,11 +439,7 @@ test('CE-2b (INV-W4B2-1 / Astra P1): late DisputeStarted at/after T with reveal-
   expect(exits[0]?.sig).toBe('0x');
   expect(exits[1]?.finalNonce).toBe(5);
   expect(exits[1]?.sig).toBe(peerHanko);
-  const broadcast = await handleJBroadcast(
-    finalized.newState,
-    { type: 'j_broadcast', data: { automatic: true } },
-    fixture.env,
-  );
+  const broadcast = await handleJBroadcast(createEntityFrameCandidateState(finalized.newState), { type: 'j_broadcast', data: { automatic: true } }, fixture.env);
   const sent = broadcast.newState.jBatchState?.sentBatch?.batch.disputeFinalizations ?? [];
   expect(sent).toHaveLength(1);
   expect(sent[0]?.finalNonce).toBe(5);
@@ -465,23 +457,13 @@ test('CE-2 (INV-W4B2-1): at/after T, reveal-free grace proof finalizes 1-tx whil
   // Inside 7d grace at T -> allowed 1-tx finalize matching Court.sol:583.
   const graceAccount = makeDisputeAccount(fixture, startSec, timeoutSec, 5);
   const graceState = makeEntityState(fixture, graceAccount, (timeoutSec + 1) * 1000);
-  const graceRes = await handleDisputeFinalize(
-    graceState,
-    { type: 'disputeFinalize', data: { counterpartyEntityId: PEER_ENTITY_ID } },
-    fixture.env,
-    true,
-  );
+  const graceRes = await handleDisputeFinalize(graceState, { type: 'disputeFinalize', data: { counterpartyEntityId: PEER_ENTITY_ID } }, fixture.env);
   expect(graceRes.newState.jBatchState?.batch.disputeFinalizations).toHaveLength(1);
 
   // Past 7d grace at T -> blocked (Court.sol:583 would revert E4).
   const staleAccount = makeDisputeAccount(fixture, startSec, timeoutSec, 5);
   const staleState = makeEntityState(fixture, staleAccount, (graceUntilSec + 1) * 1000);
-  const staleRes = await handleDisputeFinalize(
-    staleState,
-    { type: 'disputeFinalize', data: { counterpartyEntityId: PEER_ENTITY_ID } },
-    fixture.env,
-    true,
-  );
+  const staleRes = await handleDisputeFinalize(staleState, { type: 'disputeFinalize', data: { counterpartyEntityId: PEER_ENTITY_ID } }, fixture.env);
   expect(staleRes.newState.jBatchState?.batch.disputeFinalizations ?? []).toHaveLength(0);
   const events = readEntityFrameEvents(staleRes.newState);
   expect(events.some(e => e.type === 'status' && e.message.includes('can no longer be locked'))).toBe(true);
@@ -679,8 +661,8 @@ test('CE-4 (INV-W4B2-3): placeholder 0x Hanko never shadows real proof and never
       },
     },
   } as unknown as AccountReplica;
-  expect(resolveEffectiveCounterpartyDisputeProof(account).hanko).toBe(realHanko);
-  expect(resolveEffectiveCounterpartyDisputeProof(account).nonce).toBe(3);
+  expect(heldPeerDisputeProofs(account)[0].hanko).toBe(realHanko);
+  expect(heldPeerDisputeProofs(account)[0].nonce).toBe(3);
 
   const env = createEmptyEnv('wave4b2-r3-empty-hanko');
   const bareAccount = {
@@ -704,13 +686,7 @@ test('CE-4 (INV-W4B2-3): placeholder 0x Hanko never shadows real proof and never
     accounts: new Map([[PEER_ENTITY_ID, bareAccount]]),
     config: { jurisdiction: { depositoryAddress: DEPOSITORY, chainId: CHAIN_ID } },
   } as unknown as EntityState;
-  const res = await handlePrepareDispute(
-    entityState,
-    { type: 'prepareDispute', data: { counterpartyEntityId: PEER_ENTITY_ID } },
-    env,
-    [],
-    true,
-  );
+  const res = await handlePrepareDispute(entityState, { type: 'prepareDispute', data: { counterpartyEntityId: PEER_ENTITY_ID } }, env, { storageChanges: [] });
   expect(res.newState.accounts.get(PEER_ENTITY_ID)?.status).toBe('active');
   const events = readEntityFrameEvents(res.newState);
   expect(events.some(e => e.type === 'status' && e.message.includes('Missing counterparty dispute hanko'))).toBe(true);

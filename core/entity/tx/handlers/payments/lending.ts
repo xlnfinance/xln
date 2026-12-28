@@ -1,33 +1,19 @@
+import { refuse } from '../../processing/failures';
 import { rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
-import type { AccountTx } from '../../../../types/account';
-import type { EntityInput, EntityState } from '../../../types';
-import type { EntityTx } from '../../../../types/entity-tx';
+import { queueAccountTx } from '../../processing/results';
+import type { EntityState } from '../../../types';
 import { normalizeInterestBps, normalizeLendingTerm } from '../../../../books/lend/state';
-import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
-import type { AccountTxTarget } from '../account';
 import { assertLendingCovenant, lendingCovenantHash } from '../../../../protocol/dispute/lending-covenant';
 import { normalizeEntityRef } from '../../../../support/boundary-guards';
-
-type EntityTxOf<T extends EntityTx['type']> = Extract<EntityTx, { type: T }>;
-
-type LendingResult = {
-  newState: EntityState;
-  outputs: EntityInput[];
-  accountTxs?: AccountTxTarget[];
-};
+import type { EntityTxHandler } from '../../apply';
 
 const INTENT_ID_RE = /^(?:lend|borrow|loan)-[0-9a-f]{16}$/;
-
-const processingTrigger = (state: EntityState): EntityInput[] => {
-  const firstValidator = state.config.validators[0];
-  return firstValidator ? [{ entityId: state.entityId, signerId: firstValidator, entityTxs: [] }] : [];
-};
 
 const requireIntentId = (value: string, prefix: 'lend' | 'borrow' | 'loan'): void => {
   const id = normalizeEntityRef(value);
   if (!INTENT_ID_RE.test(id) || !id.startsWith(`${prefix}-`)) {
-    throw rejectFailure('LENDING_INTENT_ID_INVALID', `LENDING_INTENT_ID_INVALID:${value}`);
+    throw refuse('LENDING_INTENT_ID_INVALID', value);
   }
 };
 
@@ -41,122 +27,92 @@ const requireHubAccount = (state: EntityState, hubEntityId: string) => {
   const hub = normalizeEntityRef(hubEntityId);
   const account = state.accounts.get(hub);
   if (!hub || !account) {
-    throw rejectFailure('LENDING_HUB_ACCOUNT_MISSING', `LENDING_HUB_ACCOUNT_MISSING:${hub || 'missing'}`);
+    throw refuse('LENDING_HUB_ACCOUNT_MISSING', hub || 'missing');
   }
   return { hubEntityId: hub, account };
 };
 
-const queueAccountTx = (
-  state: EntityState,
-  hubEntityId: string,
-  tx: AccountTx,
-  message: string,
-  mutableFrameState: boolean,
-): LendingResult => {
-  const newState = prepareEntityTxState(state, mutableFrameState);
-  addMessage(newState, message);
-  return {
-    newState,
-    outputs: processingTrigger(state),
-    accountTxs: [{ accountId: hubEntityId, tx }],
-  };
-};
-
-export const handleLendingOfferEntityTx = (
-  entityState: EntityState,
-  entityTx: EntityTxOf<'lendingOffer'>,
-  mutableFrameState = false,
-): LendingResult => {
-  const { hubEntityId, account } = requireHubAccount(entityState, entityTx.data.hubEntityId);
-  requireIntentId(entityTx.data.positionId, 'lend');
-  requirePositiveAmount(entityTx.data.amount, 'LENDING_FUND');
-  const termId = normalizeLendingTerm(entityTx.data.termId);
-  const interestBps = normalizeInterestBps(entityTx.data.interestBps);
-  if (!account.state.deltas.has(entityTx.data.tokenId)) {
-    throw rejectFailure('LENDING_TOKEN_NOT_ENABLED', `LENDING_TOKEN_NOT_ENABLED:${entityTx.data.tokenId}`);
+export const handleLendingOfferEntityTx: EntityTxHandler<'lendingOffer'> = (newState, { data }) => {
+  const { hubEntityId, account } = requireHubAccount(newState, data.hubEntityId);
+  requireIntentId(data.positionId, 'lend');
+  requirePositiveAmount(data.amount, 'LENDING_FUND');
+  const termId = normalizeLendingTerm(data.termId);
+  const interestBps = normalizeInterestBps(data.interestBps);
+  if (!account.state.deltas.has(data.tokenId)) {
+    throw refuse('LENDING_TOKEN_NOT_ENABLED', data.tokenId);
   }
-  return queueAccountTx(entityState, hubEntityId, {
+  addMessage(newState, `Lending pool funding requested: ${data.amount} token=${data.tokenId}`);
+  return queueAccountTx(newState, hubEntityId, {
     type: 'lending_fund',
     data: {
-      positionId: normalizeEntityRef(entityTx.data.positionId),
+      positionId: normalizeEntityRef(data.positionId),
       hubEntityId,
-      lenderEntityId: normalizeEntityRef(entityState.entityId),
-      tokenId: entityTx.data.tokenId,
-      amount: entityTx.data.amount,
+      lenderEntityId: normalizeEntityRef(newState.entityId),
+      tokenId: data.tokenId,
+      amount: data.amount,
       termId,
       interestBps,
     },
-  }, `Lending pool funding requested: ${entityTx.data.amount} token=${entityTx.data.tokenId}`, mutableFrameState);
+  });
 };
 
-export const handleLendingBorrowEntityTx = (
-  entityState: EntityState,
-  entityTx: EntityTxOf<'lendingBorrow'>,
-  mutableFrameState = false,
-): LendingResult => {
-  const { hubEntityId } = requireHubAccount(entityState, entityTx.data.hubEntityId);
-  requireIntentId(entityTx.data.requestId, 'borrow');
-  requirePositiveAmount(entityTx.data.amount, 'LENDING_BORROW');
-  const termId = normalizeLendingTerm(entityTx.data.termId);
-  const maxInterestBps = normalizeInterestBps(entityTx.data.maxInterestBps);
-  return queueAccountTx(entityState, hubEntityId, {
+export const handleLendingBorrowEntityTx: EntityTxHandler<'lendingBorrow'> = (newState, { data }) => {
+  const { hubEntityId } = requireHubAccount(newState, data.hubEntityId);
+  requireIntentId(data.requestId, 'borrow');
+  requirePositiveAmount(data.amount, 'LENDING_BORROW');
+  const termId = normalizeLendingTerm(data.termId);
+  const maxInterestBps = normalizeInterestBps(data.maxInterestBps);
+  addMessage(newState, `Loan requested: ${data.amount} token=${data.tokenId}`);
+  return queueAccountTx(newState, hubEntityId, {
     type: 'lending_borrow_request',
     data: {
-      requestId: normalizeEntityRef(entityTx.data.requestId),
+      requestId: normalizeEntityRef(data.requestId),
       hubEntityId,
-      borrowerEntityId: normalizeEntityRef(entityState.entityId),
-      tokenId: entityTx.data.tokenId,
-      amount: entityTx.data.amount,
+      borrowerEntityId: normalizeEntityRef(newState.entityId),
+      tokenId: data.tokenId,
+      amount: data.amount,
       termId,
       maxInterestBps,
-      maxLateMs: entityTx.data.maxLateMs,
-      expiresAt: entityTx.data.expiresAt,
+      maxLateMs: data.maxLateMs,
+      expiresAt: data.expiresAt,
     },
-  }, `Loan requested: ${entityTx.data.amount} token=${entityTx.data.tokenId}`, mutableFrameState);
+  });
 };
 
-export const handleLendingRepayEntityTx = (
-  entityState: EntityState,
-  entityTx: EntityTxOf<'lendingRepay'>,
-  mutableFrameState = false,
-): LendingResult => {
-  const { hubEntityId, account } = requireHubAccount(entityState, entityTx.data.hubEntityId);
-  requireIntentId(entityTx.data.loanId, 'loan');
-  requirePositiveAmount(entityTx.data.amount, 'LENDING_REPAY');
-  const loanId = normalizeEntityRef(entityTx.data.loanId);
+export const handleLendingRepayEntityTx: EntityTxHandler<'lendingRepay'> = (newState, { data }) => {
+  const { hubEntityId, account } = requireHubAccount(newState, data.hubEntityId);
+  requireIntentId(data.loanId, 'loan');
+  requirePositiveAmount(data.amount, 'LENDING_REPAY');
+  const loanId = normalizeEntityRef(data.loanId);
   // Full repayment removes the claim. A later signed request is stale user
   // input, while a malformed claim that still exists remains an invariant error.
-  if (!account.state.subcontracts?.has(loanId)) {
-    throw rejectFailure('LENDING_LOAN_NOT_FOUND', `LENDING_LOAN_NOT_FOUND:${loanId}`);
-  }
-  const claim = account.state.subcontracts.get(loanId);
+  const claim = account.state.subcontracts?.get(loanId);
+  if (!claim) throw refuse('LENDING_LOAN_NOT_FOUND', loanId);
   assertLendingCovenant(claim);
-  return queueAccountTx(entityState, hubEntityId, {
+  addMessage(newState, `Loan repayment requested: ${data.loanId}`);
+  return queueAccountTx(newState, hubEntityId, {
     type: 'lending_repay',
     data: {
-      loanId: normalizeEntityRef(entityTx.data.loanId),
+      loanId,
       hubEntityId,
-      borrowerEntityId: normalizeEntityRef(entityState.entityId),
-      tokenId: entityTx.data.tokenId,
-      amount: entityTx.data.amount,
+      borrowerEntityId: normalizeEntityRef(newState.entityId),
+      tokenId: data.tokenId,
+      amount: data.amount,
       claimHash: lendingCovenantHash(claim),
     },
-  }, `Loan repayment requested: ${entityTx.data.loanId}`, mutableFrameState);
+  });
 };
 
-export const handleLendingClosePositionEntityTx = (
-  entityState: EntityState,
-  entityTx: EntityTxOf<'lendingClosePosition'>,
-  mutableFrameState = false,
-): LendingResult => {
-  const { hubEntityId } = requireHubAccount(entityState, entityTx.data.hubEntityId);
-  requireIntentId(entityTx.data.positionId, 'lend');
-  return queueAccountTx(entityState, hubEntityId, {
+export const handleLendingClosePositionEntityTx: EntityTxHandler<'lendingClosePosition'> = (newState, { data }) => {
+  const { hubEntityId } = requireHubAccount(newState, data.hubEntityId);
+  requireIntentId(data.positionId, 'lend');
+  addMessage(newState, `Lending position close requested: ${data.positionId}`);
+  return queueAccountTx(newState, hubEntityId, {
     type: 'lending_close_request',
     data: {
-      positionId: normalizeEntityRef(entityTx.data.positionId),
+      positionId: normalizeEntityRef(data.positionId),
       hubEntityId,
-      lenderEntityId: normalizeEntityRef(entityState.entityId),
+      lenderEntityId: normalizeEntityRef(newState.entityId),
     },
-  }, `Lending position close requested: ${entityTx.data.positionId}`, mutableFrameState);
+  });
 };

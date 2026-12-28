@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../../../entity/state-clone';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import type { ChildProcess } from 'node:child_process';
 import { ethers } from 'ethers';
@@ -159,7 +160,7 @@ test('an anchor start proven from storage admits the same values the history fol
   } as EntityState;
   const context = { quietRuntimeLogs: true, runtimeSeed: env.runtimeSeed } as EntityRuntimeContext;
   const tx = buildJAnchorTx(context, genesis, signerId, start.header, start.values);
-  const admitted = applyJAnchor(genesis, tx.data, context);
+  const admitted = applyJAnchor(createEntityFrameCandidateState(genesis), tx.data, context);
 
   const tokenCount = start.values.tokenCount;
   expect(buildEntityProvenValuesFromFold(admitted, foldJurisdiction, tokenCount))

@@ -2,6 +2,8 @@ import { aead } from '../crypto/fast/fast-aead';
 import { x25519PublicKey, x25519SharedSecret } from '../crypto/fast/fast-x25519';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
+import { concatBytes } from '@noble/hashes/utils.js';
+import { bytesToHex, hexToBytes } from '../../support/bytes/hex-bytes';
 import { decodeBase64Bytes, encodeBase64Bytes } from '../serialization/base64';
 import { MAX_HTLC_BINARY_LAYER_BYTES } from './codec/binary';
 import { MEMO_GENERATION_BYTES, RecencyMemo } from '../../support/collections/recency-memo';
@@ -24,14 +26,10 @@ const keyBytes = (value: string, code: string): Uint8Array => {
   const trimmed = String(value || '').trim();
   const normalized = (trimmed.startsWith('0x') ? trimmed.slice(2) : trimmed).toLowerCase();
   if (!/^[0-9a-f]{64}$/.test(normalized)) throw new Error(code);
-  const bytes = new Uint8Array(32);
-  for (let index = 0; index < bytes.length; index += 1) bytes[index] = Number.parseInt(normalized.slice(index * 2, index * 2 + 2), 16);
+  const bytes = hexToBytes(`0x${normalized}`);
   if (bytes.every(byte => byte === 0)) throw new Error(code);
   return bytes;
 };
-
-const keyHex = (value: Uint8Array): string =>
-  `0x${Array.from(value, byte => byte.toString(16).padStart(2, '0')).join('')}`;
 
 export class HtlcCiphertextAuthenticationError extends Error {
   constructor(cause?: unknown) {
@@ -41,49 +39,35 @@ export class HtlcCiphertextAuthenticationError extends Error {
 }
 
 /**
- * Public key derived from each private key seen by this process. A keypair
- * check runs once per HTLC layer on every materialization; deriving the public
- * key is a full X25519 scalar multiplication, so the derivation is memoized on
- * the private-key string (a pure function of it). Bounded: an entity holds a
+ * Public key of each private key seen by this process. The keypair is checked
+ * once per HTLC layer on every materialization and deriving the public key is a
+ * full X25519 scalar multiplication, so the derivation is memoized on the
+ * private-key string (a pure function of it). Bounded: an entity holds a
  * handful of encryption keys.
  */
-const derivedPublicKeyHexByPrivateKey = new Map<string, string>();
+const derivedPublicKeys = new Map<string, string>();
 const DERIVED_PUBLIC_KEY_MEMO_MAX = 64;
 
-const derivePublicKeyHex = (entityPrivateKey: string): string => {
-  const memoized = derivedPublicKeyHexByPrivateKey.get(entityPrivateKey);
-  if (memoized !== undefined) return memoized;
-  const privateKey = keyBytes(entityPrivateKey, 'HTLC_ENTITY_ENCRYPTION_PRIVATE_KEY_INVALID');
-  const derived = keyHex(x25519PublicKey(privateKey));
-  if (derivedPublicKeyHexByPrivateKey.size >= DERIVED_PUBLIC_KEY_MEMO_MAX) derivedPublicKeyHexByPrivateKey.clear();
-  derivedPublicKeyHexByPrivateKey.set(entityPrivateKey, derived);
-  return derived;
-};
-
-// A Hub checks its own keypair once per inbound layer; the pair is constant.
-let verifiedKeypair: { publicKey: string; privateKey: string } | undefined;
 export const assertEntityEncryptionKeypair = (
   entityPublicKey: string,
   entityPrivateKey: string,
 ): void => {
-  if (verifiedKeypair?.publicKey === entityPublicKey && verifiedKeypair.privateKey === entityPrivateKey) return;
+  const known = derivedPublicKeys.get(entityPrivateKey);
+  if (known !== undefined && known === entityPublicKey) return;
   const publicKey = keyBytes(entityPublicKey, 'HTLC_ENTITY_ENCRYPTION_PUBLIC_KEY_INVALID');
-  if (derivePublicKeyHex(entityPrivateKey) !== keyHex(publicKey)) {
-    throw new Error('HTLC_ENTITY_ENCRYPTION_KEYPAIR_MISMATCH');
-  }
-  verifiedKeypair = { publicKey: entityPublicKey, privateKey: entityPrivateKey };
+  const derived = bytesToHex(x25519PublicKey(keyBytes(entityPrivateKey, 'HTLC_ENTITY_ENCRYPTION_PRIVATE_KEY_INVALID')));
+  if (derivedPublicKeys.size >= DERIVED_PUBLIC_KEY_MEMO_MAX) derivedPublicKeys.clear();
+  derivedPublicKeys.set(entityPrivateKey, derived);
+  if (derived !== bytesToHex(publicKey)) throw new Error('HTLC_ENTITY_ENCRYPTION_KEYPAIR_MISMATCH');
 };
 
-const aeadKey = (shared: Uint8Array, context: Uint8Array): Uint8Array => {
-  if (shared.every(byte => byte === 0)) throw new Error('HTLC_X25519_LOW_ORDER_SHARED_SECRET');
-  return hkdf(
-    sha256,
-    shared,
-    sha256(new TextEncoder().encode(`${HTLC_OPAQUE_CIPHERTEXT_VERSION}:hkdf-salt`)),
-    context,
-    32,
-  );
-};
+const aeadKey = (shared: Uint8Array, context: Uint8Array): Uint8Array => hkdf(
+  sha256,
+  shared,
+  sha256(new TextEncoder().encode(`${HTLC_OPAQUE_CIPHERTEXT_VERSION}:hkdf-salt`)),
+  context,
+  32,
+);
 
 const contextBytes = (contextHash: string): Uint8Array => {
   const normalized = String(contextHash || '').trim().toLowerCase();
@@ -91,13 +75,8 @@ const contextBytes = (contextHash: string): Uint8Array => {
   return new TextEncoder().encode(`${HTLC_OPAQUE_CIPHERTEXT_VERSION}:${normalized}`);
 };
 
-const deriveNonce = (ephemeralPublicKey: Uint8Array, recipientPublicKey: Uint8Array, context: Uint8Array): Uint8Array => {
-  const material = new Uint8Array(ephemeralPublicKey.length + recipientPublicKey.length + context.length);
-  material.set(ephemeralPublicKey, 0);
-  material.set(recipientPublicKey, ephemeralPublicKey.length);
-  material.set(context, ephemeralPublicKey.length + recipientPublicKey.length);
-  return sha256(material).slice(0, 12);
-};
+const deriveNonce = (ephemeralPublicKey: Uint8Array, recipientPublicKey: Uint8Array, context: Uint8Array): Uint8Array =>
+  sha256(concatBytes(ephemeralPublicKey, recipientPublicKey, context)).slice(0, 12);
 
 const opaqueHtlcCiphertextShape = (value: unknown): string => {
   if (value === null) return 'null';
@@ -179,12 +158,9 @@ export const encryptOpaqueHtlcBytes = (
   }
   const nonce = deriveNonce(ephemeralPublic, recipient, context);
   const encrypted = aead(key, nonce, context).encrypt(plaintext);
-  const packed = new Uint8Array(ephemeralPublic.length + encrypted.length);
-  packed.set(ephemeralPublic, 0);
-  packed.set(encrypted, ephemeralPublic.length);
   return assertOpaqueHtlcCiphertext({
     version: HTLC_OPAQUE_CIPHERTEXT_VERSION,
-    ciphertext: encodeBase64Bytes(packed),
+    ciphertext: encodeBase64Bytes(concatBytes(ephemeralPublic, encrypted)),
   });
 };
 
@@ -228,39 +204,26 @@ export const decryptOpaqueHtlcBytes = (
 ): Uint8Array => {
   const memoKey = decryptedLayerMemoKey(ciphertext, entityPublicKey, contextHash);
   const memoized = decryptedLayerMemo.get(memoKey);
+  assertEntityEncryptionKeypair(entityPublicKey, entityPrivateKey);
   if (memoized !== undefined) {
     countOp('htlc.layer.memoHit');
-    assertEntityEncryptionKeypair(entityPublicKey, entityPrivateKey);
     return memoized.slice();
   }
   countOp('htlc.layer.memoMiss');
-  const plaintext = decryptOpaqueHtlcBytesUncached(ciphertext, entityPublicKey, entityPrivateKey, contextHash);
-  decryptedLayerMemo.set(memoKey, plaintext.slice());
-  return plaintext;
-};
-
-const decryptOpaqueHtlcBytesUncached = (
-  ciphertext: OpaqueHtlcCiphertext,
-  entityPublicKey: string,
-  entityPrivateKey: string,
-  contextHash: string,
-): Uint8Array => {
   const packed = decodeBase64Bytes(assertOpaqueHtlcCiphertext(ciphertext).ciphertext);
-  const ephemeralPublic = packed.slice(0, EPHEMERAL_PUBLIC_KEY_BYTES);
-  const encrypted = packed.slice(EPHEMERAL_PUBLIC_KEY_BYTES);
+  const ephemeralPublic = packed.subarray(0, EPHEMERAL_PUBLIC_KEY_BYTES);
   const publicKey = keyBytes(entityPublicKey, 'HTLC_ENTITY_ENCRYPTION_PUBLIC_KEY_INVALID');
   const privateKey = keyBytes(entityPrivateKey, 'HTLC_ENTITY_ENCRYPTION_PRIVATE_KEY_INVALID');
-  assertEntityEncryptionKeypair(entityPublicKey, entityPrivateKey);
   const context = contextBytes(contextHash);
   const nonce = deriveNonce(ephemeralPublic, publicKey, context);
   let plaintext: Uint8Array;
   try {
-    const shared = x25519SharedSecret(privateKey, ephemeralPublic);
-    plaintext = aead(aeadKey(shared, context), nonce, context).decrypt(encrypted);
+    const key = aeadKey(x25519SharedSecret(privateKey, ephemeralPublic), context);
+    plaintext = aead(key, nonce, context).decrypt(packed.subarray(EPHEMERAL_PUBLIC_KEY_BYTES));
   } catch (error) {
     throw new HtlcCiphertextAuthenticationError(error);
   }
-  if (plaintext.length > MAX_HTLC_BINARY_LAYER_BYTES) throw new Error('HTLC_DECRYPTED_PLAINTEXT_TOO_LARGE');
+  decryptedLayerMemo.set(memoKey, plaintext.slice());
   return plaintext;
 };
 
@@ -270,6 +233,5 @@ export const clearHtlcSecrets = (): void => {
     plaintext.fill(0);
   }
   decryptedLayerMemo.clear();
-  derivedPublicKeyHexByPrivateKey.clear();
-  verifiedKeypair = undefined;
+  derivedPublicKeys.clear();
 };

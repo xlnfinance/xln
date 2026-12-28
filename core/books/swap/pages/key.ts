@@ -1,3 +1,5 @@
+import { bytesToHex, hexToBytes } from '../../../support/bytes/hex-bytes';
+
 export type BookPricePageKey = Readonly<{
   priceTicks: bigint;
   pageSequence: number;
@@ -10,20 +12,11 @@ const minimalUnsignedBytes = (value: bigint): Uint8Array => {
   if (value <= 0n) throw new Error(`BOOK_PAGE_PRICE_INVALID:${value.toString()}`);
   const hex = value.toString(16);
   const normalized = hex.length % 2 === 0 ? hex : `0${hex}`;
-  const bytes = new Uint8Array(normalized.length / 2);
-  for (let index = 0; index < bytes.length; index += 1) {
-    bytes[index] = Number.parseInt(normalized.slice(index * 2, index * 2 + 2), 16);
-  }
+  const bytes = hexToBytes(`0x${normalized}`);
   if (bytes.length > MAX_BOOK_PRICE_KEY_BYTES) {
     throw new Error(`BOOK_PAGE_PRICE_BYTES_EXCEEDED:${bytes.length}`);
   }
   return bytes;
-};
-
-const decodeUnsignedBytes = (bytes: Uint8Array): bigint => {
-  let value = 0n;
-  for (const byte of bytes) value = (value << 8n) | BigInt(byte);
-  return value;
 };
 
 /** Price-only prefix used for an exact Patricia subtree lookup. */
@@ -68,7 +61,7 @@ export const decodeBookPricePageKey = (bytes: Uint8Array): BookPricePageKey => {
     throw new Error(`BOOK_PAGE_KEY_LENGTH_INVALID:${bytes.length}`);
   }
   return {
-    priceTicks: decodeUnsignedBytes(priceBytes),
+    priceTicks: BigInt(bytesToHex(priceBytes)),
     pageSequence: (highByte << 8) | lowByte,
   };
 };

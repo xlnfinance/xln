@@ -20,11 +20,6 @@ const normalizeExternalWalletAddress = (value: unknown, label: string): string =
   return normalized;
 };
 
-const externalWalletBalanceKey = (tokenAddress: string): string => tokenAddress.toLowerCase();
-
-const externalWalletAllowanceKey = (tokenAddress: string, spender: string): string =>
-  `${tokenAddress.toLowerCase()}:${spender.toLowerCase()}`;
-
 const ensureNestedMap = <T>(map: Map<string, Map<string, T>>, key: string): Map<string, T> => {
   const existing = map.get(key);
   if (existing) return existing;
@@ -38,30 +33,16 @@ const isSignerEntityExternalWalletOwner = (state: EntityState, owner: string): b
   return (state.config.validators || []).some((validatorId) => normalizeEntityRef(validatorId) === normalizedOwner);
 };
 
-const assertSignerEntityExternalWalletOwner = (state: EntityState, owner: string): void => {
-  if (isSignerEntityExternalWalletOwner(state, owner)) return;
-  throw new Error(
-    `EXTERNAL_WALLET_OWNER_NOT_SIGNER entity=${String(state.entityId).slice(0, 12)} owner=${owner}`,
-  );
-};
-
-const ensureSignerEntityExternalWalletState = (
-  state: EntityState,
-): NonNullable<EntityState['externalWallet']> => {
-  if (!state.externalWallet) {
-    state.externalWallet = { balances: new Map(), allowances: new Map() };
-  }
-  return state.externalWallet;
-};
+const knownTokenId = (tokenId: unknown): number | undefined =>
+  typeof tokenId === 'number' && Number.isInteger(tokenId) && tokenId >= 0 ? tokenId : undefined;
 
 export const pruneExternalWalletNonSigners = (state: EntityState): void => {
   const wallet = state.externalWallet;
   if (!wallet) return;
-  for (const owner of [...wallet.balances.keys()]) {
-    if (!isSignerEntityExternalWalletOwner(state, owner)) wallet.balances.delete(owner);
-  }
-  for (const owner of [...wallet.allowances.keys()]) {
-    if (!isSignerEntityExternalWalletOwner(state, owner)) wallet.allowances.delete(owner);
+  for (const rows of [wallet.balances, wallet.allowances]) {
+    for (const owner of [...rows.keys()]) {
+      if (!isSignerEntityExternalWalletOwner(state, owner)) rows.delete(owner);
+    }
   }
 };
 
@@ -73,9 +54,13 @@ export const applySignerEntityExternalWalletSnapshot = (
 ): string => {
   const { owner, nativeBalance, tokenBalances, allowances } = event.data;
   const normalizedOwner = normalizeExternalWalletAddress(owner, 'owner');
-  assertSignerEntityExternalWalletOwner(state, normalizedOwner);
+  if (!isSignerEntityExternalWalletOwner(state, normalizedOwner)) {
+    throw new Error(
+      `EXTERNAL_WALLET_OWNER_NOT_SIGNER entity=${String(state.entityId).slice(0, 12)} owner=${normalizedOwner}`,
+    );
+  }
 
-  const wallet = ensureSignerEntityExternalWalletState(state);
+  const wallet = state.externalWallet ??= { balances: new Map(), allowances: new Map() };
   const balancesByToken = ensureNestedMap(wallet.balances, normalizedOwner);
   const allowancesBySpender = ensureNestedMap(wallet.allowances, normalizedOwner);
   const jHeight = toJHeight(Number(event.blockNumber ?? blockNumber));
@@ -92,10 +77,8 @@ export const applySignerEntityExternalWalletSnapshot = (
 
   for (const entry of tokenBalances ?? []) {
     const tokenAddress = normalizeExternalWalletAddress(entry.tokenAddress, 'tokenAddress');
-    const tokenId = typeof entry.tokenId === 'number' && Number.isInteger(entry.tokenId) && entry.tokenId >= 0
-      ? entry.tokenId
-      : undefined;
-    balancesByToken.set(externalWalletBalanceKey(tokenAddress), {
+    const tokenId = knownTokenId(entry.tokenId);
+    balancesByToken.set(tokenAddress, {
       tokenAddress,
       ...(tokenId !== undefined ? { tokenId } : {}),
       balance: BigInt(entry.balance),
@@ -107,7 +90,7 @@ export const applySignerEntityExternalWalletSnapshot = (
   for (const entry of allowances ?? []) {
     const tokenAddress = normalizeExternalWalletAddress(entry.tokenAddress, 'tokenAddress');
     const spender = normalizeExternalWalletAddress(entry.spender, 'spender');
-    allowancesBySpender.set(externalWalletAllowanceKey(tokenAddress, spender), {
+    allowancesBySpender.set(`${tokenAddress}:${spender}`, {
       tokenAddress,
       spender,
       allowance: BigInt(entry.allowance),
@@ -140,8 +123,7 @@ export const applySignerEntityExternalWalletDelta = (
   const jHeight = toJHeight(Number(event.blockNumber ?? blockNumber));
 
   if (balanceDelta !== undefined) {
-    const tokenKey = externalWalletBalanceKey(normalizedToken);
-    const current = balancesByToken?.get(tokenKey);
+    const current = balancesByToken?.get(normalizedToken);
     if (!balancesByToken || !current) {
       throw new Error(
         `EXTERNAL_WALLET_BASELINE_MISSING:balance entity=${String(entityId).slice(0, 12)} owner=${normalizedOwner} token=${normalizedToken}`,
@@ -152,10 +134,8 @@ export const applySignerEntityExternalWalletDelta = (
     // clamp to 0n while preserving the baseline row so consecutive transfers in
     // the same block range never fail with EXTERNAL_WALLET_BASELINE_MISSING.
     const nextBalance = rawNextBalance < 0n ? 0n : rawNextBalance;
-    const nextTokenId = typeof tokenId === 'number' && Number.isInteger(tokenId) && tokenId >= 0
-      ? tokenId
-      : current.tokenId;
-    balancesByToken.set(tokenKey, {
+    const nextTokenId = knownTokenId(tokenId) ?? current.tokenId;
+    balancesByToken.set(normalizedToken, {
       tokenAddress: normalizedToken,
       ...(nextTokenId !== undefined ? { tokenId: nextTokenId } : {}),
       balance: nextBalance,
@@ -166,7 +146,7 @@ export const applySignerEntityExternalWalletDelta = (
 
   if (allowance !== undefined || spender !== undefined) {
     const normalizedSpender = normalizeExternalWalletAddress(spender, 'spender');
-    const allowanceKey = externalWalletAllowanceKey(normalizedToken, normalizedSpender);
+    const allowanceKey = `${normalizedToken}:${normalizedSpender}`;
     const current = allowancesBySpender?.get(allowanceKey);
     if (!allowancesBySpender || !current) {
       throw new Error(

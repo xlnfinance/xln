@@ -62,160 +62,95 @@ function fail(path: string, detail: string): never {
   throw new Error(`DISPUTE_FINALIZATION_INVALID: ${path} ${detail}`);
 }
 
-function requireTokenId(value: number): void {
-  if (!Number.isSafeInteger(value) || value < 0) fail('tokenId', 'must be a non-negative safe integer');
-}
-
-function requireUint256(value: unknown, path: string): asserts value is bigint {
+function requireRange(value: unknown, minimum: bigint, maximum: bigint, type: string, path: string): asserts value is bigint {
   if (typeof value !== 'bigint') fail(path, 'must be a bigint');
-  if (value < 0n || value > UINT256_MAX) fail(path, 'must fit uint256');
+  if (value < minimum || value > maximum) fail(path, `must fit ${type}`);
 }
 
-function requireInt512(value: unknown, path: string): asserts value is bigint {
-  if (typeof value !== 'bigint') fail(path, 'must be a bigint');
-  if (value < INT512_MIN || value > INT512_MAX) fail(path, 'must fit int512');
-}
+const requireDebtAggregate = (value: bigint, path: string): bigint => {
+  requireRange(value, 0n, UINT768_MAX, 'uint768', path);
+  return value;
+};
 
-function requireDebtAggregate(value: unknown, path: string): asserts value is bigint {
-  if (typeof value !== 'bigint') fail(path, 'must be a bigint');
-  if (value < 0n || value > UINT768_MAX) fail(path, 'must fit uint768');
-}
+const requireReserve = (value: bigint, path: string): bigint => {
+  if (value > UINT256_MAX) fail(path, 'overflows uint256');
+  return value;
+};
 
-function checkedDebtAdd(left: bigint, right: bigint, path: string): bigint {
-  const result = left + right;
-  requireDebtAggregate(result, path);
-  return result;
-}
+/** What a side pays from its reserve: older debt keeps its claim on the reserve first. */
+const reservePayment = (shortfall: bigint, reserve: bigint, debt: bigint): bigint => {
+  const available = reserve > debt ? reserve - debt : 0n;
+  return available < shortfall ? available : shortfall;
+};
 
-function checkedAdd(left: bigint, right: bigint, path: string): bigint {
-  const result = left + right;
-  if (result > UINT256_MAX) fail(path, 'overflows uint256');
-  return result;
-}
+export function deriveDisputeTokenFinalization(
+  input: DisputeTokenFinalizationInput,
+): DisputeTokenFinalization {
+  const { tokenId, leftReserve, rightReserve, collateral, ondelta, offdelta } = input;
+  if (!Number.isSafeInteger(tokenId) || tokenId < 0) fail('tokenId', 'must be a non-negative safe integer');
+  requireRange(leftReserve, 0n, UINT256_MAX, 'uint256', 'leftReserve');
+  requireRange(rightReserve, 0n, UINT256_MAX, 'uint256', 'rightReserve');
+  requireRange(collateral, 0n, UINT256_MAX, 'uint256', 'collateral');
+  requireRange(ondelta, INT512_MIN, INT512_MAX, 'int512', 'ondelta');
+  requireRange(offdelta, INT512_MIN, INT512_MAX, 'int512', 'offdelta');
+  // Allocation arithmetic is wider than either proof operand. Only the final
+  // magnitude enters the two-word debt representation; custody stays uint256.
+  const finalDelta = ondelta + offdelta;
+  if (finalDelta < -UINT512_MAX || finalDelta > UINT512_MAX) fail('finalDelta', 'magnitude exceeds uint512');
+  const existing = input.existingDebtOutstanding;
+  const debt = {
+    left: requireDebtAggregate(existing?.left ?? 0n, 'existingDebtOutstanding.left'),
+    right: requireDebtAggregate(existing?.right ?? 0n, 'existingDebtOutstanding.right'),
+  };
 
-function custodyTotal(leftReserve: bigint, rightReserve: bigint, collateral: bigint): bigint {
-  return leftReserve + rightReserve + collateral;
-}
-
-function resolveDebt(input: DisputeTokenFinalizationInput): DisputeSideAmounts {
-  const debt = input.existingDebtOutstanding ?? { left: 0n, right: 0n };
-  requireDebtAggregate(debt.left, 'existingDebtOutstanding.left');
-  requireDebtAggregate(debt.right, 'existingDebtOutstanding.right');
-  return { left: debt.left, right: debt.right };
-}
-
-function spendableReserve(reserve: bigint, debtOutstanding: bigint): bigint {
-  return reserve > debtOutstanding ? reserve - debtOutstanding : 0n;
-}
-
-function collateralAllocation(finalDelta: bigint, collateral: bigint): DisputeSideAmounts {
-  const left = finalDelta <= 0n ? 0n : finalDelta >= collateral ? collateral : finalDelta;
-  return { left, right: collateral - left };
-}
-
-function deriveShortfall(finalDelta: bigint, collateral: bigint): DisputeDirectionAmounts {
-  return {
+  const leftCollateral = finalDelta <= 0n ? 0n : finalDelta >= collateral ? collateral : finalDelta;
+  const collateralAllocation = { left: leftCollateral, right: collateral - leftCollateral };
+  const shortfall = {
     leftToRight: finalDelta < 0n ? -finalDelta : 0n,
     rightToLeft: finalDelta > collateral ? finalDelta - collateral : 0n,
   };
-}
-
-function deriveReservePaid(
-  input: DisputeTokenFinalizationInput,
-  debt: DisputeSideAmounts,
-  shortfall: DisputeDirectionAmounts,
-): DisputeDirectionAmounts {
-  const leftAvailable = spendableReserve(input.leftReserve, debt.left);
-  const rightAvailable = spendableReserve(input.rightReserve, debt.right);
-  return {
-    leftToRight: leftAvailable < shortfall.leftToRight ? leftAvailable : shortfall.leftToRight,
-    rightToLeft: rightAvailable < shortfall.rightToLeft ? rightAvailable : shortfall.rightToLeft,
+  const reservePaid = {
+    leftToRight: reservePayment(shortfall.leftToRight, leftReserve, debt.left),
+    rightToLeft: reservePayment(shortfall.rightToLeft, rightReserve, debt.right),
   };
-}
-
-function derivePostReserves(
-  input: DisputeTokenFinalizationInput,
-  allocation: DisputeSideAmounts,
-  paid: DisputeDirectionAmounts,
-): DisputeSideAmounts {
-  const leftBase = input.leftReserve - paid.leftToRight;
-  const rightBase = input.rightReserve - paid.rightToLeft;
-  return {
-    left: checkedAdd(checkedAdd(leftBase, allocation.left, 'after.reserves.left'), paid.rightToLeft, 'after.reserves.left'),
-    right: checkedAdd(checkedAdd(rightBase, allocation.right, 'after.reserves.right'), paid.leftToRight, 'after.reserves.right'),
+  const newDebt = {
+    leftToRight: shortfall.leftToRight - reservePaid.leftToRight,
+    rightToLeft: shortfall.rightToLeft - reservePaid.rightToLeft,
   };
-}
-
-function validateInput(input: DisputeTokenFinalizationInput): void {
-  requireTokenId(input.tokenId);
-  requireUint256(input.leftReserve, 'leftReserve');
-  requireUint256(input.rightReserve, 'rightReserve');
-  requireUint256(input.collateral, 'collateral');
-  requireInt512(input.ondelta, 'ondelta');
-  requireInt512(input.offdelta, 'offdelta');
-  // Allocation arithmetic is wider than either proof operand. Only the final
-  // magnitude enters the two-word debt representation; custody stays uint256.
-  const finalDelta = input.ondelta + input.offdelta;
-  if (finalDelta < -UINT512_MAX || finalDelta > UINT512_MAX) {
-    fail('finalDelta', 'magnitude exceeds uint512');
-  }
-}
-
-function deriveNewDebt(
-  shortfall: DisputeDirectionAmounts,
-  paid: DisputeDirectionAmounts,
-): DisputeDirectionAmounts {
-  return {
-    leftToRight: shortfall.leftToRight - paid.leftToRight,
-    rightToLeft: shortfall.rightToLeft - paid.rightToLeft,
+  const reserves = {
+    left: requireReserve(
+      leftReserve - reservePaid.leftToRight + collateralAllocation.left + reservePaid.rightToLeft, 'after.reserves.left',
+    ),
+    right: requireReserve(
+      rightReserve - reservePaid.rightToLeft + collateralAllocation.right + reservePaid.leftToRight, 'after.reserves.right',
+    ),
   };
-}
-
-function buildResult(
-  input: DisputeTokenFinalizationInput,
-  finalDelta: bigint,
-  debt: DisputeSideAmounts,
-  allocation: DisputeSideAmounts,
-  shortfall: DisputeDirectionAmounts,
-  paid: DisputeDirectionAmounts,
-  newDebt: DisputeDirectionAmounts,
-  reserves: DisputeSideAmounts,
-): DisputeTokenFinalization {
-  const beforeTotal = custodyTotal(input.leftReserve, input.rightReserve, input.collateral);
-  const afterTotal = custodyTotal(reserves.left, reserves.right, 0n);
-  const reserveIncrease = reserves.left + reserves.right - input.leftReserve - input.rightReserve;
+  const beforeTotal = leftReserve + rightReserve + collateral;
+  const afterTotal = reserves.left + reserves.right;
   return {
-    tokenId: input.tokenId,
+    tokenId,
     finalDelta,
-    before: { reserves: { left: input.leftReserve, right: input.rightReserve }, collateral: input.collateral, debtOutstanding: debt, custodyTotal: beforeTotal },
-    collateralAllocation: allocation,
+    before: { reserves: { left: leftReserve, right: rightReserve }, collateral, debtOutstanding: debt, custodyTotal: beforeTotal },
+    collateralAllocation,
     shortfall,
-    reservePaid: paid,
+    reservePaid,
     newDebt,
     after: {
       reserves,
       collateral: 0n,
       ondelta: 0n,
       debtOutstanding: {
-        left: checkedDebtAdd(debt.left, newDebt.leftToRight, 'after.debtOutstanding.left'),
-        right: checkedDebtAdd(debt.right, newDebt.rightToLeft, 'after.debtOutstanding.right'),
+        left: requireDebtAggregate(debt.left + newDebt.leftToRight, 'after.debtOutstanding.left'),
+        right: requireDebtAggregate(debt.right + newDebt.rightToLeft, 'after.debtOutstanding.right'),
       },
       custodyTotal: afterTotal,
     },
-    conservation: { beforeTotal, afterTotal, reserveIncrease, collateralDecrease: input.collateral, conserved: beforeTotal === afterTotal },
+    conservation: {
+      beforeTotal,
+      afterTotal,
+      reserveIncrease: afterTotal - leftReserve - rightReserve,
+      collateralDecrease: collateral,
+      conserved: beforeTotal === afterTotal,
+    },
   };
-}
-
-export function deriveDisputeTokenFinalization(
-  input: DisputeTokenFinalizationInput,
-): DisputeTokenFinalization {
-  validateInput(input);
-  const finalDelta = input.ondelta + input.offdelta;
-  const debt = resolveDebt(input);
-  const allocation = collateralAllocation(finalDelta, input.collateral);
-  const shortfall = deriveShortfall(finalDelta, input.collateral);
-  const paid = deriveReservePaid(input, debt, shortfall);
-  const newDebt = deriveNewDebt(shortfall, paid);
-  const reserves = derivePostReserves(input, allocation, paid);
-  return buildResult(input, finalDelta, debt, allocation, shortfall, paid, newDebt, reserves);
 }

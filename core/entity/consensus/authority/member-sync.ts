@@ -45,10 +45,10 @@ import {
   type ApplyEntityInputContext,
   type ApplyEntityInputResult,
 } from '../input/types';
-import { pruneReplicaFinalizedJHistory, runLocalPostCommitHooks } from '../j-prefix/prefix-round';
+import { pruneReplicaFinalizedJHistory, advanceLocalJPrefixRoundAfterCommit } from '../j-prefix/prefix-round';
 import { dropNonLeaderScheduledWakes, isReplicaProposalLeader } from '../leader';
-import { activeRoundFor, effectiveProposalPrepareSigner, sendRoundProgress } from '../leader/bft-round';
-import { computeBoardConsensusBounds } from '../leader/bft-votes';
+import { activeRoundFor, sendRoundProgress } from '../leader/bft-round';
+import { computeBoardConsensusBounds, effectiveProposalPrepareSigner } from '../leader/bft-votes';
 import { getLastOpenActivation, getNextAuthority, getObservedBoards, getWatchedTo, isOnLatestBoard } from './board-activation';
 import { getCertifyingBoard, openFullState, packFullState, type OpenedFullState } from './full-state';
 import { getOtherHolders, getOtherSeats, mayReceive, waitsForFirstState } from './board-seats';
@@ -288,7 +288,7 @@ const endHold = async (context: ApplyEntityInputContext, silence: boolean): Prom
   }
   workingReplica.lastConsensusProgressAt = env.state.timestamp;
   askSeats(context, getOtherSeats(env, workingReplica));
-  await runLocalPostCommitHooks(env, workingReplica, entityOutbox);
+  advanceLocalJPrefixRoundAfterCommit(env, workingReplica, entityOutbox);
   entityLog.info('member_sync.done', { height: state.height, answers: sync.answers.size, silence });
   return true;
 };
@@ -379,7 +379,7 @@ const takeAnswer = async (
     workingReplica.memberSync = { ...sync, answers: new Map(sync.answers).set(seat, { height, watchedTo }) };
     await endHold(context, false);
   } else if (context.fullStateInstalled) {
-    await runLocalPostCommitHooks(env, workingReplica, context.entityOutbox);
+    advanceLocalJPrefixRoundAfterCommit(env, workingReplica, context.entityOutbox);
   } else if (!confirms) {
     return noopEntityConsensusInput(context, 'BOARD_SYNC_UP_TO_DATE');
   }

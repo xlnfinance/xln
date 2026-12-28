@@ -1,10 +1,7 @@
 import { ethers } from 'ethers';
 
-import type { EntityInput, EntityState, HashType } from '../../types';
+import type { EntityState } from '../../types';
 import type { EntityRuntimeContext } from '../../runtime-context';
-import type { JInput } from '../../../jurisdiction/machine/input';
-import type { EntityTx } from '../../../types/entity-tx';
-import type { JTx } from '../../../types/jurisdiction-runtime';
 import type {
   EntityRegistryActionIntent,
   EntityRegistryActionPayload,
@@ -16,22 +13,14 @@ import {
   recomputeEntityRegistryActionHash,
 } from '../../entity-registry-action';
 import { requireUsableContractAddress } from '../../../jurisdiction/machine/contract-address';
-import {
-  getJurisdictionConfigName,
-  requireRuntimeJurisdictionConfigByName,
-} from '../../../jurisdiction/machine/jurisdiction-runtime';
-import { prepareEntityTxState } from '../../state-clone';
 import { addMessage } from '../../frame-events';
 import { getEntityLeaderState } from '../../consensus/leader';
 import {
   getCertifiedBoardNodeStore,
   resolveObserverCertifiedBoardRecord,
 } from '../../../jurisdiction/machine/board-registry';
-import type { EntityTxReducerResult } from '../apply';
-
-type TransferTx = Extract<EntityTx, { type: 'entityRegistryTransfer' }>;
-type ReleaseTx = Extract<EntityTx, { type: 'entityRegistryReleaseControlShares' }>;
-type CancelTx = Extract<EntityTx, { type: 'entityRegistryCancelAction' }>;
+import type { EntityTxHandler, EntityTxOf, EntityTxReducerResult } from '../apply';
+import { requireRegistryDomain } from './j-batch/configured-jurisdiction';
 
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
 const MAX_PURPOSE_BYTES = 1_024;
@@ -90,241 +79,151 @@ const currentActionState = (state: EntityState): EntityRegistryActionState => {
   return current;
 };
 
-const transferPayload = (tx: TransferTx): EntityRegistryActionPayload => ({
+const transferPayload = ({ data }: EntityTxOf<'entityRegistryTransfer'>): EntityRegistryActionPayload => ({
   kind: 'entityTransferTokens',
   transfer: {
-    to: requireAddress(tx.data.to, 'RECIPIENT'),
-    tokenId: requireUint(tx.data.tokenId, 'TOKEN_ID'),
-    amount: requireUint(tx.data.amount, 'AMOUNT', false),
+    to: requireAddress(data.to, 'RECIPIENT'),
+    tokenId: requireUint(data.tokenId, 'TOKEN_ID'),
+    amount: requireUint(data.amount, 'AMOUNT', false),
   },
 });
 
-const releasePayload = (
-  tx: ReleaseTx,
-): EntityRegistryActionPayload => {
-  const controlAmount = requireUint(tx.data.controlAmount, 'CONTROL_AMOUNT');
-  const dividendAmount = requireUint(tx.data.dividendAmount, 'DIVIDEND_AMOUNT');
+const releasePayload = ({ data }: EntityTxOf<'entityRegistryReleaseControlShares'>): EntityRegistryActionPayload => {
+  const controlAmount = requireUint(data.controlAmount, 'CONTROL_AMOUNT');
+  const dividendAmount = requireUint(data.dividendAmount, 'DIVIDEND_AMOUNT');
   if (controlAmount === 0n && dividendAmount === 0n) {
     throw new Error('ENTITY_REGISTRY_ACTION_RELEASE_AMOUNT_EMPTY');
   }
-  if (typeof tx.data.purpose !== 'string') {
+  if (typeof data.purpose !== 'string') {
     throw new Error('ENTITY_REGISTRY_ACTION_PURPOSE_INVALID:not-string');
   }
-  const purposeBytes = new TextEncoder().encode(tx.data.purpose).byteLength;
+  const purposeBytes = new TextEncoder().encode(data.purpose).byteLength;
   if (purposeBytes > MAX_PURPOSE_BYTES) {
     throw new Error(`ENTITY_REGISTRY_ACTION_PURPOSE_OVERSIZED:${purposeBytes}:${MAX_PURPOSE_BYTES}`);
   }
   return {
     kind: 'releaseControlShares',
     release: {
-      recipientAddress: requireAddress(tx.data.recipientAddress, 'RECIPIENT'),
+      recipientAddress: requireAddress(data.recipientAddress, 'RECIPIENT'),
       controlAmount,
       dividendAmount,
-      purpose: tx.data.purpose,
+      purpose: data.purpose,
     },
   };
 };
 
 const resolveActionDomain = (state: EntityState, env: EntityRuntimeContext) => {
-  const configuredName = getJurisdictionConfigName(state.config.jurisdiction);
-  if (!configuredName) throw new Error('ENTITY_REGISTRY_ACTION_JURISDICTION_MISSING');
-  const jurisdiction = requireRuntimeJurisdictionConfigByName(
-    env,
-    configuredName,
-    state.config.jurisdiction,
-  );
-  const chainId = BigInt(jurisdiction.chainId ?? 0);
-  if (chainId <= 0n) throw new Error(`ENTITY_REGISTRY_ACTION_CHAIN_ID_INVALID:${chainId}`);
+  const domain = requireRegistryDomain(env, state, 'ENTITY_REGISTRY_ACTION');
   return {
-    jurisdiction,
-    chainId,
-    entityRegistryAddress: requireUsableContractAddress(
-      'entity_registry',
-      jurisdiction.entityRegistryAddress,
-    ).toLowerCase(),
+    ...domain,
     depositoryAddress: requireUsableContractAddress(
       'depository',
-      jurisdiction.depositoryAddress,
+      domain.jurisdiction.depositoryAddress,
     ).toLowerCase(),
   };
 };
 
-const handleAction = (
-  entityState: EntityState,
-  entityTx: TransferTx | ReleaseTx,
+/** Replace the pending registry action with the next generation and send it out for the board's signature. */
+const queueRegistryAction = (
+  newState: EntityState,
   env: EntityRuntimeContext,
-  mutableFrameState: boolean,
+  type: 'entityRegistryTransfer' | 'entityRegistryReleaseControlShares' | 'entityRegistryCancelAction',
+  { jurisdiction, chainId, entityRegistryAddress }: ReturnType<typeof resolveActionDomain>,
+  actionNonce: bigint,
+  createPayload: () => EntityRegistryActionPayload,
 ): EntityTxReducerResult => {
-  const { jurisdiction, chainId, entityRegistryAddress } = resolveActionDomain(entityState, env);
-  const current = currentActionState(entityState);
-  if (current.pending) {
-    throw new Error(
-      `ENTITY_REGISTRY_ACTION_PENDING:${current.pending.actionNonce.toString()}:${current.pending.actionHash}`,
-    );
-  }
-  if (current.confirmedNonce === ethers.MaxUint256) {
-    throw new Error('ENTITY_REGISTRY_ACTION_NONCE_EXHAUSTED');
-  }
-  if (current.generation >= Number.MAX_SAFE_INTEGER) {
+  const { confirmedNonce, generation: previousGeneration } = currentActionState(newState);
+  if (previousGeneration >= Number.MAX_SAFE_INTEGER) {
     throw new Error('ENTITY_REGISTRY_ACTION_GENERATION_EXHAUSTED');
   }
-  const signerId = getEntityLeaderState(entityState).activeValidatorId;
+  const signerId = getEntityLeaderState(newState).activeValidatorId;
   if (!signerId) throw new Error('ENTITY_REGISTRY_ACTION_SUBMITTER_MISSING');
-  const entityNumber = requireNumberedEntity(entityState.entityId);
-  const boardEpoch = requireCertifiedBoardEpoch(entityState, env);
-  const generation = current.generation + 1;
-  const payload = entityTx.type === 'entityRegistryTransfer'
-    ? transferPayload(entityTx)
-    : releasePayload(entityTx);
+  const generation = previousGeneration + 1;
   const unsignedIntent = {
     version: 1 as const,
-    entityId: entityState.entityId.toLowerCase(),
-    entityNumber,
+    entityId: newState.entityId.toLowerCase(),
+    entityNumber: requireNumberedEntity(newState.entityId),
     chainId,
     entityRegistryAddress,
-    boardEpoch,
-    actionNonce: current.confirmedNonce + 1n,
+    boardEpoch: requireCertifiedBoardEpoch(newState, env),
+    actionNonce,
     generation,
-    createdAt: entityState.timestamp,
-    payload,
+    createdAt: newState.timestamp,
+    payload: createPayload(),
   };
   const intent: EntityRegistryActionIntent = {
     ...unsignedIntent,
     actionHash: recomputeEntityRegistryActionHash(unsignedIntent),
   };
-  const newState = prepareEntityTxState(entityState, mutableFrameState);
   newState.config = { ...newState.config, jurisdiction };
-  newState.entityRegistryActionState = {
-    version: 1,
-    confirmedNonce: current.confirmedNonce,
-    generation,
-    pending: intent,
-  };
+  newState.entityRegistryActionState = { version: 1, confirmedNonce, generation, pending: intent };
+  const { kind } = intent.payload;
+  const cancels = kind === 'cancelPendingAction';
   addMessage(
     newState,
-    `📤 EntityRegistry ${intent.payload.kind} → hashesToSign [nonce=${intent.actionNonce.toString()}]`,
+    `${cancels ? '🛑 EntityRegistry cancel' : `📤 EntityRegistry ${kind}`} → hashesToSign [nonce=${actionNonce}]`,
   );
-
-  const actionTx: JTx = {
-    type: intent.payload.kind === 'entityTransferTokens'
-      ? 'entityRegistryTransfer'
-      : 'entityRegistryReleaseControlShares',
-    entityId: entityState.entityId,
-    data: { intent, signerId },
-    timestamp: newState.timestamp,
+  return {
+    newState,
+    outputs: [],
+    jOutputs: [{
+      jurisdictionName: jurisdiction.name,
+      jTxs: [{ type, entityId: newState.entityId, data: { intent, signerId }, timestamp: newState.timestamp }],
+    }],
+    hashesToSign: [{
+      hash: intent.actionHash,
+      type: 'entityRegistryAction',
+      context: `entityRegistryAction:${newState.entityId.slice(-4)}:${cancels ? 'cancel' : kind}:nonce:${actionNonce}`,
+    }],
   };
-  const jOutputs: JInput[] = [{ jurisdictionName: jurisdiction.name, jTxs: [actionTx] }];
-  const hashesToSign: Array<{ hash: string; type: HashType; context: string }> = [{
-    hash: intent.actionHash,
-    type: 'entityRegistryAction',
-    context: `entityRegistryAction:${entityState.entityId.slice(-4)}:${intent.payload.kind}:nonce:${intent.actionNonce.toString()}`,
-  }];
-  const outputs: EntityInput[] = [];
-  return { newState, outputs, jOutputs, hashesToSign };
 };
 
 export const handleEntityRegistryTransfer = (
-  entityState: EntityState,
-  entityTx: TransferTx,
+  newState: EntityState,
+  entityTx: EntityTxOf<'entityRegistryTransfer' | 'entityRegistryReleaseControlShares'>,
   env: EntityRuntimeContext,
-  mutableFrameState = false,
-): EntityTxReducerResult => handleAction(entityState, entityTx, env, mutableFrameState);
-
-export const handleEntityRegistryReleaseControlShares = (
-  entityState: EntityState,
-  entityTx: ReleaseTx,
-  env: EntityRuntimeContext,
-  mutableFrameState = false,
-): EntityTxReducerResult => handleAction(entityState, entityTx, env, mutableFrameState);
-
-export const handleEntityRegistryCancelAction = (
-  entityState: EntityState,
-  entityTx: CancelTx,
-  env: EntityRuntimeContext,
-  mutableFrameState = false,
 ): EntityTxReducerResult => {
-  const { jurisdiction, chainId, entityRegistryAddress, depositoryAddress } =
-    resolveActionDomain(entityState, env);
-  const current = currentActionState(entityState);
-  const boardEpoch = requireCertifiedBoardEpoch(entityState, env);
-  const pending = current.pending;
+  const domain = resolveActionDomain(newState, env);
+  const { pending, confirmedNonce } = currentActionState(newState);
+  if (pending) throw new Error(`ENTITY_REGISTRY_ACTION_PENDING:${pending.actionNonce}:${pending.actionHash}`);
+  if (confirmedNonce === ethers.MaxUint256) throw new Error('ENTITY_REGISTRY_ACTION_NONCE_EXHAUSTED');
+  return queueRegistryAction(newState, env, entityTx.type, domain, confirmedNonce + 1n, () =>
+    entityTx.type === 'entityRegistryTransfer' ? transferPayload(entityTx) : releasePayload(entityTx));
+};
+
+export const handleEntityRegistryCancelAction: EntityTxHandler<'entityRegistryCancelAction'> = (
+  newState,
+  { type, data },
+  env,
+) => {
+  const domain = resolveActionDomain(newState, env);
+  const { chainId, entityRegistryAddress, depositoryAddress } = domain;
+  const { pending, confirmedNonce } = currentActionState(newState);
+  const boardEpoch = requireCertifiedBoardEpoch(newState, env);
   if (!pending) throw new Error('ENTITY_REGISTRY_ACTION_CANCEL_PENDING_MISSING');
   assertEntityRegistryActionIntent(pending, {
     chainId,
     entityRegistryAddress,
     depositoryAddress,
-    entityId: entityState.entityId,
+    entityId: newState.entityId,
     boardEpoch,
   });
-  if (pending.payload.kind === 'cancelPendingAction') {
+  const { kind } = pending.payload;
+  if (kind === 'cancelPendingAction') {
     throw new Error(`ENTITY_REGISTRY_ACTION_CANCEL_ALREADY_PENDING:${pending.actionHash}`);
   }
-  const requestedHash = String(entityTx.data.actionHash ?? '').trim().toLowerCase();
-  if (requestedHash !== pending.actionHash.toLowerCase()) {
+  const cancelledActionHash = pending.actionHash.toLowerCase();
+  const requestedHash = String(data.actionHash ?? '').trim().toLowerCase();
+  if (requestedHash !== cancelledActionHash) {
     throw new Error(
       `ENTITY_REGISTRY_ACTION_CANCEL_TARGET_MISMATCH:${requestedHash || 'missing'}:${pending.actionHash}`,
     );
   }
-  if (pending.actionNonce !== current.confirmedNonce + 1n) {
-    throw new Error(
-      `ENTITY_REGISTRY_ACTION_PENDING_NONCE_CORRUPT:` +
-      `${pending.actionNonce.toString()}:${(current.confirmedNonce + 1n).toString()}`,
-    );
+  if (pending.actionNonce !== confirmedNonce + 1n) {
+    throw new Error(`ENTITY_REGISTRY_ACTION_PENDING_NONCE_CORRUPT:${pending.actionNonce}:${confirmedNonce + 1n}`);
   }
-  if (current.generation >= Number.MAX_SAFE_INTEGER) {
-    throw new Error('ENTITY_REGISTRY_ACTION_GENERATION_EXHAUSTED');
-  }
-  const signerId = getEntityLeaderState(entityState).activeValidatorId;
-  if (!signerId) throw new Error('ENTITY_REGISTRY_ACTION_SUBMITTER_MISSING');
-  const generation = current.generation + 1;
-  const unsignedIntent = {
-    version: 1 as const,
-    entityId: entityState.entityId.toLowerCase(),
-    entityNumber: requireNumberedEntity(entityState.entityId),
-    chainId,
-    entityRegistryAddress,
-    boardEpoch,
-    actionNonce: pending.actionNonce,
-    generation,
-    createdAt: entityState.timestamp,
-    payload: {
-      kind: 'cancelPendingAction' as const,
-      cancel: {
-        cancelledActionHash: pending.actionHash.toLowerCase(),
-        cancelledActionKind: entityRegistryActionKindCode(pending.payload.kind),
-      },
-    },
-  };
-  const intent: EntityRegistryActionIntent = {
-    ...unsignedIntent,
-    actionHash: recomputeEntityRegistryActionHash(unsignedIntent),
-  };
-  const newState = prepareEntityTxState(entityState, mutableFrameState);
-  newState.config = { ...newState.config, jurisdiction };
-  newState.entityRegistryActionState = {
-    version: 1,
-    confirmedNonce: current.confirmedNonce,
-    generation,
-    pending: intent,
-  };
-  addMessage(
-    newState,
-    `🛑 EntityRegistry cancel → hashesToSign [nonce=${intent.actionNonce.toString()}]`,
-  );
-  const actionTx: JTx = {
-    type: 'entityRegistryCancelAction',
-    entityId: entityState.entityId,
-    data: { intent, signerId },
-    timestamp: newState.timestamp,
-  };
-  return {
-    newState,
-    outputs: [],
-    jOutputs: [{ jurisdictionName: jurisdiction.name, jTxs: [actionTx] }],
-    hashesToSign: [{
-      hash: intent.actionHash,
-      type: 'entityRegistryAction',
-      context: `entityRegistryAction:${entityState.entityId.slice(-4)}:cancel:nonce:${intent.actionNonce.toString()}`,
-    }],
-  };
+  return queueRegistryAction(newState, env, type, domain, pending.actionNonce, () => ({
+    kind: 'cancelPendingAction',
+    cancel: { cancelledActionHash, cancelledActionKind: entityRegistryActionKindCode(kind) },
+  }));
 };

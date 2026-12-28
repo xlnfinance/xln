@@ -8,7 +8,7 @@ import {
   discardAccountTransition,
 } from '../../../account/state/candidate-overlay';
 import { computeAccountStateRootCold } from '../../../account/commitment/state-root';
-import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
+import { PersistentAccountStateMap, requirePersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import type { AccountReplica } from '../../../types/account';
 
 const LEFT = `0x${'11'.repeat(32)}`;
@@ -63,10 +63,11 @@ describe('Account transition overlay', () => {
     expect(base.state.deltas.get(1)?.offdelta).not.toBe(expectedOffdelta);
     expect(computeAccountStateRootCold(base.state)).toBe(baseRoot);
     expect(committed.accountStateRoot).toBe(computeAccountStateRootCold(committed.account.state));
-    expect(committed.nodeChanges.deltas.puts.length).toBeGreaterThan(0);
-    expect(committed.nodeChanges.deltas.puts.length).toBeLessThan(70);
-    expect(committed.nodeChanges.locks.puts).toHaveLength(0);
-    expect(committed.nodeChanges.locks.dels).toHaveLength(0);
+    const puts = requirePersistentAccountStateMap(committed.account.state.deltas, 'deltas').radixValuesForOverlay()
+      .nodeChangesSince(requirePersistentAccountStateMap(base.state.deltas, 'deltas').radixValuesForOverlay()).puts;
+    expect(puts.length).toBeGreaterThan(0);
+    expect(puts.length).toBeLessThan(70);
+    expect(committed.account.state.locks).toBe(base.state.locks);
   });
 
   test('discard preserves the exact committed root', () => {

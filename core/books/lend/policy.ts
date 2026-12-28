@@ -87,23 +87,23 @@ export const validateLendingPolicies = (lending: Record<string, unknown>): void 
       requireBoundaryInteger(opened + requireBoundaryInteger(savings['termMs'], 'LENDING_WITHDRAWAL_CLOCK_INVALID', 1), 'LENDING_WITHDRAWAL_CLOCK_INVALID');
     }
   }
-  if (lending['terms'] !== undefined) for (const [key, raw] of requireMap(lending['terms'], 'LENDING_TERMS_MAP_INVALID')) {
-    if (key !== lendingTermsKey(decodeLendingBankTerms(raw))) throw new Error('LENDING_TERMS_KEY_INVALID');
-  }
-  if (lending['facilities'] !== undefined) for (const [key, raw] of requireMap(lending['facilities'], 'LENDING_FACILITIES_MAP_INVALID')) {
-    const facility = decodeLendingFacility(raw);
-    if (key !== lendingFacilityKey(facility.borrowerEntityId, facility.tokenId, facility.termId)) throw new Error('LENDING_FACILITY_KEY_INVALID');
-  }
-  if (lending['requests'] !== undefined) for (const [key, raw] of requireMap(lending['requests'], 'LENDING_REQUESTS_MAP_INVALID')) {
-    const request = decodeLendingRequest(raw);
-    if (key !== lendingRequestKey(request.borrowerEntityId, request.tokenId, request.termId)) throw new Error('LENDING_REQUEST_KEY_INVALID');
-  }
+  const assertKeys = (field: string, mapCode: string, keyCode: string, keyOf: (raw: unknown) => string): void => {
+    if (lending[field] === undefined) return;
+    for (const [key, raw] of requireMap(lending[field], mapCode)) if (key !== keyOf(raw)) throw new Error(keyCode);
+  };
+  assertKeys('terms', 'LENDING_TERMS_MAP_INVALID', 'LENDING_TERMS_KEY_INVALID', raw => lendingTermsKey(decodeLendingBankTerms(raw)));
+  assertKeys('facilities', 'LENDING_FACILITIES_MAP_INVALID', 'LENDING_FACILITY_KEY_INVALID', raw => {
+    const { borrowerEntityId, tokenId, termId } = decodeLendingFacility(raw);
+    return lendingFacilityKey(borrowerEntityId, tokenId, termId);
+  });
+  assertKeys('requests', 'LENDING_REQUESTS_MAP_INVALID', 'LENDING_REQUEST_KEY_INVALID', raw => {
+    const { borrowerEntityId, tokenId, termId } = decodeLendingRequest(raw);
+    return lendingRequestKey(borrowerEntityId, tokenId, termId);
+  });
   for (const raw of requireMap(lending['loans'], 'LENDING_LOANS_MAP_INVALID').values()) {
     const loan = requireBoundaryRecord(raw, 'LENDING_LOAN_INVALID');
     if ('lenderEntityId' in loan || 'positionId' in loan) throw new Error('LENDING_ALLOCATION_MIGRATION_REQUIRED');
-    assertLendingClock({ principal: loan['principalAmount'], interestBps: loan['interestBps'], openedAt: loan['openedAt'],
-      accruedAt: loan['accruedAt'], accruedInterest: loan['accruedInterest'], interestRemainder: loan['interestRemainder'],
-      termMs: loan['termMs'], lateMs: loan['lateMs'] });
+    assertLendingClock({ ...loan, principal: loan['principalAmount'] });
     if (loan['approval'] !== undefined) {
       const approval = decodeLendingFacility(loan['approval']);
       if (approval.borrowerEntityId !== loan['borrowerEntityId'] || approval.tokenId !== loan['tokenId'] || approval.termId !== loan['termId']) throw new Error('LENDING_LOAN_APPROVAL_BINDING');

@@ -1,14 +1,11 @@
 import { canonicalConsensusValuesEqual } from '../../../protocol/serialization/binary-codec';
 import {
   getJPrefixAttestationTemporalDisposition,
-  hasCurrentRoundJPrefixAttestation,
   hasDueLocalJPrefixAdvance,
-  hasSignedCurrentRoundJPrefixAttestation,
   mergeJPrefixAttestations,
   verifyOutOfRoundJPrefixAttestation,
 } from '../../../jurisdiction/machine/history/j-prefix-consensus';
-import { isSingleSignerEntity } from '../replica-validation';
-
+import { normalizeEntityRef } from '../../../support/boundary-guards';
 import {
   commitEntityConsensusInput,
   deferEntityConsensusInput,
@@ -18,7 +15,11 @@ import {
   type ApplyEntityInputResult,
 } from '../input/types';
 import { entityLog } from '../entity-log';
-import { ensureLocalJPrefixAttestation } from './prefix-round';
+import {
+  broadcastLocalJPrefixAttestation,
+  ensureLocalJPrefixAttestation,
+  hasLocalJPrefixVote,
+} from './prefix-round';
 import type { EntityReplica } from '../../types';
 import type { EntityRuntimeContext } from '../../runtime-context';
 import type { JPrefixAttestation } from '../../../types/jurisdiction-events';
@@ -83,37 +84,6 @@ const verifyAttestationRound = (
   return disposition;
 };
 
-const rebroadcastLocalAttestation = (
-  context: ApplyEntityInputContext,
-  priorRound: EntityReplica['jPrefixRound'],
-  merged: NonNullable<EntityReplica['jPrefixRound']>,
-  authorityReplica: EntityReplica,
-): void => {
-  const { entityInput, entityOutbox, workingReplica } = context;
-  const incoming = entityInput.jPrefixAttestations;
-  if (!incoming) throw new Error('J_PREFIX_ATTESTATIONS_MISSING');
-  for (const signerId of incoming.keys()) {
-    const normalizedSignerId = signerId.trim().toLowerCase();
-    if (normalizedSignerId !== workingReplica.signerId.trim().toLowerCase()) {
-      continue;
-    }
-    const normalized = merged.attestations.get(normalizedSignerId);
-    if (!normalized) continue;
-    const previous = priorRound?.attestations.get(normalizedSignerId);
-    if (previous && canonicalConsensusValuesEqual(previous, normalized)) {
-      continue;
-    }
-    for (const validatorId of authorityReplica.state.config.validators) {
-      if (validatorId.trim().toLowerCase() === normalizedSignerId) continue;
-      entityOutbox.push({
-        entityId: workingReplica.entityId,
-        signerId: validatorId,
-        jPrefixAttestations: new Map([[normalizedSignerId, structuredClone(normalized)]]),
-      });
-    }
-  }
-};
-
 export const handleJPrefixAttestations = (context: ApplyEntityInputContext): ApplyEntityInputResult | null => {
   const { env, entityInput, workingReplica, entityOutbox } = context;
   const incoming = entityInput.jPrefixAttestations;
@@ -175,7 +145,7 @@ export const handleJPrefixAttestations = (context: ApplyEntityInputContext): App
   }
   workingReplica.jPrefixRound = merged;
   if (changed) workingReplica.lastConsensusProgressAt = env.state.timestamp;
-  const authorityWithMerged = { ...authorityReplica, jPrefixRound: merged };
+  const localId = normalizeEntityRef(workingReplica.signerId);
   const hasCompanionPayload =
     Boolean(entityInput.entityTxs?.length) ||
     Boolean(entityInput.proposedFrame) ||
@@ -185,16 +155,21 @@ export const handleJPrefixAttestations = (context: ApplyEntityInputContext): App
   if (
     !changed &&
     !hasCompanionPayload &&
-    merged.attestations.has(workingReplica.signerId.trim().toLowerCase()) &&
-    (isSingleSignerEntity(authorityWithMerged.state)
-      ? hasCurrentRoundJPrefixAttestation(authorityWithMerged)
-      : hasSignedCurrentRoundJPrefixAttestation(authorityWithMerged))
+    merged.attestations.has(localId) &&
+    hasLocalJPrefixVote({ ...authorityReplica, jPrefixRound: merged })
   ) {
     return commitEntityConsensusInput(context);
   }
   // Watchers deliver this validator's already-signed local vote as input.
   // Compare against the pre-merge round: comparing after assignment makes the
   // new vote look like a duplicate and silently suppresses peer fanout.
-  rebroadcastLocalAttestation(context, priorRound, merged, authorityReplica);
+  for (const signerId of incoming.keys()) {
+    if (normalizeEntityRef(signerId) !== localId) continue;
+    const normalized = merged.attestations.get(localId);
+    if (!normalized) continue;
+    const previous = priorRound?.attestations.get(localId);
+    if (previous && canonicalConsensusValuesEqual(previous, normalized)) continue;
+    broadcastLocalJPrefixAttestation(workingReplica, authorityReplica.state, normalized, entityOutbox);
+  }
   return null;
 };

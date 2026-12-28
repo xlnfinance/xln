@@ -25,7 +25,6 @@ import { countOp } from '../../../support/performance/op-counters';
 import { hasAutomaticWork } from '../../../jurisdiction/machine/batch';
 import { getEntityFrameJRangeBudgetError } from '../../../jurisdiction/machine/range-budget';
 import {
-  entityTokenUsdAnchors,
   getJReplicaByJurisdictionRef,
   getJurisdictionIdentityRef,
 } from '../../../jurisdiction/machine/jurisdiction-runtime';
@@ -54,16 +53,16 @@ import { addMessages, clearEntityFrameEvents, readEntityFrameEvents } from '../.
 import type { AccountInput, AccountReplica, AccountTx, RuntimeOverlayRecord } from '../../../types/account';
 import type { EntityCandidateEffect, EntityFrameEvent, EntityOutput, EntityState, HashType, Proposal } from '../../types';
 import type { EntityRuntimeContext } from '../../runtime-context';
-import type { AccountConsensusContext } from '../../../account/consensus/context';
 import type { JInput } from '../../../jurisdiction/machine/input';
 import type { EntityTx } from '../../../types/entity-tx';
-import { nowMicros, recordPerfUs } from '../../../support/diagnostics/perf-ring';
+import { nowMicros } from '../../../support/diagnostics/perf-ring';
 import { getPerfMs } from '../../../support/time';
 import {
   assertRuntimeOutputAuthorization,
   hashSelfContinuationTx,
   isSelfRuntimeContinuationOutput,
   isCollectiveEntityActionTx,
+  isEntityProtocolTx,
   isIndividualEntityCommandTx,
 } from '../../auth/authorization';
 import {
@@ -72,7 +71,6 @@ import {
   getEntityCommandDisposition,
   normalizeEntityCommandNonceBoard,
 } from '../../command';
-import { isEntityCommandForbiddenTx } from '../../command/command-codec';
 import {
   entityTxContainsAccountTransition,
   entityTxContainsCrossJSetup,
@@ -84,7 +82,6 @@ import {
   processOrderbookCancels,
   processOrderbookSwaps,
   routeRemoteCrossJurisdictionBookCancels,
-  type SwapCancelRequestEvent,
   type SwapOfferEvent,
 } from '../../tx/handlers/account';
 import { buildSettlementHankoDraft } from '../../tx/handlers/payments/settle';
@@ -110,18 +107,26 @@ import { createAccountConsensusContext } from '../../account/account-consensus-c
 import { refusedAccountFrames } from '../../account/inbound-pre-reject';
 import { getEntityFrameTxByteBudgetError } from '../frame';
 import { invalidateEntityAccountCommitment } from '../state-root';
-import type { ApplyEntityTxsInOrderContext } from './application-types';
+import type { ApplyEntityTxsInOrderContext, EntityFrameQueues, PlainTxErrorPolicy } from './application-types';
+import type { EntityInfraContext } from '../../../types/entity/infra-context';
 import { earliestNextFrameTimestamp } from './lineage';
 import { validateEntityInfraContext } from './infra-context-validation';
 import { filterEntityFrameBroadcastContinuations, isPureSelfJBroadcast } from '../j-prefix/broadcast-continuation';
 import { releasedDeferredSameOffers, releasedSamePairs } from '../../tx/handlers/account/orderbook/same/ack-resume';
-import { applyEntityTxReturnedEffects, applyLocalAccountEffects } from './tx-effects';
+import { applyEntityTxReturnedEffects, applyLocalAccountEffects, recordAccountChange } from './tx-effects';
 import { demandSavingsRenewals } from '../../../books/lend/renewals';
 import { collectLendingWithdrawals } from '../../../books/lend/withdrawals';
 import { selectSettlementContinuation } from '../account/settlement-continuation';
 import { buildChangedEntityProfileHashToSign, computeEntityProfileHash } from '../../profile/profile-descriptor';
 
-import { entityFrameProfileEnabled, entityFrameSlowMs } from './profile';
+import {
+  createEntityFrameProfile,
+  entityFrameProfileEnabled,
+  entityFrameSlowMs,
+  markEntityPhase,
+  markFrameProfile,
+  recordNestedPerfUs,
+} from './profile';
 import { entityLog } from '../entity-log';
 import { isSingleSignerBoard } from '../config-validation';
 import { admitOrderbookOfferForMatching } from '../account/orderbook-admission';
@@ -131,39 +136,33 @@ import {
   findCounterpartyCreditPolicyConflict,
   isSelfBoardAuthorityTransitionFrame,
 } from '../proposal/policy';
-import { getActivatedFrameConfig, type ActivatedBoard, type FrameLeaderState } from '../authority/board-activation';
+import { getActivatedFrameConfig, type FrameLeaderState } from '../authority/board-activation';
 import { admitOrderbookAccountTxBatch } from '../account/orderbook-account-admission';
 import { scheduleChangedAccountBoardHankoRefreshes } from '../../scheduler/board-hanko-refresh-hook';
 import { captureAccountBoardHankoRefreshEvidence } from '../../tx/state-effects/board-rotation-hanko-refresh';
 import {
   collectTouchedAccountIds,
-  copyProposableAccounts,
   dirtyAccountIdsFromState,
 } from '../account/touched-accounts';
 import {
   createCanonicalAccountWorklist,
   markProposableAccount,
   setProposableAccountForce,
-  type ProposableAccountMap,
 } from '../account/canonical-worklist';
 import { preparedHtlcBindingKey } from '../../../types/entity/htlc-infra-context';
 import { EntityCandidateMap } from '../../state/candidate-map';
 import { applyBookIntentProgram, createBookIntentProgram } from '../../books/book-intents';
 
-const recordFrameAccountChange = (
-  storageChanges: RuntimeOverlayRecord[],
-  entityId: string,
-  counterpartyId: string,
+const installBookUpdates = (
+  { storageChanges }: ApplyEntityTxsInOrderContext,
+  { entityId }: EntityState,
+  ext: OrderbookExtState,
+  { bookUpdates }: OrderbookMatchResult,
 ): void => {
-  storageChanges.push({ family: 'account', entityId, counterpartyId });
-};
-
-const markRuntimeEntityFramePhase = (env: EntityRuntimeContext, phase: string): void => {
-  if (env.infrastructure) env.infrastructure.runtimeFramePhase = phase;
-};
-
-const recordFrameBookChange = (storageChanges: RuntimeOverlayRecord[], entityId: string, pairId: string): void => {
-  storageChanges.push({ family: 'book', entityId, pairId });
+  for (const { pairId, book } of bookUpdates) {
+    replaceOrderbookPair(ext, pairId, book);
+    storageChanges.push({ family: 'book', entityId, pairId });
+  }
 };
 
 const consumePendingSelfContinuations = (state: EntityState, txs: readonly EntityTx[]): void => {
@@ -210,91 +209,77 @@ const applyRuntimeOutput = async (
   }
   if (tx.data.entityTxs.length > 1) {
     return applyStagedEntityTxsAtomically(context, currentEntityState, tx.data.entityTxs, {
-      authorizedRuntimeOutput: true,
-      authorizedCollective: undefined,
+      authorizedBy: 'runtimeOutput',
       atomicCommand: true,
     });
   }
-  return applyEntityTxsInOrder({
-    ...context,
-    entityTxs: tx.data.entityTxs,
+  return applyEntityTxsInOrder(
+    { ...context, entityTxs: tx.data.entityTxs, authorizedBy: 'runtimeOutput' },
     currentEntityState,
-    authorizedRuntimeOutput: true,
-  });
+  );
 };
 
-const applyAtomicCommandTxs = async (
-  context: ApplyEntityTxsInOrderContext,
-  state: EntityState,
-  txs: EntityTx[],
-): Promise<EntityState> =>
-  applyStagedEntityTxsAtomically(context, state, txs, {
-    authorizedCommand: true,
-    authorizedCollective: undefined,
-    atomicCommand: txs.length > 1,
-  });
+/** Undoes the book intents and the Account work that were queued since this call. */
+const checkpointFrameQueues = ({ bookIntents, env }: ApplyEntityTxsInOrderContext): (() => void) => {
+  const books = bookIntents.checkpoint();
+  const accounts = env.accountAuthorityEntityStage?.checkpoint?.();
+  return () => {
+    bookIntents.rollbackTo(books);
+    if (accounts) env.accountAuthorityEntityStage?.rollbackTo?.(accounts);
+  };
+};
 
 const applyStagedEntityTxsAtomically = async (
   context: ApplyEntityTxsInOrderContext,
   state: EntityState,
   txs: EntityTx[],
-  overrides: Pick<
-    ApplyEntityTxsInOrderContext,
-    'authorizedCommand' | 'authorizedCollective' | 'authorizedRuntimeOutput' | 'atomicCommand' | 'plainTxErrorPolicy'
-  >,
+  overrides: Pick<ApplyEntityTxsInOrderContext, 'authorizedBy' | 'atomicCommand' | 'plainTxErrorPolicy'>,
 ): Promise<EntityState> => {
-  const bookCheckpoint = context.bookIntents.checkpoint();
-  const authorityCheckpoint = context.env.accountAuthorityEntityStage?.checkpoint?.();
-  const stagedState = createEntityFrameCandidateState(state);
-  const stagedContext: ApplyEntityTxsInOrderContext = {
-    ...createStagedContinuationContext(context, stagedState, txs),
-    ...overrides,
-  };
+  const rollback = checkpointFrameQueues(context);
+  const stagedContext = { ...createStagedContext(context, txs), ...overrides };
   try {
-    const applied = await applyEntityTxsInOrder(stagedContext);
-    commitStagedContinuationEffects(context, stagedContext);
+    const applied = await applyEntityTxsInOrder(stagedContext, createEntityFrameCandidateState(state));
+    commitStagedEffects(context, stagedContext);
     return applied;
   } catch (error) {
-    context.bookIntents.rollbackTo(bookCheckpoint);
-    if (authorityCheckpoint) context.env.accountAuthorityEntityStage?.rollbackTo?.(authorityCheckpoint);
+    rollback();
     throw error;
   }
 };
 
+/** A transaction that only carries others, or undefined for one that acts itself. */
 const applyNestedEntityTx = async (
   context: ApplyEntityTxsInOrderContext,
   state: EntityState,
   tx: EntityTx,
-): Promise<{ handled: boolean; state: EntityState }> => {
-  if (tx.type === 'runtimeOutput') {
-    return { handled: true, state: await applyRuntimeOutput(context, state, tx) };
-  }
-  if (tx.type !== 'entityCommand') return { handled: false, state };
+): Promise<EntityState | undefined> => {
+  if (tx.type === 'runtimeOutput') return applyRuntimeOutput(context, state, tx);
+  if (tx.type !== 'entityCommand') return undefined;
 
   const command = assertSignedEntityCommand(context.env, state, tx.data);
   if (getEntityCommandDisposition(state, command) !== 'next') {
     // Exact retries and cancelled slots (not-next nonce) both advance nothing;
     // a cancelled command's nested txs must not execute against the standing
     // committed slot.
-    return { handled: true, state };
+    return state;
   }
-  const applied = await applyAtomicCommandTxs(context, state, command.txs);
-  return {
-    handled: true,
-    state: advanceEntityCommandNonce(applied, command),
-  };
+  const applied = await applyStagedEntityTxsAtomically(context, state, command.txs, {
+    authorizedBy: 'command',
+    atomicCommand: command.txs.length > 1,
+  });
+  return advanceEntityCommandNonce(applied, command);
 };
 
-const assertEntityTxAuthorization = (context: ApplyEntityTxsInOrderContext, tx: EntityTx): void => {
-  if (isEntityCommandForbiddenTx(tx)) return;
-  if (context.authorizedCommand && !isIndividualEntityCommandTx(tx)) {
+const assertEntityTxAuthorization = ({ authorizedBy }: ApplyEntityTxsInOrderContext, tx: EntityTx): void => {
+  if (isEntityProtocolTx(tx)) return;
+  if (authorizedBy === undefined) {
+    throw new Error(`ENTITY_COMMAND_REQUIRED:${tx.type}`);
+  }
+  if (authorizedBy === 'command' && !isIndividualEntityCommandTx(tx)) {
     throw new Error(`ENTITY_COMMAND_COLLECTIVE_ACTION_REQUIRES_PROPOSAL:${tx.type}`);
   }
-  if (context.authorizedCollective && !isCollectiveEntityActionTx(tx)) {
+  if (authorizedBy === 'collective' && !isCollectiveEntityActionTx(tx)) {
     throw new Error(`ENTITY_COLLECTIVE_ACTION_TX_FORBIDDEN:${tx.type}`);
-  }
-  if (!context.authorizedCommand && !context.authorizedCollective && !context.authorizedRuntimeOutput) {
-    throw new Error(`ENTITY_COMMAND_REQUIRED:${tx.type}`);
   }
 };
 
@@ -305,6 +290,24 @@ const assertEntityTxAuthorization = (context: ApplyEntityTxsInOrderContext, tx: 
  */
 const alreadyCarriesAck = (owed: AccountInput | undefined, response: AccountInput): boolean =>
   owed?.kind === 'ack_frame' && response.kind === 'ack' && owed.ack?.height === response.ack.height;
+
+/**
+ * At-least-once transport may place several certified copies of one already-committed frame in the same Entity
+ * candidate. The final response map already emits one response per bilateral lane; request its exact witness once
+ * as well. A same hash under any other type/context is retained and rejected later by the manifest collision guard.
+ */
+const collectHashToSign = (
+  { collectedHashes, collectedHashManifest }: ApplyEntityTxsInOrderContext,
+  hashInfo: ApplyEntityTxsInOrderContext['collectedHashes'][number],
+): void => {
+  const existing = collectedHashManifest.get(hashInfo.hash);
+  if (existing?.type === hashInfo.type && existing.context === hashInfo.context) {
+    countOp('entity.hash.exactDuplicateCollapsed');
+    return;
+  }
+  collectedHashes.push(hashInfo);
+  if (!existing) collectedHashManifest.set(hashInfo.hash, { type: hashInfo.type, context: hashInfo.context });
+};
 
 const collectEntityTxResult = (context: ApplyEntityTxsInOrderContext, result: ApplyEntityTxResult): void => {
   context.storageChanges.push(...result.storageChanges);
@@ -343,28 +346,7 @@ const collectEntityTxResult = (context: ApplyEntityTxsInOrderContext, result: Ap
     ),
   );
   if (result.jOutputs) context.allJOutputs.push(...result.jOutputs);
-  if (result.hashesToSign?.length) {
-    for (const hashInfo of result.hashesToSign) {
-      const existing = context.collectedHashManifest.get(hashInfo.hash);
-      if (existing?.type === hashInfo.type && existing.context === hashInfo.context) {
-        // At-least-once transport may place several
-        // certified copies of one already-committed frame in the same Entity
-        // candidate. The final response map already emits one response per
-        // bilateral lane; request its exact witness once as well. A same hash
-        // under any other type/context is retained and rejected later by the
-        // manifest collision guard.
-        countOp('entity.hash.exactDuplicateCollapsed');
-        continue;
-      }
-      context.collectedHashes.push(hashInfo);
-      if (!existing) {
-        context.collectedHashManifest.set(hashInfo.hash, {
-          type: hashInfo.type,
-          context: hashInfo.context,
-        });
-      }
-    }
-  }
+  for (const hashInfo of result.hashesToSign ?? []) collectHashToSign(context, hashInfo);
 };
 
 /**
@@ -379,7 +361,7 @@ const runApprovedDraft = async (
 ): Promise<EntityState> => {
   try {
     return await applyStagedEntityTxsAtomically(context, state, txs, {
-      authorizedCollective: true,
+      authorizedBy: 'collective',
       atomicCommand: Boolean(context.atomicCommand || txs.length > 1),
       plainTxErrorPolicy: 'halt',
     });
@@ -391,14 +373,13 @@ const runApprovedDraft = async (
   }
 };
 
-const applyRegularEntityTx = async (
+const executeEntityTx = async (
   context: ApplyEntityTxsInOrderContext,
   state: EntityState,
   tx: EntityTx,
   manualBroadcastInInput: boolean,
-): Promise<EntityState> => {
+): Promise<ApplyEntityTxResult> => {
   assertEntityTxAuthorization(context, tx);
-  const txProfileStartMs = getPerfMs();
   const result = await applyEntityTx(context.env, state, tx, {
     infraContext: context.entityContext,
     preparedHtlcEntriesByBinding: context.preparedHtlcEntriesByBinding,
@@ -412,45 +393,42 @@ const applyRegularEntityTx = async (
     ...(context.atomicCommand ? { atomicCommand: true } : {}),
     ...(context.activatedBoard ? { activatedBoard: context.activatedBoard } : {}),
   });
-  if (result.skippedError) {
-    const refusal = new MalformedEntityFrameInputError(String(tx.type), result.skippedError);
-    // The Account batch judged every input of this frame at once, so its first refusal names them all.
-    const refusedInputs = tx.type === 'accountInput'
-      ? context.env.accountAuthorityEntityStage?.refusedAccountInputs?.()
-      : undefined;
-    if (refusedInputs) refusal.refusedInputs = refusedInputs;
-    throw refusal;
-  }
+  if (!result.skippedError) return result;
+  const refusal = new MalformedEntityFrameInputError(String(tx.type), result.skippedError);
+  // The Account batch judged every input of this frame at once, so its first refusal names them all.
+  const refusedInputs = tx.type === 'accountInput'
+    ? context.env.accountAuthorityEntityStage?.refusedAccountInputs?.()
+    : undefined;
+  if (refusedInputs) refusal.refusedInputs = refusedInputs;
+  throw refusal;
+};
 
+const applyRegularEntityTx = async (
+  context: ApplyEntityTxsInOrderContext,
+  state: EntityState,
+  tx: EntityTx,
+  manualBroadcastInInput: boolean,
+): Promise<EntityState> => {
+  const txProfileStartMs = getPerfMs();
+  const result = await executeEntityTx(context, state, tx, manualBroadcastInInput);
   let nextState = result.newState;
   collectEntityTxResult(context, result);
-  if (result.approvedEntityTxs?.length && result.approvedDraft) {
-    nextState = await runApprovedDraft(context, nextState, result.approvedDraft, result.approvedEntityTxs);
-  } else if (result.approvedEntityTxs?.length) {
-    const approvedAtomic = Boolean(context.atomicCommand || result.approvedEntityTxs.length > 1);
-    nextState = result.approvedEntityTxs.length > 1
-      ? await applyStagedEntityTxsAtomically(context, nextState, result.approvedEntityTxs, {
-          authorizedCommand: undefined,
-          authorizedCollective: true,
-          authorizedRuntimeOutput: undefined,
-          atomicCommand: approvedAtomic,
-        })
-      : await applyEntityTxsInOrder({
-          ...context,
-          entityTxs: result.approvedEntityTxs,
-          currentEntityState: nextState,
-          authorizedCommand: undefined,
-          authorizedCollective: true,
-          authorizedRuntimeOutput: undefined,
-          atomicCommand: approvedAtomic,
-        });
+  const approved = result.approvedEntityTxs ?? [];
+  if (approved.length > 0 && result.approvedDraft) {
+    nextState = await runApprovedDraft(context, nextState, result.approvedDraft, approved);
+  } else if (approved.length > 1) {
+    nextState = await applyStagedEntityTxsAtomically(context, nextState, approved, {
+      authorizedBy: 'collective',
+      atomicCommand: true,
+    });
+  } else if (approved.length === 1) {
+    // Not staged: its broadcast continuation is compared with what the frame has queued already.
+    nextState = await applyEntityTxsInOrder(
+      { ...context, entityTxs: approved, authorizedBy: 'collective' },
+      nextState,
+    );
   }
-  await applyEntityTxReturnedEffects(context, nextState, tx, txProfileStartMs, {
-    ...(result.accountTxs ? { accountTxs: result.accountTxs } : {}),
-    ...(result.swapOffersCreated ? { swapOffersCreated: result.swapOffersCreated } : {}),
-    ...(result.swapCancelRequests ? { swapCancelRequests: result.swapCancelRequests } : {}),
-    ...(result.swapOffersCancelled ? { swapOffersCancelled: result.swapOffersCancelled } : {}),
-  });
+  await applyEntityTxReturnedEffects(context, nextState, tx, txProfileStartMs, result);
   return nextState;
 };
 
@@ -470,8 +448,11 @@ export const assertEntityJBroadcastOrder = (entityTxs: readonly EntityTx[]): boo
   return broadcast !== undefined && isExplicitBroadcast(broadcast);
 };
 
-async function applyEntityTxsInOrder(context: ApplyEntityTxsInOrderContext): Promise<EntityState> {
-  let currentEntityState = context.currentEntityState;
+async function applyEntityTxsInOrder(
+  context: ApplyEntityTxsInOrderContext,
+  initialState: EntityState,
+): Promise<EntityState> {
+  let currentEntityState = initialState;
   const manualBroadcastInInput = assertEntityJBroadcastOrder(context.entityTxs);
 
   // Preserve WAL transaction order exactly during live processing and replay.
@@ -479,12 +460,8 @@ async function applyEntityTxsInOrder(context: ApplyEntityTxsInOrderContext): Pro
   // (e.g., openAccount + accountInput ACK in same frame).
   for (const entityTx of context.entityTxs) {
     try {
-      const nested = await applyNestedEntityTx(context, currentEntityState, entityTx);
-      if (nested.handled) {
-        currentEntityState = nested.state;
-        continue;
-      }
-      currentEntityState = await applyRegularEntityTx(context, currentEntityState, entityTx, manualBroadcastInInput);
+      currentEntityState = await applyNestedEntityTx(context, currentEntityState, entityTx)
+        ?? await applyRegularEntityTx(context, currentEntityState, entityTx, manualBroadcastInInput);
     } catch (error) {
       // Rebind on each recursive unwind: only the outer signed command is
       // admitted to the mempool. Retaining its failing child would prevent
@@ -515,19 +492,12 @@ async function applyEntityTxsInOrder(context: ApplyEntityTxsInOrderContext): Pro
   return currentEntityState;
 }
 
-const createStagedContinuationContext = (
-  parent: ApplyEntityTxsInOrderContext,
-  stagedState: EntityState,
-  entityTxs: EntityTx[],
-): ApplyEntityTxsInOrderContext => ({
-  ...parent,
-  entityTxs,
-  currentEntityState: stagedState,
+const createFrameQueues = (): EntityFrameQueues => ({
   allOutputs: [],
   allJOutputs: [],
   collectedHashes: [],
   collectedHashManifest: new Map(),
-  proposableAccounts: new Map<string, boolean>(),
+  proposableAccounts: new Map(),
   forcedAccountInputs: new Map(),
   allSwapOffersCreated: [],
   allSwapCancelRequests: [],
@@ -535,12 +505,20 @@ const createStagedContinuationContext = (
   acknowledgedBookFrames: new Map(),
   candidateEffects: [],
   storageChanges: [],
-  authorizedCommand: undefined,
-  authorizedCollective: true,
-  authorizedRuntimeOutput: undefined,
 });
 
-const commitStagedContinuationEffects = (
+/** The same frame, with empty queues: nothing that the staged transactions emit counts before they all pass. */
+const createStagedContext = (
+  parent: ApplyEntityTxsInOrderContext,
+  entityTxs: EntityTx[],
+): ApplyEntityTxsInOrderContext => ({
+  ...parent,
+  ...createFrameQueues(),
+  entityTxs,
+  authorizedBy: 'collective',
+});
+
+const commitStagedEffects = (
   parent: ApplyEntityTxsInOrderContext,
   staged: ApplyEntityTxsInOrderContext,
 ): void => {
@@ -559,12 +537,7 @@ const commitStagedContinuationEffects = (
   for (const [accountId, response] of staged.forcedAccountInputs) {
     parent.forcedAccountInputs.set(accountId, response);
   }
-  for (const hashInfo of staged.collectedHashes) {
-    const existing = parent.collectedHashManifest.get(hashInfo.hash);
-    if (existing?.type === hashInfo.type && existing.context === hashInfo.context) continue;
-    parent.collectedHashes.push(hashInfo);
-    if (!existing) parent.collectedHashManifest.set(hashInfo.hash, { type: hashInfo.type, context: hashInfo.context });
-  }
+  for (const hashInfo of staged.collectedHashes) collectHashToSign(parent, hashInfo);
 };
 
 /**
@@ -585,14 +558,10 @@ const broadcastSharedBoardDraft = async (
     if (hasAutomaticWork(state.jBatchState)) state.jBatchState.autoBroadcastDraft = true;
     return state;
   }
-  return applyEntityTxsInOrder({
-    ...context,
-    entityTxs: [automaticBroadcast()],
-    currentEntityState: state,
-    authorizedCommand: undefined,
-    authorizedCollective: true,
-    authorizedRuntimeOutput: undefined,
-  });
+  return applyEntityTxsInOrder(
+    { ...context, entityTxs: [automaticBroadcast()], authorizedBy: 'collective' },
+    state,
+  );
 };
 
 const materializeSettlementContinuation = async (
@@ -615,43 +584,25 @@ const materializeSettlementContinuation = async (
     return state;
   }
   const manualBroadcastInInput = assertEntityJBroadcastOrder(disposition.txs);
-  const stagedState = createEntityFrameCandidateState(state);
-  const stagedContext = createStagedContinuationContext(context, stagedState, disposition.txs);
-  const bookCheckpoint = stagedContext.bookIntents.checkpoint();
-  const authorityCheckpoint = stagedContext.env.accountAuthorityEntityStage?.checkpoint?.();
-  let draftState = stagedState;
+  const stagedContext = createStagedContext(context, disposition.txs);
+  const rollback = checkpointFrameQueues(context);
+  let draftState = createEntityFrameCandidateState(state);
   try {
     for (const entityTx of disposition.txs) {
-      assertEntityTxAuthorization(stagedContext, entityTx);
       const txProfileStartMs = getPerfMs();
-      const result = await applyEntityTx(stagedContext.env, draftState, entityTx, {
-        infraContext: stagedContext.entityContext,
-        preparedHtlcEntriesByBinding: stagedContext.preparedHtlcEntriesByBinding,
-        mutableFrameState: true,
-        manualBroadcastInInput,
-        accountConsensusContext: stagedContext.accountConsensusContext,
-        entityFrameStartAccounts: stagedContext.entityFrameStartAccounts,
-        bookIntentSlot: stagedContext.bookIntents.openSlot(),
-      });
-      if (result.skippedError) {
-        throw new MalformedEntityFrameInputError(String(entityTx.type), result.skippedError);
-      }
+      const result = await executeEntityTx(stagedContext, draftState, entityTx, manualBroadcastInInput);
       if (entityTx.type === 'settle_execute' && result.settlementQueued !== true) {
         // Stale signatures: abort the whole continuation without publishing a
         // partial batch or erasing the intent.
-        stagedContext.bookIntents.rollbackTo(bookCheckpoint);
-        if (authorityCheckpoint) stagedContext.env.accountAuthorityEntityStage?.rollbackTo?.(authorityCheckpoint);
+        rollback();
         return state;
       }
       draftState = result.newState;
       collectEntityTxResult(stagedContext, result);
-      await applyEntityTxReturnedEffects(stagedContext, draftState, entityTx, txProfileStartMs, {
-        ...(result.accountTxs ? { accountTxs: result.accountTxs } : {}),
-      });
+      await applyEntityTxReturnedEffects(stagedContext, draftState, entityTx, txProfileStartMs, result);
     }
   } catch (error) {
-    stagedContext.bookIntents.rollbackTo(bookCheckpoint);
-    if (authorityCheckpoint) stagedContext.env.accountAuthorityEntityStage?.rollbackTo?.(authorityCheckpoint);
+    rollback();
     // Nobody sent this step now, so nobody can be refused: the intent waits as it does for a signature.
     if (error instanceof FailureDispositionError && error.disposition === 'reject') {
       entityLog.warn('settlement_continuation.deferred', {
@@ -663,22 +614,9 @@ const materializeSettlementContinuation = async (
     }
     throw error;
   }
-  commitStagedContinuationEffects(context, stagedContext);
+  commitStagedEffects(context, stagedContext);
   draftState.settlementContinuations?.delete(disposition.counterpartyId);
   return draftState;
-};
-
-type ProposePendingAccountFramesContext = {
-  env: EntityRuntimeContext;
-  accountConsensusContext: AccountConsensusContext;
-  currentEntityState: EntityState;
-  verifiedOutboundAccounts: ReadonlySet<string> | undefined;
-  proposableAccounts: ProposableAccountMap;
-  forcedAccountInputs: ReadonlyMap<string, AccountInput>;
-  allOutputs: EntityOutput[];
-  candidateEffects: EntityCandidateEffect[];
-  collectedHashes: Array<{ hash: string; type: HashType; context: string }>;
-  storageChanges: RuntimeOverlayRecord[];
 };
 
 // Exhaustive classification of all 23 AccountTx variants against ProofBody
@@ -727,13 +665,10 @@ const mutatesAccountProofBody = (account: AccountReplica, tx: AccountTx): boolea
 };
 
 async function materializeDeferredSettlementApprovals(
-  env: EntityRuntimeContext,
-  accountConsensusContext: AccountConsensusContext,
+  context: ApplyEntityTxsInOrderContext,
   state: EntityState,
-  proposableAccounts: ProposableAccountMap,
-  collectedHashes: Array<{ hash: string; type: HashType; context: string }>,
-  storageChanges: RuntimeOverlayRecord[],
 ): Promise<void> {
+  const { env, accountConsensusContext, proposableAccounts, collectedHashes } = context;
   const deferred = state.deferredAccountProposals;
   if (!deferred || deferred.size === 0) return;
   const stagedAccountTxs = (id: string) => env.accountAuthorityEntityStage?.stagedAccountTxs(id) ?? [];
@@ -800,18 +735,14 @@ async function materializeDeferredSettlementApprovals(
     if (!admission.ok || admission.admittedAccountTxCount !== 1) {
       throw new Error(`SETTLEMENT_DEFERRED_HANKO_NOT_ADMITTED:${accountId}`);
     }
-    recordFrameAccountChange(storageChanges, state.entityId, accountId);
+    recordAccountChange(context, state, accountId);
     collectedHashes.push(...draft.hashesToSign);
     markProposableAccount(proposableAccounts, accountId);
     deferred.delete(accountId);
   }
 }
 
-function refreshStaleUncommittedSettlementHankos(
-  env: EntityRuntimeContext,
-  state: EntityState,
-  storageChanges: RuntimeOverlayRecord[],
-): void {
+function refreshStaleUncommittedSettlementHankos(context: ApplyEntityTxsInOrderContext, state: EntityState): void {
   for (const accountId of [...getQueuedAccountIds(state)].sort(compareStableText)) {
     const visible = state.accounts.get(accountId);
     if (!visible) throw new Error(`QUEUED_ACCOUNT_INDEX_STALE:${accountId}`);
@@ -830,8 +761,8 @@ function refreshStaleUncommittedSettlementHankos(
     const account = getEntityAccountForWrite(state.accounts, accountId);
     if (!account) throw new Error(`QUEUED_ACCOUNT_INDEX_STALE:${accountId}`);
     // The Account worker holds this queue too, and its copy replaces ours after the proposal.
-    applyEntityAccountEnvelopeUpdate(env, accountId, account, { type: 'dropStaleSettlementHankos' });
-    recordFrameAccountChange(storageChanges, state.entityId, accountId);
+    applyEntityAccountEnvelopeUpdate(context.env, accountId, account, { type: 'dropStaleSettlementHankos' });
+    recordAccountChange(context, state, accountId);
     if (workspaceHash) {
       state.deferredAccountProposals = ensureEntityCollectionCandidate(state.deferredAccountProposals, value => value);
       const existing = state.deferredAccountProposals.get(accountId);
@@ -851,13 +782,14 @@ function refreshStaleUncommittedSettlementHankos(
 type AccountFrameProposal = Awaited<ReturnType<typeof proposeAccountFrame>>;
 
 const proposeAccountFrameCandidate = async (
-  context: ProposePendingAccountFramesContext,
+  context: ApplyEntityTxsInOrderContext,
+  state: EntityState,
   accountKey: string,
   account: AccountReplica,
   crossJOpeningProposalTxs: readonly AccountTx[] | undefined,
   scheduleAccount: (accountId: string) => void,
 ): Promise<AccountFrameProposal | undefined> => {
-  const { currentEntityState: state, collectedHashes, proposableAccounts, storageChanges } = context;
+  const { collectedHashes, proposableAccounts } = context;
   const authorityScope = context.accountConsensusContext.accountAuthorityExecutionScope;
   const authorityPrepared = authorityScope?.hasPreparedAccountProposal?.(accountKey) === true;
   if (authorityScope?.hasPreparedAccountProposal) {
@@ -876,7 +808,7 @@ const proposeAccountFrameCandidate = async (
     applyRejectedLendingDraws(state, account, proposal.failedLendingDisbursements);
   }
   if ('accountChanged' in proposal && proposal.accountChanged) {
-    recordFrameAccountChange(storageChanges, state.entityId, accountKey);
+    recordAccountChange(context, state, accountKey);
   }
   if (isProposedAccountFrame(proposal) && proposal.hashesToSign) {
     collectedHashes.push(...proposal.hashesToSign);
@@ -910,7 +842,7 @@ const proposeAccountFrameCandidate = async (
         `HTLC_FORWARD_FAILURE_RESOLVE_NOT_ADMITTED:${hashlock}:${reason}`,
       );
     }
-    recordFrameAccountChange(storageChanges, state.entityId, followup.accountId);
+    recordAccountChange(context, state, followup.accountId);
     markProposableAccount(proposableAccounts, followup.accountId);
     scheduleAccount(followup.accountId);
     terminatePayment(state, hashlock);
@@ -924,24 +856,23 @@ const proposeAccountFrameCandidate = async (
 const assertForcedAccountInputPreserved = (accountKey: string, required: AccountInput, final: AccountInput): void => {
   const requiredAck = accountInputAck(required);
   const requiredProposal = accountInputProposal(required);
-  const finalAck = accountInputAck(final);
-  const finalProposal = accountInputProposal(final);
-  if (requiredAck && (!finalAck || safeStringify(finalAck) !== safeStringify(requiredAck))) {
+  if (requiredAck && safeStringify(accountInputAck(final)) !== safeStringify(requiredAck)) {
     throw new Error(`ACCOUNT_FORCED_ACK_NOT_BUNDLED:${accountKey}:${requiredAck.height}`);
   }
-  if (requiredProposal && (!finalProposal || safeStringify(finalProposal) !== safeStringify(requiredProposal))) {
+  if (requiredProposal && safeStringify(accountInputProposal(final)) !== safeStringify(requiredProposal)) {
     throw new Error(`ACCOUNT_FORCED_PROPOSAL_NOT_PRESERVED:${accountKey}:${requiredProposal.frame.height}`);
   }
 };
 
 const routeFinalAccountInput = (
-  context: ProposePendingAccountFramesContext,
+  context: ApplyEntityTxsInOrderContext,
+  state: EntityState,
   accountKey: string,
   counterpartyId: string,
   input: AccountInput,
   proposal: AccountFrameProposal | undefined,
 ): void => {
-  const { env, currentEntityState: state, allOutputs } = context;
+  const { env, allOutputs } = context;
   const sourceEntityId = state.entityId.trim().toLowerCase();
   const inputSourceEntityId = input.fromEntityId.trim().toLowerCase();
   if (inputSourceEntityId !== sourceEntityId) {
@@ -986,7 +917,8 @@ const routeFinalAccountInput = (
  * captured selection instead of selecting those later arrivals a second time.
  */
 function resolveCrossJOpeningProposalTxs(
-  context: ProposePendingAccountFramesContext,
+  context: ApplyEntityTxsInOrderContext,
+  state: EntityState,
   accountKey: string,
   account: AccountReplica,
 ): readonly AccountTx[] | null | undefined {
@@ -1000,17 +932,15 @@ function resolveCrossJOpeningProposalTxs(
     }
     return authority.preparedAccountProposalTxs(accountKey);
   }
-  const crossJOpeningProposalTxs = selectAccountProposalMempoolTxs(
-    context.env,
-    context.currentEntityState,
-    account,
-  );
-  return crossJOpeningProposalTxs;
+  return selectAccountProposalMempoolTxs(context.env, state, account);
 }
 
-async function proposePendingAccountFrames(context: ProposePendingAccountFramesContext): Promise<number> {
-  const { currentEntityState, proposableAccounts } = context;
-  const worklist = createCanonicalAccountWorklist(proposableAccounts);
+async function proposePendingAccountFrames(
+  context: ApplyEntityTxsInOrderContext,
+  state: EntityState,
+  verifiedOutboundAccounts: ReadonlySet<string> | undefined,
+): Promise<number> {
+  const worklist = createCanonicalAccountWorklist(context.proposableAccounts);
   let proposedFrames = 0;
 
   while (true) {
@@ -1019,22 +949,20 @@ async function proposePendingAccountFrames(context: ProposePendingAccountFramesC
     const { accountId: accountKey, force } = work;
     // The worker already installed these shells. Consuming its prepared result
     // only reads them. A failed HTLC still claims its follow-up target for write.
-    const account = context.verifiedOutboundAccounts?.has(accountKey)
-      ? currentEntityState.accounts.get(accountKey)
-      : getEntityAccountForWrite(currentEntityState.accounts, accountKey);
-    const { counterparty: cpId } = account
-      ? getAccountPerspective(account.state, currentEntityState.entityId)
-      : { counterparty: 'unknown' };
+    const account = verifiedOutboundAccounts?.has(accountKey)
+      ? state.accounts.get(accountKey)
+      : getEntityAccountForWrite(state.accounts, accountKey);
     if (!account) {
       throw new Error(`ACCOUNT_FLUSH_ACCOUNT_MISSING:${accountKey}`);
     }
+    const { counterparty } = getAccountPerspective(account.state, state.entityId);
 
-    const crossJOpeningProposalTxs = resolveCrossJOpeningProposalTxs(context, accountKey, account);
+    const crossJOpeningProposalTxs = resolveCrossJOpeningProposalTxs(context, state, accountKey, account);
     if (crossJOpeningProposalTxs === null && !force) {
       worklist.unschedule(accountKey);
       entityLog.debug('account.cross_j_opening_cohort_wait', {
         account: shortId(accountKey),
-        entity: shortId(currentEntityState.entityId),
+        entity: shortId(state.entityId),
       });
       continue;
     }
@@ -1043,14 +971,14 @@ async function proposePendingAccountFrames(context: ProposePendingAccountFramesC
     if (force && requiredResponse === undefined) {
       throw new Error(`ACCOUNT_FORCED_RESPONSE_MISSING:${accountKey}:${account.currentHeight}`);
     }
-    traceAccountFlushHop('entity-flush-start', currentEntityState.entityId, accountKey, account, requiredResponse, {
+    traceAccountFlushHop('entity-flush-start', state.entityId, accountKey, account, requiredResponse, {
       proposable: accountHasProposableMempool(account),
     });
 
     const proposal =
       crossJOpeningProposalTxs === null
         ? undefined
-        : await proposeAccountFrameCandidate(context, accountKey, account, crossJOpeningProposalTxs, accountId => {
+        : await proposeAccountFrameCandidate(context, state, accountKey, account, crossJOpeningProposalTxs, accountId => {
             worklist.add(accountId);
           });
     // Idle/rejected Account attempts are not frames. Counting either result as
@@ -1062,49 +990,28 @@ async function proposePendingAccountFrames(context: ProposePendingAccountFramesC
     if (proposed) proposedFrames += 1;
 
     const finalAccountInput = proposed?.accountInput ?? requiredResponse;
-    traceAccountFlushHop('entity-flush-done', currentEntityState.entityId, accountKey, account, requiredResponse, {
+    traceAccountFlushHop('entity-flush-done', state.entityId, accountKey, account, requiredResponse, {
       proposalDisposition: proposal === undefined ? 'none' : isProposedAccountFrame(proposal) ? 'proposed' : 'rejected',
       finalInputKind: finalAccountInput?.kind ?? null,
     });
-    if (!finalAccountInput) {
-      continue;
-    }
+    if (!finalAccountInput) continue;
     if (requiredResponse) {
       assertForcedAccountInputPreserved(accountKey, requiredResponse, finalAccountInput);
     }
-    routeFinalAccountInput(context, accountKey, cpId, finalAccountInput, proposed);
+    routeFinalAccountInput(context, state, accountKey, counterparty, finalAccountInput, proposed);
   }
 
   return proposedFrames;
 }
 
-type ApplyOrderbookMatchingContext = {
-  env: EntityRuntimeContext;
-  accountConsensusContext: AccountConsensusContext;
-  currentEntityState: EntityState;
-  allSwapOffersCreated: SwapOfferEvent[];
-  resumeSamePairIds: readonly string[];
-  allOutputs: EntityOutput[];
-  proposableAccounts: ProposableAccountMap;
-  candidateEffects: EntityCandidateEffect[];
-  storageChanges: RuntimeOverlayRecord[];
-};
-
-type OrderbookFrameStats = {
+/** What the matching did, for the frame profile. */
+type OrderbookFrameStats = Readonly<{
   hasPersistedCrossJurisdictionBook: boolean;
   orderbookMatched: boolean;
   orderbookMempoolOps: number;
   orderbookBookUpdates: number;
   orderbookCrossFills: number;
-};
-
-const emptyOrderbookFrameStats = (): OrderbookFrameStats => ({
-  hasPersistedCrossJurisdictionBook: false,
-  orderbookMatched: false,
-  orderbookMempoolOps: 0,
-  orderbookBookUpdates: 0,
-  orderbookCrossFills: 0,
-});
+}>;
 
 const collectOffersForMatching = (
   state: EntityState,
@@ -1151,29 +1058,21 @@ const collectOffersForMatching = (
 type OrderbookMatchResult = ReturnType<typeof processOrderbookSwaps>;
 
 const applyOrderbookAccountTxs = async (
-  context: Pick<ApplyOrderbookMatchingContext, 'accountConsensusContext' | 'currentEntityState' | 'proposableAccounts' | 'storageChanges'>,
+  context: ApplyEntityTxsInOrderContext,
+  state: EntityState,
   result: OrderbookMatchResult,
   accountOutputVerifiedOffers: ReadonlySet<string>,
 ): Promise<void> => {
-  const { accountConsensusContext, currentEntityState: state, proposableAccounts, storageChanges } = context;
   const localBatches = new Map<string, { account: AccountReplica; txs: AccountTx[] }>();
   for (const { accountId, tx } of result.accountTxs) {
-    const visible = state.accounts.get(accountId);
-    if (tx.type === 'swap_resolve') {
-      if (
-        !visible?.state.swapOffers?.has(tx.data.offerId) &&
-        !accountOutputVerifiedOffers.has(swapKey(accountId, tx.data.offerId))
-      ) {
-        throw haltRuntimeFailure(
-          'ORDERBOOK_SWAP_OWNER_NOT_LOCAL',
-          `ORDERBOOK_SWAP_OWNER_NOT_LOCAL: account=${accountId} offer=${tx.data.offerId} entity=${state.entityId}`,
-        );
-      }
-    }
-    if (!visible) {
+    if (
+      tx.type === 'swap_resolve' &&
+      !state.accounts.get(accountId)?.state.swapOffers?.has(tx.data.offerId) &&
+      !accountOutputVerifiedOffers.has(swapKey(accountId, tx.data.offerId))
+    ) {
       throw haltRuntimeFailure(
-        'ORDERBOOK_ACCOUNT_TX_ACCOUNT_MISSING',
-        `ORDERBOOK_ACCOUNT_TX_ACCOUNT_MISSING: account=${accountId} entity=${state.entityId} tx=${tx.type}`,
+        'ORDERBOOK_SWAP_OWNER_NOT_LOCAL',
+        `ORDERBOOK_SWAP_OWNER_NOT_LOCAL: account=${accountId} offer=${tx.data.offerId} entity=${state.entityId}`,
       );
     }
     const account = getEntityAccountForWrite(state.accounts, accountId);
@@ -1188,9 +1087,9 @@ const applyOrderbookAccountTxs = async (
     else localBatches.set(accountId, { account, txs: [tx] });
   }
   for (const [accountId, { account, txs }] of localBatches) {
-    await admitOrderbookAccountTxBatch(accountConsensusContext, account, txs);
-    markProposableAccount(proposableAccounts, accountId);
-    recordFrameAccountChange(storageChanges, state.entityId, accountId);
+    await admitOrderbookAccountTxBatch(context.accountConsensusContext, account, txs);
+    markProposableAccount(context.proposableAccounts, accountId);
+    recordAccountChange(context, state, accountId);
     entityLog.debug('orderbook.account_txs_queued', {
       account: shortId(accountId, 8),
       count: txs.length,
@@ -1198,24 +1097,25 @@ const applyOrderbookAccountTxs = async (
   }
 };
 
-const commitOrderbookMatchResult = (context: ApplyOrderbookMatchingContext, result: OrderbookMatchResult): void => {
-  const { currentEntityState: state, storageChanges, candidateEffects } = context;
-  const ext = state.orderbookExt as OrderbookExtState;
-  const previousTradeCounts = new Map<string, number>();
+const commitOrderbookMatchResult = (
+  context: ApplyEntityTxsInOrderContext,
+  state: EntityState,
+  ext: OrderbookExtState,
+  result: OrderbookMatchResult,
+): void => {
+  const tradeCounts = new Map<string, number>();
   let matchedSwaps = 0;
   for (const { pairId, book } of result.bookUpdates) {
-    const prevBook = ext.books.get(pairId);
-    const previousTradeCount = previousTradeCounts.get(pairId) ?? prevBook?.tradeCount ?? 0;
-    if (book.tradeCount < previousTradeCount) {
+    const previous = tradeCounts.get(pairId) ?? ext.books.get(pairId)?.tradeCount ?? 0;
+    if (book.tradeCount < previous) {
       throw new Error(
-        `ORDERBOOK_TRADE_COUNT_REGRESSION:pair=${pairId}:previous=${previousTradeCount}:next=${book.tradeCount}`,
+        `ORDERBOOK_TRADE_COUNT_REGRESSION:pair=${pairId}:previous=${previous}:next=${book.tradeCount}`,
       );
     }
-    matchedSwaps += book.tradeCount - previousTradeCount;
-    previousTradeCounts.set(pairId, book.tradeCount);
-    replaceOrderbookPair(ext, pairId, book);
-    recordFrameBookChange(storageChanges, state.entityId, pairId);
+    matchedSwaps += book.tradeCount - previous;
+    tradeCounts.set(pairId, book.tradeCount);
   }
+  installBookUpdates(context, state, ext, result);
   if (result.crossJurisdictionFills.length > 0) {
     entityLog.info('crossj.firm_fills_recorded', { count: result.crossJurisdictionFills.length });
     // Fill progress is Hub-internal: apply it to the route and its book
@@ -1224,11 +1124,11 @@ const commitOrderbookMatchResult = (context: ApplyOrderbookMatchingContext, resu
     // not at the executed lots. The source Hub gets the same progress locally
     // or as a sibling output; the Account offers only learn the outcome at close.
     for (const fill of result.crossJurisdictionFills) {
-      applyCrossJurisdictionOrderbookFill(state, fill, context.allOutputs, storageChanges);
+      applyCrossJurisdictionOrderbookFill(state, fill, context.allOutputs, context.storageChanges);
     }
   }
   if (matchedSwaps > 0) {
-    candidateEffects.push({
+    context.candidateEffects.push({
       kind: 'runtimeEvent',
       eventName: 'SwapMatched',
       data: { entityId: state.entityId, count: matchedSwaps },
@@ -1236,30 +1136,41 @@ const commitOrderbookMatchResult = (context: ApplyOrderbookMatchingContext, resu
   }
 };
 
-async function applyOrderbookMatching(context: ApplyOrderbookMatchingContext): Promise<OrderbookFrameStats> {
-  const { env, currentEntityState, allSwapOffersCreated, resumeSamePairIds } = context;
-  const stats = emptyOrderbookFrameStats();
+async function applyOrderbookMatching(
+  context: ApplyEntityTxsInOrderContext,
+  currentEntityState: EntityState,
+  offers: SwapOfferEvent[],
+  resumeSamePairIds: readonly string[],
+): Promise<OrderbookFrameStats> {
+  const { env } = context;
   const books = currentEntityState.orderbookExt?.books;
-  stats.hasPersistedCrossJurisdictionBook = Boolean(
+  const hasPersistedCrossJurisdictionBook = Boolean(
     books instanceof EntityCandidateMap
       ? books.someKey(pairId => pairId.startsWith('cross:'))
       : books && Array.from(books.keys()).some(pairId => pairId.startsWith('cross:')),
   );
+  const stats: OrderbookFrameStats = {
+    hasPersistedCrossJurisdictionBook,
+    orderbookMatched: false,
+    orderbookMempoolOps: 0,
+    orderbookBookUpdates: 0,
+    orderbookCrossFills: 0,
+  };
   // Account offer commits are bilateral, so both endpoint Entities observe
   // them. Only the endpoint that explicitly owns orderbookExt is a matcher;
   // the user endpoint commits Account state and intentionally does no book
   // work. This is an ownership boundary, not an alternate settlement path.
   if (!currentEntityState.orderbookExt) return stats;
-  if (allSwapOffersCreated.length === 0 && resumeSamePairIds.length === 0 && !stats.hasPersistedCrossJurisdictionBook) {
+  if (offers.length === 0 && resumeSamePairIds.length === 0 && !hasPersistedCrossJurisdictionBook) {
     return stats;
   }
 
   entityLog.debug('orderbook.matching', {
-    offers: allSwapOffersCreated.length,
-    hasPersistedCrossJurisdictionBook: stats.hasPersistedCrossJurisdictionBook,
+    offers: offers.length,
+    hasPersistedCrossJurisdictionBook,
   });
 
-  const offersToMatch = collectOffersForMatching(currentEntityState, allSwapOffersCreated);
+  const offersToMatch = collectOffersForMatching(currentEntityState, offers);
   const accountOutputVerifiedOffers = new Set(
     offersToMatch.filter(offer => offer.accountOutputVerified).map(offer => swapKey(offer.accountId, offer.offerId)),
   );
@@ -1269,7 +1180,7 @@ async function applyOrderbookMatching(context: ApplyOrderbookMatchingContext): P
     throw haltRuntimeFailure('ORDERBOOK_TOKEN_REGISTRY_MISSING', `ORDERBOOK_TOKEN_REGISTRY_MISSING:${stack}`);
   }
   const matchStartedUs = nowMicros();
-  let matchResult: ReturnType<typeof processOrderbookSwaps>;
+  let matchResult: OrderbookMatchResult;
   try {
     matchResult = processOrderbookSwaps(currentEntityState, offersToMatch, {
       tokenRegistry: registry,
@@ -1277,39 +1188,25 @@ async function applyOrderbookMatching(context: ApplyOrderbookMatchingContext): P
       stagedAccountTxs: accountId => env.accountAuthorityEntityStage?.stagedAccountTxs(accountId) ?? [],
     });
   } finally {
-    const matchElapsedUs = nowMicros() - matchStartedUs;
-    recordPerfUs('books', matchElapsedUs);
-    if (env.nestedPerfUs) env.nestedPerfUs.value += matchElapsedUs;
+    recordNestedPerfUs(env.nestedPerfUs, 'books', matchStartedUs);
   }
-  stats.orderbookMatched = true;
-  stats.orderbookMempoolOps = matchResult.accountTxs.length;
-  stats.orderbookBookUpdates = matchResult.bookUpdates.length;
-  stats.orderbookCrossFills = matchResult.crossJurisdictionFills.length;
-
   // Matching is pure; only these two stages mutate the isolated Entity frame.
-  await applyOrderbookAccountTxs(context, matchResult, accountOutputVerifiedOffers);
-  commitOrderbookMatchResult(context, matchResult);
-  return stats;
+  await applyOrderbookAccountTxs(context, currentEntityState, matchResult, accountOutputVerifiedOffers);
+  commitOrderbookMatchResult(context, currentEntityState, currentEntityState.orderbookExt, matchResult);
+  return {
+    ...stats,
+    orderbookMatched: true,
+    orderbookMempoolOps: matchResult.accountTxs.length,
+    orderbookBookUpdates: matchResult.bookUpdates.length,
+    orderbookCrossFills: matchResult.crossJurisdictionFills.length,
+  };
 }
 
-type ApplySwapCancelRequestsContext = {
-  env: EntityRuntimeContext;
-  accountConsensusContext: AccountConsensusContext;
-  currentEntityState: EntityState;
-  allSwapCancelRequests: SwapCancelRequestEvent[];
-  proposableAccounts: ProposableAccountMap;
-  allOutputs: EntityOutput[];
-  storageChanges: RuntimeOverlayRecord[];
-};
-
-async function applySwapCancelRequests(context: ApplySwapCancelRequestsContext): Promise<void> {
-  const {
-    env,
-    currentEntityState,
-    allSwapCancelRequests,
-    allOutputs,
-    storageChanges,
-  } = context;
+async function applySwapCancelRequests(
+  context: ApplyEntityTxsInOrderContext,
+  currentEntityState: EntityState,
+): Promise<void> {
+  const { env, allSwapCancelRequests, allOutputs, storageChanges } = context;
   if (allSwapCancelRequests.length === 0) return;
 
   const routedCancels = routeRemoteCrossJurisdictionBookCancels(currentEntityState, allSwapCancelRequests);
@@ -1327,19 +1224,14 @@ async function applySwapCancelRequests(context: ApplySwapCancelRequestsContext):
     localBookCancels,
     accountId => env.accountAuthorityEntityStage?.stagedAccountTxs(accountId) ?? [],
   );
-  await applyOrderbookAccountTxs(context, cancelResult, new Set());
+  await applyOrderbookAccountTxs(context, currentEntityState, cancelResult, new Set());
   for (const fill of cancelResult.crossJurisdictionFills) {
     applyCrossJurisdictionOrderbookFill(currentEntityState, fill, allOutputs, storageChanges);
   }
-
-  const ext = currentEntityState.orderbookExt as OrderbookExtState;
-  for (const { pairId, book } of cancelResult.bookUpdates) {
-    replaceOrderbookPair(ext, pairId, book);
-    recordFrameBookChange(storageChanges, currentEntityState.entityId, pairId);
-  }
+  installBookUpdates(context, currentEntityState, currentEntityState.orderbookExt, cancelResult);
 }
 
-type EntityFrameResult = {
+export type EntityFrameResult = {
   newState: EntityState;
   outputs: EntityOutput[];
   jOutputs: JInput[];
@@ -1348,18 +1240,14 @@ type EntityFrameResult = {
   proposableAccounts: string[];
   accountsToProposeFramesCount: number;
   events: EntityFrameEvent[];
-  collectedHashes?: Array<{ hash: string; type: HashType; context: string }>;
+  collectedHashes: Array<{ hash: string; type: HashType; context: string }>;
 };
 
-type EntityFrameWorkingSet = {
+type EntityFrameWorkingSet = Readonly<{
   authorityTransitionOnly: boolean;
-  crossJSetupPhase: boolean;
-  currentEntityState: EntityState;
+  state: EntityState;
   context: ApplyEntityTxsInOrderContext;
-  frameProfileStartMs: number;
-  frameProfileMarks: Record<string, number>;
-  markFrameProfile: (label: string) => void;
-};
+}>;
 
 const initializeEntityFrameState = (
   env: EntityRuntimeContext,
@@ -1382,14 +1270,14 @@ const initializeEntityFrameState = (
 
 const createEntityFrameApplyContext = (
   env: EntityRuntimeContext,
-  entityContext: import('../../../types/entity/infra-context').EntityInfraContext,
+  entityContext: EntityInfraContext,
   entityTxs: EntityTx[],
   currentEntityState: EntityState,
   entityFrameStartAccounts: EntityState['accounts'],
-  activatedBoard: ActivatedBoard | undefined,
-  plainTxErrorPolicy: 'halt' | 'reject' = 'halt',
+  frame: Pick<ApplyEntityTxsInOrderContext, 'activatedBoard' | 'plainTxErrorPolicy' | 'profile'>,
 ): ApplyEntityTxsInOrderContext => {
   return {
+    ...frame,
     env,
     entityContext,
     // `validateEntityInfraContext` proves canonical ordering and uniqueness.
@@ -1405,61 +1293,32 @@ const createEntityFrameApplyContext = (
       entityTxs.flatMap(tx => tx.type === 'accountInput' ? [tx.data] : []),
     ),
     entityTxs,
-    currentEntityState,
     bookIntents: createBookIntentProgram(planSecretAcks(currentEntityState, entityTxs)),
-    allOutputs: [],
-    allJOutputs: [],
-    collectedHashes: [],
-    collectedHashManifest: new Map(),
-    proposableAccounts: new Map(),
-    forcedAccountInputs: new Map(),
-    allSwapOffersCreated: [],
-    allSwapCancelRequests: [],
-    allSwapOffersCancelled: [],
-    acknowledgedBookFrames: new Map(),
-    frameProfileTxTotals: new Map(),
-    candidateEffects: [],
-    storageChanges: [],
-    ...(activatedBoard ? { activatedBoard } : {}),
-    plainTxErrorPolicy,
+    ...createFrameQueues(),
   };
-};
-
-const primeEntityFrameAccountWork = async (context: ApplyEntityTxsInOrderContext): Promise<void> => {
-  const state = context.currentEntityState;
-  markRuntimeEntityFramePhase(context.env, 'apply.entity.frame.prime-account-index');
-  for (const accountId of getProposableAccountIds(state)) {
-    markProposableAccount(context.proposableAccounts, accountId);
-  }
 };
 
 const getEntityFrameInfraBindingError = (
   entityState: EntityState,
-  entityContext: import('../../../types/entity/infra-context').EntityInfraContext,
+  entityContext: EntityInfraContext,
 ): string | null => {
+  const { entityId, height, parentFrameHash, proposerReplicaId, proposerSignerId } = entityContext;
   const expectedEntityId = entityState.entityId.trim().toLowerCase();
-  const expectedParentFrameHash = entityState.height === 0 ? 'genesis' : String(entityState.prevFrameHash || '');
+  const expected = {
+    entityId: expectedEntityId,
+    height: entityState.height + 1,
+    parentFrameHash: entityState.height === 0 ? 'genesis' : String(entityState.prevFrameHash || ''),
+    proposerReplicaId: `${expectedEntityId}:${proposerSignerId}`,
+  };
   if (
-    entityContext.entityId === expectedEntityId &&
-    entityContext.proposerReplicaId === `${expectedEntityId}:${entityContext.proposerSignerId}` &&
-    entityContext.parentFrameHash === expectedParentFrameHash &&
-    entityContext.height === entityState.height + 1
-  )
-    return null;
+    entityId === expected.entityId &&
+    height === expected.height &&
+    parentFrameHash === expected.parentFrameHash &&
+    proposerReplicaId === expected.proposerReplicaId
+  ) return null;
   return `ENTITY_INFRA_CONTEXT_BINDING_MISMATCH:${safeStringify({
-    actual: {
-      entityId: entityContext.entityId,
-      height: entityContext.height,
-      parentFrameHash: entityContext.parentFrameHash,
-      proposerReplicaId: entityContext.proposerReplicaId,
-      proposerSignerId: entityContext.proposerSignerId,
-    },
-    expected: {
-      entityId: expectedEntityId,
-      height: entityState.height + 1,
-      parentFrameHash: expectedParentFrameHash,
-      proposerReplicaId: `${expectedEntityId}:${entityContext.proposerSignerId}`,
-    },
+    actual: { entityId, height, parentFrameHash, proposerReplicaId, proposerSignerId },
+    expected,
   })}`;
 };
 
@@ -1467,7 +1326,7 @@ const getEntityFrameInfraBindingError = (
 // arrive inside a signed command, a collective action or a Runtime output
 // (assertEntityTxAuthorization).
 const getTopLevelEntityTxError = (entityTxs: readonly EntityTx[]): string | null => {
-  const stray = entityTxs.find(tx => !isEntityCommandForbiddenTx(tx));
+  const stray = entityTxs.find(tx => !isEntityProtocolTx(tx));
   if (!stray) return null;
   return `ENTITY_COMMAND_REQUIRED:${stray.type}`;
 };
@@ -1480,7 +1339,7 @@ const getTopLevelEntityTxError = (entityTxs: readonly EntityTx[]): string | null
  */
 export const getEntityFrameShapeError = (
   entityState: EntityState,
-  entityContext: import('../../../types/entity/infra-context').EntityInfraContext,
+  entityContext: EntityInfraContext,
   entityTxs: EntityTx[],
 ): string | null =>
   getEntityFrameInfraBindingError(entityState, entityContext) ??
@@ -1499,10 +1358,31 @@ export const getEntityFrameShapeError = (
     : null) ??
   getTopLevelEntityTxError(entityTxs);
 
+/** The Account that a first input of an unknown peer opens. The Account batch runs before the Entity handler sees it. */
+const createInboundAccount = (
+  state: EntityState,
+  context: ApplyEntityTxsInOrderContext,
+  input: AccountInput,
+): { account: AccountReplica; clauseEvaluator: string } => {
+  let resolution: ReturnType<typeof resolveInboundAccount>;
+  try {
+    resolution = resolveInboundAccount(state, input);
+  } catch (error) {
+    throw inboundAccountEvidenceFrameRejection(error, input, context.entityTxs);
+  }
+  if (!resolution.createdAccount) {
+    throw new Error(`ACCOUNT_AUTHORITY_INBOUND_CREATE_EXPECTED:${resolution.counterpartyId}`);
+  }
+  return {
+    account: resolution.account,
+    clauseEvaluator: requireAccountClauseEvaluatorAddress(context.accountConsensusContext, resolution.account.state),
+  };
+};
+
 const assertProposalInboundParticipants = (
   entityState: EntityState,
   entityTxs: readonly EntityTx[],
-  plainTxErrorPolicy: 'halt' | 'reject',
+  plainTxErrorPolicy: PlainTxErrorPolicy,
 ): void => {
   if (plainTxErrorPolicy !== 'reject') return;
   const invalidParticipants = findInvalidInboundAccountParticipantTxs(entityState.entityId, entityTxs);
@@ -1517,18 +1397,17 @@ const assertProposalInboundParticipants = (
 const prepareEntityFrameWorkingSet = async (
   env: EntityRuntimeContext,
   entityState: EntityState,
-  entityContext: import('../../../types/entity/infra-context').EntityInfraContext,
+  entityContext: EntityInfraContext,
   entityTxs: EntityTx[],
   frameTimestamp: number | undefined,
-  plainTxErrorPolicy: 'halt' | 'reject' = 'halt',
-  activatedLeader?: FrameLeaderState,
+  plainTxErrorPolicy: PlainTxErrorPolicy,
+  activatedLeader: FrameLeaderState | undefined,
 ): Promise<EntityFrameWorkingSet> => {
-  markRuntimeEntityFramePhase(env, 'apply.entity.frame.prepare.validate');
+  markEntityPhase(env, 'apply.entity.frame.prepare.validate');
   assertProposalInboundParticipants(entityState, entityTxs, plainTxErrorPolicy);
   const shapeError = getEntityFrameShapeError(entityState, entityContext, entityTxs);
   if (shapeError) throw new Error(shapeError);
-  const crossJSetupPhase = entityTxs.some(entityTxContainsCrossJSetup);
-  markRuntimeEntityFramePhase(env, 'apply.entity.frame.prepare.normalize');
+  markEntityPhase(env, 'apply.entity.frame.prepare.normalize');
   const normalized = normalizeEntityProposalBoard(env, normalizeEntityCommandNonceBoard(env, entityState));
   const activatedConfig = getActivatedFrameConfig(env, normalized, entityTxs);
   if (Boolean(activatedConfig) !== Boolean(activatedLeader)) {
@@ -1537,81 +1416,44 @@ const prepareEntityFrameWorkingSet = async (
   const activatedBoard = activatedConfig && activatedLeader
     ? { config: activatedConfig, leaderState: activatedLeader }
     : undefined;
-  markRuntimeEntityFramePhase(
+  markEntityPhase(
     env,
     `apply.entity.frame.prepare.authority:${entityTxs.map(tx => tx.type).join('+') || 'empty'}`,
   );
   const authorityTransitionOnly =
     activatedBoard !== undefined || (await isSelfBoardAuthorityTransitionFrame(env, normalized, entityTxs));
-  const frameProfileStartMs = getPerfMs();
-  const frameProfileMarks: Record<string, number> = {};
-  const markFrameProfile = (label: string): void => {
-    frameProfileMarks[label] = Math.round(getPerfMs() - frameProfileStartMs);
-  };
+  const profile = createEntityFrameProfile();
   entityLog.debug('frame.apply', { txs: entityTxs.map(tx => tx.type) });
-  markRuntimeEntityFramePhase(env, 'apply.entity.frame.prepare.candidate');
-  const currentEntityState = initializeEntityFrameState(env, normalized, frameTimestamp);
-  markFrameProfile('clone');
-  markRuntimeEntityFramePhase(env, 'apply.entity.frame.prepare.context');
-  const context = createEntityFrameApplyContext(
-    env,
-    entityContext,
-    entityTxs,
-    currentEntityState,
-    normalized.accounts,
-    activatedBoard,
+  markEntityPhase(env, 'apply.entity.frame.prepare.candidate');
+  const state = initializeEntityFrameState(env, normalized, frameTimestamp);
+  markFrameProfile(profile, 'clone');
+  markEntityPhase(env, 'apply.entity.frame.prepare.context');
+  const context = createEntityFrameApplyContext(env, entityContext, entityTxs, state, normalized.accounts, {
+    ...(activatedBoard ? { activatedBoard } : {}),
     plainTxErrorPolicy,
-  );
-  markRuntimeEntityFramePhase(env, 'apply.entity.frame.prepare.authority-begin');
+    profile,
+  });
+  markEntityPhase(env, 'apply.entity.frame.prepare.authority-begin');
   await env.accountAuthorityEntityStage?.beginEntityAccountFrame({
-    ownerEntityId: currentEntityState.entityId,
-    expectedAccountsRoot: currentEntityState.accounts.rootHash(),
-    entityState: currentEntityState,
+    ownerEntityId: state.entityId,
+    expectedAccountsRoot: state.accounts.rootHash(),
+    entityState: state,
     entityContext,
     entityTxs,
     // Retain the parent map for pre-Stage-1 reads while writes go to the candidate.
     accounts: normalized.accounts,
-    accountForWrite: accountId => getEntityAccountForWrite(currentEntityState.accounts, accountId),
-    createInboundAccount: input => {
-      let resolution: ReturnType<typeof resolveInboundAccount>;
-      try {
-        resolution = resolveInboundAccount(
-          currentEntityState,
-          input,
-          Boolean(accountInputAck(input)),
-          Boolean(accountInputProposal(input)),
-          entityTokenUsdAnchors(currentEntityState.config.jurisdiction),
-        );
-      } catch (error) {
-        throw inboundAccountEvidenceFrameRejection(error, input, entityTxs);
-      }
-      if (!resolution.createdAccount) {
-        throw new Error(`ACCOUNT_AUTHORITY_INBOUND_CREATE_EXPECTED:${resolution.counterpartyId}`);
-      }
-      return {
-        account: resolution.account,
-        clauseEvaluator: requireAccountClauseEvaluatorAddress(
-          context.accountConsensusContext,
-          resolution.account.state,
-        ),
-      };
-    },
-    entityTimestamp: currentEntityState.timestamp,
-    finalizedJHeight: currentEntityState.lastFinalizedJHeight ?? 0,
+    accountForWrite: accountId => getEntityAccountForWrite(state.accounts, accountId),
+    createInboundAccount: input => createInboundAccount(state, context, input),
+    entityTimestamp: state.timestamp,
+    finalizedJHeight: state.lastFinalizedJHeight ?? 0,
   });
   if (!authorityTransitionOnly) {
-    markRuntimeEntityFramePhase(env, 'apply.entity.frame.prepare.prime');
-    await primeEntityFrameAccountWork(context);
+    markEntityPhase(env, 'apply.entity.frame.prime-account-index');
+    for (const accountId of getProposableAccountIds(state)) {
+      markProposableAccount(context.proposableAccounts, accountId);
+    }
   }
-  return {
-    authorityTransitionOnly,
-    crossJSetupPhase,
-    currentEntityState,
-    context,
-    frameProfileStartMs,
-    frameProfileMarks,
-    markFrameProfile,
-  };
+  return { authorityTransitionOnly, state, context };
 };
 
 const buildEntityFrameResult = (
@@ -1623,25 +1465,19 @@ const buildEntityFrameResult = (
   // The signed root covers every Account this frame wrote. One that its handler did not name would stay
   // old in the next checkpoint, and the Hub could not start from it.
   for (const accountId of dirtyAccountIdsFromState(currentEntityState)) {
-    recordFrameAccountChange(context.storageChanges, currentEntityState.entityId, accountId);
+    recordAccountChange(context, currentEntityState, accountId);
   }
   return {
     newState: currentEntityState,
-  outputs: context.allOutputs,
-  jOutputs: context.allJOutputs,
-  candidateEffects: context.candidateEffects,
-  storageChanges: mergeStorageOverlayRecords(context.storageChanges),
-  proposableAccounts: copyProposableAccounts(context.proposableAccounts.keys()),
-  accountsToProposeFramesCount,
-  events: readEntityFrameEvents(currentEntityState),
-  collectedHashes: context.collectedHashes,
+    outputs: context.allOutputs,
+    jOutputs: context.allJOutputs,
+    candidateEffects: context.candidateEffects,
+    storageChanges: mergeStorageOverlayRecords(context.storageChanges),
+    proposableAccounts: [...context.proposableAccounts.keys()],
+    accountsToProposeFramesCount,
+    events: readEntityFrameEvents(currentEntityState),
+    collectedHashes: context.collectedHashes,
   };
-};
-
-type PostEntityTxPhases = {
-  currentEntityState: EntityState;
-  orderbookStats: OrderbookFrameStats;
-  accountsToProposeFramesCount: number;
 };
 
 const refreshChangedAccountCommitments = (
@@ -1671,38 +1507,20 @@ const refreshChangedAccountCommitments = (
   );
 };
 
-const drainPostOrderbookAccountWork = async (
+/** Hands the Entity's own Account work to the workers. Names the Accounts whose leaves they proved. */
+const prepareAccountOutbound = async (
   context: ApplyEntityTxsInOrderContext,
   currentEntityState: EntityState,
-): Promise<void> => {
-  refreshStaleUncommittedSettlementHankos(context.env, currentEntityState, context.storageChanges);
-  await materializeDeferredSettlementApprovals(
-    context.env,
-    context.accountConsensusContext,
-    currentEntityState,
-    context.proposableAccounts,
-    context.collectedHashes,
-    context.storageChanges,
-  );
-};
-
-const prepareOutboundAccountPreviews = async (
-  { context, currentEntityState, crossJSetupPhase }: EntityFrameWorkingSet,
+  proposesAccounts: boolean,
 ): Promise<ReadonlySet<string> | undefined> => {
-  markRuntimeEntityFramePhase(context.env, 'apply.entity.frame.authority-outbound');
+  markEntityPhase(context.env, 'apply.entity.frame.authority-outbound');
   const stage = context.env.accountAuthorityEntityStage;
   if (!stage) return undefined;
-  const proposalAccountIds: string[] = [];
-  const forcedProposalAccountIds = new Set<string>();
-  if (!crossJSetupPhase) {
-    for (const [id, force] of context.proposableAccounts) {
-      proposalAccountIds.push(id);
-      if (force) forcedProposalAccountIds.add(id);
-    }
-  }
+  const proposable = proposesAccounts ? [...context.proposableAccounts] : [];
+  const forcedProposalAccountIds = new Set(proposable.flatMap(([id, force]) => force ? [id] : []));
   // Preserve a preview only when the local fold re-derived the worker leaves.
   // Unclaimed accounts and inline proposals keep the normal write boundary.
-  const verifiedOutboundAccounts = RSCORE_CUTOVER_VERIFY && !crossJSetupPhase
+  const verifiedOutboundAccounts = RSCORE_CUTOVER_VERIFY && proposesAccounts
     && stage.hasPreparedAccountProposal
     && stage === context.accountConsensusContext.accountAuthorityExecutionScope
     ? new Set<string>()
@@ -1716,7 +1534,7 @@ const prepareOutboundAccountPreviews = async (
       if (account) verifiedOutboundAccounts?.add(accountId);
       return account;
     },
-    proposalAccountIds,
+    proposalAccountIds: proposable.map(([id]) => id),
     ...(forcedProposalAccountIds.size ? { forcedProposalAccountIds } : {}),
     timestamp: currentEntityState.timestamp,
     jHeight: currentEntityState.lastFinalizedJHeight ?? 0,
@@ -1730,119 +1548,76 @@ const prepareOutboundAccountPreviews = async (
 };
 
 const applyPostEntityTxPhases = async (
-  working: EntityFrameWorkingSet,
+  context: ApplyEntityTxsInOrderContext,
+  state: EntityState,
   initialState: EntityState,
-): Promise<PostEntityTxPhases> => {
-  const { context, currentEntityState, crossJSetupPhase, markFrameProfile } = working;
-  let resumeSamePairIds: readonly string[] = [];
-  if (context.allSwapOffersCancelled.length > 0) {
-    resumeSamePairIds = applyCommittedSwapCancelsToOrderbook(
-      currentEntityState,
-      context.allSwapOffersCancelled,
-      context.storageChanges,
-    );
-  }
-  markRuntimeEntityFramePhase(context.env, 'apply.entity.frame.cancels');
-  await applySwapCancelRequests({
-    env: context.env,
-    accountConsensusContext: context.accountConsensusContext,
-    currentEntityState,
-    allSwapCancelRequests: context.allSwapCancelRequests,
-    proposableAccounts: context.proposableAccounts,
-    allOutputs: context.allOutputs,
-    storageChanges: context.storageChanges,
-  });
-  markFrameProfile('cancels');
-  markRuntimeEntityFramePhase(context.env, 'apply.entity.frame.orderbook');
-  const stagedAccountTxs = (accountId: string) =>
-    context.env.accountAuthorityEntityStage?.stagedAccountTxs(accountId) ?? [];
-  resumeSamePairIds = releasedSamePairs(
-    initialState,
-    currentEntityState,
-    context.acknowledgedBookFrames,
-    resumeSamePairIds,
-    stagedAccountTxs,
+): Promise<{ orderbookStats: OrderbookFrameStats; accountsToProposeFramesCount: number }> => {
+  const { env, profile } = context;
+  const cancelledPairIds = context.allSwapOffersCancelled.length > 0
+    ? applyCommittedSwapCancelsToOrderbook(state, context.allSwapOffersCancelled, context.storageChanges)
+    : [];
+  markEntityPhase(env, 'apply.entity.frame.cancels');
+  await applySwapCancelRequests(context, state);
+  markFrameProfile(profile, 'cancels');
+  markEntityPhase(env, 'apply.entity.frame.orderbook');
+  const stagedAccountTxs = (accountId: string) => env.accountAuthorityEntityStage?.stagedAccountTxs(accountId) ?? [];
+  const resumeSamePairIds = releasedSamePairs(
+    initialState, state, context.acknowledgedBookFrames, cancelledPairIds, stagedAccountTxs,
   );
   const deferredOffers = releasedDeferredSameOffers(
-    initialState,
-    currentEntityState,
-    context.acknowledgedBookFrames,
-    stagedAccountTxs,
+    initialState, state, context.acknowledgedBookFrames, stagedAccountTxs,
   );
-  const orderbookStats = await applyOrderbookMatching({
-    env: context.env,
-    accountConsensusContext: context.accountConsensusContext,
-    currentEntityState,
-    allSwapOffersCreated: deferredOffers.length > 0
-      ? [...context.allSwapOffersCreated, ...deferredOffers]
-      : context.allSwapOffersCreated,
-    resumeSamePairIds,
-    allOutputs: context.allOutputs,
-    proposableAccounts: context.proposableAccounts,
-    candidateEffects: context.candidateEffects,
-    storageChanges: context.storageChanges,
-  });
-  markFrameProfile('orderbook');
-  markRuntimeEntityFramePhase(context.env, 'apply.entity.frame.post-orderbook');
-  await drainPostOrderbookAccountWork(context, currentEntityState);
-  await applyLocalAccountEffects(context, currentEntityState, collectLendingWithdrawals(currentEntityState, stagedAccountTxs));
+  const orderbookStats = await applyOrderbookMatching(
+    context, state, [...context.allSwapOffersCreated, ...deferredOffers], resumeSamePairIds,
+  );
+  markFrameProfile(profile, 'orderbook');
+  markEntityPhase(env, 'apply.entity.frame.post-orderbook');
+  refreshStaleUncommittedSettlementHankos(context, state);
+  await materializeDeferredSettlementApprovals(context, state);
+  await applyLocalAccountEffects(context, state, collectLendingWithdrawals(state, stagedAccountTxs));
   await applyLocalAccountEffects(
     context,
-    currentEntityState,
-    demandSavingsRenewals(currentEntityState, stagedAccountTxs).filter(work => work.triggerAt <= currentEntityState.timestamp),
+    state,
+    demandSavingsRenewals(state, stagedAccountTxs).filter(work => work.triggerAt <= state.timestamp),
   );
-  wakeBackpressuredHtlcDownstreamAccounts(currentEntityState, context.proposableAccounts, stagedAccountTxs);
-  const verifiedOutboundAccounts = await prepareOutboundAccountPreviews(working);
-  markRuntimeEntityFramePhase(context.env, 'apply.entity.frame.account-proposals');
-  const accountsToProposeFramesCount = crossJSetupPhase
-    ? 0
-    : await proposePendingAccountFrames({
-        env: context.env,
-        accountConsensusContext: context.accountConsensusContext,
-        currentEntityState,
-        verifiedOutboundAccounts,
-        proposableAccounts: context.proposableAccounts,
-        forcedAccountInputs: context.forcedAccountInputs,
-        allOutputs: context.allOutputs,
-        candidateEffects: context.candidateEffects,
-        collectedHashes: context.collectedHashes,
-        storageChanges: context.storageChanges,
-      });
-  context.env.accountAuthorityEntityStage?.finishEntityAccountFrame();
-  markFrameProfile('accountProposals');
+  wakeBackpressuredHtlcDownstreamAccounts(state, context.proposableAccounts, stagedAccountTxs);
+  const proposesAccounts = !context.entityTxs.some(entityTxContainsCrossJSetup);
+  const verifiedOutboundAccounts = await prepareAccountOutbound(context, state, proposesAccounts);
+  markEntityPhase(env, 'apply.entity.frame.account-proposals');
+  const accountsToProposeFramesCount = proposesAccounts
+    ? await proposePendingAccountFrames(context, state, verifiedOutboundAccounts)
+    : 0;
+  env.accountAuthorityEntityStage?.finishEntityAccountFrame();
+  markFrameProfile(profile, 'accountProposals');
   // Any write after the worker's fold has already invalidated the candidate
   // preview through getEntityAccountForWrite.
-  refreshChangedAccountCommitments(currentEntityState, context, verifiedOutboundAccounts);
-  return {
-    currentEntityState,
-    orderbookStats,
-    accountsToProposeFramesCount,
-  };
+  refreshChangedAccountCommitments(state, context, verifiedOutboundAccounts);
+  return { orderbookStats, accountsToProposeFramesCount };
 };
 
 const logEntityFrameProfile = (
-  working: EntityFrameWorkingSet,
-  entityTxs: EntityTx[],
-  post: PostEntityTxPhases,
+  context: ApplyEntityTxsInOrderContext,
+  state: EntityState,
+  { orderbookStats, accountsToProposeFramesCount }: Awaited<ReturnType<typeof applyPostEntityTxPhases>>,
 ): void => {
-  const { context, frameProfileStartMs, frameProfileMarks } = working;
-  const elapsedMs = Math.round(getPerfMs() - frameProfileStartMs);
+  const { entityTxs, profile } = context;
+  const elapsedMs = Math.round(getPerfMs() - profile.startedAt);
   if (!entityFrameProfileEnabled() && elapsedMs < entityFrameSlowMs()) return;
   entityLog.info('frame.profile', {
-    entity: String(post.currentEntityState.entityId || '').slice(-8),
+    entity: String(state.entityId || '').slice(-8),
     elapsedMs,
     txs: entityTxs.length,
     txTypes: Array.from(new Set(entityTxs.map(tx => tx.type))).slice(0, 16),
-    accountsToPropose: post.accountsToProposeFramesCount,
+    accountsToPropose: accountsToProposeFramesCount,
     outputs: context.allOutputs.length,
     jOutputs: context.allJOutputs.length,
     collectedHashes: context.collectedHashes.length,
     swapOffersCreated: context.allSwapOffersCreated.length,
     swapCancels: context.allSwapCancelRequests.length + context.allSwapOffersCancelled.length,
-    hasOrderbookExt: Boolean(post.currentEntityState.orderbookExt),
-    ...post.orderbookStats,
-    phases: cumulativeMarksToPhases(frameProfileMarks, elapsedMs),
-    txTypeTotals: Array.from(context.frameProfileTxTotals.entries())
+    hasOrderbookExt: Boolean(state.orderbookExt),
+    ...orderbookStats,
+    phases: cumulativeMarksToPhases(profile.marks, elapsedMs),
+    txTypeTotals: Array.from(profile.txTotals.entries())
       .map(([type, value]) => ({ type, ...value }))
       .sort((left, right) => right.elapsedMs - left.elapsedMs)
       .slice(0, 16),
@@ -1850,7 +1625,7 @@ const logEntityFrameProfile = (
 };
 
 const appendFinalProfileHash = (
-  working: EntityFrameWorkingSet,
+  context: ApplyEntityTxsInOrderContext,
   initialState: EntityState,
   finalState: EntityState,
   previousProfileHash: string,
@@ -1862,7 +1637,7 @@ const appendFinalProfileHash = (
     initialState.height === 0 ? null : previousProfileHash,
   );
   const finalProfileHashMs = Math.round(getPerfMs() - finalProfileHashStartedAt);
-  if (changed) working.context.collectedHashes.push(changed);
+  if (changed) context.collectedHashes.push(changed);
   const totalProfileHashMs = previousProfileHashMs + finalProfileHashMs;
   if (!entityFrameProfileEnabled() && totalProfileHashMs < entityFrameSlowMs()) return;
   entityLog.info('frame.profile_descriptor', {
@@ -1876,47 +1651,37 @@ const appendFinalProfileHash = (
 };
 
 const finishAuthorityTransitionOnly = async (
-  working: EntityFrameWorkingSet,
-  entityTxs: readonly EntityTx[],
-  entityContext: import('../../../types/entity/infra-context').EntityInfraContext,
-): Promise<EntityFrameResult | null> => {
-  if (!working.authorityTransitionOnly) return null;
-  await working.context.env.accountAuthorityEntityStage?.prepareEntityAccountOutbound({
-    entityState: working.currentEntityState,
-    entityHeight: entityContext.height,
-    accounts: working.currentEntityState.accounts,
-    accountForWrite: accountId => getEntityAccountForWrite(working.currentEntityState.accounts, accountId),
-    proposalAccountIds: [],
-    timestamp: working.currentEntityState.timestamp,
-    jHeight: working.currentEntityState.lastFinalizedJHeight ?? 0,
-  });
-  working.context.env.accountAuthorityEntityStage?.finishEntityAccountFrame();
+  context: ApplyEntityTxsInOrderContext,
+  state: EntityState,
+): Promise<EntityFrameResult> => {
+  await prepareAccountOutbound(context, state, false);
+  context.env.accountAuthorityEntityStage?.finishEntityAccountFrame();
   entityLog.info('frame.board_authority_transition_only', {
-    entity: shortId(working.currentEntityState.entityId),
-    txs: entityTxs.length,
-    finalizedJHeight: working.currentEntityState.lastFinalizedJHeight,
+    entity: shortId(state.entityId),
+    txs: context.entityTxs.length,
+    finalizedJHeight: state.lastFinalizedJHeight,
   });
   // A board change must re-certify the current public profile even when its
   // descriptor bytes did not change. Otherwise the hash-keyed witness slot can
   // retain the retired board's Hanko and fail current-board authentication.
-  const profileHash = computeEntityProfileHash(working.currentEntityState);
-  working.context.collectedHashes.push({
+  const profileHash = computeEntityProfileHash(state);
+  context.collectedHashes.push({
     hash: profileHash,
     type: 'profile',
     context: `profile:${profileHash}`,
   });
-  return buildEntityFrameResult(working.currentEntityState, working.context);
+  return buildEntityFrameResult(state, context);
 };
 
 const applyEntityFrameWithIsolation = async (
   env: EntityRuntimeContext,
   entityState: EntityState,
-  entityContext: import('../../../types/entity/infra-context').EntityInfraContext,
+  entityContext: EntityInfraContext,
   entityTxs: EntityTx[],
   frameTimestamp: number | undefined,
-  inProcessInfraValidated = false,
-  plainTxErrorPolicy: 'halt' | 'reject' = 'halt',
-  activatedLeader?: FrameLeaderState,
+  inProcessInfraValidated: boolean,
+  plainTxErrorPolicy: PlainTxErrorPolicy,
+  activatedLeader: FrameLeaderState | undefined,
 ): Promise<EntityFrameResult> => {
   // Live proposal already ran validateEntityInfraContext in materialize.
   // Do not stamp that object — Entity frame/state hashing rejects symbol keys
@@ -1925,45 +1690,41 @@ const applyEntityFrameWithIsolation = async (
   if (!inProcessInfraValidated) {
     entityContext = validateEntityInfraContext(entityContext);
   }
-  markRuntimeEntityFramePhase(env, 'apply.entity.frame.profile-hash');
+  markEntityPhase(env, 'apply.entity.frame.profile-hash');
   const profileHashStartedAt = getPerfMs();
   const previousProfileHash = computeEntityProfileHash(entityState);
   const previousProfileHashMs = Math.round(getPerfMs() - profileHashStartedAt);
-  markRuntimeEntityFramePhase(env, 'apply.entity.frame.prepare');
-  const working = await prepareEntityFrameWorkingSet(env, entityState, entityContext, entityTxs, frameTimestamp, plainTxErrorPolicy, activatedLeader);
-  markRuntimeEntityFramePhase(env, `apply.entity.frame.tx-loop:${entityTxs.map(tx => tx.type).join('+') || 'empty'}`);
-  working.currentEntityState = await applyEntityTxsInOrder(working.context);
-  markRuntimeEntityFramePhase(env, 'apply.entity.frame.settlement');
-  working.currentEntityState = await materializeSettlementContinuation(working.context, working.currentEntityState);
-  working.currentEntityState = await broadcastSharedBoardDraft(working.context, working.currentEntityState);
-  working.markFrameProfile('entityTxLoop');
-  markRuntimeEntityFramePhase(env, 'apply.entity.frame.books');
-  const accountStage = working.context.env.accountAuthorityEntityStage;
+  markEntityPhase(env, 'apply.entity.frame.prepare');
+  const { authorityTransitionOnly, state: preparedState, context } = await prepareEntityFrameWorkingSet(
+    env, entityState, entityContext, entityTxs, frameTimestamp, plainTxErrorPolicy, activatedLeader,
+  );
+  markEntityPhase(env, `apply.entity.frame.tx-loop:${entityTxs.map(tx => tx.type).join('+') || 'empty'}`);
+  let state = await applyEntityTxsInOrder(context, preparedState);
+  markEntityPhase(env, 'apply.entity.frame.settlement');
+  state = await materializeSettlementContinuation(context, state);
+  state = await broadcastSharedBoardDraft(context, state);
+  markFrameProfile(context.profile, 'entityTxLoop');
+  markEntityPhase(env, 'apply.entity.frame.books');
+  const accountStage = env.accountAuthorityEntityStage;
   const booksStartedUs = nowMicros();
   try {
     if (accountStage) {
-      await accountStage.executeEntityBooks({
-        entityState: working.currentEntityState,
-        slots: working.context.bookIntents.slots(),
-      });
+      await accountStage.executeEntityBooks({ entityState: state, slots: context.bookIntents.slots() });
     } else {
       // Standalone reducer tests and sovereign inline Runtimes retain the pure
       // oracle. Production H1 installation rejects this path before frame apply.
-      applyBookIntentProgram(working.currentEntityState, working.context.bookIntents);
+      applyBookIntentProgram(state, context.bookIntents);
     }
   } finally {
-    const booksElapsedUs = nowMicros() - booksStartedUs;
-    recordPerfUs('books', booksElapsedUs);
-    if (env.nestedPerfUs) env.nestedPerfUs.value += booksElapsedUs;
+    recordNestedPerfUs(env.nestedPerfUs, 'books', booksStartedUs);
   }
-  working.markFrameProfile('books');
-  const authorityOnlyResult = await finishAuthorityTransitionOnly(working, entityTxs, entityContext);
-  if (authorityOnlyResult) return authorityOnlyResult;
-  markRuntimeEntityFramePhase(env, 'apply.entity.frame.post');
-  const post = await applyPostEntityTxPhases(working, entityState);
-  appendFinalProfileHash(working, entityState, post.currentEntityState, previousProfileHash, previousProfileHashMs);
-  logEntityFrameProfile(working, entityTxs, post);
-  return buildEntityFrameResult(post.currentEntityState, working.context, post.accountsToProposeFramesCount);
+  markFrameProfile(context.profile, 'books');
+  if (authorityTransitionOnly) return finishAuthorityTransitionOnly(context, state);
+  markEntityPhase(env, 'apply.entity.frame.post');
+  const post = await applyPostEntityTxPhases(context, state, entityState);
+  appendFinalProfileHash(context, entityState, state, previousProfileHash, previousProfileHashMs);
+  logEntityFrameProfile(context, state, post);
+  return buildEntityFrameResult(state, context, post.accountsToProposeFramesCount);
 };
 
 /**
@@ -1975,11 +1736,11 @@ const applyEntityFrameWithIsolation = async (
 export const applyEntityFrame = (
   env: EntityRuntimeContext,
   entityState: EntityState,
-  entityContext: import('../../../types/entity/infra-context').EntityInfraContext,
+  entityContext: EntityInfraContext,
   entityTxs: EntityTx[],
   frameTimestamp?: number,
   inProcessInfraValidated = false,
-  plainTxErrorPolicy: 'halt' | 'reject' = 'halt',
+  plainTxErrorPolicy: PlainTxErrorPolicy = 'halt',
   activatedLeader?: FrameLeaderState,
 ): Promise<EntityFrameResult> =>
   applyEntityFrameWithIsolation(env, entityState, entityContext, entityTxs, frameTimestamp, inProcessInfraValidated, plainTxErrorPolicy, activatedLeader);

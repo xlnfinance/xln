@@ -1,5 +1,5 @@
 import { countOp } from '../../support/performance/op-counters';
-import { Signature, keccak256 } from 'ethers';
+import { Signature } from 'ethers';
 import { canonicalizeProfile, type Profile } from './';
 import type { EntityRuntimeContext } from '../runtime-context';
 import type { HankoString } from '../../types/hanko';
@@ -18,6 +18,9 @@ import {
 } from '../../jurisdiction/machine/board-registry';
 import { getSignerAddress, recoverDigestSignerAddress, signAccountFrame } from '../../account/crypto';
 import { serializeTaggedJson } from '../../protocol/serialization';
+import { keccakBytesHash } from '../../protocol/crypto/keccak-text';
+import { RecencyMemo } from '../../support/collections/recency-memo';
+import { omitUndefined } from '../../support/omit-undefined';
 import {
   computeEntityProfileDescriptorHash,
   profileToEntityProfileDescriptor,
@@ -47,61 +50,29 @@ export const hasCurrentProfileBoardAuthority = async (
 
 const PROFILE_ROUTE_DOMAIN = 'xln-profile-runtime-route-v1';
 const SECP256K1_HALF_ORDER = BigInt('0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0');
-const PROFILE_HASH_MEMO_MAX = 4_096;
-const canonicalProfileHashMemo = new Map<Profile, string>();
-const canonicalProfileRouteHashMemo = new Map<Profile, string>();
-
-const rememberProfileHash = (memo: Map<Profile, string>, profile: Profile, hash: string): string => {
-  if (memo.size >= PROFILE_HASH_MEMO_MAX && !memo.has(profile)) {
-    const oldest = memo.keys().next();
-    if (!oldest.done) memo.delete(oldest.value);
-  }
-  memo.set(profile, hash);
-  return hash;
-};
+const profileHashes = new RecencyMemo<Profile, string>(4_096);
+const profileRouteHashes = new RecencyMemo<Profile, string>(4_096);
 
 export const computeProfileHash = (profile: Profile): string => {
-  const canonicalProfile = canonicalizeProfile(profile);
-  return memoizedCanonicalProfileHash(canonicalProfile);
-};
-
-const computeCanonicalProfileHash = (canonicalProfile: Profile): string =>
-  computeEntityProfileDescriptorHash(profileToEntityProfileDescriptor(canonicalProfile));
-
-const memoizedCanonicalProfileHash = (canonicalProfile: Profile): string => {
-  const cached = canonicalProfileHashMemo.get(canonicalProfile);
-  if (cached) return cached;
-  return rememberProfileHash(
-    canonicalProfileHashMemo,
-    canonicalProfile,
-    computeCanonicalProfileHash(canonicalProfile),
-  );
-};
-
-const computeCanonicalProfileRouteHash = (canonicalProfile: Profile): string => {
-  const route = {
-    domain: PROFILE_ROUTE_DOMAIN,
-    profileHash: memoizedCanonicalProfileHash(canonicalProfile),
-    entityId: canonicalProfile.entityId,
-    runtimeId: canonicalProfile.runtimeId,
-    runtimeEncPubKey: canonicalProfile.runtimeEncPubKey,
-    lastUpdated: canonicalProfile.lastUpdated,
-    wsUrl: canonicalProfile.wsUrl,
-    relays: canonicalProfile.relays,
-    mirrors: canonicalProfile.metadata.mirrors ?? [],
-  };
-  return keccak256(new TextEncoder().encode(serializeTaggedJson(route)));
+  const canonical = canonicalizeProfile(profile);
+  return profileHashes.get(canonical)
+    ?? profileHashes.set(canonical, computeEntityProfileDescriptorHash(profileToEntityProfileDescriptor(canonical)));
 };
 
 export const computeProfileRouteHash = (profile: Profile): string => {
-  const canonicalProfile = canonicalizeProfile(profile);
-  const cached = canonicalProfileRouteHashMemo.get(canonicalProfile);
-  if (cached) return cached;
-  return rememberProfileHash(
-    canonicalProfileRouteHashMemo,
-    canonicalProfile,
-    computeCanonicalProfileRouteHash(canonicalProfile),
-  );
+  const canonical = canonicalizeProfile(profile);
+  return profileRouteHashes.get(canonical)
+    ?? profileRouteHashes.set(canonical, keccakBytesHash(new TextEncoder().encode(serializeTaggedJson({
+      domain: PROFILE_ROUTE_DOMAIN,
+      profileHash: computeProfileHash(canonical),
+      entityId: canonical.entityId,
+      runtimeId: canonical.runtimeId,
+      runtimeEncPubKey: canonical.runtimeEncPubKey,
+      lastUpdated: canonical.lastUpdated,
+      wsUrl: canonical.wsUrl,
+      relays: canonical.relays,
+      mirrors: canonical.metadata.mirrors ?? [],
+    }))));
 };
 
 /**
@@ -136,40 +107,27 @@ const sameObserverJurisdiction = (profile: Profile, observerState: EntityState):
   return getCertifiedBoardStackKey(observerJurisdiction) === getCertifiedBoardStackKey(certified);
 };
 
-const resolveProfileCertifiedBoardHash = (
-  env: EntityRuntimeContext,
+/**
+ * What the profile's Hanko is checked against. A missing registration is a null board hash. Any thrown error means the
+ * certified store or its authority claim is corrupt or ambiguous and must remain fatal: falling back to the
+ * profile-embedded board would turn local corruption into successful authentication.
+ */
+const certificationAuthority = (
+  env: EntityRuntimeContext | undefined,
   profile: Profile,
   observerState?: EntityState,
-): string | null => {
-  const certified = toCertifiedJurisdiction(profile.metadata.jurisdiction);
-  if (!certified) return null;
-  if (observerState) {
-    if (!sameObserverJurisdiction(profile, observerState)) {
-      throw new Error(`PROFILE_OBSERVER_JURISDICTION_MISMATCH:${profile.entityId}`);
-    }
-    return resolveObserverCertifiedBoardHash(
-      observerState,
-      getCertifiedBoardNodeStore(env),
-      profile.entityId,
-    );
-  }
-  // A missing registration is represented by a null lookup. Any thrown error
-  // means the certified store or its authority claim is corrupt/ambiguous and
-  // must remain fatal. Falling back to the profile-embedded board in that case
-  // would turn local corruption into successful authentication.
-  return resolveCertifiedRegisteredBoardHash(env, profile.entityId, certified);
-};
-
-const assertEntityCertification = async (env: EntityRuntimeContext, profile: Profile): Promise<string> => {
-  const hanko = profile.metadata.profileHanko as HankoString | undefined;
-  if (!hanko) throw new Error(`PROFILE_ENTITY_CERTIFICATION_REQUIRED: entity=${profile.entityId}`);
-  const registeredBoardHash = resolveProfileCertifiedBoardHash(env, profile);
+) => {
   const jurisdiction = toCertifiedJurisdiction(profile.metadata.jurisdiction);
-  const profileHash = computeCanonicalProfileHash(profile);
-  return resolveHankoDefaultProposerSignerId(hanko, profileHash, profile.entityId, env, {
-    ...(registeredBoardHash ? { registeredBoardHash } : {}),
-    ...(jurisdiction ? { jurisdiction } : {}),
+  const registeredBoardHash = !env || !jurisdiction
+    ? null
+    : observerState
+      ? resolveObserverCertifiedBoardHash(observerState, getCertifiedBoardNodeStore(env), profile.entityId)
+      : resolveCertifiedRegisteredBoardHash(env, profile.entityId, jurisdiction);
+  return omitUndefined({
+    registeredBoardHash: registeredBoardHash || undefined,
+    jurisdiction: jurisdiction ?? undefined,
     allowPreviousBoard: false,
+    observerState,
   });
 };
 
@@ -179,7 +137,15 @@ export async function signProfileRuntimeRoute(
   signerId: string,
 ): Promise<Profile> {
   const canonicalProfile = canonicalizeProfile(profile);
-  const primarySignerAddress = await assertEntityCertification(env, canonicalProfile);
+  const hanko = canonicalProfile.metadata.profileHanko as HankoString | undefined;
+  if (!hanko) throw new Error(`PROFILE_ENTITY_CERTIFICATION_REQUIRED: entity=${profile.entityId}`);
+  const primarySignerAddress = await resolveHankoDefaultProposerSignerId(
+    hanko,
+    computeProfileHash(canonicalProfile),
+    canonicalProfile.entityId,
+    env,
+    certificationAuthority(env, canonicalProfile),
+  );
   const signerAddress = getSignerAddress(env, signerId)?.toLowerCase() ?? '';
   if (!signerAddress || signerAddress !== primarySignerAddress) {
     throw new Error(`PROFILE_ROUTE_SIGNER_IDENTITY_MISMATCH: entity=${profile.entityId} signerId=${signerId}`);
@@ -210,7 +176,7 @@ const hasCanonicalRouteSignature = (signature: string): boolean => {
 const verifyRuntimeRouteSignature = (profile: Profile, signerId: string): ProfileVerifyResult => {
   const signature = String(profile.runtimeSignature || '').trim().toLowerCase();
   if (!hasCanonicalRouteSignature(signature)) return { valid: false, reason: 'runtime_signature_non_canonical', signerId };
-  const hash = computeCanonicalProfileRouteHash(profile);
+  const hash = computeProfileRouteHash(profile);
   if (recoverDigestSignerAddress(hash, signature) !== signerId) {
     return { valid: false, reason: 'runtime_signature_invalid', hash, signerId };
   }
@@ -227,17 +193,7 @@ const verifyRuntimeRouteSignature = (profile: Profile, signerId: string): Profil
  * key (a route re-signs with every `lastUpdated` bump and is what binds the
  * runtime endpoint), so it is verified on every call.
  */
-const PROFILE_CERTIFICATION_CACHE_MAX = 4_096;
-const profileCertificationCache = new Map<string, string>();
-
-const rememberCertifiedSigner = (key: string, signerId: string): string => {
-  if (profileCertificationCache.size >= PROFILE_CERTIFICATION_CACHE_MAX) {
-    const oldest = profileCertificationCache.keys().next();
-    if (!oldest.done) profileCertificationCache.delete(oldest.value);
-  }
-  profileCertificationCache.set(key, signerId);
-  return signerId;
-};
+const certifiedSigners = new RecencyMemo<string, string>(4_096);
 
 export async function verifyProfileSignature(
   profile: Profile,
@@ -246,10 +202,9 @@ export async function verifyProfileSignature(
 ): Promise<ProfileVerifyResult> {
   countOp('profile.verifySignature');
   const canonicalProfile = canonicalizeProfile(profile);
-  // From this line down every helper consumes the exact canonical object.
-  // Re-entering public normalization here used to parse/encode the same signed
-  // profile up to five times during one authority check.
-  const hash = computeCanonicalProfileHash(canonicalProfile);
+  // From this line down every helper consumes the exact canonical object, which
+  // canonicalizeProfile returns by identity.
+  const hash = computeProfileHash(canonicalProfile);
   const hanko = canonicalProfile.metadata.profileHanko as HankoString | undefined;
   if (!hanko) return { valid: false, reason: 'entity_certification_missing', hash };
   // Gossip admits a self-signed profile from any stack. For a consensus
@@ -257,48 +212,28 @@ export async function verifyProfileSignature(
   if (env && observerState && !sameObserverJurisdiction(canonicalProfile, observerState)) {
     return { valid: false, reason: 'jurisdiction_mismatch', hash };
   }
-  let registeredBoardHash: string | null = null;
-  const certifiedJurisdiction = toCertifiedJurisdiction(canonicalProfile.metadata.jurisdiction);
-  if (env && canonicalProfile.metadata.jurisdiction) {
-    registeredBoardHash = resolveProfileCertifiedBoardHash(env, canonicalProfile, observerState);
-  }
+  const authority = certificationAuthority(env, canonicalProfile, observerState);
   let hasNestedClaims = false;
   try {
     hasNestedClaims = decodeHankoEnvelope(hanko).claims.length > 1;
   } catch {
     hasNestedClaims = false;
   }
-  const certificationCacheKey = observerState || hasNestedClaims
+  const memoKey = observerState || hasNestedClaims
     ? null
-    : `${hash}|${String(hanko)}|${registeredBoardHash ?? ''}`;
-  let signerId = certificationCacheKey ? profileCertificationCache.get(certificationCacheKey) : undefined;
+    : `${hash}|${String(hanko)}|${authority.registeredBoardHash ?? ''}`;
+  let signerId = memoKey ? certifiedSigners.get(memoKey) : undefined;
   if (signerId !== undefined) {
     countOp('profile.verifySignature.cacheHit');
   } else {
-    const entityResult = await verifyHankoForHash(
-      hanko,
-      hash,
-      canonicalProfile.entityId,
-      env,
-      {
-        ...(registeredBoardHash ? { registeredBoardHash } : {}),
-        ...(certifiedJurisdiction ? { jurisdiction: certifiedJurisdiction } : {}),
-        allowPreviousBoard: false,
-        ...(observerState ? { observerState } : {}),
-      },
-    );
+    const entityResult = await verifyHankoForHash(hanko, hash, canonicalProfile.entityId, env, authority);
     if (!entityResult.valid) return { valid: false, reason: 'entity_certification_invalid', hash };
     try {
-      signerId = await resolveHankoDefaultProposerSignerId(hanko, hash, canonicalProfile.entityId, env, {
-        ...(registeredBoardHash ? { registeredBoardHash } : {}),
-        ...(certifiedJurisdiction ? { jurisdiction: certifiedJurisdiction } : {}),
-        allowPreviousBoard: false,
-        ...(observerState ? { observerState } : {}),
-      });
+      signerId = await resolveHankoDefaultProposerSignerId(hanko, hash, canonicalProfile.entityId, env, authority);
     } catch {
       return { valid: false, reason: 'entity_certification_board_invalid', hash };
     }
-    if (certificationCacheKey) rememberCertifiedSigner(certificationCacheKey, signerId);
+    if (memoKey) certifiedSigners.set(memoKey, signerId);
   }
   return verifyRuntimeRouteSignature(canonicalProfile, signerId);
 }

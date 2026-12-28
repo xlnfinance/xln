@@ -301,6 +301,35 @@ describe('PersistentRadixValueMap', () => {
     expect(again.nodeChangesSince(base)).toEqual(changes);
   });
 
+  test('a leaf and a branch that replace each other at one path diff to the exact node set', () => {
+    for (const radix of RADIX_MERKLE_RADICES) {
+      const treeOptions = { ...options, radix };
+      const ids = (rows: Iterable<{ kind: string; path: readonly number[] }>) =>
+        Array.from(rows, ({ kind, path }) => `${kind}:${path.join('.')}`);
+      const leaf = fromEntries([['a', 'x'], ['z', 'y']], treeOptions);
+      const branch = fromEntries([['a0', 'x'], ['aA', 'x'], ['z', 'y']], treeOptions);
+      for (const [next, prev] of [[branch, leaf], [leaf, branch]] as const) {
+        next.rootHash();
+        prev.rootHash();
+        const { puts, dels } = next.nodeChangesSince(prev);
+        const disk = new Set(ids(prev.nodeRecords()));
+        for (const id of ids(dels)) expect(disk.delete(id)).toBe(true);
+        for (const id of ids(puts)) disk.add(id);
+        expect([...disk].sort()).toEqual(ids(next.nodeRecords()).sort());
+      }
+    }
+  });
+
+  test('a caller that changes a hydrated record cannot change the tree', () => {
+    const tree = fromEntries([['abc0', 'left'], ['abc1', 'right']], options);
+    const root = tree.rootHash();
+    const records = structuredClone([...tree.nodeRecords()]);
+    const hydrated = PersistentRadixValueMap.fromNodeRecords(records, options);
+    for (const record of records) (record.path as number[]).fill(0);
+    expect([...hydrated.updated('abc0', 'changed').updated('abc0', 'left')]).toEqual([...tree]);
+    expect(hydrated.updated('abc0', 'changed').updated('abc0', 'left').rootHash()).toBe(root);
+  });
+
   test('hydrates the exact persisted graph and rejects corrupt or orphan nodes', () => {
     const treeOptions = { ...options, keyBytes: encodeRawRadixTextKey };
     const source = fromMap([['a', '1'], ['b', '2'], ['c', '3']], treeOptions);

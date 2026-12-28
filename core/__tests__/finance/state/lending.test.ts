@@ -135,7 +135,6 @@ const commit = async (
     byLeft,
     timestamp,
     0,
-    false,
   );
   expect(result.ok, result.ok ? undefined : result.rejection.message).toBe(true);
   state.accounts = state.accounts.updated(counterparty, {
@@ -287,7 +286,7 @@ describe('payer-authenticated hub lending', () => {
     expect(() => validateStorageEntityCoreDocValue(forged)).toThrow('LENDING_FACILITY_KEY_INVALID');
     expect(approvedLendingDraw({ ...state, lending: restored.lending! }, state.accounts.get(BORROWER)!, BORROWER,
       { requestId: 'borrow-4444444444444444', hubEntityId: HUB, borrowerEntityId: BORROWER, tokenId: 1, amount: 1_500n, termId: '1d', maxInterestBps: 200, maxLateMs: 0, expiresAt: 9_000_000_000_000 }, 2_002)).toEqual({ ok: false, reason: 'approved facility exhausted' });
-    handleLendingPolicy(state, { type: 'lendingApprove', data: { borrowerEntityId: BORROWER, tokenId: 1, termId: '1d', maxPrincipal: 0n, expiresAt: 9_000 } }, true);
+    handleLendingPolicy(state, { type: 'lendingApprove', data: { borrowerEntityId: BORROWER, tokenId: 1, termId: '1d', maxPrincipal: 0n, expiresAt: 9_000 } });
     expect(loan.approval?.maxPrincipal).toBe(2_500n);
     // Revocation stops new draws; it cannot retract a signed pending funding
     // commitment or change the loan's terms when its Account ACK arrives.

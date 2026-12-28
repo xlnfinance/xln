@@ -6,12 +6,6 @@ import type {
 } from '../../../../../../extensions/cross-j/orderbook';
 import type { CrossJurisdictionWorkingOrderbookOffer } from '../../../../../../books/swap/swap-execution';
 
-type RejectInvalidCrossOffer = (
-  accountId: string,
-  offerId: string,
-  reason: string,
-) => never;
-
 export type CrossOrderbookProcessInput = {
   hubState: EntityState;
   ext: OrderbookExtState;
@@ -19,7 +13,6 @@ export type CrossOrderbookProcessInput = {
   bookCache: Map<string, BookState>;
   bookUpdates: { pairId: string; book: BookState }[];
   crossJurisdictionFills: CrossJurisdictionFillInstruction[];
-  rejectInvalidCrossOffer: RejectInvalidCrossOffer;
 };
 
 type CrossAggregatedFill = {
@@ -38,7 +31,6 @@ export type CrossOrderbookPass = CrossOrderbookProcessInput & {
 
 export type PreparedCrossOffer = {
   rawOffer: CrossJurisdictionWorkingOrderbookOffer;
-  accountId: string;
   namespacedOrderId: string;
   marketOffer: CrossMarketOffer;
   qtyLots: bigint;

@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { expect, test } from 'bun:test';
 import { buildEntityProfileDescriptor, computeEntityProfileHash } from '../../../entity/profile/profile-descriptor';
 import { handleProfileUpdateEntityTx } from '../../../entity/tx/handlers/system/basic';
@@ -14,7 +15,7 @@ test('mesh consent is signed independently after ACK, survives restore and leave
   const consent = (entityId: string, pinPublicAccount: string) => ({
     type: 'profile-update' as const, data: { profile: { entityId }, pinPublicAccount },
   });
-  expect(() => handleProfileUpdateEntityTx(env, peer.replica.state, consent(peer.id, hub.id)))
+  expect(() => handleProfileUpdateEntityTx(createEntityFrameCandidateState(peer.replica.state), consent(peer.id, hub.id), env))
     .toThrow('PROFILE_PUBLIC_ACCOUNT_INVALID');
   await settle(net, await local(env, peer, [{ type: 'setHubConfig', data: {} }], START + 1), START + 1);
   for (const [owner, other] of [[hub, peer], [peer, hub]] as const) {

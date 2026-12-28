@@ -1,4 +1,4 @@
-import { haltRuntimeFailure } from "../../../protocol/errors/failure-taxonomy";
+import { halt } from '../processing/failures';
 
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import type { EntityInput } from '../../types';
@@ -16,7 +16,7 @@ export const buildCrossJurisdictionEntityOutput = (
   const normalizedEntityId = normalizeEntityRef(entityId);
   const normalizedSignerId = normalizeEntityRef(signerId || '');
   if (!normalizedEntityId || !normalizedSignerId) {
-    throw haltRuntimeFailure("CROSS_J_ENTITY_OUTPUT_ROUTE_MISSING", `CROSS_J_ENTITY_OUTPUT_ROUTE_MISSING:${normalizedEntityId || 'entity'}:${normalizedSignerId || 'signer'}`);
+    throw halt('CROSS_J_ENTITY_OUTPUT_ROUTE_MISSING', normalizedEntityId || 'entity', normalizedSignerId || 'signer');
   }
 
   // Cross-J routes commit every destination signer before either Account leg

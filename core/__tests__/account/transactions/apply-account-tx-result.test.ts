@@ -331,7 +331,7 @@ describe('ApplyAccountTxResult payment/HTLC/settlement dispositions', () => {
         },
         settlementHanko: '0x5678',
       },
-    }, true, 2_000, 0, false, consensusContext());
+    }, true, 2_000, 0, { consensusContext: consensusContext() });
     const rejection = rejectionOf(result);
     expect(rejection.kind).toBe('settlement_hanko_nonce_mismatch');
     if (rejection.kind !== 'settlement_hanko_nonce_mismatch') throw new Error('ACCOUNT_TX_TEST_HANKO_KIND');

@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { expect, test } from 'bun:test';
 import {
   addReplica,
@@ -376,11 +377,7 @@ test('materializeDeferredSettlementApprovals waits for staged ProofBody-mutating
 
   // Sanity: a request-only staged tx (set_credit_limit on EXISTING token 1) does not alter
   // ProofBody and must not block approval.
-  const approved = await handleSettleApprove(
-    state,
-    { type: 'settle_approve', data: { counterpartyEntityId: USER, workspaceHash } },
-    env,
-  );
+  const approved = await handleSettleApprove(createEntityFrameCandidateState(state), { type: 'settle_approve', data: { counterpartyEntityId: USER, workspaceHash } }, env);
   expect(approved.newState.deferredAccountProposals?.get(USER)).toBe(workspaceHash);
   const existingAdmissions: AccountTx[] = [];
   const proceededWithMetadata = await runAccountAuthorityEntityStage(
@@ -417,8 +414,8 @@ test('materializeDeferredSettlementApprovals waits for staged ProofBody-mutating
     1_000,
   )).ok).toBe(true);
   const consensusContext = createAccountConsensusContext(env);
-  expect((await applyAccountTxToMutableReplica(existingReplay, creditTx, self < USER, 2_001, 0, false, consensusContext)).ok).toBe(true);
-  expect((await applyAccountTxToMutableReplica(existingReplay, existingTokenWitnessed, self < USER, 2_002, 0, false, consensusContext)).ok).toBe(true);
+  expect((await applyAccountTxToMutableReplica(existingReplay, creditTx, self < USER, 2_001, 0, { consensusContext })).ok).toBe(true);
+  expect((await applyAccountTxToMutableReplica(existingReplay, existingTokenWitnessed, self < USER, 2_002, 0, { consensusContext })).ok).toBe(true);
 });
 
 test('materializeDeferredSettlementApprovals defers new-token set_credit_limit, allows standalone swap_cancel_request, and fails closed on unknown tx', async () => {
@@ -492,8 +489,8 @@ test('materializeDeferredSettlementApprovals defers new-token set_credit_limit, 
     self < USER,
     1_000,
   )).ok).toBe(true);
-  expect((await applyAccountTxToMutableReplica(counterexampleAccount, newTokenCreditTx, self < USER, 2_000, 0, false, consensusContext)).ok).toBe(true);
-  const mismatch = await applyAccountTxToMutableReplica(counterexampleAccount, staleSigned, self < USER, 2_001, 0, false, consensusContext);
+  expect((await applyAccountTxToMutableReplica(counterexampleAccount, newTokenCreditTx, self < USER, 2_000, 0, { consensusContext })).ok).toBe(true);
+  const mismatch = await applyAccountTxToMutableReplica(counterexampleAccount, staleSigned, self < USER, 2_001, 0, { consensusContext });
   expect(mismatch.ok).toBe(false);
   expect(!mismatch.ok ? mismatch.rejection.message : '').toContain('POST_SETTLEMENT_PROOF_BODY_HASH_MISMATCH');
   // Restore clean account without the temporary mempool tx pushed by attachSettlementHankoWitness.
@@ -517,7 +514,7 @@ test('materializeDeferredSettlementApprovals defers new-token set_credit_limit, 
   // Frame 2: after set_credit_limit(99) commits onto account, approval materializes and verifies cleanly.
   const afterCreditState = deferredFrame1.newState;
   const committedAccount = openWritableEntityAccounts(afterCreditState).getForWrite(USER)!;
-  expect((await applyAccountTxToMutableReplica(committedAccount, newTokenCreditTx, self < USER, 2_001, 0, false, consensusContext)).ok).toBe(true);
+  expect((await applyAccountTxToMutableReplica(committedAccount, newTokenCreditTx, self < USER, 2_001, 0, { consensusContext })).ok).toBe(true);
   expect(committedAccount.state.deltas.has(99)).toBe(true);
   const frame2Admissions: AccountTx[] = [];
   const frame2 = await runAccountAuthorityEntityStage(
@@ -536,7 +533,7 @@ test('materializeDeferredSettlementApprovals defers new-token set_credit_limit, 
   const freshHashes = frame2.collectedHashes.filter(h => h.type === 'settlement' || h.type === 'dispute');
   const freshSigned = await attachSettlementHankoWitness(env, frame2.newState, USER, freshHanko, freshHashes, 2);
   const frame2Account = openWritableEntityAccounts(frame2.newState).getForWrite(USER)!;
-  expect((await applyAccountTxToMutableReplica(frame2Account, freshSigned, self < USER, 2_003, 0, false, consensusContext)).ok).toBe(true);
+  expect((await applyAccountTxToMutableReplica(frame2Account, freshSigned, self < USER, 2_003, 0, { consensusContext })).ok).toBe(true);
 
   // Control: standalone swap_cancel_request does not mutate ProofBody and must not block approval.
   const cancelState = makeState(self, signer, JURISDICTION, USER);
@@ -597,8 +594,8 @@ test('materializeDeferredSettlementApprovals defers new-token set_credit_limit, 
     self < USER,
     1_000,
   )).ok).toBe(true);
-  expect((await applyAccountTxToMutableReplica(cancelReplay, cancelTx, self < USER, 3_001, 0, false, consensusContext)).ok).toBe(true);
-  expect((await applyAccountTxToMutableReplica(cancelReplay, cancelSigned, self < USER, 3_002, 0, false, consensusContext)).ok).toBe(true);
+  expect((await applyAccountTxToMutableReplica(cancelReplay, cancelTx, self < USER, 3_001, 0, { consensusContext })).ok).toBe(true);
+  expect((await applyAccountTxToMutableReplica(cancelReplay, cancelSigned, self < USER, 3_002, 0, { consensusContext })).ok).toBe(true);
 
   // Fail-closed guard: unknown AccountTx.type must throw instead of silently returning falsy.
   const badState = makeState(self, signer, JURISDICTION, USER);

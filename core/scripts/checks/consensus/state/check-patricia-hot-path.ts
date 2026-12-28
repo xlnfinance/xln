@@ -2,7 +2,6 @@
 import ts from 'typescript';
 
 const files = [
-  'core/protocol/state/persistent-radix-value-build.ts',
   'core/protocol/state/persistent-radix-value-ops.ts',
   'core/protocol/state/persistent-radix-value-map.ts',
   'core/protocol/state/radix-overlay.ts',

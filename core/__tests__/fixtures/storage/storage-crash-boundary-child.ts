@@ -36,7 +36,7 @@ import {
   getEntityLeaderState,
   hashEntityLeaderVoteBody,
 } from '../../../entity/consensus/leader';
-import { generateProposalId } from '../../../entity/tx/processing/proposals';
+import { generateProposalIdentity } from '../../../entity/tx/processing/proposals';
 import { generateNumberedEntityId } from '../../../entity/factory';
 import { buildQuorumHanko, getEntityConfigBoardHash } from '../../../hanko/signing';
 import {
@@ -379,12 +379,7 @@ const collectiveTxs: EntityTx[] = [{
 }];
 const proposalTx = buildCollectiveEntityProposalTx(signerA, collectiveTxs);
 if (proposalTx.type !== 'propose') throw new Error('crash fixture collective proposal missing');
-const proposalId = generateProposalId(
-  env,
-  proposalTx.data.action,
-  signerA,
-  { ...firstReplica.state, timestamp: env.state.timestamp },
-);
+const proposalId = generateProposalIdentity(env, proposalTx.data.action, signerA, { ...firstReplica.state, timestamp: env.state.timestamp }).proposalId;
 const certifiedHeightOne = await certifyNextFrame(
   firstReplica.state,
   [

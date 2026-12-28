@@ -170,7 +170,7 @@ describe('debt ledger', () => {
 
     const createdInput = makeJEventInput(env, ALICE, ALICE_SIGNER, created, 12, String(created.transactionHash));
     const createdRange = buildJEventRangeData(aliceState, createdInput, env);
-    aliceState = (await applyJEvent(aliceState, createdRange, env)).newState;
+    aliceState = (await applyJEvent(createEntityFrameCandidateState(aliceState), createdRange, env, { candidateEffects: [] })).newState;
     bobState = (await applyJEventRange(bobState, makeJEventInput(env, BOB, BOB_SIGNER, created, 12, String(created.transactionHash)), env)).newState;
 
     const aliceOpen = findOnlyDebt(aliceState, 'out');
@@ -239,19 +239,19 @@ describe('debt ledger', () => {
 
     const forgivenInput = makeJEventInput(env, ALICE, ALICE_SIGNER, forgiven, 14, String(forgiven.transactionHash));
     const forgivenRange = buildJEventRangeData(aliceState, forgivenInput, env);
-    aliceState = (await applyJEvent(aliceState, forgivenRange, env)).newState;
+    aliceState = (await applyJEvent(createEntityFrameCandidateState(aliceState), forgivenRange, env, { candidateEffects: [] })).newState;
     bobState = (await applyJEventRange(bobState, makeJEventInput(env, BOB, BOB_SIGNER, forgiven, 14, String(forgiven.transactionHash)), env)).newState;
 
     expect(aliceState.outDebtsByToken).toBeUndefined();
     expect(bobState.inDebtsByToken).toBeUndefined();
 
-    const replay = await applyJEvent(aliceState, createdRange, env);
+    const replay = await applyJEvent(aliceState, createdRange, env, { candidateEffects: [] });
     expect(replay.newState).toBe(aliceState);
     expect(replay.outputs).toEqual([]);
     expect(replay.accountTxs).toEqual([]);
     expect(aliceState.outDebtsByToken).toBeUndefined();
 
-    const terminalReplay = await applyJEvent(aliceState, forgivenRange, env);
+    const terminalReplay = await applyJEvent(aliceState, forgivenRange, env, { candidateEffects: [] });
     expect(terminalReplay.newState).toBe(aliceState);
     expect(aliceState.outDebtsByToken).toBeUndefined();
   });

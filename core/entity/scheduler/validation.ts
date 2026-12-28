@@ -6,11 +6,10 @@ import {
   validateObject,
   validateString,
 } from '../../protocol/boundary/validation-primitives';
+import { validateCounter } from '../integer-validation';
 import type {
   CrontabState,
   CrontabTaskMethod,
-  CrontabTaskState,
-  ScheduledHook,
   ScheduledHookType,
 } from './types';
 import {
@@ -21,16 +20,22 @@ import {
 const isTaskMethod = (value: unknown): value is CrontabTaskMethod =>
   value === 'hubRebalance';
 
-const isHookType = (value: unknown): value is ScheduledHookType =>
-  value === 'dispute_deadline' ||
-  value === 'settlement_window' ||
-  value === 'watchdog' ||
-  value === 'hub_rebalance_kick' ||
-  value === 'board_hanko_refresh' ||
-  value === 'counterparty_board_hanko_refresh_deadline' ||
-  value === 'cross_j_orderbook_sweep';
+/** The exact fields of each hook. */
+const HOOK_FIELDS: Readonly<Record<ScheduledHookType, readonly string[]>> = {
+  dispute_deadline: ['accountId'],
+  settlement_window: [],
+  watchdog: [],
+  hub_rebalance_kick: ['reason', 'counterpartyId'],
+  board_hanko_refresh: ['boardEpoch', 'afterCounterpartyId'],
+  counterparty_board_hanko_refresh_deadline: ['accountId', 'boardEpoch'],
+  cross_j_orderbook_sweep: ['orderId'],
+};
 
-const validateTask = (value: unknown, context: string): CrontabTaskState => {
+const isHookType = (value: unknown): value is ScheduledHookType =>
+  typeof value === 'string' && Object.hasOwn(HOOK_FIELDS, value);
+
+/** Returns the method, which must be the key of the task. */
+const validateTask = (value: unknown, context: string): CrontabTaskMethod => {
   const task = validateObject(value, context);
   if (!isTaskMethod(task['method'])) {
     throw new FinancialDataCorruptionError(`${context}.method is unknown`);
@@ -52,111 +57,38 @@ const validateTask = (value: unknown, context: string): CrontabTaskState => {
       );
     }
   }
-  return {
-    method: task['method'],
-    intervalMs: task['intervalMs'] as number,
-    lastRun: task['lastRun'] as number,
-    enabled: task['enabled'],
-    params: params as CrontabTaskState['params'],
-  };
+  return task['method'];
 };
 
-const validateBoardHankoRefreshData = (
-  data: Record<string, unknown>,
-  context: string,
-): Extract<ScheduledHook, { type: 'board_hanko_refresh' }>['data'] => {
-  rejectUnexpectedKeys(
-    data,
-    ['boardEpoch', 'afterCounterpartyId'],
-    context,
-  );
-  const boardEpoch = validateNumber(data['boardEpoch'], `${context}.boardEpoch`);
-  if (!Number.isSafeInteger(boardEpoch) || boardEpoch < 1) {
-    throw new FinancialDataCorruptionError(
-      `${context} board epoch is invalid`,
-    );
-  }
-  const afterCounterpartyId = data['afterCounterpartyId'];
-  if (typeof afterCounterpartyId !== 'string') {
-    throw new FinancialDataCorruptionError(
-      `${context}.afterCounterpartyId must be string`,
-    );
-  }
-  return {
-    boardEpoch,
-    // Empty means "start before the first canonical Account"; it is a cursor,
-    // not an Entity ID, so a non-empty identifier guard would reject genesis.
-    afterCounterpartyId,
-  };
-};
-
-const validateCounterpartyBoardHankoRefreshDeadlineData = (
-  data: Record<string, unknown>,
-  context: string,
-): Extract<ScheduledHook, { type: 'counterparty_board_hanko_refresh_deadline' }>['data'] => {
-  rejectUnexpectedKeys(
-    data,
-    ['accountId', 'boardEpoch'],
-    context,
-  );
-  const accountId = validateString(data['accountId'], `${context}.accountId`);
-  const boardEpoch = validateNumber(data['boardEpoch'], `${context}.boardEpoch`);
-  if (!Number.isSafeInteger(boardEpoch) || boardEpoch < 1) {
-    throw new FinancialDataCorruptionError(
-      `${context} counterparty board epoch is invalid`,
-    );
-  }
-  return { accountId, boardEpoch };
-};
-
-const validateHookData = (
-  type: ScheduledHookType,
-  data: Record<string, unknown>,
-  context: string,
-): ScheduledHook['data'] => {
-  switch (type) {
-    case 'dispute_deadline':
-      rejectUnexpectedKeys(data, ['accountId'], context);
-      return {
-        accountId: validateString(data['accountId'], `${context}.accountId`),
-      };
-    case 'settlement_window':
-    case 'watchdog':
-      rejectUnexpectedKeys(data, [], context);
-      return {};
-    case 'hub_rebalance_kick':
-      rejectUnexpectedKeys(data, ['reason', 'counterpartyId'], context);
-      return {
-        reason: validateString(data['reason'], `${context}.reason`),
-        counterpartyId: validateString(
-          data['counterpartyId'],
-          `${context}.counterpartyId`,
-        ),
-      };
-    case 'board_hanko_refresh':
-      return validateBoardHankoRefreshData(data, context);
-    case 'counterparty_board_hanko_refresh_deadline':
-      return validateCounterpartyBoardHankoRefreshDeadlineData(data, context);
-    case 'cross_j_orderbook_sweep':
-      rejectUnexpectedKeys(data, ['orderId'], context);
-      return { orderId: validateString(data['orderId'], `${context}.orderId`) };
+const validateHookData = (type: ScheduledHookType, data: Record<string, unknown>, context: string): void => {
+  rejectUnexpectedKeys(data, HOOK_FIELDS[type], context);
+  for (const field of HOOK_FIELDS[type]) {
+    if (field === 'boardEpoch') {
+      const whose = type === 'board_hanko_refresh' ? 'board' : 'counterparty board';
+      validateCounter(data[field], `${context}.boardEpoch`, 1, `${context} ${whose} epoch is invalid`);
+    } else if (field === 'afterCounterpartyId') {
+      // Empty means "start before the first canonical Account"; it is a cursor,
+      // not an Entity ID, so a non-empty identifier guard would reject genesis.
+      if (typeof data[field] !== 'string') {
+        throw new FinancialDataCorruptionError(`${context}.afterCounterpartyId must be string`);
+      }
+    } else {
+      validateString(data[field], `${context}.${field}`);
+    }
   }
 };
 
-const validateHook = (value: unknown, context: string): ScheduledHook => {
+/** Returns the id, which must be the key of the hook. */
+const validateHook = (value: unknown, context: string): string => {
   const hook = validateObject(value, context);
   const id = validateString(hook['id'], `${context}.id`);
-  const triggerAt = validateNumber(hook['triggerAt'], `${context}.triggerAt`);
+  validateNumber(hook['triggerAt'], `${context}.triggerAt`);
   const type = hook['type'];
   if (!isHookType(type)) {
     throw new FinancialDataCorruptionError(`${context}.type is unknown`);
   }
-  const data = validateHookData(
-    type,
-    validateObject(hook['data'], `${context}.data`),
-    `${context}.data`,
-  );
-  return { id, triggerAt, type, data } as ScheduledHook;
+  validateHookData(type, validateObject(hook['data'], `${context}.data`), `${context}.data`);
+  return id;
 };
 
 function assertCrontabState(
@@ -176,8 +108,7 @@ function assertCrontabState(
     if (!isTaskMethod(taskKey)) {
       throw new FinancialDataCorruptionError(`${context}.tasks key is unknown`);
     }
-    const task = validateTask(taskValue, `${context}.tasks[${String(taskKey)}]`);
-    if (task.method !== taskKey) {
+    if (validateTask(taskValue, `${context}.tasks[${String(taskKey)}]`) !== taskKey) {
       throw new FinancialDataCorruptionError(
         `${context}.tasks[${String(taskKey)}].method must match task key`,
       );
@@ -189,8 +120,7 @@ function assertCrontabState(
         `${context}.hooks key must be non-empty string`,
       );
     }
-    const hook = validateHook(hookValue, `${context}.hooks[${hookId}]`);
-    if (hook.id !== hookId) {
+    if (validateHook(hookValue, `${context}.hooks[${hookId}]`) !== hookId) {
       throw new FinancialDataCorruptionError(
         `${context}.hooks[${hookId}].id must match hook key`,
       );

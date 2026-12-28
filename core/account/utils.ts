@@ -19,81 +19,51 @@ import { logDebug } from '../support/logger';
 const BASE_CREDIT_LIMIT = 0n;
 export const nonNegative = (value: bigint): bigint => (value < 0n ? 0n : value);
 
-type DeltaPerspective = Omit<DerivedDelta, 'delta' | 'collateral' | 'totalCapacity' | 'ascii'>;
+/** What one side brings to the bilateral math: its credit limit, its allowance and its holds. */
+type DeltaSide = { creditLimit: bigint; allowance: bigint; hold: bigint };
 
-type LeftDeltaDerivation = DeltaPerspective & {
-  effectiveOwnCreditWindow: bigint;
-  totalCapacity: bigint;
-};
-
-const deriveLeftPerspective = (delta: Delta, totalDelta: bigint, collateral: bigint): LeftDeltaDerivation => {
-  const ownCreditLimit = delta.leftCreditLimit;
-  const peerCreditLimit = delta.rightCreditLimit;
-  const inCollateral = totalDelta > 0n ? nonNegative(collateral - totalDelta) : collateral;
-  const outCollateral = totalDelta > 0n ? (totalDelta > collateral ? collateral : totalDelta) : 0n;
+/** Capacities of `own`; `position` is the part of the net delta on its side of the collateral. */
+const derivePerspective = (position: bigint, collateral: bigint, own: DeltaSide, peer: DeltaSide) => {
+  const inCollateral = position > 0n ? nonNegative(collateral - position) : collateral;
+  const outCollateral = collateral - inCollateral;
   // Drawn debt is historical exposure. A later limit reduction may block new
   // risk, but must never erase a signed receivable or repayment capacity.
-  const inOwnCredit = nonNegative(-totalDelta);
-  const outPeerCredit = nonNegative(totalDelta - collateral);
-  const outOwnCredit = nonNegative(ownCreditLimit - inOwnCredit);
-  const inPeerCredit = nonNegative(peerCreditLimit - outPeerCredit);
-  const effectiveOwnCreditWindow = ownCreditLimit > inOwnCredit ? ownCreditLimit : inOwnCredit;
-  const effectivePeerCreditWindow = peerCreditLimit > outPeerCredit ? peerCreditLimit : outPeerCredit;
-  const leftHold = delta.leftHold;
-  const rightHold = delta.rightHold;
+  const inOwnCredit = nonNegative(-position);
+  const outPeerCredit = nonNegative(position - collateral);
+  const outOwnCredit = nonNegative(own.creditLimit - inOwnCredit);
+  const inPeerCredit = nonNegative(peer.creditLimit - outPeerCredit);
   return {
     inCollateral,
     outCollateral,
     inOwnCredit,
     outPeerCredit,
-    inAllowance: delta.rightAllowance,
-    outAllowance: delta.leftAllowance,
-    ownCreditLimit,
-    peerCreditLimit,
-    inCapacity: nonNegative(inOwnCredit + inCollateral + inPeerCredit - delta.rightAllowance - rightHold),
-    outCapacity: nonNegative(outPeerCredit + outCollateral + outOwnCredit - delta.leftAllowance - leftHold),
+    inAllowance: peer.allowance,
+    outAllowance: own.allowance,
+    ownCreditLimit: own.creditLimit,
+    peerCreditLimit: peer.creditLimit,
+    inCapacity: nonNegative(inOwnCredit + inCollateral + inPeerCredit - peer.allowance - peer.hold),
+    outCapacity: nonNegative(outPeerCredit + outCollateral + outOwnCredit - own.allowance - own.hold),
     outOwnCredit,
     inPeerCredit,
     peerCreditUsed: inOwnCredit,
     ownCreditUsed: outPeerCredit,
-    outTotalHold: leftHold,
-    inTotalHold: rightHold,
-    effectiveOwnCreditWindow,
-    totalCapacity: collateral + effectiveOwnCreditWindow + effectivePeerCreditWindow,
+    outTotalHold: own.hold,
+    inTotalHold: peer.hold,
   };
 };
-
-const flipDeltaPerspective = (left: DeltaPerspective): DeltaPerspective => ({
-  inCollateral: left.outCollateral,
-  outCollateral: left.inCollateral,
-  inOwnCredit: left.outPeerCredit,
-  outPeerCredit: left.inOwnCredit,
-  inAllowance: left.outAllowance,
-  outAllowance: left.inAllowance,
-  ownCreditLimit: left.peerCreditLimit,
-  peerCreditLimit: left.ownCreditLimit,
-  inCapacity: left.outCapacity,
-  outCapacity: left.inCapacity,
-  outOwnCredit: left.inPeerCredit,
-  inPeerCredit: left.outOwnCredit,
-  peerCreditUsed: left.ownCreditUsed,
-  ownCreditUsed: left.peerCreditUsed,
-  outTotalHold: left.inTotalHold,
-  inTotalHold: left.outTotalHold,
-});
 
 const formatDeltaAscii = (
   totalDelta: bigint,
   collateral: bigint,
   totalCapacity: bigint,
-  effectiveOwnCreditWindow: bigint,
+  leftCreditWindow: bigint,
 ): string => {
   const totalWidth = Number(totalCapacity);
   const width = Number.isFinite(totalWidth) && totalWidth > 0 ? totalWidth : 1;
-  const leftCreditWidth = Math.floor((Number(effectiveOwnCreditWindow) / width) * 50);
+  const leftCreditWidth = Math.floor((Number(leftCreditWindow) / width) * 50);
   const collateralWidth = Math.floor((Number(collateral) / width) * 50);
   const rightCreditWidth = 50 - leftCreditWidth - collateralWidth;
-  const marker = Math.floor(((Number(totalDelta) + Number(effectiveOwnCreditWindow)) / width) * 50);
+  const marker = Math.floor(((Number(totalDelta) + Number(leftCreditWindow)) / width) * 50);
   const bar = '-'.repeat(leftCreditWidth) + '='.repeat(collateralWidth) + '-'.repeat(rightCreditWidth);
   const position = Math.max(0, Math.min(marker, bar.length));
   return `[${bar.substring(0, position)}|${bar.substring(position)}]`;
@@ -111,8 +81,8 @@ const formatDeltaAscii = (
  * delta == ondelta + offdelta
  *
  * [---.*∆--][PERSPECTIVE-RULE]
- * This function computes values in LEFT perspective first, then flips to RIGHT
- * perspective when isLeft=false.
+ * The stored delta counts from LEFT. The RIGHT position is what LEFT leaves of
+ * the collateral (collateral - delta); the same formulas then serve both sides.
  *
  * [---.*∆--][CAPACITY-DECOMPOSITION]
  * outCapacity == outOwnCredit + outCollateral + outPeerCredit - outAllowance - outHolds
@@ -142,9 +112,15 @@ export function deriveDelta(delta: Delta, isLeft: boolean, signedProgramMovement
   // and use the same bilateral derivation, never a fabricated stored Delta.
   const totalDelta = delta.ondelta + delta.offdelta + signedProgramMovement;
   const collateral = nonNegative(delta.collateral);
-  const left = deriveLeftPerspective(delta, totalDelta, collateral);
-  const { effectiveOwnCreditWindow, totalCapacity, ...leftPerspective } = left;
-  const perspective = isLeft ? leftPerspective : flipDeltaPerspective(leftPerspective);
+  const left = { creditLimit: delta.leftCreditLimit, allowance: delta.leftAllowance, hold: delta.leftHold };
+  const right = { creditLimit: delta.rightCreditLimit, allowance: delta.rightAllowance, hold: delta.rightHold };
+  const perspective = isLeft
+    ? derivePerspective(totalDelta, collateral, left, right)
+    : derivePerspective(collateral - totalDelta, collateral, right, left);
+  // The credit window of a side covers its unused and its drawn credit.
+  const ownCreditWindow = perspective.outOwnCredit + perspective.inOwnCredit;
+  const peerCreditWindow = perspective.inPeerCredit + perspective.outPeerCredit;
+  const totalCapacity = collateral + ownCreditWindow + peerCreditWindow;
 
   if (PERFORMANCE.DEBUG_ACCOUNTS) {
     logDebug('ACCOUNT_STATE', 'deriveDelta.return', {
@@ -162,7 +138,7 @@ export function deriveDelta(delta: Delta, isLeft: boolean, signedProgramMovement
     totalCapacity,
     // Display-only bar; built on first read so hot capacity math never pays for it.
     get ascii(): string {
-      return formatDeltaAscii(totalDelta, collateral, totalCapacity, effectiveOwnCreditWindow);
+      return formatDeltaAscii(totalDelta, collateral, totalCapacity, isLeft ? ownCreditWindow : peerCreditWindow);
     },
   };
 }
@@ -185,18 +161,14 @@ const TOKEN_ID_BY_SYMBOL = new Map(
 );
 
 export function getKnownTokenIds(): number[] {
-  return Object.keys(TOKEN_REGISTRY)
-    .map(tokenId => Number(tokenId))
-    .filter(tokenId => Number.isFinite(tokenId) && tokenId > 0)
-    .sort((a, b) => a - b);
+  return CATALOG_TOKENS.map((_token, index) => index + 1);
 }
 
 export function getTokenIdsForJurisdiction(
   input?: { name?: string | null; chainId?: number | null } | string | null,
 ): number[] {
   return defaultTokensForJurisdiction(input)
-    .map(token => TOKEN_ID_BY_SYMBOL.get(String(token.symbol || '').toUpperCase()) ?? 0)
-    .filter(tokenId => Number.isFinite(tokenId) && tokenId > 0);
+    .flatMap(token => TOKEN_ID_BY_SYMBOL.get(token.symbol.toUpperCase()) ?? []);
 }
 
 // Canonical USD reference stables used for quote-side orientation in swap pairs.
@@ -221,25 +193,16 @@ export function isLiquidSwapToken(tokenId: number): boolean {
   return REFERENCE_STABLE_TOKEN_IDS.has(tokenId);
 }
 
-export function getSwapPairOrientation(
-  tokenA: number,
-  tokenB: number,
-): { baseTokenId: number; quoteTokenId: number; pairId: string } {
-  const left = Math.min(tokenA, tokenB);
-  const right = Math.max(tokenA, tokenB);
-  const pairId = `${left}/${right}`;
-
-  const aLiquid = isLiquidSwapToken(tokenA);
-  const bLiquid = isLiquidSwapToken(tokenB);
-
-  if (aLiquid && !bLiquid) {
-    return { baseTokenId: tokenB, quoteTokenId: tokenA, pairId };
-  }
-  if (!aLiquid && bLiquid) {
-    return { baseTokenId: tokenA, quoteTokenId: tokenB, pairId };
-  }
-
-  return { baseTokenId: left, quoteTokenId: right, pairId };
+export function getSwapPairOrientation(tokenA: number, tokenB: number): EntitySwapPairConfig {
+  const lower = Math.min(tokenA, tokenB);
+  const higher = Math.max(tokenA, tokenB);
+  // One reference stable quotes the pair; otherwise the higher token id does.
+  const lowerQuotes = isLiquidSwapToken(lower) && !isLiquidSwapToken(higher);
+  return {
+    baseTokenId: lowerQuotes ? higher : lower,
+    quoteTokenId: lowerQuotes ? lower : higher,
+    pairId: `${lower}/${higher}`,
+  };
 }
 
 export type SwapPairPolicy = {
@@ -288,11 +251,6 @@ export function getSwapPairPolicyByBaseQuote(baseTokenId: number, quoteTokenId: 
     : DEFAULT_SWAP_PAIR_POLICY;
 }
 
-function hasSwapPairPolicyByBaseQuote(baseTokenId: number, quoteTokenId: number): boolean {
-  const key = `${baseTokenId}/${quoteTokenId}`;
-  return Object.prototype.hasOwnProperty.call(SWAP_PAIR_GRID_BY_BASE_QUOTE, key);
-}
-
 /**
  * Internal token IDs are jurisdiction-local registry slots. A newly registered
  * ERC1155 can therefore reuse the number of a built-in token on another stack.
@@ -305,8 +263,8 @@ export function hasSwapPairPolicyForDimensions(
   baseTokenDecimals: number,
   quoteTokenDecimals: number,
 ): boolean {
-  if (!hasSwapPairPolicyByBaseQuote(baseTokenId, quoteTokenId)) return false;
-  return getTokenInfo(baseTokenId).decimals === baseTokenDecimals &&
+  return Object.hasOwn(SWAP_PAIR_GRID_BY_BASE_QUOTE, `${baseTokenId}/${quoteTokenId}`) &&
+    getTokenInfo(baseTokenId).decimals === baseTokenDecimals &&
     getTokenInfo(quoteTokenId).decimals === quoteTokenDecimals;
 }
 
@@ -337,33 +295,14 @@ export const compareEntitySwapPairs = (a: EntitySwapPairConfig, b: EntitySwapPai
 export function buildDefaultEntitySwapPairs(
   tokenIds: readonly number[] = DEFAULT_ENTITY_SWAP_PAIR_TOKENS,
 ): EntitySwapPairConfig[] {
-  const pairs: EntitySwapPairConfig[] = [];
-  const seen = new Set<string>();
   const uniqueTokenIds = Array.from(new Set(tokenIds.filter(id => Number.isFinite(id) && id > 0)));
-
-  for (let i = 0; i < uniqueTokenIds.length; i++) {
-    const left = uniqueTokenIds[i];
-    if (left === undefined) continue;
-    for (let j = i + 1; j < uniqueTokenIds.length; j++) {
-      const right = uniqueTokenIds[j];
-      if (right === undefined || left === right) continue;
-      const oriented = getSwapPairOrientation(left, right);
-      const key = `${oriented.baseTokenId}/${oriented.quoteTokenId}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      pairs.push({
-        baseTokenId: oriented.baseTokenId,
-        quoteTokenId: oriented.quoteTokenId,
-        pairId: oriented.pairId,
-      });
-    }
-  }
-
-  return pairs.sort(compareEntitySwapPairs);
+  return uniqueTokenIds
+    .flatMap((left, index) => uniqueTokenIds.slice(index + 1).map(right => getSwapPairOrientation(left, right)))
+    .sort(compareEntitySwapPairs);
 }
 
 export function getDefaultSwapTradingPairs(): EntitySwapPairConfig[] {
-  return buildDefaultEntitySwapPairs(DEFAULT_ENTITY_SWAP_PAIR_TOKENS);
+  return buildDefaultEntitySwapPairs();
 }
 
 /**

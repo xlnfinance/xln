@@ -18,6 +18,8 @@ import { bytesToHex, concatBytes, hexToBytes } from '@noble/hashes/utils.js';
 import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
 import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';
 import { AbiCoder, getAddress, keccak256 } from 'ethers';
+import { bytesEqual } from '../../support/bytes/hex-bytes';
+import { clampX25519Scalar } from './fast/fast-x25519';
 import { derivePqSeed } from '../../../brainvault/src/core/index.ts';
 
 export const XMSS_MODE_BYTE = 0x01;
@@ -32,7 +34,6 @@ const XMSS_WOTS_SIG_BYTES = XMSS_WOTS_LEN * 32; // 2144
 const XMSS_PROOF_OFFSET = XMSS_SIG_HEADER_BYTES + XMSS_WOTS_SIG_BYTES; // 2149
 
 const HYBRID_KEM_INFO = new TextEncoder().encode('xln-hybrid-x25519-mlkem768-v1');
-const X25519_KEM_CONTEXT = new TextEncoder().encode('xln/pq/x25519-kem/v1.0');
 const WALLET_PQ_ROOT_CONTEXT = new TextEncoder().encode('xln/pq/wallet-root/v1.0');
 const PQ_GUARDIAN_ERC1271_TYPEHASH = keccak256(new TextEncoder().encode('XLN_PQ_GUARDIAN_ERC1271'));
 const PQ_GUARDIAN_ABI_CODER = AbiCoder.defaultAbiCoder();
@@ -80,12 +81,6 @@ export type XmssKeySet = Readonly<{
   levels: readonly (readonly Uint8Array[])[];
 }>;
 
-type XmssSignatureParts = Readonly<{
-  leafIndex: number;
-  wotsSignature: readonly Uint8Array[];
-  merkleProof: readonly Uint8Array[];
-}>;
-
 type GuardianInitArgs = Readonly<{
   initialEpoch: number;
   initialXmssRoot: `0x${string}`;
@@ -106,13 +101,6 @@ export type WalletPqIdentity = Readonly<{
 
 function toHex0x(bytes: Uint8Array): `0x${string}` {
   return `0x${bytesToHex(bytes)}`;
-}
-
-export function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i += 1) diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
-  return diff === 0;
 }
 
 function normalizeDigest32(digest: Uint8Array | string): Uint8Array {
@@ -152,23 +140,20 @@ function buildDomainMaterial(rootKey: Uint8Array, account: number, epoch: number
   return material;
 }
 
+function normalizeChainId(chainId: bigint | number): bigint {
+  if (typeof chainId === 'number' && !Number.isSafeInteger(chainId)) {
+    throw new Error(`PQ_CHAIN_ID_INVALID:${String(chainId)}`);
+  }
+  const chain = BigInt(chainId);
+  if (chain <= 0n) throw new Error(`PQ_CHAIN_ID_INVALID:${chain.toString()}`);
+  return chain;
+}
+
 function buildDomainSuffix(domain?: PqKeyDomain): string {
-  if (!domain) return '';
-  const parts: string[] = [];
-  if (domain.chainId !== undefined) {
-    if (typeof domain.chainId === 'number' && !Number.isSafeInteger(domain.chainId)) {
-      throw new Error(`PQ_CHAIN_ID_INVALID:${String(domain.chainId)}`);
-    }
-    const chain = typeof domain.chainId === 'bigint' ? domain.chainId : BigInt(domain.chainId);
-    if (chain <= 0n) {
-      throw new Error(`PQ_CHAIN_ID_INVALID:${chain.toString()}`);
-    }
-    parts.push(`chain=${chain.toString()}`);
-  }
-  if (domain.guardianAddress !== undefined) {
-    parts.push(`guardian=${getAddress(domain.guardianAddress).toLowerCase()}`);
-  }
-  return parts.length > 0 ? `|${parts.join('|')}` : '';
+  let suffix = '';
+  if (domain?.chainId !== undefined) suffix += `|chain=${normalizeChainId(domain.chainId).toString()}`;
+  if (domain?.guardianAddress !== undefined) suffix += `|guardian=${getAddress(domain.guardianAddress).toLowerCase()}`;
+  return suffix;
 }
 
 /**
@@ -181,13 +166,7 @@ export function computePqGuardianErc1271Digest(
   epoch: number,
   appHash: string,
 ): Uint8Array {
-  if (typeof chainId === 'number' && !Number.isSafeInteger(chainId)) {
-    throw new Error(`PQ_CHAIN_ID_INVALID:${String(chainId)}`);
-  }
-  const chain = typeof chainId === 'bigint' ? chainId : BigInt(chainId);
-  if (chain <= 0n) {
-    throw new Error(`PQ_CHAIN_ID_INVALID:${chain.toString()}`);
-  }
+  const chain = normalizeChainId(chainId);
   assertUint32(epoch, 'EPOCH');
   const normalizedGuardian = getAddress(guardianAddress);
   const normalizedAppHash = normalizeDigest32(appHash);
@@ -341,11 +320,8 @@ function xmssParentHash(
 function buildXmssKeySet(
   secretSeed: Uint8Array,
   pubSeed: Uint8Array,
-  height: number = XMSS_DEFAULT_HEIGHT,
+  height: number,
 ): XmssKeySet {
-  assertRootKey(secretSeed);
-  assertRootKey(pubSeed);
-  assertXmssHeight(height);
   const leafCount = 1 << height;
   const stepBuf = new Uint8Array(70);
   const leafBuf = new Uint8Array(2181);
@@ -382,8 +358,8 @@ function buildXmssKeySet(
   return {
     height,
     leafCount,
-    secretSeed: new Uint8Array(secretSeed),
-    pubSeed: new Uint8Array(pubSeed),
+    secretSeed,
+    pubSeed,
     root,
     rootHex: toHex0x(root),
     pubSeedHex: toHex0x(pubSeed),
@@ -397,57 +373,28 @@ function requireAt<T>(items: readonly T[], index: number, label: string): T {
   return value;
 }
 
-/** Encode XMSS signature in exact ERC-1271 mode 0x01 format. */
-function encodeXmssSignature(parts: XmssSignatureParts): Uint8Array {
-  if (parts.wotsSignature.length !== XMSS_WOTS_LEN) {
-    throw new Error(`PQ_XMSS_WOTS_LEN_INVALID:${parts.wotsSignature.length}`);
-  }
-  assertUint32(parts.leafIndex, 'XMSS_LEAF_INDEX');
-  const proofLen = parts.merkleProof.length;
-  assertXmssHeight(proofLen);
-  const out = new Uint8Array(XMSS_PROOF_OFFSET + proofLen * 32);
-  out[0] = XMSS_MODE_BYTE;
-  new DataView(out.buffer).setUint32(1, parts.leafIndex, false);
-  for (let i = 0; i < XMSS_WOTS_LEN; i += 1) {
-    const node = requireAt(parts.wotsSignature, i, 'WOTS_NODE');
-    if (node.length !== 32) throw new Error(`PQ_XMSS_NODE_LEN_INVALID:${i}`);
-    out.set(node, XMSS_SIG_HEADER_BYTES + i * 32);
-  }
-  for (let level = 0; level < proofLen; level += 1) {
-    const sibling = requireAt(parts.merkleProof, level, 'PROOF_NODE');
-    if (sibling.length !== 32) throw new Error(`PQ_XMSS_PROOF_LEN_INVALID:${level}`);
-    out.set(sibling, XMSS_PROOF_OFFSET + level * 32);
-  }
-  return out;
-}
-
-function requireNibbleAt(values: Uint8Array, index: number): number {
-  const value = values[index];
-  if (value === undefined) throw new Error(`PQ_XMSS_NIBBLE_MISSING:${String(index)}`);
-  return value;
-}
-
-/** Sign a 32-byte digest with one XMSS-Keccak256 leaf (caller must never reuse leafIndex!). */
+/**
+ * Sign a 32-byte digest with one XMSS-Keccak256 leaf (caller must never reuse leafIndex!).
+ * Returns the exact ERC-1271 mode 0x01 format: mode, leaf index, 67 chain nodes, Merkle proof.
+ */
 export function signXmssDigest(xmss: XmssKeySet, leafIndex: number, digest: Uint8Array | string): Uint8Array {
   if (!Number.isSafeInteger(leafIndex) || leafIndex < 0 || leafIndex >= xmss.leafCount) {
     throw new Error(`PQ_XMSS_LEAF_OUT_OF_RANGE:${String(leafIndex)}`);
   }
-  const digestBytes = normalizeDigest32(digest);
-  const nibbles = wotsMessageNibbles(digestBytes);
+  const nibbles = wotsMessageNibbles(normalizeDigest32(digest));
+  const out = new Uint8Array(XMSS_PROOF_OFFSET + xmss.height * 32);
+  out[0] = XMSS_MODE_BYTE;
+  new DataView(out.buffer).setUint32(1, leafIndex, false);
   const stepBuf = new Uint8Array(70);
-  const wotsSignature: Uint8Array[] = new Array(XMSS_WOTS_LEN);
-  for (let chain = 0; chain < XMSS_WOTS_LEN; chain += 1) {
-    const sk = wotsSecretNode(xmss.secretSeed, leafIndex, chain);
-    const nibble = requireNibbleAt(nibbles, chain);
-    wotsSignature[chain] = wotsChain(xmss.pubSeed, leafIndex, chain, sk, 0, nibble, stepBuf);
+  for (const [chain, nibble] of nibbles.entries()) {
+    const secretNode = wotsSecretNode(xmss.secretSeed, leafIndex, chain);
+    out.set(wotsChain(xmss.pubSeed, leafIndex, chain, secretNode, 0, nibble, stepBuf), XMSS_SIG_HEADER_BYTES + chain * 32);
   }
-  const merkleProof: Uint8Array[] = new Array(xmss.height);
-  let idx = leafIndex;
   for (let level = 0; level < xmss.height; level += 1) {
-    merkleProof[level] = requireAt(requireAt(xmss.levels, level, 'LEVEL'), idx ^ 1, 'SIBLING');
-    idx >>= 1;
+    const sibling = requireAt(requireAt(xmss.levels, level, 'LEVEL'), (leafIndex >> level) ^ 1, 'SIBLING');
+    out.set(sibling, XMSS_PROOF_OFFSET + level * 32);
   }
-  return encodeXmssSignature({ leafIndex, wotsSignature, merkleProof });
+  return out;
 }
 
 /** Verify a mode 0x01 XMSS-Keccak256 signature against `(expectedRoot, pubSeed, height)`. */
@@ -465,18 +412,16 @@ export function verifyXmssDigest(
     const leafIndex = new DataView(signature.buffer, signature.byteOffset, signature.byteLength).getUint32(1, false);
     if (leafIndex >= (1 << height)) return false;
 
-    const digestBytes = normalizeDigest32(digest);
+    const nibbles = wotsMessageNibbles(normalizeDigest32(digest));
     const rootBytes = normalizeDigest32(expectedRoot);
     const pubSeedBytes = normalizeDigest32(pubSeed);
-    const nibbles = wotsMessageNibbles(digestBytes);
     const stepBuf = new Uint8Array(70);
     const leafBuf = new Uint8Array(2181);
     const nodeBuf = new Uint8Array(105);
 
-    for (let chain = 0; chain < XMSS_WOTS_LEN; chain += 1) {
+    for (const [chain, nibble] of nibbles.entries()) {
       const start = XMSS_SIG_HEADER_BYTES + chain * 32;
       const sigNode = signature.subarray(start, start + 32);
-      const nibble = requireNibbleAt(nibbles, chain);
       const pk = wotsChain(pubSeedBytes, leafIndex, chain, sigNode, nibble, XMSS_WOTS_MAX_STEP - nibble, stepBuf);
       leafBuf.set(pk, 37 + chain * 32);
     }
@@ -512,29 +457,24 @@ export function verifyMlDsa65(signature: Uint8Array, message: Uint8Array, public
   }
 }
 
+/** Binds both shared secrets to the ciphertext and recipient keys, then wipes them. */
 function combineHybridKemSecret(
   x25519Shared: Uint8Array,
   mlKemShared: Uint8Array,
-  ephemeralX25519Pub: Uint8Array,
-  recipientX25519Pub: Uint8Array,
-  mlKemCipherText: Uint8Array,
-  recipientMlKemPub: Uint8Array,
+  ciphertext: HybridKemCiphertext,
+  recipient: HybridKemPublicKey,
 ): Uint8Array {
-  const ikm = concatBytes(x25519Shared, mlKemShared);
-  const salt = sha256(concatBytes(ephemeralX25519Pub, recipientX25519Pub, mlKemCipherText, recipientMlKemPub));
+  const secrets = [x25519Shared, mlKemShared];
   try {
+    const salt = sha256(concatBytes(
+      ciphertext.x25519EphemeralPublicKey, recipient.x25519PublicKey, ciphertext.mlKemCipherText, recipient.mlKemPublicKey,
+    ));
+    const ikm = concatBytes(x25519Shared, mlKemShared);
+    secrets.push(salt, ikm);
     return hkdf(sha256, ikm, salt, HYBRID_KEM_INFO, 32);
   } finally {
-    ikm.fill(0);
-    salt.fill(0);
+    for (const secret of secrets) secret.fill(0);
   }
-}
-
-function clampX25519Scalar(raw: Uint8Array): Uint8Array {
-  const scalar = new Uint8Array(raw);
-  scalar[0] = (scalar[0] ?? 0) & 248;
-  scalar[31] = ((scalar[31] ?? 0) & 127) | 64;
-  return scalar;
 }
 
 /** Encapsulate a 32-byte hybrid X25519 + ML-KEM-768 shared secret for a recipient. */
@@ -545,27 +485,15 @@ export function hybridKemEncapsulate(
   const rawEphPriv = options?.ephemeralX25519Seed
     ? clampX25519Scalar(options.ephemeralX25519Seed)
     : x25519.utils.randomSecretKey();
-  const ephemeralPub = x25519.getPublicKey(rawEphPriv);
+  const x25519EphemeralPublicKey = x25519.getPublicKey(rawEphPriv);
   const x25519Shared = x25519.getSharedSecret(rawEphPriv, recipientPublicKey.x25519PublicKey);
   const { cipherText: mlKemCipherText, sharedSecret: mlKemShared } = ml_kem768.encapsulate(
     recipientPublicKey.mlKemPublicKey,
     options?.mlKemMsg,
   );
-  try {
-    const sharedSecret = combineHybridKemSecret(
-      x25519Shared,
-      mlKemShared,
-      ephemeralPub,
-      recipientPublicKey.x25519PublicKey,
-      mlKemCipherText,
-      recipientPublicKey.mlKemPublicKey,
-    );
-    return { ciphertext: { x25519EphemeralPublicKey: ephemeralPub, mlKemCipherText }, sharedSecret };
-  } finally {
-    rawEphPriv.fill(0);
-    x25519Shared.fill(0);
-    mlKemShared.fill(0);
-  }
+  rawEphPriv.fill(0);
+  const ciphertext = { x25519EphemeralPublicKey, mlKemCipherText };
+  return { ciphertext, sharedSecret: combineHybridKemSecret(x25519Shared, mlKemShared, ciphertext, recipientPublicKey) };
 }
 
 /** Decapsulate a 32-byte hybrid X25519 + ML-KEM-768 shared secret using recipient keys. */
@@ -579,21 +507,10 @@ export function hybridKemDecapsulate(
     ciphertext.x25519EphemeralPublicKey,
   );
   const mlKemShared = ml_kem768.decapsulate(ciphertext.mlKemCipherText, recipientSecretKey.mlKemSecretKey);
-  const recipientX25519Pub = recipientPublicKey?.x25519PublicKey ?? x25519.getPublicKey(recipientSecretKey.x25519PrivateKey);
-  const recipientMlKemPub = recipientPublicKey?.mlKemPublicKey ?? ml_kem768.getPublicKey(recipientSecretKey.mlKemSecretKey);
-  try {
-    return combineHybridKemSecret(
-      x25519Shared,
-      mlKemShared,
-      ciphertext.x25519EphemeralPublicKey,
-      recipientX25519Pub,
-      ciphertext.mlKemCipherText,
-      recipientMlKemPub,
-    );
-  } finally {
-    x25519Shared.fill(0);
-    mlKemShared.fill(0);
-  }
+  return combineHybridKemSecret(x25519Shared, mlKemShared, ciphertext, recipientPublicKey ?? {
+    x25519PublicKey: x25519.getPublicKey(recipientSecretKey.x25519PrivateKey),
+    mlKemPublicKey: ml_kem768.getPublicKey(recipientSecretKey.mlKemSecretKey),
+  });
 }
 
 /**
@@ -614,40 +531,32 @@ export async function deriveWalletPqIdentity(
   assertXmssHeight(xmssHeight);
   const domainSuffix = buildDomainSuffix(options?.domain);
 
-  const baseMlDsaSeed = await derivePqSeed(rootKey, { suite: 'ml-dsa-65', account, epoch });
-  const baseMlKemSeed = await derivePqSeed(rootKey, { suite: 'ml-kem-768', account, epoch });
-  const mlDsaSeed = domainSuffix
-    ? blake3(baseMlDsaSeed, {
-      context: new TextEncoder().encode(`xln/pq/ml-dsa-65/v1.0${domainSuffix}`),
-      dkLen: baseMlDsaSeed.length,
-    })
-    : baseMlDsaSeed;
-  const mlKemSeed = domainSuffix
-    ? blake3(baseMlKemSeed, {
-      context: new TextEncoder().encode(`xln/pq/ml-kem-768/v1.0${domainSuffix}`),
-      dkLen: baseMlKemSeed.length,
-    })
-    : baseMlKemSeed;
+  const context = (name: string): Uint8Array => new TextEncoder().encode(`xln/pq/${name}${domainSuffix}`);
+  const suiteSeed = async (suite: 'ml-dsa-65' | 'ml-kem-768'): Promise<Uint8Array> => {
+    const base = await derivePqSeed(rootKey, { suite, account, epoch });
+    if (!domainSuffix) return base;
+    const seed = blake3(base, { context: context(`${suite}/v1.0`), dkLen: base.length });
+    base.fill(0);
+    return seed;
+  };
+  const mlDsaSeed = await suiteSeed('ml-dsa-65');
+  const mlKemSeed = await suiteSeed('ml-kem-768');
   const material = buildDomainMaterial(rootKey, account, epoch);
-  const x25519Ctx = domainSuffix
-    ? new TextEncoder().encode(`xln/pq/x25519-kem/v1.0${domainSuffix}`)
-    : X25519_KEM_CONTEXT;
-  const xmssSkCtx = new TextEncoder().encode(`xln/pq/xmss-keccak256-sk/v1.0|h=${xmssHeight}${domainSuffix}`);
-  const xmssPubCtx = new TextEncoder().encode(`xln/pq/xmss-keccak256-pub/v1.0|h=${xmssHeight}${domainSuffix}`);
 
   try {
     const mlDsaKeys = ml_dsa65.keygen(mlDsaSeed);
     const mlDsaPkHash = toHex0x(keccak_256(mlDsaKeys.publicKey));
     const mlKemKeys = ml_kem768.keygen(mlKemSeed);
-    const rawX25519 = blake3(material, { context: x25519Ctx, dkLen: 32 });
+    const rawX25519 = blake3(material, { context: context('x25519-kem/v1.0'), dkLen: 32 });
     const x25519PrivateKey = clampX25519Scalar(rawX25519);
     rawX25519.fill(0);
     const x25519PublicKey = x25519.getPublicKey(x25519PrivateKey);
 
-    const xmssSecretSeed = blake3(material, { context: xmssSkCtx, dkLen: 32 });
-    const xmssPubSeed = blake3(material, { context: xmssPubCtx, dkLen: 32 });
-    const xmss = buildXmssKeySet(xmssSecretSeed, xmssPubSeed, xmssHeight);
-    xmssSecretSeed.fill(0);
+    const xmss = buildXmssKeySet(
+      blake3(material, { context: context(`xmss-keccak256-sk/v1.0|h=${xmssHeight}`), dkLen: 32 }),
+      blake3(material, { context: context(`xmss-keccak256-pub/v1.0|h=${xmssHeight}`), dkLen: 32 }),
+      xmssHeight,
+    );
 
     return {
       account,
@@ -673,8 +582,6 @@ export async function deriveWalletPqIdentity(
       },
     };
   } finally {
-    if (mlDsaSeed !== baseMlDsaSeed) baseMlDsaSeed.fill(0);
-    if (mlKemSeed !== baseMlKemSeed) baseMlKemSeed.fill(0);
     mlDsaSeed.fill(0);
     mlKemSeed.fill(0);
     material.fill(0);

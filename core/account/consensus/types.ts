@@ -10,22 +10,6 @@ export type AccountConsensusHashToSign = {
   context: string;
 };
 
-export type AccountSwapOfferCreated = {
-  offerId: string;
-  makerIsLeft: boolean;
-  fromEntity: string;
-  toEntity: string;
-  accountId?: string;
-  giveTokenId: number;
-  giveAmount: bigint;
-  wantTokenId: number;
-  wantAmount: bigint;
-  maxFee: bigint;
-  minNetReceive: bigint;
-  priceTicks?: bigint | undefined;
-  timeInForce?: 0 | 1 | 2 | undefined;
-};
-
 export type AccountCommittedFrame = {
   frame: AccountFrame;
   proposerIsLeft: boolean;
@@ -46,6 +30,15 @@ export type AccountFailedHtlcLock = {
 
 /** A lock that left this Account for good before it opened its order. The parent Entity ends the order. */
 export type AccountEndedOpening = Readonly<{ orderId: string; reason: CrossJurisdictionOpeningRefusal }>;
+
+/** Our own intents that left the Account for good, for the parent Entity to end. They are never queued again. */
+export type AccountFailedIntents = {
+  failedDirectPayments: AccountFailedDirectPayment[];
+  failedHtlcLocks: AccountFailedHtlcLock[];
+  failedLendingDisbursements: AccountFailedLendingDisbursement[];
+  refusedTransactions: AccountRefusedTransaction[];
+  endedOpenings: AccountEndedOpening[];
+};
 
 export type AccountInputDisputeRequired = Readonly<{
   reason: string;
@@ -83,9 +76,6 @@ type AccountConsensusOkEffects = {
 export type HandleAccountInputApplied = Readonly<AccountConsensusOkEffects & {
   ok: true;
   revealedSecrets?: Array<{ secret: string; hashlock: string }>;
-  swapOffersCreated?: AccountSwapOfferCreated[];
-  swapCancelRequests?: Array<{ offerId: string; accountId: string }>;
-  swapOffersCancelled?: Array<{ offerId: string; accountId: string }>;
   admittedAccountTxCount?: number;
   admissionRejections?: readonly AccountAdmissionRejection[];
   response?: AccountInput;
@@ -94,31 +84,19 @@ export type HandleAccountInputApplied = Readonly<AccountConsensusOkEffects & {
   committedFrames?: AccountCommittedFrame[];
   /** The peer refused our pending frame, so this input removed it. */
   pendingFrameWithdrawn?: true;
-  /** Evicted local intents from a peer credit-policy refusal (never re-queued). */
-  failedDirectPayments?: AccountFailedDirectPayment[];
-  failedHtlcLocks?: AccountFailedHtlcLock[];
-  failedLendingDisbursements?: AccountFailedLendingDisbursement[];
-  refusedTransactions?: AccountRefusedTransaction[];
-  /** Openings that this input refused, or that the peer refused with it. */
-  endedOpenings?: AccountEndedOpening[];
-}>;
+} & Partial<AccountFailedIntents>>;
 
 /** What the end of our refused frame leaves for the parent Entity. */
-export type AccountWithdrawal = Pick<
+export type AccountWithdrawal = Pick<HandleAccountInputApplied, 'pendingFrameWithdrawn' | keyof AccountFailedIntents>;
+
+/** What an input had already changed before its rest was refused. */
+type AccountInputPrefix = Pick<
   HandleAccountInputApplied,
-  | 'pendingFrameWithdrawn'
-  | 'failedDirectPayments'
-  | 'failedHtlcLocks'
-  | 'failedLendingDisbursements'
-  | 'refusedTransactions'
-  | 'endedOpenings'
+  'committedFrames' | 'candidateEffects' | 'timedOutHashlocks' | keyof AccountWithdrawal
 >;
 
 export type HandleAccountInputRejected = Readonly<
-  Pick<
-    HandleAccountInputApplied,
-    'committedFrames' | 'candidateEffects' | 'timedOutHashlocks' | keyof AccountWithdrawal
-  > & {
+  AccountInputPrefix & {
     ok: false;
     disposition: 'rejected';
     rejection: HandleAccountInputRejection;
@@ -127,10 +105,7 @@ export type HandleAccountInputRejected = Readonly<
 >;
 
 export type HandleAccountInputDispute = Readonly<
-  Pick<
-    HandleAccountInputApplied,
-    'committedFrames' | 'candidateEffects' | 'timedOutHashlocks' | keyof AccountWithdrawal
-  > & {
+  AccountInputPrefix & {
     ok: false;
     disposition: 'dispute';
     disputeRequired: AccountInputDisputeRequired;
@@ -163,12 +138,8 @@ export type ProposeAccountFrameProposed = Readonly<
       outcome: 'proposed';
       accountChanged: true;
       accountInput: AccountInput;
-      failedHtlcLocks?: AccountFailedHtlcLock[];
-      failedDirectPayments?: AccountFailedDirectPayment[];
-      refusedTransactions?: AccountRefusedTransaction[];
-    failedLendingDisbursements?: AccountFailedLendingDisbursement[];
-      endedOpenings?: AccountEndedOpening[];
-    }
+    } &
+    Partial<AccountFailedIntents>
 >;
 
 export type ProposeAccountFrameIdle = Readonly<
@@ -178,12 +149,8 @@ export type ProposeAccountFrameIdle = Readonly<
     message: string;
     events: string[];
     accountChanged?: true;
-    failedHtlcLocks?: AccountFailedHtlcLock[];
-    failedDirectPayments?: AccountFailedDirectPayment[];
-    refusedTransactions?: AccountRefusedTransaction[];
-    failedLendingDisbursements?: AccountFailedLendingDisbursement[];
-    endedOpenings?: AccountEndedOpening[];
-  }
+  } &
+    Partial<AccountFailedIntents>
 >;
 
 export type ProposeAccountFrameRejected = Readonly<ProposalTrace & {

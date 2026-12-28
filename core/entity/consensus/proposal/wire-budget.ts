@@ -7,7 +7,6 @@ import {
   ENTITY_FRAME_WIRE_EVENT_SLACK_BYTES,
   MAX_ENTITY_FRAME_TX_BYTES,
   createEntityFrameWirePrefixMeter,
-  type EntityFrameWirePrefixMeter,
 } from '../frame';
 import { LIMITS } from '../../../config/constants';
 import { getPrevFrameHash } from '../frame/lineage';
@@ -21,7 +20,6 @@ import { materializeEntityInfraContext, proposalNeedsHtlcInfra, replayEntityCont
 
 const DUMMY_ROOT = `0x${'00'.repeat(32)}`;
 const MAX_FIT_ATTEMPTS = 16;
-
 
 const proposalWireMaxBytes = (): number =>
   LIMITS.MAX_FRAME_SIZE_BYTES
@@ -68,23 +66,32 @@ const nextWireFitCandidate = (
   );
 };
 
-const fitTxPrefixToMeasuredBytes = (
-  allTxs: EntityTx[],
-  measure: (count: number) => number,
-  measureTxs: (count: number) => number,
-  initialCandidate: number,
-  requiredPrefixCount = 0,
-): EntityTx[] => {
+type FittedProposal = { txs: EntityTx[]; entityContext: EntityInfraContext };
+
+/** The longest FIFO prefix that this rule reaches and that fits with its own context: live and replay cut alike. */
+const fitTxPrefix = async (
+  { env, replica, proposalTxs, jPrefixCertificate }: EntityProposalWireBudgetParams,
+  requiredPrefixCount: number,
+  contextOf: (txs: EntityTx[]) => EntityInfraContext | Promise<EntityInfraContext>,
+): Promise<FittedProposal & { bytes: number; contextBytes: number }> => {
   const maxBytes = proposalWireMaxBytes();
-  let candidate = Math.min(
-    allTxs.length,
-    Math.max(1, initialCandidate, requiredPrefixCount),
-  );
+  const meter = createEntityFrameWirePrefixMeter(proposalTxs);
+  // `selectEntityFrameTxsWithinByteBudget` already reduced this proposal to
+  // the exact 5 MB tx prefix. Starting from it bounds expensive HTLC context
+  // materialization without process-history hints that could change frame
+  // boundaries after restart.
+  let candidate = proposalTxs.length;
   for (let attempt = 0; attempt < MAX_FIT_ATTEMPTS; attempt += 1) {
+    const txs = proposalTxs.slice(0, candidate);
+    const entityContext = await contextOf(txs);
+    const measure = timePerfPhase(
+      'entity.wireFit.measure',
+      () => meter.forRest(proposalWireTemplate(env, replica, entityContext, jPrefixCertificate)),
+    );
     const bytes = measure(candidate);
-    const txBytes = measureTxs(candidate);
+    const txBytes = meter.txBytes(candidate);
     if (bytes <= maxBytes && txBytes <= MAX_ENTITY_FRAME_TX_BYTES) {
-      return allTxs.slice(0, candidate);
+      return { txs, entityContext, bytes, contextBytes: measure(0) };
     }
     candidate = nextWireFitCandidate(candidate, requiredPrefixCount, bytes, txBytes, maxBytes);
   }
@@ -92,29 +99,14 @@ const fitTxPrefixToMeasuredBytes = (
 };
 
 /** Replay already has the WAL context; still drop the tail that exceeded the live wire budget. */
-const fitTxsToPersistedWireContext = (
-  env: EntityRuntimeContext,
-  replica: EntityReplica,
-  allTxs: EntityTx[],
+const fitTxsToPersistedWireContext = async (
+  params: EntityProposalWireBudgetParams,
   entityContext: EntityInfraContext,
-  jPrefixCertificate: JPrefixCertificate | undefined,
-  wirePrefixMeter?: EntityFrameWirePrefixMeter,
-  requiredPrefixCount = 0,
-): EntityTx[] => {
+  requiredPrefixCount: number,
+): Promise<EntityTx[]> => {
+  const { replica, proposalTxs: allTxs } = params;
   if (allTxs.length === 0) return allTxs;
-  const wire = proposalWireTemplate(env, replica, entityContext, jPrefixCertificate);
-  const measurePrefix = wirePrefixMeter ?? createEntityFrameWirePrefixMeter(allTxs);
-  measurePrefix.txBytes(allTxs.length);
-  const measureBoundPrefix = measurePrefix.forRest(wire);
-  const fitted = timePerfPhase('entity.wireFit.measure', () =>
-    fitTxPrefixToMeasuredBytes(
-      allTxs,
-      measureBoundPrefix,
-      measurePrefix.txBytes,
-      allTxs.length,
-      requiredPrefixCount,
-    ),
-  );
+  const { txs: fitted } = await fitTxPrefix(params, requiredPrefixCount, () => entityContext);
   const persistedKeys = new Set([
     ...entityContext.htlc.entries.map(entry => preparedHtlcBindingKey(entry.binding)),
     ...entityContext.htlc.originated.map(payment => payment.txHash),
@@ -154,8 +146,6 @@ type EntityProposalWireBudgetParams = {
   replica: EntityReplica;
   proposalTxs: EntityTx[];
   jPrefixCertificate?: JPrefixCertificate | undefined;
-  usePersistedReplayContext: boolean;
-  wirePrefixMeter?: EntityFrameWirePrefixMeter;
   /** Exact FIFO prefix ending at a Runtime-tagged atomic AccountInput. */
   requiredPrefixCount?: number;
 };
@@ -163,62 +153,30 @@ type EntityProposalWireBudgetParams = {
 const fitLiveEntityProposal = async (
   params: EntityProposalWireBudgetParams,
   requiredPrefixCount: number,
-): Promise<{ txs: EntityTx[]; entityContext: EntityInfraContext; replayed: false }> =>
-  timePerfPhase('entity.wireFit', async () => {
-    const { env, replica } = params;
-    const allTxs = params.proposalTxs;
-    if (allTxs.length === 0) {
-      return {
-        txs: allTxs,
-        entityContext: await materializeEntityInfraContext(env, replica, allTxs, {
-          usePersistedReplayContext: false,
-        }),
-        replayed: false,
-      };
-    }
-    const rest = (entityContext: EntityInfraContext) =>
-      proposalWireTemplate(env, replica, entityContext, params.jPrefixCertificate);
-    const maxBytes = proposalWireMaxBytes();
-    const measurePrefix = params.wirePrefixMeter ?? createEntityFrameWirePrefixMeter(allTxs);
-    measurePrefix.txBytes(allTxs.length);
-    // `selectEntityFrameTxByteBudgetWithMeter` already reduced this proposal to
-    // the exact 5 MB tx prefix. Starting from it bounds expensive HTLC context
-    // materialization without process-history hints that could change frame
-    // boundaries after restart.
-    let candidate = allTxs.length;
-    for (let attempt = 0; attempt < MAX_FIT_ATTEMPTS; attempt += 1) {
-      const slice = allTxs.slice(0, candidate);
-      countOp('entity.wireFit.attempt', slice.length);
-      const entityContext = await timePerfPhase(
-        'entity.wireFit.materialize',
-        () => materializeEntityInfraContext(env, replica, slice, { usePersistedReplayContext: false }),
-      );
-      const measureBoundPrefix = timePerfPhase(
-        'entity.wireFit.measure',
-        () => measurePrefix.forRest(rest(entityContext)),
-      );
-      const bytes = measureBoundPrefix(candidate);
-      const txBytes = measurePrefix.txBytes(candidate);
-      if (bytes <= maxBytes && txBytes <= MAX_ENTITY_FRAME_TX_BYTES) {
-        if (requiredPrefixCount > 0 || slice.length >= 100 || slice.length < allTxs.length) {
-          entityLog.info('proposal.wire_budget_fit', {
-            entityId: replica.state.entityId,
-            txs: slice.length,
-            deferred: allTxs.length - slice.length,
-            requiredPrefixCount,
-            bytes,
-            contextBytes: measureBoundPrefix(0),
-            htlcEntries: entityContext.htlc.entries.length,
-            originated: entityContext.htlc.originated.length,
-            profiles: entityContext.gossipProfiles.length,
-          });
-        }
-        return { txs: slice, entityContext, replayed: false };
-      }
-      candidate = nextWireFitCandidate(candidate, requiredPrefixCount, bytes, txBytes, maxBytes);
-    }
-    throw new Error('ENTITY_FRAME_WIRE_BUDGET_FIT_EXHAUSTED');
+): Promise<FittedProposal> => timePerfPhase('entity.wireFit', async () => {
+  const { env, replica, proposalTxs } = params;
+  const contextOf = (txs: EntityTx[]) =>
+    materializeEntityInfraContext(env, replica, txs, { usePersistedReplayContext: false });
+  if (proposalTxs.length === 0) return { txs: proposalTxs, entityContext: await contextOf(proposalTxs) };
+  const { txs, entityContext, bytes, contextBytes } = await fitTxPrefix(params, requiredPrefixCount, slice => {
+    countOp('entity.wireFit.attempt', slice.length);
+    return timePerfPhase('entity.wireFit.materialize', () => contextOf(slice));
   });
+  if (requiredPrefixCount > 0 || txs.length >= 100 || txs.length < proposalTxs.length) {
+    entityLog.info('proposal.wire_budget_fit', {
+      entityId: replica.state.entityId,
+      txs: txs.length,
+      deferred: proposalTxs.length - txs.length,
+      requiredPrefixCount,
+      bytes,
+      contextBytes,
+      htlcEntries: entityContext.htlc.entries.length,
+      originated: entityContext.htlc.originated.length,
+      profiles: entityContext.gossipProfiles.length,
+    });
+  }
+  return { txs, entityContext };
+});
 
 /**
  * WAL replay must keep the exact stored txs. Live proposal cuts the FIFO prefix
@@ -230,8 +188,8 @@ const fitLiveEntityProposal = async (
  */
 export const fitEntityProposalToWireBudget = async (
   params: EntityProposalWireBudgetParams,
-): Promise<{ txs: EntityTx[]; entityContext: EntityInfraContext; replayed: boolean }> => {
-  const { env, replica, jPrefixCertificate, usePersistedReplayContext } = params;
+): Promise<FittedProposal & { replayed: boolean }> => {
+  const { env, replica } = params;
   const requiredPrefixCount = params.requiredPrefixCount ?? 0;
   if (
     !Number.isSafeInteger(requiredPrefixCount) ||
@@ -246,25 +204,17 @@ export const fitEntityProposalToWireBudget = async (
   // still defer the mempool tail. Taking every current mempool tx here can
   // make live-head replica metadata diverge from the certified replay head.
   // An attempt without HTLC work reads State alone: replay derives the same context, also for an attempt that left no frame.
-  if (
-    usePersistedReplayContext && replayEntityContextsInstalled(env) && proposalNeedsHtlcInfra(replica.state, params.proposalTxs)
-  ) {
+  // The WAL journals one context per committed proposer frame, keyed by replica and height, for external inputs and
+  // for Runtime-derived account-work / immediate cross-J frames alike.
+  if (replayEntityContextsInstalled(env) && proposalNeedsHtlcInfra(replica.state, params.proposalTxs)) {
     const entityContext = await materializeEntityInfraContext(env, replica, params.proposalTxs, {
       usePersistedReplayContext: true,
     });
     return {
-      txs: fitTxsToPersistedWireContext(
-        env,
-        replica,
-        params.proposalTxs,
-        entityContext,
-        jPrefixCertificate,
-        params.wirePrefixMeter,
-        requiredPrefixCount,
-      ),
+      txs: await fitTxsToPersistedWireContext(params, entityContext, requiredPrefixCount),
       entityContext,
       replayed: true,
     };
   }
-  return fitLiveEntityProposal(params, requiredPrefixCount);
+  return { ...await fitLiveEntityProposal(params, requiredPrefixCount), replayed: false };
 };

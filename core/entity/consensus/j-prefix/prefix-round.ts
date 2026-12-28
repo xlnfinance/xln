@@ -1,3 +1,43 @@
+import { verifyAccountSignature } from '../../../account/crypto';
+import { shortHash, shortId } from '../../../support/logger';
+import {
+  assertFrameJPrefix,
+  buildJPrefixCertificate,
+  buildLocalJPrefixAttestation,
+  entityRequiresJPrefixCertificate,
+  getLocalJPrefixAttestableHeight,
+  hasCurrentRoundJPrefixAttestation,
+  hasDueLocalJPrefixAdvance,
+  hasPendingLocalJEvent,
+  hasSignedCurrentRoundJPrefixAttestation,
+  isCurrentJPrefixRound,
+  mergeJPrefixAttestations,
+} from '../../../jurisdiction/machine/history/j-prefix-consensus';
+import {
+  getJEventRangeValidationError,
+  getValidatorJContiguousThroughHeight,
+  pruneFinalizedValidatorJHistory,
+  recordValidatorJHistory,
+} from '../../../jurisdiction/machine/local-history';
+import { getEntityFrameJRangeBudgetError } from '../../../jurisdiction/machine/range-budget';
+import type { EntityTx } from '../../../types/entity-tx';
+import type { JPrefixAttestation, JPrefixCertificate } from '../../../types/jurisdiction-events';
+import type { EntityRuntimeContext } from '../../runtime-context';
+import type { EntityOutput, EntityReplica, EntityFrame } from '../../types';
+import { isEntityActiveLeader } from '../leader';
+import { expectedCommittedLeaderState } from '../leader/certificates';
+import { isSingleSignerEntity } from '../replica-validation';
+import {
+  deferEntityConsensusInput,
+  rejectEntityConsensusInput,
+  type ApplyEntityInputContext,
+  type ApplyEntityInputResult,
+} from '../input/types';
+import { entityLog } from '../entity-log';
+import { normalizeEntityRef } from '../../../support/boundary-guards';
+import { FailureDispositionError, retryFailure } from '../../../protocol/errors/failure-taxonomy';
+import { getFrameAuthorityState, getNextAuthority, isFrameOfOtherBoard } from '../authority/board-activation';
+
 /** Certified J-anchor corruption is typed halt_runtime at its source; never a peer reject. */
 const isRuntimeHalt = (error: unknown): boolean =>
   error instanceof FailureDispositionError && error.disposition === 'halt_runtime';
@@ -6,22 +46,19 @@ const getReplicaJRangeValidationError = (
   env: EntityRuntimeContext,
   replica: EntityReplica,
   txs: EntityTx[],
-  expectedProposerId?: string,
+  expectedProposerId: string,
 ): string | null => {
   try {
     const budgetError = getEntityFrameJRangeBudgetError(txs);
     if (budgetError) return budgetError;
     const authorityState = getFrameAuthorityState(env, replica.state, txs);
-    const activeProposerId =
-      expectedProposerId?.trim().toLowerCase() ||
-      getReplicaProposalLeader(getNextAuthority(env, replica).replica).activeValidatorId;
     for (const tx of txs) {
       if (tx.type !== 'j_event') continue;
       const error = getJEventRangeValidationError(
         authorityState,
         replica.jHistory,
         tx.data,
-        activeProposerId,
+        normalizeEntityRef(expectedProposerId),
         (signerId, digest, signature) => verifyAccountSignature(env, signerId, digest, signature),
       );
       // Both callers immediately verify the entire frame certificate, which
@@ -39,7 +76,7 @@ export const assertProposerJRangesMatchLocalHistory = (
   env: EntityRuntimeContext,
   replica: EntityReplica,
   txs: EntityTx[],
-  expectedProposerId?: string,
+  expectedProposerId: string,
 ): void => {
   const error = getReplicaJRangeValidationError(env, replica, txs, expectedProposerId);
   if (error) throw new Error(`ENTITY_PROPOSER_J_RANGE_INVALID:${error}`);
@@ -91,10 +128,11 @@ const getFrameJPrefixValidationError = (
 export const validateFrameJRange = (
   context: ApplyEntityInputContext,
   frame: EntityFrame,
-  expectedProposerId: string,
   stage: 'PROPOSAL' | 'RELAY' | 'COMMIT',
 ): ApplyEntityInputResult | null => {
   const { env, workingReplica } = context;
+  const authorityBase = getFrameAuthorityState(env, workingReplica.state, frame.txs, frame.height);
+  const expectedProposerId = expectedCommittedLeaderState(authorityBase, frame).activeValidatorId;
   const blocks = frame.txs.flatMap(tx => tx.type === 'j_event' ? tx.data.blocks : []);
   if (stage !== 'COMMIT' && isFrameOfOtherBoard(env, workingReplica, blocks)) {
     return rejectEntityConsensusInput(context, `${stage}_OTHER_BOARD`);
@@ -167,12 +205,6 @@ export const pruneReplicaFinalizedJHistory = (replica: EntityReplica): void => {
   else delete replica.jHistory;
 };
 
-const clearCommittedJPrefixRound = (replica: EntityReplica): void => {
-  if (replica.jPrefixRound && replica.jPrefixRound.targetEntityHeight <= replica.state.height) {
-    delete replica.jPrefixRound;
-  }
-};
-
 export const projectCommittedJPrefixRound = (
   round: EntityReplica['jPrefixRound'],
   state: EntityReplica['state'],
@@ -194,21 +226,43 @@ export const projectCommittedJPrefixRound = (
   };
 };
 
-const broadcastJPrefixAttestation = (
+/** Send this seat's own vote to every other seat of the board that counts it. */
+export const broadcastLocalJPrefixAttestation = (
   replica: EntityReplica,
-  authorityState: EntityReplica['state'],
-  sourceValidatorId: string,
-  attestation: NonNullable<ReturnType<typeof buildLocalJPrefixAttestation>>,
+  { config }: EntityReplica['state'],
+  attestation: JPrefixAttestation,
   entityOutbox: EntityOutput[],
 ): void => {
-  for (const validatorId of authorityState.config.validators) {
-    if (validatorId.trim().toLowerCase() === sourceValidatorId) continue;
+  const localId = normalizeEntityRef(replica.signerId);
+  for (const signerId of config.validators) {
+    if (normalizeEntityRef(signerId) === localId) continue;
     entityOutbox.push({
       entityId: replica.entityId,
-      signerId: validatorId,
-      jPrefixAttestations: new Map([[sourceValidatorId, structuredClone(attestation)]]),
+      signerId,
+      jPrefixAttestations: new Map([[localId, structuredClone(attestation)]]),
     });
   }
+};
+
+/** Has this seat voted in the open round? The vote of a single signer needs no signature. */
+export const hasLocalJPrefixVote = (replica: EntityReplica): boolean =>
+  isSingleSignerEntity(replica.state)
+    ? hasCurrentRoundJPrefixAttestation(replica)
+    : hasSignedCurrentRoundJPrefixAttestation(replica);
+
+const castLocalJPrefixVote = (
+  env: EntityRuntimeContext,
+  replica: EntityReplica,
+  authorityState: EntityReplica['state'],
+  round: EntityReplica['jPrefixRound'],
+  attestation: JPrefixAttestation,
+  entityOutbox: EntityOutput[],
+): true => {
+  const vote = new Map([[normalizeEntityRef(replica.signerId), attestation]]);
+  replica.jPrefixRound = mergeJPrefixAttestations(env, authorityState, round, vote);
+  replica.lastConsensusProgressAt = env.state.timestamp;
+  broadcastLocalJPrefixAttestation(replica, authorityState, attestation, entityOutbox);
+  return true;
 };
 
 /** One vote of an incoming seat, exactly through the activation of its board. */
@@ -219,19 +273,10 @@ const attestActivation = (
   activationHeight: number,
   entityOutbox: EntityOutput[],
 ): boolean => {
-  const signerId = replica.signerId.trim().toLowerCase();
   if (replica.proposal || replica.lockedFrame || hasSignedCurrentRoundJPrefixAttestation(authorityReplica)) return false;
   const attestation = buildLocalJPrefixAttestation(env, authorityReplica, replica.jHistory, activationHeight);
   if (!attestation) return false;
-  replica.jPrefixRound = mergeJPrefixAttestations(
-    env,
-    authorityReplica.state,
-    replica.jPrefixRound,
-    new Map([[signerId, attestation]]),
-  );
-  replica.lastConsensusProgressAt = env.state.timestamp;
-  broadcastJPrefixAttestation(replica, authorityReplica.state, signerId, attestation, entityOutbox);
-  return true;
+  return castLocalJPrefixVote(env, replica, authorityReplica.state, replica.jPrefixRound, attestation, entityOutbox);
 };
 
 export const ensureLocalJPrefixAttestation = (
@@ -245,11 +290,7 @@ export const ensureLocalJPrefixAttestation = (
   if (activationHeight !== null) {
     return attestActivation(env, replica, authorityReplica, activationHeight, entityOutbox);
   }
-  const singleSigner = isSingleSignerEntity(replica.state);
-  if (singleSigner ? hasCurrentRoundJPrefixAttestation(replica) : hasSignedCurrentRoundJPrefixAttestation(replica)) {
-    return false;
-  }
-  if (replica.proposal || replica.lockedFrame) return false;
+  if (hasLocalJPrefixVote(replica) || replica.proposal || replica.lockedFrame) return false;
   if (
     !force &&
     !entityRequiresJPrefixCertificate(replica.state) &&
@@ -278,18 +319,14 @@ export const ensureLocalJPrefixAttestation = (
   if (!attestation) {
     throw new Error(`J_PREFIX_LOCAL_ATTESTATION_MISSING:${replica.entityId}:${history.scannedThroughHeight}`);
   }
-  const sourceValidatorId = replica.signerId.trim().toLowerCase();
   // A signed vote of a multi-signer board is immutable for its round, and returned above. Only a
   // single signer replaces its own vote, when its local history changed below the voted height.
   const existing = isCurrentJPrefixRound(replica) ? replica.jPrefixRound : undefined;
   const mergeBase = existing && {
     ...existing,
-    attestations: new Map([...existing.attestations.entries()].filter(([signer]) => signer !== sourceValidatorId)),
+    attestations: new Map([...existing.attestations].filter(([signer]) => signer !== normalizeEntityRef(replica.signerId))),
   };
-  replica.jPrefixRound = mergeJPrefixAttestations(env, replica.state, mergeBase, new Map([[sourceValidatorId, attestation]]));
-  replica.lastConsensusProgressAt = env.state.timestamp;
-  broadcastJPrefixAttestation(replica, replica.state, sourceValidatorId, attestation, entityOutbox);
-  return true;
+  return castLocalJPrefixVote(env, replica, replica.state, mergeBase, attestation, entityOutbox);
 };
 
 /**
@@ -303,12 +340,12 @@ export const ensureLocalJPrefixAttestation = (
  * An empty suffix remains local and is certified by the next real Entity frame
  * instead of creating one itself.
  */
-const advanceLocalJPrefixRoundAfterCommit = (
+export const advanceLocalJPrefixRoundAfterCommit = (
   env: EntityRuntimeContext,
   replica: EntityReplica,
   entityOutbox: EntityOutput[],
 ): void => {
-  clearCommittedJPrefixRound(replica);
+  if (replica.jPrefixRound && replica.jPrefixRound.targetEntityHeight <= replica.state.height) delete replica.jPrefixRound;
   const { replica: authorityReplica, activationHeight } = getNextAuthority(env, replica);
   if (activationHeight === null && !hasDueLocalJPrefixAdvance(replica.state, replica.jHistory)) return;
   if (!ensureLocalJPrefixAttestation(env, replica, entityOutbox, false)) return;
@@ -324,48 +361,3 @@ const advanceLocalJPrefixRoundAfterCommit = (
     entityOutbox.push({ entityId: replica.entityId, signerId: replica.signerId, entityTxs: [] });
   }
 };
-
-export const runLocalPostCommitHooks = async (
-  env: EntityRuntimeContext,
-  replica: EntityReplica,
-  entityOutbox: EntityOutput[],
-): Promise<void> => {
-  advanceLocalJPrefixRoundAfterCommit(env, replica, entityOutbox);
-};
-import { verifyAccountSignature } from '../../../account/crypto';
-import { shortHash, shortId } from '../../../support/logger';
-import {
-  assertFrameJPrefix,
-  buildJPrefixCertificate,
-  buildLocalJPrefixAttestation,
-  entityRequiresJPrefixCertificate,
-  getLocalJPrefixAttestableHeight,
-  hasCurrentRoundJPrefixAttestation,
-  hasDueLocalJPrefixAdvance,
-  hasPendingLocalJEvent,
-  hasSignedCurrentRoundJPrefixAttestation,
-  isCurrentJPrefixRound,
-  mergeJPrefixAttestations,
-} from '../../../jurisdiction/machine/history/j-prefix-consensus';
-import {
-  getJEventRangeValidationError,
-  getValidatorJContiguousThroughHeight,
-  pruneFinalizedValidatorJHistory,
-  recordValidatorJHistory,
-} from '../../../jurisdiction/machine/local-history';
-import { getEntityFrameJRangeBudgetError } from '../../../jurisdiction/machine/range-budget';
-import type { EntityTx } from '../../../types/entity-tx';
-import type { JPrefixCertificate } from '../../../types/jurisdiction-events';
-import type { EntityRuntimeContext } from '../../runtime-context';
-import type { EntityOutput, EntityReplica, EntityFrame } from '../../types';
-import { getReplicaProposalLeader, isEntityActiveLeader } from '../leader';
-import { isSingleSignerEntity } from '../replica-validation';
-import {
-  deferEntityConsensusInput,
-  rejectEntityConsensusInput,
-  type ApplyEntityInputContext,
-  type ApplyEntityInputResult,
-} from '../input/types';
-import { entityLog } from '../entity-log';
-import { FailureDispositionError, retryFailure } from '../../../protocol/errors/failure-taxonomy';
-import { getFrameAuthorityState, getNextAuthority, isFrameOfOtherBoard } from '../authority/board-activation';

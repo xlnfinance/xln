@@ -33,7 +33,6 @@ export const applyEntityAccountTx = async (
   byLeft: boolean,
   timestamp: number,
   consensusContext?: ReturnType<typeof createAccountConsensusContext>,
-  isValidation = false,
   counterpartyCertifiedBoardHash?: string,
 ) => {
   const base = state.accounts.get(counterpartyId);
@@ -45,9 +44,7 @@ export const applyEntityAccountTx = async (
     byLeft,
     timestamp,
     0,
-    isValidation,
-    consensusContext,
-    counterpartyCertifiedBoardHash,
+    { consensusContext, counterpartyCertifiedBoardHash },
   );
   if (!result.ok) {
     discardAccountTransition(owner);
@@ -143,7 +140,7 @@ export const commitHankoStep = async (
     expect((await applyEntityAccountTx(state, counterparty, signed, sourceIsLeft, timestamp, context)).ok).toBe(true);
     const account = writableAccount(state, counterparty);
     const frame = { ...account.currentFrame, height: 1, timestamp, accountTxs: [signed] };
-    await processCommittedSettlementTransitionFollowup(account, signed, frame, sourceIsLeft, counterparty, state, env);
+    processCommittedSettlementTransitionFollowup(account, signed, frame, sourceIsLeft, counterparty, state, env);
   }
   return { data: signed.data, signs: hashesToSign.map(({ type }) => type) };
 };

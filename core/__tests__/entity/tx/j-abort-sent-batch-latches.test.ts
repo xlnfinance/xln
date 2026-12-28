@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { describe, expect, test } from 'bun:test';
 
 import { handleJAbortSentBatch } from '../../../entity/tx/handlers/j-batch/j-abort-sent-batch';
@@ -50,11 +51,7 @@ const abortState = () => {
 
 describe('j_abort_sent_batch R2C latches', () => {
   test('requeue keeps submittedAt so the scheduler cannot draft a duplicate R2C', async () => {
-    const result = await handleJAbortSentBatch(
-      abortState(),
-      { type: 'j_abort_sent_batch', data: { requeueToCurrent: true, reason: 'stale' } },
-      createEmptyEnv('abort-requeue-latch'),
-    );
+    const result = await handleJAbortSentBatch(createEntityFrameCandidateState(abortState()), { type: 'j_abort_sent_batch', data: { requeueToCurrent: true, reason: 'stale' } }, createEmptyEnv('abort-requeue-latch'));
     const account = result.newState.accounts.get(RIGHT)!;
     expect(account.shadow.rebalance.submittedAtByToken.get(1)).toBe(123);
     expect(result.newState.jBatchState?.recoveryBatches?.[0]?.reserveToCollateral).toEqual([{
@@ -65,11 +62,7 @@ describe('j_abort_sent_batch R2C latches', () => {
   });
 
   test('drop releases only the aborted R2C token latch', async () => {
-    const result = await handleJAbortSentBatch(
-      abortState(),
-      { type: 'j_abort_sent_batch', data: { requeueToCurrent: false, reason: 'drop' } },
-      createEmptyEnv('abort-drop-latch'),
-    );
+    const result = await handleJAbortSentBatch(createEntityFrameCandidateState(abortState()), { type: 'j_abort_sent_batch', data: { requeueToCurrent: false, reason: 'drop' } }, createEmptyEnv('abort-drop-latch'));
     const account = result.newState.accounts.get(RIGHT)!;
     expect(account.shadow.rebalance.submittedAtByToken.get(1)).toBeUndefined();
     expect(account.shadow.rebalance.submittedAtByToken.get(2)).toBe(456);

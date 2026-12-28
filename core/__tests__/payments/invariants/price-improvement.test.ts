@@ -214,7 +214,7 @@ describe('price improvement', () => {
         giveAmount: executionQuoteAmount, wantAmount: executionBaseAmount, cancelRemainder: true,
       });
 
-      const resolveResult = await handleSwapResolve(accountMachine, accountTx, false, 1);
+      const resolveResult = await handleSwapResolve(accountMachine, accountTx, false);
       expect(resolveResult.ok).toBe(true);
       expect(accountMachine.state.swapOffers.has(offerId)).toBe(false);
       // Settlement uses exact quote spent, not limit quote plus bonus leg.
@@ -255,7 +255,7 @@ describe('price improvement', () => {
         giveAmount: executionBaseAmount, wantAmount: executionQuoteAmount, cancelRemainder: true,
       });
 
-      const resolveResult = await handleSwapResolve(accountMachine, accountTx, false, 1);
+      const resolveResult = await handleSwapResolve(accountMachine, accountTx, false);
       expect(resolveResult.ok).toBe(true);
       expect(accountMachine.state.swapOffers.has(offerId)).toBe(false);
       // Settlement uses exact execution proceeds, not proceeds plus bonus leg.
@@ -287,7 +287,7 @@ describe('price improvement', () => {
         giveAmount: executionBaseAmount, wantAmount: executionQuoteAmount, cancelRemainder: true,
       });
 
-      const resolveResult = await handleSwapResolve(accountMachine, accountTx, false, 1);
+      const resolveResult = await handleSwapResolve(accountMachine, accountTx, false);
       expect(resolveResult.ok).toBe(false);
       expect(accountTxFailureMessage(resolveResult)).toContain('Counterparty insufficient capacity');
     });
@@ -313,7 +313,7 @@ describe('price improvement', () => {
         giveAmount, wantAmount, cancelRemainder: true,
       });
 
-      const resolveResult = await handleSwapResolve(accountMachine, accountTx, false, 1);
+      const resolveResult = await handleSwapResolve(accountMachine, accountTx, false);
       expect(resolveResult.ok).toBe(false);
       expect(accountTxFailureMessage(resolveResult)).toContain('Hold underflow');
       expect(accountMachine.state.swapOffers.has(offerId)).toBe(true);

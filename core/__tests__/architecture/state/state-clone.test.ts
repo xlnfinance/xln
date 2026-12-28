@@ -499,13 +499,6 @@ describe('state cloning', () => {
       throw new Error('TEST_ENTITY_INPUT_INGRESS_REJECTED');
     }
 
-    // Every ingress origin binds the height-keyed persisted context: the WAL
-    // journals one context per committed proposer frame for external inputs
-    // and Runtime-derived account-work / cross-J frames alike.
-    expect(externalIngress.context.usePersistedReplayContext).toBe(true);
-    expect(crossJurisdictionIngress.context.usePersistedReplayContext).toBe(true);
-    expect(accountWorkIngress.context.usePersistedReplayContext).toBe(true);
-
     const persisted = await materializeEntityInfraContext(env, replica, [], {
       usePersistedReplayContext: false,
     });

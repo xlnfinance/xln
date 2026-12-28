@@ -3,11 +3,9 @@ import { createStructuredLogger } from '../../../support/logger';
 import { safeStringify } from '../../../protocol/serialization';
 import {
   computeAccountCommitmentSectionDetail,
-  computeAccountCommitmentSectionDetailCold,
   computeAccountStateRoot,
   computeAccountStateRootCold,
   computeAccountStateSectionHashes,
-  computeAccountStateSectionHashesCold,
 } from '../../commitment/state-root';
 
 const commitLog = createStructuredLogger('account.commit');
@@ -43,9 +41,9 @@ export const assertLiveCommitMatchesFrame = (
     incrementalRoot,
     coldRoot,
     incrementalSectionHashes: computeAccountStateSectionHashes(account.state),
-    coldSectionHashes: computeAccountStateSectionHashesCold(account.state),
+    coldSectionHashes: computeAccountStateSectionHashes(account.state, true),
     incrementalCommitments: computeAccountCommitmentSectionDetail(account.state),
-    coldCommitments: computeAccountCommitmentSectionDetailCold(account.state),
+    coldCommitments: computeAccountCommitmentSectionDetail(account.state, true),
     pendingFrameTxTypes: account.pendingFrame?.accountTxs.map(tx => tx.type) ?? [],
     commitmentEntryCounts: {
       locks: account.state.locks.size,

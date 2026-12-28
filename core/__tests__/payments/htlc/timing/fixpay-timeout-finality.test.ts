@@ -1,9 +1,10 @@
+import { createEntityFrameCandidateState } from '../../../../entity/state-clone';
 import { collectDerivedDeadlines } from '../../../../entity/scheduler/derived-deadlines';
 import { handleProcessHtlcTimeoutsEntityTx } from '../../../../entity/tx/handlers/htlc/direct';
 import { expect, test } from 'bun:test';
 import { makeAccount, makeState, makeJurisdiction, entity, openWritableEntityAccounts } from '../../../helpers/cross-j';
 import { createEmptyEnv } from '../../../../runtime';
-import { prepareAccountConsensusRun } from '../../../../entity/tx/handlers/account/input-phases';
+import { accountInputSecurityContext } from '../../../../entity/tx/handlers/account/input-phases';
 import { PersistentAccountStateMap } from '../../../../account/state/persistent-state-map';
 import { createAccountConsensusContext } from '../../../../entity/account/account-consensus-context';
 import { proposeAccountFrame } from '../../../../account/consensus';
@@ -55,6 +56,8 @@ function fixture(finalizedHeight: number, revealed = false, outboundLive = true)
     env: createEmptyEnv('fixpay-2'),
     state,
     account: inbound,
+    counterpartyId: alice,
+    options: {},
     input: {
       kind: 'ack_frame',
       fromEntityId: alice,
@@ -72,7 +75,7 @@ function fixture(finalizedHeight: number, revealed = false, outboundLive = true)
       },
     },
   };
-  return { state, run: () => prepareAccountConsensusRun(context as never) };
+  return { state, run: () => accountInputSecurityContext(context as never) };
 }
 
 test.each([100, 110])('fixpay-2 T+120 refund waits while T+109 reveal may be unfinalized at height %s', height => {
@@ -91,17 +94,17 @@ test('fixpay-2 the local scheduler cannot refund the same unsafe inbound lock', 
       d => d.type === 'htlc_timeout' && d.data.accountId === alice,
     ),
   ).toHaveLength(0);
-  const unsafe = handleProcessHtlcTimeoutsEntityTx(state, {
+  const unsafe = handleProcessHtlcTimeoutsEntityTx(createEntityFrameCandidateState(state), {
     type: 'processHtlcTimeouts',
     data: { expiredLocks: [{ accountId: alice, lockId: hashlock }] },
-  });
+  }, createEmptyEnv('fixpay-timeouts'), { bookIntentSlot: createBookIntentProgram().openSlot() });
   expect(unsafe.accountTxs).toHaveLength(0);
   const { state: covered } = fixture(111, false, false);
   expect(
-    handleProcessHtlcTimeoutsEntityTx(covered, {
+    handleProcessHtlcTimeoutsEntityTx(createEntityFrameCandidateState(covered), {
       type: 'processHtlcTimeouts',
       data: { expiredLocks: [{ accountId: alice, lockId: hashlock }] },
-    }).accountTxs,
+    }, createEmptyEnv('fixpay-timeouts'), { bookIntentSlot: createBookIntentProgram().openSlot() }).accountTxs,
   ).toHaveLength(1);
 });
 
@@ -145,6 +148,6 @@ test.each([true, false])('fixpay-2 lost outbound ACK guards only the matching lo
   if (!matches) { expect(run).not.toThrow(); return; }
   expect(run).toThrow('HTLC_INBOUND_TIMEOUT_AWAITING_DOWNSTREAM_RESOLUTION');
   expect(collectDerivedDeadlines(state).filter(d => d.type === 'htlc_timeout')).toEqual([]);
-  expect(handleProcessHtlcTimeoutsEntityTx(state, { type: 'processHtlcTimeouts',
-    data: { expiredLocks: [{ accountId: alice, lockId: hashlock }] } }).accountTxs).toEqual([]);
+  expect(handleProcessHtlcTimeoutsEntityTx(createEntityFrameCandidateState(state), { type: 'processHtlcTimeouts',
+    data: { expiredLocks: [{ accountId: alice, lockId: hashlock }] } }, createEmptyEnv('fixpay-timeouts'), { bookIntentSlot: createBookIntentProgram().openSlot() }).accountTxs).toEqual([]);
 });

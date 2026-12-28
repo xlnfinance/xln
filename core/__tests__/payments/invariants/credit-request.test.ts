@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { asTokenId } from '../../../protocol/units';
 import { describe, expect, test } from 'bun:test';
 
@@ -107,7 +108,7 @@ const frame = (tx: AccountTx): AccountFrame => ({
 /** Commit one frame on the hub replica, then run its committed follow-ups. */
 const commitOnHub = async (state: EntityState, tx: AccountTx, byLeft: boolean): Promise<AccountTxTarget[]> => {
   const transition = beginAccountTransition(state.accounts.get(USER)!);
-  const result = await applyAccountTx(accountTransitionView(transition), tx, byLeft, 2_000, 0, false);
+  const result = await applyAccountTx(accountTransitionView(transition), tx, byLeft, 2_000, 0);
   expect(result.ok, result.ok ? undefined : result.rejection.message).toBe(true);
   state.accounts = state.accounts.updated(USER, commitAccountTransition(transition).account);
   const followups: AccountTxTarget[] = [];
@@ -169,7 +170,7 @@ describe('committed credit_request hub follow-up', () => {
       amount: 25n * WHOLE, createdAt: 1_000, status: 'open', reason: '',
     } as const;
     expect(openLendingRequests(state.lending)).toEqual([waiting]);
-    const grant = (from: EntityState, amount: bigint) => handleExtendCreditEntityTx(from, {
+    const grant = (from: EntityState, amount: bigint) => handleExtendCreditEntityTx(createEntityFrameCandidateState(from), {
       type: 'extendCredit', data: { counterpartyEntityId: USER, tokenId: USDC, amount },
     });
     expect(openLendingRequests(grant(state, 24n * WHOLE).newState.lending)).toEqual([waiting]);
@@ -209,12 +210,12 @@ describe('committed credit_request hub follow-up', () => {
 describe('requestCredit EntityTx', () => {
   test('admits the local credit_request with the requester bound to this entity', () => {
     const state = { ...makeState(false), entityId: USER, accounts: PersistentEntityAccountMap.empty(USER, computeEntityAccountValueHash).updated(HUB, makeAccount()) };
-    const result = handleRequestCreditEntityTx(state, {
+    const result = handleRequestCreditEntityTx(createEntityFrameCandidateState(state), {
       type: 'requestCredit',
       data: { counterpartyEntityId: HUB, tokenId: USDC, amount: 25n * WHOLE, requestId: REQUEST_ID },
     });
     expect(result.accountTxs).toEqual([{ accountId: HUB, tx: request(25n * WHOLE) }]);
-    expect(() => handleRequestCreditEntityTx(state, {
+    expect(() => handleRequestCreditEntityTx(createEntityFrameCandidateState(state), {
       type: 'requestCredit',
       data: { counterpartyEntityId: OUTSIDER, tokenId: USDC, amount: 1n, requestId: REQUEST_ID },
     })).toThrow('CREDIT_REQUEST_ACCOUNT_MISSING');

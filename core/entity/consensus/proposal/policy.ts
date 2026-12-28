@@ -9,15 +9,13 @@ import {
 import { getEntityConfigBoardHash } from '../../../hanko/signing';
 import { getCertifiedBoardNodeStore, resolveObserverCertifiedBoardRecord } from '../../../jurisdiction/machine/board-registry';
 import { selectEntityTxsWithinJRangeBudget } from '../../../jurisdiction/machine/range-budget';
+import type { AccountReplica } from '../../../types/account';
 import type { EntityTx } from '../../../types/entity-tx';
 import { findAccountKey } from '../../tx/account-key';
 import type { EntityRuntimeContext } from '../../runtime-context';
 import type { EntityState, EntityFrame } from '../../types';
 import { selectCrossJCommitPhaseTxs } from '../../transition/cross-j-proposer-materialization';
-import {
-  selectEntityFrameTxByteBudgetWithMeter,
-  type EntityFrameWirePrefixMeter,
-} from '../frame';
+import { selectEntityFrameTxsWithinByteBudget } from '../frame';
 import {
   verifyEntityLeaderCertificate,
   verifyEntityRelayCertificate,
@@ -27,32 +25,32 @@ import { resolveEntityProposalTimestamp } from './clock';
 
 const FOUNDATION_ENTITY_ID = `0x${'0'.repeat(63)}1`;
 
-const getSelfAuthorityTargetFromJRange = (
-  tx: Extract<EntityTx, { type: 'j_event' }>,
-  entityId: string,
-): string | null => {
-  const normalizedEntityId = entityId.toLowerCase();
-  let target: string | null = null;
-  for (const block of tx.data.blocks) {
-    for (const event of block.events) {
-      if (event.type === 'FoundationBootstrapped' && normalizedEntityId === FOUNDATION_ENTITY_ID) {
-        target = event.data.boardHash.toLowerCase();
-      } else if (
-        (event.type === 'EntityRegistered' || event.type === 'BoardActivated') &&
-        event.data.entityId.toLowerCase() === normalizedEntityId
-      ) {
-        target = (event.type === 'EntityRegistered' ? event.data.boardHash : event.data.newBoardHash).toLowerCase();
-      }
-    }
-  }
-  return target;
-};
+type JEventTx = Extract<EntityTx, { type: 'j_event' }>;
+
+/** Each certified board that the J range installs, in event order. */
+const boardChangesOf = (tx: JEventTx): { entityId: string; boardHash: string }[] =>
+  tx.data.blocks.flatMap(block => block.events.flatMap(event =>
+    event.type === 'FoundationBootstrapped' ? [{ entityId: FOUNDATION_ENTITY_ID, boardHash: event.data.boardHash }]
+    : event.type === 'EntityRegistered' ? [{ entityId: event.data.entityId.toLowerCase(), boardHash: event.data.boardHash }]
+    : event.type === 'BoardActivated' ? [{ entityId: event.data.entityId.toLowerCase(), boardHash: event.data.newBoardHash }]
+    : []));
+
+const getSelfAuthorityTargetFromJRange = (tx: JEventTx, entityId: string): string | undefined =>
+  boardChangesOf(tx).filter(change => change.entityId === entityId.toLowerCase()).at(-1)?.boardHash.toLowerCase();
 
 /** Nested Entity transactions a frame applies through the same reducers. */
 const nestedEntityTxs = (tx: EntityTx): readonly EntityTx[] =>
   tx.type === 'runtimeOutput' ? tx.data.entityTxs
   : tx.type === 'entityCommand' ? tx.data.txs
   : [];
+
+/** The same, and the transactions of the board draft that this one opens or supports. */
+const nestedOrApprovedTxs = ({ proposals }: Pick<EntityState, 'proposals'>, tx: EntityTx): readonly EntityTx[] => {
+  const action = tx.type === 'propose' ? tx.data.action
+    : tx.type === 'vote' && tx.data.choice === 'yes' ? proposals.get(tx.data.proposalId)?.action
+    : undefined;
+  return action?.type === 'entity_transaction' ? action.data.txs : nestedEntityTxs(tx);
+};
 
 /**
  * Counterparty board transitions this transaction list introduces.
@@ -69,27 +67,13 @@ const collectCounterpartyBoardTransitions = (
   activated: Set<string>,
 ): void => {
   for (const tx of txs) {
-    if (tx.type === 'j_anchor') {
-      for (const record of tx.data.values.boardRecords) {
-        const target = record.entityId.toLowerCase();
-        if (target !== entityId) activated.add(target);
-      }
-      continue;
-    }
-    if (tx.type !== 'j_event') {
+    if (tx.type !== 'j_anchor' && tx.type !== 'j_event') {
       collectCounterpartyBoardTransitions(nestedEntityTxs(tx), entityId, activated);
       continue;
     }
-    for (const block of tx.data.blocks) {
-      for (const event of block.events) {
-        const target =
-          event.type === 'BoardActivated' || event.type === 'EntityRegistered'
-            ? event.data.entityId.toLowerCase()
-            : event.type === 'FoundationBootstrapped'
-              ? FOUNDATION_ENTITY_ID
-              : null;
-        if (target && target !== entityId) activated.add(target);
-      }
+    for (const changed of tx.type === 'j_anchor' ? tx.data.values.boardRecords : boardChangesOf(tx)) {
+      const target = changed.entityId.toLowerCase();
+      if (target !== entityId) activated.add(target);
     }
   }
 };
@@ -107,6 +91,16 @@ const findConflictingAccountInput = (
     if (conflict) return conflict;
   }
   return null;
+};
+
+/** For each transaction, the counterparty whose board these transactions change and whose row it carries. */
+const boardActivationConflictsIn = (
+  entityId: string,
+  txs: readonly EntityTx[],
+): (tx: EntityTx) => string | null => {
+  const activated = new Set<string>();
+  collectCounterpartyBoardTransitions(txs, entityId.toLowerCase(), activated);
+  return tx => activated.size === 0 ? null : findConflictingAccountInput(tx, activated);
 };
 
 /**
@@ -134,11 +128,9 @@ export const findCounterpartyBoardActivationConflict = (
   entityId: string,
   txs: readonly EntityTx[],
 ): string | null => {
-  const activated = new Set<string>();
-  collectCounterpartyBoardTransitions(txs, entityId.toLowerCase(), activated);
-  if (activated.size === 0) return null;
+  const conflictOf = boardActivationConflictsIn(entityId, txs);
   for (const tx of txs) {
-    const conflict = findConflictingAccountInput(tx, activated);
+    const conflict = conflictOf(tx);
     if (conflict) return conflict;
   }
   return null;
@@ -154,44 +146,8 @@ export const withoutCounterpartyBoardActivationConflicts = (
   entityId: string,
   txs: EntityTx[],
 ): EntityTx[] => {
-  const activated = new Set<string>();
-  collectCounterpartyBoardTransitions(txs, entityId.toLowerCase(), activated);
-  if (activated.size === 0) return txs;
-  return txs.filter(tx => !findConflictingAccountInput(tx, activated));
-};
-
-const collectCreditPolicyCounterpartiesFromEntityTx = (
-  state: Pick<EntityState, 'proposals'>,
-  tx: EntityTx,
-  out: Set<string>,
-): void => {
-  if (tx.type === 'setAccountCreditPolicy') {
-    const counterparty = String(tx.data.counterpartyEntityId ?? '').trim().toLowerCase();
-    if (counterparty) out.add(counterparty);
-    return;
-  }
-  if (tx.type === 'entityCommand') {
-    for (const nested of tx.data.txs) collectCreditPolicyCounterpartiesFromEntityTx(state, nested, out);
-    return;
-  }
-  if (tx.type === 'runtimeOutput') {
-    for (const nested of tx.data.entityTxs) collectCreditPolicyCounterpartiesFromEntityTx(state, nested, out);
-    return;
-  }
-  if (tx.type === 'propose' && tx.data.action.type === 'entity_transaction') {
-    for (const nested of tx.data.action.data.txs) {
-      collectCreditPolicyCounterpartiesFromEntityTx(state, nested, out);
-    }
-    return;
-  }
-  if (tx.type === 'vote' && tx.data.choice === 'yes') {
-    const proposal = state.proposals.get(tx.data.proposalId);
-    if (proposal?.action.type === 'entity_transaction') {
-      for (const nested of proposal.action.data.txs) {
-        collectCreditPolicyCounterpartiesFromEntityTx(state, nested, out);
-      }
-    }
-  }
+  const conflictOf = boardActivationConflictsIn(entityId, txs);
+  return txs.filter(tx => !conflictOf(tx));
 };
 
 const findCreditPolicyConflictInSequence = (
@@ -203,32 +159,13 @@ const findCreditPolicyConflictInSequence = (
     if (tx.type === 'accountInput') {
       const from = tx.data.fromEntityId.toLowerCase();
       if (updated.has(from)) return from;
-      continue;
-    }
-    if (tx.type === 'entityCommand') {
-      const conflict = findCreditPolicyConflictInSequence(state, tx.data.txs, updated);
+    } else if (tx.type === 'setAccountCreditPolicy') {
+      const counterparty = String(tx.data.counterpartyEntityId ?? '').trim().toLowerCase();
+      if (counterparty) updated.add(counterparty);
+    } else {
+      const conflict = findCreditPolicyConflictInSequence(state, nestedOrApprovedTxs(state, tx), updated);
       if (conflict) return conflict;
-      continue;
     }
-    if (tx.type === 'runtimeOutput') {
-      const conflict = findCreditPolicyConflictInSequence(state, tx.data.entityTxs, updated);
-      if (conflict) return conflict;
-      continue;
-    }
-    if (tx.type === 'propose' && tx.data.action.type === 'entity_transaction') {
-      const conflict = findCreditPolicyConflictInSequence(state, tx.data.action.data.txs, updated);
-      if (conflict) return conflict;
-      continue;
-    }
-    if (tx.type === 'vote' && tx.data.choice === 'yes') {
-      const proposal = state.proposals.get(tx.data.proposalId);
-      if (proposal?.action.type === 'entity_transaction') {
-        const conflict = findCreditPolicyConflictInSequence(state, proposal.action.data.txs, updated);
-        if (conflict) return conflict;
-      }
-      continue;
-    }
-    collectCreditPolicyCounterpartiesFromEntityTx(state, tx, updated);
   }
   return null;
 };
@@ -264,7 +201,6 @@ export type ProposableEntityTxSelection = {
   txs: EntityTx[];
   currentAuthorityReady: boolean;
   reason?: string;
-  wirePrefixMeter?: EntityFrameWirePrefixMeter;
   nextHoldRetryAt?: number;
 };
 
@@ -324,44 +260,23 @@ const commandAuthorLaneKey = (tx: EntityTx): string | null =>
     ? `${tx.data.boardHash}:${tx.data.boardEpoch}:${tx.data.authorSignerId}`.toLowerCase()
     : null;
 
-const collectLeafPaymentDebit = (
-  tx: EntityTx,
-  summary: TxPaymentDebitSummary,
-): void => {
-  if (tx.type === 'directPayment') {
-    const nextHop = tx.data.route?.[1];
-    // A command without its debit is refused by its handler and reserves nothing.
-    const debit = tx.data.deliveryMode === 'trusted' ? tx.data.senderAmount : tx.data.amount;
-    if (typeof nextHop === 'string' && nextHop && typeof debit === 'bigint' && debit > 0n) {
-      addPaymentDebit(summary.totals, nextHop, tx.data.tokenId, debit);
-    }
-    return;
-  }
-  if (tx.type === 'htlcPayment') {
-    const nextHop = tx.data.route?.[1];
-    if (typeof nextHop !== 'string' || !nextHop) return;
-    const amount = resolveHtlcDebitCeiling(tx);
-    if (amount === 'unfundable') {
-      summary.hasUnfundableLeg = true;
-      return;
-    }
-    if (amount !== undefined && amount > 0n) addPaymentDebit(summary.totals, nextHop, tx.data.tokenId, amount);
-    return;
-  }
-  for (const nested of nestedEntityTxs(tx)) {
-    collectLeafPaymentDebit(nested, summary);
-  }
-};
-
-const collectTxPaymentDebits = (
-  effectiveTxs: readonly EntityTx[],
+const collectPaymentDebits = (
+  txs: readonly EntityTx[],
+  summary: TxPaymentDebitSummary = { totals: new Map(), hasUnfundableLeg: false },
 ): TxPaymentDebitSummary => {
-  const summary: TxPaymentDebitSummary = {
-    totals: new Map<string, PaymentDebitEstimate>(),
-    hasUnfundableLeg: false,
-  };
-  for (const effective of effectiveTxs) {
-    collectLeafPaymentDebit(effective, summary);
+  for (const tx of txs) {
+    if (tx.type !== 'directPayment' && tx.type !== 'htlcPayment') {
+      collectPaymentDebits(nestedEntityTxs(tx), summary);
+      continue;
+    }
+    const nextHop = tx.data.route?.[1];
+    if (typeof nextHop !== 'string' || !nextHop) continue;
+    // A command without its debit is refused by its handler and reserves nothing.
+    const debit = tx.type === 'htlcPayment' ? resolveHtlcDebitCeiling(tx)
+      : tx.data.deliveryMode === 'trusted' ? tx.data.senderAmount
+      : tx.data.amount;
+    if (debit === 'unfundable') summary.hasUnfundableLeg = true;
+    else if (typeof debit === 'bigint' && debit > 0n) addPaymentDebit(summary.totals, nextHop, tx.data.tokenId, debit);
   }
   return summary;
 };
@@ -376,33 +291,8 @@ const CAPACITY_OR_DISPUTE_ESCAPE_TX_TYPES = new Set<EntityTx['type']>([
   'settle_approve',
 ]);
 
-const containsDisputeRecoveryTx = (state: EntityState, tx: EntityTx): boolean => {
-  if (DISPUTE_RECOVERY_TX_TYPES.has(tx.type)) return true;
-  if (tx.type === 'propose' && tx.data.action.type === 'entity_transaction') {
-    return tx.data.action.data.txs.some(nested => containsDisputeRecoveryTx(state, nested));
-  }
-  if (tx.type === 'vote' && tx.data.choice === 'yes') {
-    const proposal = state.proposals.get(tx.data.proposalId);
-    if (proposal?.action.type === 'entity_transaction') {
-      return proposal.action.data.txs.some(nested => containsDisputeRecoveryTx(state, nested));
-    }
-  }
-  return nestedEntityTxs(tx).some(nested => containsDisputeRecoveryTx(state, nested));
-};
-
-const containsCapacityOrDisputeEscapeTx = (state: EntityState, tx: EntityTx): boolean => {
-  if (CAPACITY_OR_DISPUTE_ESCAPE_TX_TYPES.has(tx.type)) return true;
-  if (tx.type === 'propose' && tx.data.action.type === 'entity_transaction') {
-    return tx.data.action.data.txs.some(nested => containsCapacityOrDisputeEscapeTx(state, nested));
-  }
-  if (tx.type === 'vote' && tx.data.choice === 'yes') {
-    const proposal = state.proposals.get(tx.data.proposalId);
-    if (proposal?.action.type === 'entity_transaction') {
-      return proposal.action.data.txs.some(nested => containsCapacityOrDisputeEscapeTx(state, nested));
-    }
-  }
-  return nestedEntityTxs(tx).some(nested => containsCapacityOrDisputeEscapeTx(state, nested));
-};
+const containsTxOf = (types: ReadonlySet<EntityTx['type']>, state: EntityState, tx: EntityTx): boolean =>
+  types.has(tx.type) || nestedOrApprovedTxs(state, tx).some(nested => containsTxOf(types, state, nested));
 
 const expandCandidateWithStagedVotes = (
   state: EntityState,
@@ -446,6 +336,15 @@ const recordSelectedVote = (
   }
 };
 
+/** Since when the Account's own queue holds this payment back, if a valid time tells it. */
+const queueBlockedSince = (account: AccountReplica | undefined): number | null => {
+  const frame = account?.pendingFrame ?? ((account?.mempool?.length ?? 0) > 0 ? account?.currentFrame : undefined);
+  return typeof frame?.timestamp === 'number' && frame.timestamp > 0 ? frame.timestamp : null;
+};
+
+const earliest = (left: number | null, right: number | null): number | null =>
+  left === null ? right : right === null ? left : Math.min(left, right);
+
 const evaluateCandidateLocalCapacity = (
   state: EntityState,
   totals: ReadonlyMap<string, PaymentDebitEstimate>,
@@ -467,38 +366,20 @@ const evaluateCandidateLocalCapacity = (
     const localAvail = localAvailableOutboundCapacity(state, estimate.nextHop, estimate.tokenId, reserved);
     const accountKey = findAccountKey(state, estimate.nextHop);
     const account = accountKey === null ? undefined : state.accounts.get(accountKey);
-    const pendingFrameStalled = typeof account?.pendingFrame?.timestamp === 'number'
-      && account.pendingFrame.timestamp > 0
-      && proposalTimestamp - account.pendingFrame.timestamp >= MAX_PENDING_FRAME_DEFERRAL_MS;
-    const queueStalled = pendingFrameStalled
-      || (!account?.pendingFrame
-        && (account?.mempool?.length ?? 0) > 0
-        && typeof account?.currentFrame?.timestamp === 'number'
-        && account.currentFrame.timestamp > 0
-        && proposalTimestamp - account.currentFrame.timestamp >= MAX_PENDING_FRAME_DEFERRAL_MS);
+    const blockedSince = queueBlockedSince(account);
+    const retryAt = blockedSince === null ? null : blockedSince + MAX_PENDING_FRAME_DEFERRAL_MS;
     const localAccountReady = account !== undefined
       && canProcessAccountTxForDisputeStatus(account.status)
       && !hasSignedSettlement(account);
     if (
       localAccountReady
       && !authorHasDisputeEscape
-      && !queueStalled
+      && (retryAt === null || proposalTimestamp < retryAt)
       && committedAvail >= estimate.amount
       && localAvail < estimate.amount
     ) {
       hasLocalBlock = true;
-      const blockingTimestamp = typeof account?.pendingFrame?.timestamp === 'number' && account.pendingFrame.timestamp > 0
-        ? account.pendingFrame.timestamp
-        : (!account?.pendingFrame
-            && (account?.mempool?.length ?? 0) > 0
-            && typeof account?.currentFrame?.timestamp === 'number'
-            && account.currentFrame.timestamp > 0)
-          ? account.currentFrame.timestamp
-          : null;
-      if (blockingTimestamp !== null) {
-        const retryAt = blockingTimestamp + MAX_PENDING_FRAME_DEFERRAL_MS;
-        if (nextHoldRetryAt === null || retryAt < nextHoldRetryAt) nextHoldRetryAt = retryAt;
-      }
+      nextHoldRetryAt = earliest(nextHoldRetryAt, retryAt);
     }
   }
   const shouldDefer = allCommittedSufficient && hasLocalBlock;
@@ -510,18 +391,13 @@ const deferPaymentsBlockedByLocalAccountQueues = (
   state: EntityState,
   txs: EntityTx[],
 ): { txs: EntityTx[]; deferredCount: number; nextHoldRetryAt: number | null } => {
-  const candidates = txs.map(tx => ({
-    tx,
-    authorKey: commandAuthorLaneKey(tx),
-  }));
   const lastDisputeEscapeIndexByAuthor = new Map<string, number>();
-  for (const [index, candidate] of candidates.entries()) {
-    if (candidate.authorKey === null) continue;
-    if (
-      getEffectiveHtlcFrameTxs(state, [candidate.tx]).some(effective => containsCapacityOrDisputeEscapeTx(state, effective))
-      || containsCapacityOrDisputeEscapeTx(state, candidate.tx)
-    ) {
-      lastDisputeEscapeIndexByAuthor.set(candidate.authorKey, index);
+  for (const [index, tx] of txs.entries()) {
+    const authorKey = commandAuthorLaneKey(tx);
+    if (authorKey === null) continue;
+    if ([tx, ...getEffectiveHtlcFrameTxs(state, [tx])]
+      .some(effective => containsTxOf(CAPACITY_OR_DISPUTE_ESCAPE_TX_TYPES, state, effective))) {
+      lastDisputeEscapeIndexByAuthor.set(authorKey, index);
     }
   }
   const proposalTimestamp = typeof env?.state?.timestamp === 'number'
@@ -533,24 +409,21 @@ const deferPaymentsBlockedByLocalAccountQueues = (
   const selected: EntityTx[] = [];
   let deferredCount = 0;
   let nextHoldRetryAt: number | null = null;
-  for (let index = 0; index < candidates.length; index += 1) {
-    const candidate = candidates[index];
-    if (!candidate) continue;
-    const { tx, authorKey } = candidate;
+  for (const [index, tx] of txs.entries()) {
+    const authorKey = commandAuthorLaneKey(tx);
     if (authorKey !== null && deferredAuthors.has(authorKey)) {
       deferredCount += 1;
       continue;
     }
     const effectiveTxs = expandCandidateWithStagedVotes(state, tx, stagedProposalVotes);
-    const { totals, hasUnfundableLeg } = collectTxPaymentDebits(effectiveTxs);
+    const { totals, hasUnfundableLeg } = collectPaymentDebits(effectiveTxs);
     if (totals.size === 0 || hasUnfundableLeg) {
       selected.push(tx);
       recordSelectedVote(state, tx, stagedProposalVotes);
       continue;
     }
     const authorHasDisputeEscape =
-      containsDisputeRecoveryTx(state, tx)
-      || effectiveTxs.some(effective => containsDisputeRecoveryTx(state, effective))
+      [tx, ...effectiveTxs].some(effective => containsTxOf(DISPUTE_RECOVERY_TX_TYPES, state, effective))
       || (authorKey !== null && (lastDisputeEscapeIndexByAuthor.get(authorKey) ?? -1) >= index);
     const { shouldDefer, committedByKey, nextHoldRetryAt: candidateRetryAt } = evaluateCandidateLocalCapacity(
       state,
@@ -562,9 +435,7 @@ const deferPaymentsBlockedByLocalAccountQueues = (
     if (shouldDefer) {
       if (authorKey !== null) deferredAuthors.add(authorKey);
       deferredCount += 1;
-      if (candidateRetryAt !== null && (nextHoldRetryAt === null || candidateRetryAt < nextHoldRetryAt)) {
-        nextHoldRetryAt = candidateRetryAt;
-      }
+      nextHoldRetryAt = earliest(nextHoldRetryAt, candidateRetryAt);
       continue;
     }
     selected.push(tx);
@@ -585,19 +456,15 @@ const applyJRangeBudgetToSelection = (selection: ProposableEntityTxSelection): P
   // combined wire meter enforces the same cap without another full encode,
   // but feeding an unbounded backlog into context fitting is substantially
   // slower than this exact early prefix selection.
-  const frameBudget = selectEntityFrameTxByteBudgetWithMeter(budgeted.txs);
-  const frameBudgetedTxs = frameBudget.txs;
-  const deferredByFrameBytes = frameBudgetedTxs.length !== budgeted.txs.length;
-  if (budgeted.deferredJRangeCount === 0 && !deferredByFrameBytes) {
-    return { ...selection, txs: frameBudgetedTxs, wirePrefixMeter: frameBudget.meter };
-  }
+  const txs = selectEntityFrameTxsWithinByteBudget(budgeted.txs);
+  const reason = selection.reason
+    ?? (txs.length !== budgeted.txs.length ? 'ENTITY_FRAME_BYTE_BUDGET_DEFERRED'
+      : budgeted.deferredJRangeCount > 0 ? 'J_RANGE_FRAME_BUDGET_DEFERRED'
+      : undefined);
   return {
     ...selection,
-    txs: frameBudgetedTxs,
-    wirePrefixMeter: frameBudget.meter,
-    ...(selection.reason
-      ? {}
-      : { reason: deferredByFrameBytes ? 'ENTITY_FRAME_BYTE_BUDGET_DEFERRED' : 'J_RANGE_FRAME_BUDGET_DEFERRED' }),
+    txs,
+    ...(reason === undefined ? {} : { reason }),
   };
 };
 
@@ -623,16 +490,14 @@ export const selectProposableEntityTxs = async (
   const normalizedEntityId = state.entityId.toLowerCase();
   const selfRecord = resolveObserverCertifiedBoardRecord(state, getCertifiedBoardNodeStore(env), normalizedEntityId);
   const currentAuthorityReady = configBoardHash === normalizedEntityId || selfRecord?.boardHash === configBoardHash;
-  const jRanges = mempool.filter((tx): tx is Extract<EntityTx, { type: 'j_event' }> => tx.type === 'j_event');
-  const selfAuthorityRanges = jRanges
-    .map(tx => ({ tx, target: getSelfAuthorityTargetFromJRange(tx, normalizedEntityId) }))
-    .filter((entry): entry is { tx: Extract<EntityTx, { type: 'j_event' }>; target: string } => Boolean(entry.target));
+  const selfAuthorityRanges = mempool.flatMap(tx => {
+    const target = tx.type === 'j_event' && getSelfAuthorityTargetFromJRange(tx, normalizedEntityId);
+    return target ? [{ tx, target }] : [];
+  });
 
-  if (selfAuthorityRanges.length > 0) {
-    const latestRange = selfAuthorityRanges.at(-1);
-    if (!latestRange) throw new Error('SELF_BOARD_AUTHORITY_RANGE_MISSING');
-    const latestTarget = latestRange.target;
-    if (latestTarget !== configBoardHash) {
+  const latestRange = selfAuthorityRanges.at(-1);
+  if (latestRange) {
+    if (latestRange.target !== configBoardHash) {
       return getActivatedFrameConfig(env, state, [latestRange.tx])
         ? { txs: [latestRange.tx], currentAuthorityReady: true, reason: 'SELF_BOARD_ACTIVATION_PRIORITY' }
         : { txs: [], currentAuthorityReady, reason: 'SELF_BOARD_CONFIG_MISMATCH' };
@@ -689,8 +554,7 @@ export const isSelfBoardAuthorityTransitionFrame = async (
   const current = resolveObserverCertifiedBoardRecord(state, getCertifiedBoardNodeStore(env), state.entityId);
   if (current?.boardHash === configBoardHash) return false;
   const finalTarget = entityTxs
-    .map(tx => getSelfAuthorityTargetFromJRange(tx as Extract<EntityTx, { type: 'j_event' }>, state.entityId))
-    .filter((target): target is string => Boolean(target))
+    .flatMap(tx => (tx.type === 'j_event' && getSelfAuthorityTargetFromJRange(tx, state.entityId)) || [])
     .at(-1);
   return finalTarget === configBoardHash;
 };
@@ -706,20 +570,15 @@ export const validateProposedFrameLeader = (
     // Rules for the first frame of an incoming board; other frames proceed straight to
     // verifyEntityLeaderCertificate and verifyEntityRelayCertificate below.
     if (!Number.isSafeInteger(frame.leader.view) || frame.leader.view < 0) return false;
-    const firstLeader = authorityState.config.validators[0];
     if (frame.leader.view === 0) {
       if (
-        !firstLeader ||
         frame.leader.certificate ||
-        frame.leader.proposerSignerId.toLowerCase() !== firstLeader.toLowerCase()
+        frame.leader.proposerSignerId.toLowerCase() !== authorityState.config.validators[0]?.toLowerCase()
       ) return false;
     } else if (!frame.leader.certificate && !frame.leader.relayCertificate) {
       return false;
     }
   }
-  return Boolean(
-    frame.leader &&
-    verifyEntityLeaderCertificate(env, authorityState, frame) &&
-    verifyEntityRelayCertificate(env, authorityState, frame)
-  );
+  return verifyEntityLeaderCertificate(env, authorityState, frame) &&
+    verifyEntityRelayCertificate(env, authorityState, frame);
 };

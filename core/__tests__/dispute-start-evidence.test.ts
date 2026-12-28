@@ -12,10 +12,7 @@ const hankoAccount = (overrides: Partial<AccountReplica> = {}): AccountReplica =
 
 describe('dispute start evidence identity', () => {
   test('uses the nonce bound to the peer Hanko when a local Hanko reused the ProofBody at a newer nonce', () => {
-    expect(resolveStoredDisputeStartNonce(hankoAccount(), proofBodyHash)).toEqual({
-      signedNonce: 2,
-      nonceSource: 'counterpartyHanko',
-    });
+    expect(resolveStoredDisputeStartNonce(hankoAccount(), proofBodyHash)).toBe(2);
   });
 
   test('rejects a ProofBody that is not the one bound to the peer Hanko', () => {

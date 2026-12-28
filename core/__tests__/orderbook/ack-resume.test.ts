@@ -439,7 +439,7 @@ test.each([0, 1])('a payment queued in the same frame takes its capacity before 
   try {
     const { newState } = await runAccountAuthorityEntityStage(env, authority ? {
       ownerEntityId: hub.id, ownerSignerId: hub.signer, provider: authority.provider,
-      occurrence: { kind: 'runtime-input', inputIndex: 0 }, deferProposal: false,
+      occurrence: { kind: 'runtime-input', inputIndex: 0 },
     } : null, apply);
     expect(matchedBook(newState).updated.tradeCount).toBe(0);
     const account = newState.accounts.get(maker.id);

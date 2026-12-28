@@ -70,8 +70,6 @@ export const isRuntimeFailureSignal = (value: unknown): value is RuntimeFailureS
   isRuntimeFailureCategory((value as RuntimeFailureSignal).category) &&
   typeof (value as RuntimeFailureSignal).code === 'string' &&
   typeof (value as RuntimeFailureSignal).message === 'string' &&
-  typeof (value as RuntimeFailureSignal).retryable === 'boolean' &&
-  typeof (value as RuntimeFailureSignal).fatal === 'boolean' &&
   (value as RuntimeFailureSignal).retryable === ((value as RuntimeFailureSignal).category === 'TransientRace') &&
   (value as RuntimeFailureSignal).fatal === ((value as RuntimeFailureSignal).category === 'Contradiction');
 
@@ -185,11 +183,7 @@ export const classifyRuntimeImportReadinessReason = (reason: string): RuntimeFai
       : code === 'INVALID_RUNTIME_IMPORT_MANIFEST' || code === 'RUNTIME_IMPORT_TOKEN_MISMATCH'
         ? 'Contradiction'
         : 'TransientRace';
-  return buildRuntimeFailureSignal({
-    category,
-    code,
-    message: normalized,
-  });
+  return buildRuntimeFailureSignal({ category, code, message: normalized });
 };
 
 export const classifyRuntimeHealthDegradedReason = (reason: string): RuntimeFailureSignal => {
@@ -205,25 +199,17 @@ export const classifyRuntimeHealthDegradedReason = (reason: string): RuntimeFail
 export const buildRuntimeHealthFailures = (degraded: string[]): RuntimeFailureSignal[] =>
   degraded.map(classifyRuntimeHealthDegradedReason);
 
-export const classifyRuntimeTransportFailure = (code: string, message?: string): RuntimeFailureSignal => {
-  const normalizedCode = normalizeRuntimeFailureCode(code);
-  const category = TRANSPORT_FAILURE_CATEGORIES[normalizedCode] ?? 'TransientRace';
-  return buildRuntimeFailureSignal({
-    category,
-    code: normalizedCode,
-    message: message ?? normalizedCode,
-  });
-};
+/** Each surface names its known codes; a code outside its table takes the category of the surface. */
+const classifyByCode = (categories: Readonly<Record<string, RuntimeFailureCategory>>, unlisted: RuntimeFailureCategory) =>
+  (value: string, message?: string): RuntimeFailureSignal => {
+    const code = normalizeRuntimeFailureCode(value);
+    return buildRuntimeFailureSignal({ category: categories[code] ?? unlisted, code, message: message ?? code });
+  };
 
-export const classifyRuntimeFaucetFailure = (code: string, message?: string): RuntimeFailureSignal => {
-  const normalizedCode = normalizeRuntimeFailureCode(code);
-  const category = FAUCET_FAILURE_CATEGORIES[normalizedCode] ?? 'Contradiction';
-  return buildRuntimeFailureSignal({
-    category,
-    code: normalizedCode,
-    message: message ?? normalizedCode,
-  });
-};
+export const classifyRuntimeTransportFailure = classifyByCode(TRANSPORT_FAILURE_CATEGORIES, 'TransientRace');
+export const classifyRuntimeFaucetFailure = classifyByCode(FAUCET_FAILURE_CATEGORIES, 'Contradiction');
+export const classifyRuntimeMarketMakerFailure = classifyByCode(MARKET_MAKER_FAILURE_CATEGORIES, 'TransientRace');
+export const classifyRuntimeJBatchFailure = classifyByCode(J_BATCH_FAILURE_CATEGORIES, 'Contradiction');
 
 export const classifyRuntimeBootstrapStageFailure = (
   stageKey: string,
@@ -236,31 +222,5 @@ export const classifyRuntimeBootstrapStageFailure = (
     category: 'TransientRace',
     code,
     message: reason ?? code,
-  });
-};
-
-export const classifyRuntimeMarketMakerFailure = (
-  code: string,
-  message?: string,
-): RuntimeFailureSignal => {
-  const normalizedCode = normalizeRuntimeFailureCode(code);
-  const category = MARKET_MAKER_FAILURE_CATEGORIES[normalizedCode] ?? 'TransientRace';
-  return buildRuntimeFailureSignal({
-    category,
-    code: normalizedCode,
-    message: message ?? normalizedCode,
-  });
-};
-
-export const classifyRuntimeJBatchFailure = (
-  code: string,
-  message?: string,
-): RuntimeFailureSignal => {
-  const normalizedCode = normalizeRuntimeFailureCode(code);
-  const category = J_BATCH_FAILURE_CATEGORIES[normalizedCode] ?? 'Contradiction';
-  return buildRuntimeFailureSignal({
-    category,
-    code: normalizedCode,
-    message: message ?? normalizedCode,
   });
 };

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { LIMITS } from '../../../config/constants';
-import { createOnionEnvelopes, validateEnvelope } from '../../../protocol/htlc/codec/envelope';
+import { createOnionEnvelopes } from '../../../protocol/htlc/codec/envelope';
+import { validateEnvelope } from '../../helpers/payments/envelope-limits';
 import { decodeAccountTx } from '../../../account/tx-validation';
 import { FailureDispositionError } from '../../../protocol/errors/failure-taxonomy';
 

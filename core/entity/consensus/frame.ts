@@ -64,11 +64,8 @@ const toInt = (value: unknown): number => {
   return Number.isFinite(n) ? Math.floor(n) : 0;
 };
 
-const rawJEvents = (data: Record<string, unknown>): unknown[] =>
-  Array.isArray(data['events']) ? data['events'] : data['event'] !== undefined ? [data['event']] : [];
-
-const canonicalEventsForFrameHash = (data: Record<string, unknown>): Array<Record<string, unknown>> =>
-  requireCanonicalJurisdictionEvents(rawJEvents(data)).map(event => ({
+const canonicalEventsForFrameHash = (events: unknown): Array<Record<string, unknown>> =>
+  requireCanonicalJurisdictionEvents(Array.isArray(events) ? events : []).map(event => ({
     blockNumber: event.blockNumber ?? null,
     blockHash: event.blockHash?.toLowerCase() ?? null,
     transactionHash: event.transactionHash?.toLowerCase() ?? null,
@@ -83,19 +80,6 @@ const canonicalJEventDataForFrameHash = (value: unknown): Record<string, unknown
   if (!Array.isArray(data['blocks']) || data['rangeHash'] === undefined) {
     throw new Error('ENTITY_FRAME_J_EVENT_RANGE_REQUIRED');
   }
-  const blocks = Array.isArray(data['blocks'])
-    ? data['blocks'].map(rawBlock => {
-        const block = toRecord(rawBlock);
-        const blockEvents = canonicalEventsForFrameHash({ events: block['events'] });
-        return {
-          blockNumber: toInt(block['blockNumber']),
-          blockHash: String(block['blockHash'] ?? '').toLowerCase(),
-          eventsHash: String(block['eventsHash'] ?? '').toLowerCase(),
-          events: blockEvents,
-          disputeFinalizationEvidenceHash: String(block['disputeFinalizationEvidenceHash'] ?? '').toLowerCase(),
-        };
-      })
-    : [];
   return {
     version: 'xln:j-event-range-frame:v1',
     from: String(data['from'] ?? '').toLowerCase(),
@@ -107,7 +91,16 @@ const canonicalJEventDataForFrameHash = (value: unknown): Record<string, unknown
     tipBlockHash: String(data['tipBlockHash'] ?? '').toLowerCase(),
     eventHistoryRoot: String(data['eventHistoryRoot'] ?? '').toLowerCase(),
     rangeHash: String(data['rangeHash'] ?? '').toLowerCase(),
-    blocks,
+    blocks: data['blocks'].map(rawBlock => {
+      const block = toRecord(rawBlock);
+      return {
+        blockNumber: toInt(block['blockNumber']),
+        blockHash: String(block['blockHash'] ?? '').toLowerCase(),
+        eventsHash: String(block['eventsHash'] ?? '').toLowerCase(),
+        events: canonicalEventsForFrameHash(block['events']),
+        disputeFinalizationEvidenceHash: String(block['disputeFinalizationEvidenceHash'] ?? '').toLowerCase(),
+      };
+    }),
     signature: String(data['signature'] ?? '').toLowerCase(),
     observedAt: toInt(data['observedAt']),
   };
@@ -139,7 +132,6 @@ const TX_LENGTH_PREFIX_BYTES = 4;
 
 type CanonicalFrameTxs = {
   length: number;
-  perTxBytes: number[];
   /** Cumulative tx bytes, index = tx count (0 .. length). */
   prefixBytes: number[];
   digest: string;
@@ -159,15 +151,20 @@ const encodeCanonicalFrameTx = (tx: EntityTx): Uint8Array => {
   canonicalTxBytes.set(tx.data, { type: tx.type, bytes });
   return bytes;
 };
+const sumTxPrefixBytes = (encoded: readonly Uint8Array[]): number[] => {
+  const prefixBytes = [0];
+  let total = 0;
+  for (const { byteLength } of encoded) {
+    total += TX_LENGTH_PREFIX_BYTES + byteLength;
+    prefixBytes.push(total);
+  }
+  return prefixBytes;
+};
 const canonicalFrameTxs = (txs: EntityTx[]): CanonicalFrameTxs => {
   const hit = canonicalTxsByFrameTxs.get(txs);
   if (hit && hit.length === txs.length) return hit;
   const encoded = txs.map(encodeCanonicalFrameTx);
-  const perTxBytes = encoded.map(bytes => bytes.byteLength);
-  const prefixBytes = [0];
-  for (const [index, bytes] of perTxBytes.entries()) {
-    prefixBytes.push(prefixAt(prefixBytes, index) + TX_LENGTH_PREFIX_BYTES + bytes);
-  }
+  const prefixBytes = sumTxPrefixBytes(encoded);
   const domain = textEncoder.encode(ENTITY_FRAME_TXS_DOMAIN);
   const preimage = new Uint8Array(domain.byteLength + prefixAt(prefixBytes, txs.length));
   preimage.set(domain, 0);
@@ -178,7 +175,7 @@ const canonicalFrameTxs = (txs: EntityTx[]): CanonicalFrameTxs => {
     preimage.set(bytes, offset + TX_LENGTH_PREFIX_BYTES);
     offset += TX_LENGTH_PREFIX_BYTES + bytes.byteLength;
   }
-  const entry = { length: txs.length, perTxBytes, prefixBytes, digest: computeIntegrityDigest(preimage) };
+  const entry = { length: txs.length, prefixBytes, digest: computeIntegrityDigest(preimage) };
   canonicalTxsByFrameTxs.set(txs, entry);
   return entry;
 };
@@ -192,9 +189,6 @@ const prefixAt = (prefixBytes: readonly number[], index: number): number => {
   return value;
 };
 
-/** Bytes the tx set adds to a frame on the wire, index = tx count. */
-const buildEntityFrameTxPrefixBytes = (txs: EntityTx[]): number[] => canonicalFrameTxs(txs).prefixBytes;
-
 const getEntityFrameTxByteLength = (txs: EntityTx[]): number => {
   const frameTxs = canonicalFrameTxs(txs);
   return prefixAt(frameTxs.prefixBytes, frameTxs.length);
@@ -205,17 +199,6 @@ export const getEntityFrameTxByteBudgetError = (txs: EntityTx[]): string | null 
   return byteLength > MAX_ENTITY_FRAME_TX_BYTES
     ? `ENTITY_FRAME_TX_BYTE_LIMIT_EXCEEDED:${byteLength}:${MAX_ENTITY_FRAME_TX_BYTES}`
     : null;
-};
-
-const largestPrefixWithin = (prefixBytes: number[], maxBytes: number): number => {
-  let low = 0;
-  let high = prefixBytes.length - 1;
-  while (low < high) {
-    const mid = Math.ceil((low + high) / 2);
-    if (prefixAt(prefixBytes, mid) <= maxBytes) low = mid;
-    else high = mid - 1;
-  }
-  return low;
 };
 
 // Events are not known before apply. 500 users needed 1.7 MB beyond a 256 KB
@@ -280,60 +263,43 @@ const measureEntityFrameRestBytes = (rest: Omit<EntityFrameWireBudgetInput, 'txs
 export const measureEntityFrameWireBytes = (input: EntityFrameWireBudgetInput): number =>
   measureEntityFrameRestBytes(input) + getEntityFrameTxByteLength(input.txs);
 
-/** Reuses exact tx bytes while tx-dependent infra context is rematerialized during proposal fitting. */
-export type EntityFrameWirePrefixMeter = ((
-  rest: Omit<EntityFrameWireBudgetInput, 'txs'>,
-  count: number,
-) => number) & {
+/** Measures every prefix of one transaction list, while its infra context is made anew for each prefix that is tried. */
+export type EntityFrameWirePrefixMeter = Readonly<{
   /** Bind one immutable proposal context and encode its fixed bytes once. */
   forRest: (rest: Omit<EntityFrameWireBudgetInput, 'txs'>) => (count: number) => number;
   /** Exact standalone tx bytes for the same prefix. */
   txBytes: (count: number) => number;
-};
+}>;
 
 export const createEntityFrameWirePrefixMeter = (txs: EntityTx[]): EntityFrameWirePrefixMeter => {
-  const prefixBytes = buildEntityFrameTxPrefixBytes(txs);
-  const assertCount = (count: number): void => {
-    if (!Number.isSafeInteger(count) || count < 0 || count >= prefixBytes.length) {
-      throw new Error('ENTITY_FRAME_WIRE_PREFIX_COUNT_INVALID:' + count + ':' + txs.length);
-    }
+  const prefixBytes = sumTxPrefixBytes(txs.map(encodeCanonicalFrameTx));
+  const txBytes = (count: number): number => {
+    const bytes = prefixBytes[count];
+    if (bytes === undefined) throw new Error(`ENTITY_FRAME_WIRE_PREFIX_COUNT_INVALID:${count}:${txs.length}`);
+    return bytes;
   };
-  const meter = ((
-    rest: Omit<EntityFrameWireBudgetInput, 'txs'>,
-    count: number,
-  ): number => {
-    assertCount(count);
-    return measureEntityFrameRestBytes(rest) + prefixAt(prefixBytes, count);
-  }) as EntityFrameWirePrefixMeter;
-  meter.forRest = (rest) => {
-    const fixedBytes = measureEntityFrameRestBytes(rest);
-    return (count: number): number => {
-      assertCount(count);
-      return fixedBytes + prefixAt(prefixBytes, count);
-    };
+  return {
+    txBytes,
+    forRest: rest => {
+      const fixedBytes = measureEntityFrameRestBytes(rest);
+      return count => fixedBytes + txBytes(count);
+    },
   };
-  meter.txBytes = (count: number): number => {
-    assertCount(count);
-    return prefixAt(prefixBytes, count);
-  };
-  return meter;
 };
 
-export const selectEntityFrameTxByteBudgetWithMeter = (
-  allTxs: EntityTx[],
-): Readonly<{ txs: EntityTx[]; meter: EntityFrameWirePrefixMeter }> => {
+/** The longest FIFO prefix that one frame may carry. */
+export const selectEntityFrameTxsWithinByteBudget = (allTxs: EntityTx[]): EntityTx[] => {
   const txs = allTxs.length > LIMITS.MAX_ENTITY_FRAME_TXS
     ? allTxs.slice(0, LIMITS.MAX_ENTITY_FRAME_TXS)
     : allTxs;
-  const meter = createEntityFrameWirePrefixMeter(txs);
-  if (meter.txBytes(txs.length) <= MAX_ENTITY_FRAME_TX_BYTES) return { txs, meter };
-  const low = largestPrefixWithin(buildEntityFrameTxPrefixBytes(txs), MAX_ENTITY_FRAME_TX_BYTES);
-  if (low === 0 && txs.length > 0) {
-    throw new Error(
-      `ENTITY_FRAME_HEAD_TX_BYTE_LIMIT_EXCEEDED:${meter.txBytes(1)}:${MAX_ENTITY_FRAME_TX_BYTES}`,
-    );
+  const { txBytes } = createEntityFrameWirePrefixMeter(txs);
+  let count = txs.length;
+  while (count > 0 && txBytes(count) > MAX_ENTITY_FRAME_TX_BYTES) count -= 1;
+  if (count === txs.length) return txs;
+  if (count === 0) {
+    throw new Error(`ENTITY_FRAME_HEAD_TX_BYTE_LIMIT_EXCEEDED:${txBytes(1)}:${MAX_ENTITY_FRAME_TX_BYTES}`);
   }
-  return { txs: txs.slice(0, low), meter };
+  return txs.slice(0, count);
 };
 
 /** Frame-hash preimage; throws when the frame would exceed the wire limit. */

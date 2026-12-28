@@ -1,9 +1,11 @@
 import { exactKeys, isRecord } from '../../../support/boundary-guards';
+import { bytesToHex, hexToBytes } from '../../../support/bytes/hex-bytes';
 import { computeIntegrityDigest } from '../../../support/bytes/integrity-checksum';
 import {
   PersistentRadixValueMap,
   type PersistentRadixNodeRecord,
 } from '../../../protocol/state/persistent-radix-value-map';
+import type { PersistentRadixValueMapOptions } from '../../../protocol/state/persistent-radix-value-ops';
 import {
   decodeBookPricePageKey,
   encodeBookPricePageKey,
@@ -112,8 +114,6 @@ const pageHash = (page: BookPricePage): string => {
   return computeIntegrityDigest(out.subarray(0, offset));
 };
 
-const sealEntry = (entry: BookPricePageEntry): BookPricePageEntry => Object.freeze({ ...entry });
-
 const decodePageEntry = (value: unknown, slot: number): BookPricePageEntry | null => {
   if (value === null) return null;
   if (!isRecord(value)) throw new Error(`BOOK_PAGE_ENTRY_INVALID:${slot}`);
@@ -130,7 +130,7 @@ const decodePageEntry = (value: unknown, slot: number): BookPricePageEntry | nul
   }
   const entry = { orderId, ownerId, qtyLots, seq: Number(seq) };
   requireEntry(entry);
-  return entry;
+  return Object.freeze(entry);
 };
 
 const decodePageInteger = (value: unknown, code: string): number => {
@@ -154,40 +154,33 @@ const validatePageAggregate = (page: BookPricePage): void => {
   if (ids.size !== live.length) throw new Error('BOOK_PAGE_DUPLICATE_ORDER_ID');
 };
 
+/** Every page the tree owns passes here: the exact frozen shape, whether it came from the matcher or from disk. */
 export const decodeBookPricePage = (value: unknown): BookPricePage => {
   if (!isRecord(value)) throw new Error('BOOK_PAGE_INVALID');
   exactKeys(value, ['headSlot', 'nextSlot', 'liveCount', 'totalQtyLots', 'slots'], 'BOOK_PAGE');
   if (!Array.isArray(value['slots']) || value['slots'].length !== BOOK_PRICE_PAGE_CAPACITY) {
     throw new Error('BOOK_PAGE_SLOTS_INVALID');
   }
-  const page: BookPricePage = {
+  const totalQtyLots = value['totalQtyLots'];
+  if (typeof totalQtyLots !== 'bigint') throw new Error('BOOK_PAGE_TOTAL_INVALID');
+  const page: BookPricePage = Object.freeze({
     headSlot: decodePageInteger(value['headSlot'], 'BOOK_PAGE_HEAD_INVALID'),
     nextSlot: decodePageInteger(value['nextSlot'], 'BOOK_PAGE_NEXT_INVALID'),
     liveCount: decodePageInteger(value['liveCount'], 'BOOK_PAGE_LIVE_INVALID'),
-    totalQtyLots: typeof value['totalQtyLots'] === 'bigint'
-      ? value['totalQtyLots']
-      : (() => { throw new Error('BOOK_PAGE_TOTAL_INVALID'); })(),
-    slots: value['slots'].map(decodePageEntry),
-  };
+    totalQtyLots,
+    slots: Object.freeze(value['slots'].map(decodePageEntry)),
+  });
   validatePageAggregate(page);
   return page;
 };
 
-const sealPage = (page: BookPricePage): BookPricePage => {
-  const decoded = decodeBookPricePage(page);
-  return Object.freeze({
-    ...decoded,
-    slots: Object.freeze(decoded.slots.map(entry => entry === null ? null : sealEntry(entry))),
-  });
-};
-
 /** One options identity is shared by creation, hydration and path-copy diffs. */
-const BOOK_PRICE_PAGE_MAP_OPTIONS = Object.freeze({
-  radix: 16 as const,
+const BOOK_PRICE_PAGE_MAP_OPTIONS: PersistentRadixValueMapOptions<BookPricePageKey, BookPricePage> = Object.freeze({
+  radix: 16,
   ownKey: (key: BookPricePageKey): BookPricePageKey => Object.freeze({ ...key }),
   keyBytes: encodeBookPricePageKey,
   valueHash: pageHash,
-  ownValue: sealPage,
+  ownValue: decodeBookPricePage,
 });
 
 const emptyPage = (): BookPricePage => ({
@@ -206,8 +199,7 @@ export const hydrateBookPricePageTree = (
   records: Iterable<PersistentRadixNodeRecord<BookPricePageKey, BookPricePage>>,
 ): BookPricePageTree => PersistentRadixValueMap.fromNodeRecords(records, BOOK_PRICE_PAGE_MAP_OPTIONS);
 
-const pageKeyHex = (key: BookPricePageKey): string =>
-  `0x${Array.from(encodeBookPricePageKey(key), byte => byte.toString(16).padStart(2, '0')).join('')}`;
+const pageKeyHex = (key: BookPricePageKey): string => bytesToHex(encodeBookPricePageKey(key));
 
 /** Disk/network projection. Values remain bounded independently to <10 KiB. */
 export const projectBookPricePageTree = (
@@ -224,10 +216,7 @@ export const decodeBookPricePageTree = (value: unknown, code: string): BookPrice
     if (typeof rawKey !== 'string' || !/^0x(?:[0-9a-f]{2})+$/.test(rawKey)) {
       throw new Error(`${code}_KEY_INVALID`);
     }
-    const hexBytes = rawKey.slice(2).match(/../g);
-    if (!hexBytes) throw new Error(`${code}_KEY_INVALID`);
-    const bytes = Uint8Array.from(hexBytes.map(hex => Number.parseInt(hex, 16)));
-    const key = decodeBookPricePageKey(bytes);
+    const key = decodeBookPricePageKey(hexToBytes(rawKey));
     if (pageKeyHex(key) !== rawKey) throw new Error(`${code}_KEY_NON_CANONICAL`);
     entries.push([key, decodeBookPricePage(rawPage)]);
   }
@@ -248,48 +237,38 @@ const requireEntry = (entry: BookPricePageEntry): void => {
   if (!Number.isSafeInteger(entry.seq) || entry.seq < 0) throw new Error('BOOK_PAGE_ORDER_SEQ_INVALID');
 };
 
+export const replaceSlot = (
+  slots: BookPricePage['slots'],
+  slot: number,
+  entry: BookPricePageEntry | null,
+): BookPricePage['slots'] => slots.map((current, index) => index === slot ? entry : current);
+
+export const firstLiveSlot = (slots: BookPricePage['slots']): number => slots.findIndex(entry => entry !== null);
+
+/** Append behind the last order; a page whose slots are all used first closes the gaps of departed orders. */
 const appendToPage = (
   page: BookPricePage,
   entry: BookPricePageEntry,
-): Readonly<{ page: BookPricePage; slot: number }> => {
-  if (page.nextSlot >= BOOK_PRICE_PAGE_CAPACITY) throw new Error('BOOK_PAGE_FULL');
-  const slot = page.nextSlot;
-  const slots = [...page.slots];
-  slots[slot] = entry;
+): Readonly<{ page: BookPricePage; slot: number; relocated: ReadonlyArray<{ orderId: string; slot: number }> }> => {
+  const relocated: Array<{ orderId: string; slot: number }> = [];
+  let { slots } = page;
+  let slot = page.nextSlot;
+  if (slot === BOOK_PRICE_PAGE_CAPACITY) {
+    const live = slots.filter(candidate => candidate !== null);
+    slot = live.length;
+    slots = [...live, ...emptyPage().slots.slice(slot)];
+    for (const [index, moved] of live.entries()) {
+      if (page.slots[index] !== moved) relocated.push({ orderId: moved.orderId, slot: index });
+    }
+  }
+  slots = replaceSlot(slots, slot, entry);
   return {
     slot,
-    page: {
-      headSlot: page.liveCount === 0 ? slot : page.headSlot,
-      nextSlot: slot + 1,
-      liveCount: page.liveCount + 1,
-      totalQtyLots: page.totalQtyLots + entry.qtyLots,
-      slots,
-    },
-  };
-};
-
-const compactPageForAppend = (
-  page: BookPricePage,
-  entry: BookPricePageEntry,
-): Readonly<{ page: BookPricePage; slot: number; relocated: ReadonlyArray<{ orderId: string; slot: number }> }> => {
-  const slots = Array<BookPricePageEntry | null>(BOOK_PRICE_PAGE_CAPACITY).fill(null);
-  const relocated: Array<{ orderId: string; slot: number }> = [];
-  let cursor = 0;
-  for (let oldSlot = page.headSlot; oldSlot < page.nextSlot; oldSlot += 1) {
-    const live = page.slots[oldSlot];
-    if (live === null || live === undefined) continue;
-    slots[cursor] = live;
-    if (cursor !== oldSlot) relocated.push({ orderId: live.orderId, slot: cursor });
-    cursor += 1;
-  }
-  slots[cursor] = entry;
-  return {
-    slot: cursor,
     relocated,
     page: {
-      headSlot: 0,
-      nextSlot: cursor + 1,
-      liveCount: cursor + 1,
+      headSlot: firstLiveSlot(slots),
+      nextSlot: slot + 1,
+      liveCount: page.liveCount + 1,
       totalQtyLots: page.totalQtyLots + entry.qtyLots,
       slots,
     },
@@ -303,56 +282,46 @@ export const appendBookPricePageOrder = (
 ): Readonly<{
   tree: BookPricePageTree;
   location: BookPricePageLocation;
-  relocated?: ReadonlyArray<{ orderId: string; slot: number }>;
+  relocated: ReadonlyArray<{ orderId: string; slot: number }>;
 }> => {
   requireEntry(entry);
   const tail = tree.lastEntryWithPrefix(encodeBookPricePrefix(priceTicks));
-  if (tail && tail[1].nextSlot === BOOK_PRICE_PAGE_CAPACITY && tail[1].liveCount < BOOK_PRICE_PAGE_CAPACITY) {
-    const compacted = compactPageForAppend(tail[1], entry);
-    return {
-      tree: tree.updated(tail[0], compacted.page),
-      location: { key: tail[0], slot: compacted.slot },
-      relocated: compacted.relocated,
-    };
-  }
-  const sequence = tail?.[1].nextSlot === BOOK_PRICE_PAGE_CAPACITY
-    ? tail[0].pageSequence + 1
-    : tail?.[0].pageSequence ?? 0;
-  if (sequence > MAX_BOOK_PRICE_PAGE_SEQUENCE) throw new BookPageSequenceExhaustedError();
-  const key = { priceTicks, pageSequence: sequence };
-  const appended = appendToPage(tail?.[0].pageSequence === sequence ? tail[1] : emptyPage(), entry);
-  return {
-    tree: tree.updated(key, appended.page),
-    location: { key, slot: appended.slot },
-  };
+  const open = tail !== undefined && tail[1].liveCount < BOOK_PRICE_PAGE_CAPACITY;
+  const pageSequence = tail ? tail[0].pageSequence + (open ? 0 : 1) : 0;
+  if (pageSequence > MAX_BOOK_PRICE_PAGE_SEQUENCE) throw new BookPageSequenceExhaustedError();
+  const key = { priceTicks, pageSequence };
+  const { page, slot, relocated } = appendToPage(open ? tail[1] : emptyPage(), entry);
+  return { tree: tree.updated(key, page), location: { key, slot }, relocated };
 };
 
-const nextHead = (slots: readonly (BookPricePageEntry | null)[], start: number): number => {
-  let slot = start;
-  while (slot < slots.length && slots[slot] === null) slot += 1;
-  return slot;
+/** Sets the quantity of the located order; zero clears its slot, and an empty page leaves the tree. */
+const replaceLocatedEntry = (
+  tree: BookPricePageTree,
+  { key, slot }: BookPricePageLocation,
+  orderId: string,
+  nextQtyLots: bigint,
+): BookPricePageTree => {
+  const page = tree.get(key);
+  const entry = page?.slots[slot];
+  if (!page || !entry || entry.orderId !== orderId) throw new Error('BOOK_PAGE_LOCATION_MISMATCH');
+  if (nextQtyLots >= entry.qtyLots) throw new Error('BOOK_PAGE_REDUCTION_INVALID');
+  const liveCount = page.liveCount - (nextQtyLots === 0n ? 1 : 0);
+  if (liveCount === 0) return tree.removed(key);
+  const slots = replaceSlot(page.slots, slot, nextQtyLots === 0n ? null : { ...entry, qtyLots: nextQtyLots });
+  return tree.updated(key, {
+    ...page,
+    headSlot: firstLiveSlot(slots),
+    liveCount,
+    totalQtyLots: page.totalQtyLots - entry.qtyLots + nextQtyLots,
+    slots,
+  });
 };
 
 export const removeBookPricePageOrder = (
   tree: BookPricePageTree,
   location: BookPricePageLocation,
   orderId: string,
-): BookPricePageTree => {
-  const page = tree.get(location.key);
-  const entry = page?.slots[location.slot];
-  if (!page || !entry || entry.orderId !== orderId) throw new Error('BOOK_PAGE_LOCATION_MISMATCH');
-  const slots = [...page.slots];
-  slots[location.slot] = null;
-  const liveCount = page.liveCount - 1;
-  if (liveCount === 0) return tree.removed(location.key);
-  return tree.updated(location.key, {
-    ...page,
-    headSlot: location.slot === page.headSlot ? nextHead(slots, location.slot + 1) : page.headSlot,
-    liveCount,
-    totalQtyLots: page.totalQtyLots - entry.qtyLots,
-    slots,
-  });
-};
+): BookPricePageTree => replaceLocatedEntry(tree, location, orderId, 0n);
 
 export const reduceBookPricePageOrder = (
   tree: BookPricePageTree,
@@ -360,20 +329,8 @@ export const reduceBookPricePageOrder = (
   orderId: string,
   nextQtyLots: bigint,
 ): BookPricePageTree => {
-  if (nextQtyLots <= 0n || nextQtyLots > MAX_BOOK_PAGE_QTY_LOTS) {
-    throw new Error('BOOK_PAGE_ORDER_QTY_INVALID');
-  }
-  const page = tree.get(location.key);
-  const entry = page?.slots[location.slot];
-  if (!page || !entry || entry.orderId !== orderId) throw new Error('BOOK_PAGE_LOCATION_MISMATCH');
-  if (nextQtyLots >= entry.qtyLots) throw new Error('BOOK_PAGE_REDUCTION_INVALID');
-  const slots = [...page.slots];
-  slots[location.slot] = { ...entry, qtyLots: nextQtyLots };
-  return tree.updated(location.key, {
-    ...page,
-    totalQtyLots: page.totalQtyLots - entry.qtyLots + nextQtyLots,
-    slots,
-  });
+  if (nextQtyLots <= 0n) throw new Error('BOOK_PAGE_ORDER_QTY_INVALID');
+  return replaceLocatedEntry(tree, location, orderId, nextQtyLots);
 };
 
 export const getBestBookPricePage = (

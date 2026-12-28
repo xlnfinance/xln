@@ -19,35 +19,16 @@ export function handleSetCreditLimit(
   byLeft: boolean,
 ): ApplyAccountTxResult {
   const { tokenId, amount } = accountTx.data;
-  const events: string[] = [];
-
-  if (amount < 0n) {
-    return accountTxValidationRejected(`Credit limit cannot be negative: ${amount}`, events);
-  }
+  if (amount < 0n) return accountTxValidationRejected(`Credit limit cannot be negative: ${amount}`);
   if (amount > UINT256_MAX) {
-    return accountTxValidationRejected(`Credit limit exceeds maximum: ${amount} > ${UINT256_MAX}`, events);
+    return accountTxValidationRejected(`Credit limit exceeds maximum: ${amount} > ${UINT256_MAX}`);
   }
-
-  // Channel.ts pattern (Transition.ts:358-362):
-  //   if (!block.isLeft) { delta.leftCreditLimit = amount; }  // RIGHT proposer → sets LEFT limit
-  //   else { delta.rightCreditLimit = amount; }                // LEFT proposer → sets RIGHT limit
-  // Proposer extends credit → set counterparty's credit limit field
-  const side = byLeft ? 'right' : 'left';
-
-  const deltaExisted = account.deltas.has(tokenId);
+  const events = account.deltas.has(tokenId) ? [] : [`📊 Created delta for token ${tokenId}`];
   const delta = createDeltaDraft(account, tokenId);
-  if (!deltaExisted) {
-    events.push(`📊 Created delta for token ${tokenId}`);
-  }
-
-  if (side === 'left') {
-    delta.leftCreditLimit = amount;
-    events.push(`💳 Left credit limit = ${amount.toString()} for token ${tokenId}`);
-  } else {
-    delta.rightCreditLimit = amount;
-    events.push(`💳 Right credit limit = ${amount.toString()} for token ${tokenId}`);
-  }
+  // The proposer extends credit, so it sets the limit of the other side.
+  if (byLeft) delta.rightCreditLimit = amount;
+  else delta.leftCreditLimit = amount;
+  events.push(`💳 ${byLeft ? 'Right' : 'Left'} credit limit = ${amount} for token ${tokenId}`);
   commitDeltaDraft(account, delta);
-
   return accountTxApplied(events);
 }

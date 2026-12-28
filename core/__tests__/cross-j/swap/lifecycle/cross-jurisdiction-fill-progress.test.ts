@@ -389,17 +389,7 @@ describe('cross-j ratio-only fill progress', () => {
     state.crossJurisdictionSwaps?.set(prepared.orderId, { ...prepared, status: 'resting' });
     const outputs: EntityInput[] = [];
     const told: EntityCandidateEffect[] = [];
-    const handled = applyCommittedCrossJurisdictionAccountTxFollowup(
-      state,
-      sourceHub,
-      { type: 'cross_pull_close', data: { pullId: prepared.sourcePull!.pullId, crossJurisdiction: buildCrossJurisdictionPullBinding(prepared, 'source'), binary } },
-      outputs,
-      NOW,
-      [],
-      [],
-      told,
-    );
-    expect(handled).toBe(true);
+    applyCommittedCrossJurisdictionAccountTxFollowup(state, sourceHub, { type: 'cross_pull_close', data: { pullId: prepared.sourcePull!.pullId, crossJurisdiction: buildCrossJurisdictionPullBinding(prepared, 'source'), binary } }, NOW, { outputs: outputs, swapOffersCreated: [], accountTxs: [], candidateEffects: told } as never);
     const route = state.crossJurisdictionSwaps!.get(prepared.orderId)!;
     expect(route.status).toBe('settled');
     const committed = getCrossJurisdictionCommittedFillAmounts(route);

@@ -1,13 +1,12 @@
 /**
  * Typed Account-collection draft over the shared Patricia overlay engine.
- * Handlers receive only `view`; the Account machine owns prepare/discard.
+ * Handlers see only `AccountCollectionDraft`; the Account machine owns prepare/discard.
  * Human-audit importance: 100/100 — this is the collection mutation boundary.
  */
 import {
   beginRadixOverlay,
   discardRadixOverlay,
   prepareRadixOverlay,
-  type PreparedRadixOverlay,
   type RadixOverlayOwner,
   type RadixOverlayView,
 } from '../../protocol/state/radix-overlay';
@@ -16,13 +15,11 @@ import {
   ACCOUNT_STATE_COLLECTION,
   type AccountStateCollection,
   type AccountStateMapKey,
-  type AccountStateMapNamespace,
 } from './persistent-state-map';
 
 const ACCOUNT_COLLECTION_DRAFT = Symbol('ACCOUNT_COLLECTION_DRAFT');
-const ACCOUNT_COLLECTION_OWNER = Symbol('ACCOUNT_COLLECTION_OWNER');
 
-/** Handler-facing view. It cannot publish, discard, or access a committed root. */
+/** Handler-facing view. Its type cannot publish, discard, or access a committed root. */
 export interface AccountCollectionDraft<K extends AccountStateMapKey, V>
   extends AccountStateCollection<K, Readonly<V>> {
   readonly [ACCOUNT_COLLECTION_DRAFT]: true;
@@ -33,61 +30,30 @@ export interface AccountCollectionDraft<K extends AccountStateMapKey, V>
   reset(): void;
 }
 
-/** Machine-facing capability. Passing only `.view` enforces ownership in TS. */
-export interface AccountCollectionOverlayOwner<K extends AccountStateMapKey, V> {
-  readonly [ACCOUNT_COLLECTION_OWNER]: true;
-  readonly view: AccountCollectionDraft<K, V>;
-}
-
-export type PreparedAccountCollection<K extends AccountStateMapKey, V> = Readonly<{
-  namespace: AccountStateMapNamespace;
-  values: PersistentAccountStateMap<K, V>;
-  nodeChanges: PreparedRadixOverlay<K, V>['nodeChanges'];
-}>;
-
-class AccountCollectionOverlay<K extends AccountStateMapKey, V>
-  implements AccountCollectionOverlayOwner<K, V> {
-  readonly [ACCOUNT_COLLECTION_OWNER] = true as const;
-  readonly view: AccountCollectionDraft<K, V>;
-  readonly #namespace: AccountStateMapNamespace;
-  readonly #radixOwner: RadixOverlayOwner<K, V>;
-
+class AccountCollectionOverlay<K extends AccountStateMapKey, V> implements AccountCollectionDraft<K, V> {
+  readonly [ACCOUNT_COLLECTION_DRAFT] = true as const;
+  readonly [ACCOUNT_STATE_COLLECTION] = true as const;
   readonly #base: PersistentAccountStateMap<K, V>;
+  readonly #radixOwner: RadixOverlayOwner<K, V>;
+  readonly #view: RadixOverlayView<K, V>;
 
   constructor(base: PersistentAccountStateMap<K, V>) {
-    this.#namespace = base.namespace;
     this.#base = base;
     this.#radixOwner = beginRadixOverlay(base.radixValuesForOverlay());
-    this.view = new AccountCollectionDraftView(this.#radixOwner.view);
+    this.#view = this.#radixOwner.view;
   }
 
-  prepare(): PreparedAccountCollection<K, V> {
-    const prepared = prepareRadixOverlay(this.#radixOwner);
+  prepare(): PersistentAccountStateMap<K, V> {
+    const { values } = prepareRadixOverlay(this.#radixOwner);
     // Untouched collection: keep the committed wrapper itself. A fresh wrapper
     // over the same values broke every identity-keyed root memo downstream.
-    const values = prepared.values === this.#base.radixValuesForOverlay()
+    return values === this.#base.radixValuesForOverlay()
       ? this.#base
-      : PersistentAccountStateMap.fromRadixValues(this.#namespace, prepared.values);
-    return Object.freeze({
-      namespace: this.#namespace,
-      values,
-      get nodeChanges() { return prepared.nodeChanges; },
-    });
+      : PersistentAccountStateMap.fromRadixValues(this.#base.namespace, values);
   }
 
   discard(): void {
     discardRadixOverlay(this.#radixOwner);
-  }
-}
-
-class AccountCollectionDraftView<K extends AccountStateMapKey, V>
-  implements AccountCollectionDraft<K, V> {
-  readonly [ACCOUNT_COLLECTION_DRAFT] = true as const;
-  readonly [ACCOUNT_STATE_COLLECTION] = true as const;
-  readonly #view: RadixOverlayView<K, V>;
-
-  constructor(view: RadixOverlayView<K, V>) {
-    this.#view = view;
   }
 
   get size(): number { return this.#view.size; }
@@ -114,28 +80,25 @@ class AccountCollectionDraftView<K extends AccountStateMapKey, V>
   }
 }
 
-const requireOwner = <K extends AccountStateMapKey, V>(
-  owner: AccountCollectionOverlayOwner<K, V>,
+const requireOverlay = <K extends AccountStateMapKey, V>(
+  draft: AccountCollectionDraft<K, V>,
 ): AccountCollectionOverlay<K, V> => {
-  if (!(owner instanceof AccountCollectionOverlay)) {
-    throw new Error('ACCOUNT_COLLECTION_OVERLAY_OWNER_INVALID');
-  }
-  return owner;
+  if (!(draft instanceof AccountCollectionOverlay)) throw new Error('ACCOUNT_COLLECTION_OVERLAY_OWNER_INVALID');
+  return draft;
 };
 
 export const beginAccountCollectionOverlay = <K extends AccountStateMapKey, V>(
   base: PersistentAccountStateMap<K, V>,
-): AccountCollectionOverlayOwner<K, V> => new AccountCollectionOverlay(base);
+): AccountCollectionDraft<K, V> => new AccountCollectionOverlay(base);
 
 /** Account-machine-only; handler modules must not import this function. */
 export const prepareAccountCollectionOverlay = <K extends AccountStateMapKey, V>(
-  owner: AccountCollectionOverlayOwner<K, V>,
-): PreparedAccountCollection<K, V> => requireOwner(owner).prepare();
+  draft: AccountCollectionDraft<K, V>,
+): PersistentAccountStateMap<K, V> => requireOverlay(draft).prepare();
 
 /** Account-machine-only; rejection consumes the draft without touching its base. */
-export const discardAccountCollectionOverlay = <K extends AccountStateMapKey, V>(
-  owner: AccountCollectionOverlayOwner<K, V>,
-): void => requireOwner(owner).discard();
+export const discardAccountCollectionOverlay = (draft: AccountCollectionDraft<AccountStateMapKey, unknown>): void =>
+  requireOverlay(draft).discard();
 
 /** Draft collections own their own lifecycle and must stay opaque to object CoW. */
 export const isAccountCollectionDraft = (

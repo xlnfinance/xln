@@ -66,13 +66,7 @@ const receiverState = (receiver: string, floor?: Floor) => {
 
 const resolveAt = (receiver: string, input: AccountInput, floor?: Floor) => {
   const state = receiverState(receiver, floor);
-  return resolveInboundAccount(
-    state,
-    input,
-    Boolean(accountInputAck(input)),
-    Boolean(accountInputProposal(input)),
-    entityTokenUsdAnchors(state.config.jurisdiction),
-  );
+  return resolveInboundAccount(state, input);
 };
 const resolve = (input: AccountInput) => resolveAt(owner, input);
 
@@ -125,7 +119,7 @@ test('worker stage binds an inbound genesis evidence reject to its accountInput 
   try {
     await runAccountAuthorityEntityStage(env, {
       ownerEntityId: owner, ownerSignerId: signerId, provider: authority.provider,
-      occurrence: { kind: 'runtime-input', inputIndex: 0 }, deferProposal: false,
+      occurrence: { kind: 'runtime-input', inputIndex: 0 },
     }, async () => {
       const stage = env.accountAuthorityEntityStage;
       if (!stage) throw new Error('ACCOUNT_AUTHORITY_STAGE_MISSING');

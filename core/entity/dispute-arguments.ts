@@ -17,6 +17,7 @@ import {
   buildAccountProofBodyFromJurisdictions,
   type AccountJurisdictionView,
 } from '../account/consensus/helpers';
+import { uncommittedAccountTxs } from '../account/input/mempool';
 import type { AccountReplica, SwapOffer } from '../types/account';
 
 const coder = ethers.AbiCoder.defaultAbiCoder();
@@ -61,7 +62,7 @@ export const capturePreFreezeSwapFills = (
 ): PreFreezeSwapCandidate[] => {
   const fills = new Map<string, SwapFillArg>();
   const offers = account.state.swapOffers;
-  for (const tx of [...(account.pendingFrame?.accountTxs ?? []), ...(account.mempool ?? [])]) {
+  for (const tx of uncommittedAccountTxs(account)) {
     if (tx.type !== 'swap_resolve') continue;
     const offerId = tx.data.offerId;
     const offer = offers.get(offerId);
@@ -93,7 +94,8 @@ export const accountAfterOwnProposal = async (
   for (const tx of pendingFrame.accountTxs) {
     rewindOwnProposalProofCursors(candidate, tx);
     const applied = await applyAccountTxToMutableReplica(
-      candidate, tx, pendingDispute.proposerIsLeft, pendingFrame.timestamp, pendingFrame.jHeight, false, replayContext,
+      candidate, tx, pendingDispute.proposerIsLeft, pendingFrame.timestamp, pendingFrame.jHeight,
+      { consensusContext: replayContext },
     );
     if (!applied.ok) return undefined;
   }
@@ -127,44 +129,36 @@ export const buildStartedExitSwapArguments = (
   candidates: readonly PreFreezeSwapCandidate[],
 ): string => {
   if (!candidates.some(item => item.fill.give > 0n && item.fill.want > 0n)) return '0x';
-  const used = candidates.map(() => false);
+  const unmatched = [...candidates];
   const evaluator = clauseEvaluator.toLowerCase();
   let hasNonZero = false;
   const clauses = body.transformers.map(clause => {
     if (String(clause.transformerAddress).toLowerCase() !== evaluator) return '0x';
     const batch = decodeCanonicalDeltaBatch(clause.encodedBatch, 'dispute.started_exit.swaps');
-    const swaps = Array.from(batch.swap as readonly {
+    const swaps = batch.swap as readonly {
       flags: bigint | number;
       addDeltaIndex: bigint;
       addAmount: bigint;
       subDeltaIndex: bigint;
       subAmount: bigint;
-    }[]);
+    }[];
     const ownFills: SwapFillArg[] = [];
     for (const swap of swaps) {
       const ownerIsLeft = (Number(swap.flags) & 1) !== 0;
       if (ownerIsLeft === callerIsLeft) continue;
       const giveToken = body.tokenIds[Number(swap.addDeltaIndex)];
       const wantToken = body.tokenIds[Number(swap.subDeltaIndex)];
-      const giveAmount = BigInt(swap.addAmount);
-      const wantAmount = BigInt(swap.subAmount);
-      const matchIndex = candidates.findIndex((item, index) => (
-        !used[index]
-        && giveToken !== undefined && wantToken !== undefined
-        && item.offer.giveTokenId === Number(giveToken)
-        && item.offer.wantTokenId === Number(wantToken)
-        && item.offer.giveAmount === giveAmount
-        && item.offer.wantAmount === wantAmount
+      const index = unmatched.findIndex(({ offer }) => (
+        giveToken !== undefined && wantToken !== undefined
+        && offer.giveTokenId === Number(giveToken)
+        && offer.wantTokenId === Number(wantToken)
+        && offer.giveAmount === BigInt(swap.addAmount)
+        && offer.wantAmount === BigInt(swap.subAmount)
       ));
-      if (matchIndex >= 0) {
-        used[matchIndex] = true;
-        const matched = candidates[matchIndex];
-        const fill = matched ? matched.fill : ZERO_FILL;
-        if (fill.give > 0n && fill.want > 0n) hasNonZero = true;
-        ownFills.push(fill);
-      } else {
-        ownFills.push(ZERO_FILL);
-      }
+      const [matched] = index < 0 ? [] : unmatched.splice(index, 1);
+      const fill = matched?.fill ?? ZERO_FILL;
+      if (fill.give > 0n && fill.want > 0n) hasNonZero = true;
+      ownFills.push(fill);
     }
     return encodeClauseEvaluatorArgs(ownFills);
   });

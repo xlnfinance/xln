@@ -38,8 +38,9 @@ const pendingOrderIds = (replica: EntityReplica, txs: readonly EntityTx[]): Set<
   const ids = new Set<string>();
   for (const tx of [...replica.mempool, ...txs]) {
     for (const nested of nestedTxs(tx)) {
-      if (nested.type === 'materializeCrossJurisdictionSwap') ids.add(`setup:${nested.data.route.orderId}`);
-      if (nested.type === 'registerCrossJurisdictionSwap') ids.add(`setup:${nested.data.route.orderId}`);
+      if (nested.type === 'materializeCrossJurisdictionSwap' || nested.type === 'registerCrossJurisdictionSwap') {
+        ids.add(`setup:${nested.data.route.orderId}`);
+      }
       if (nested.type === 'materializeCrossJurisdictionClear') ids.add(`clear:${nested.data.orderId}`);
     }
   }
@@ -53,16 +54,13 @@ export const entityTxContainsAccountTransition = (tx: EntityTx): boolean =>
       nested.type === 'accountInput',
   );
 
-const entityTxContainsCrossJMaterialization = (tx: EntityTx): boolean =>
-  nestedTxs(tx).some(
-    nested => nested.type === 'materializeCrossJurisdictionSwap' || nested.type === 'materializeCrossJurisdictionClear',
-  );
-
-const entityTxContainsCrossJRegistration = (tx: EntityTx): boolean =>
-  nestedTxs(tx).some(nested => nested.type === 'registerCrossJurisdictionSwap');
+const isCrossJRegistration = (tx: EntityTx): boolean => tx.type === 'registerCrossJurisdictionSwap';
 
 export const entityTxContainsCrossJSetup = (tx: EntityTx): boolean =>
-  entityTxContainsCrossJMaterialization(tx) || entityTxContainsCrossJRegistration(tx);
+  nestedTxs(tx).some(nested =>
+    isCrossJRegistration(nested) ||
+    nested.type === 'materializeCrossJurisdictionSwap' ||
+    nested.type === 'materializeCrossJurisdictionClear');
 
 type CrossJCommitPhaseSelection = Readonly<{
   txs: EntityTx[];
@@ -108,35 +106,24 @@ type CrossJSiblingAccount = Readonly<{
 
 const pairedCrossJSiblingAccount = (localEntityId: string, route: CrossJurisdictionSwapRoute): CrossJSiblingAccount => {
   const local = normalizeEntityRef(localEntityId);
-  if (local === normalizeEntityRef(route.source.entityId)) {
-    return {
-      entityId: normalizeEntityRef(route.target.counterpartyEntityId),
-      signerId: normalizeEntityRef(route.targetSignerId),
-      accountId: normalizeEntityRef(route.target.entityId),
-    };
+  const { source, target } = route;
+  // This Entity, its sibling, the seat that signs for the sibling, the other party of the sibling's Account.
+  const pairings = [
+    [source.entityId, target.counterpartyEntityId, route.targetSignerId, target.entityId],
+    [source.counterpartyEntityId, target.entityId, route.targetHubSignerId, target.counterpartyEntityId],
+    [target.entityId, source.counterpartyEntityId, route.sourceHubSignerId, source.entityId],
+    [target.counterpartyEntityId, source.entityId, route.sourceSignerId, source.counterpartyEntityId],
+  ] as const;
+  const pairing = pairings.find(([owner]) => normalizeEntityRef(owner) === local);
+  if (!pairing) {
+    throw haltRuntimeFailure("CROSS_J_OPENING_LOCAL_ROLE_INVALID", `CROSS_J_OPENING_LOCAL_ROLE_INVALID:${route.orderId}:${local}`);
   }
-  if (local === normalizeEntityRef(route.source.counterpartyEntityId)) {
-    return {
-      entityId: normalizeEntityRef(route.target.entityId),
-      signerId: normalizeEntityRef(route.targetHubSignerId),
-      accountId: normalizeEntityRef(route.target.counterpartyEntityId),
-    };
-  }
-  if (local === normalizeEntityRef(route.target.entityId)) {
-    return {
-      entityId: normalizeEntityRef(route.source.counterpartyEntityId),
-      signerId: normalizeEntityRef(route.sourceHubSignerId),
-      accountId: normalizeEntityRef(route.source.entityId),
-    };
-  }
-  if (local === normalizeEntityRef(route.target.counterpartyEntityId)) {
-    return {
-      entityId: normalizeEntityRef(route.source.entityId),
-      signerId: normalizeEntityRef(route.sourceSignerId),
-      accountId: normalizeEntityRef(route.source.counterpartyEntityId),
-    };
-  }
-  throw haltRuntimeFailure("CROSS_J_OPENING_LOCAL_ROLE_INVALID", `CROSS_J_OPENING_LOCAL_ROLE_INVALID:${route.orderId}:${local}`);
+  const [, entityId, signerId, accountId] = pairing;
+  return {
+    entityId: normalizeEntityRef(entityId),
+    signerId: normalizeEntityRef(signerId),
+    accountId: normalizeEntityRef(accountId),
+  };
 };
 
 const siblingKey = (sibling: CrossJSiblingAccount): string =>
@@ -433,7 +420,7 @@ export const appendDefaultProposerCrossJMaterializations = (
   // preparation; the next ordinary wake/input materializes both legs together.
   const isCommitPhase = txs.some(tx =>
     entityTxContainsAccountTransition(tx) ||
-    nestedTxs(tx).some(nested => nested.type === 'registerCrossJurisdictionSwap')
+    nestedTxs(tx).some(isCrossJRegistration)
   );
   if (isCommitPhase) return [...txs];
 

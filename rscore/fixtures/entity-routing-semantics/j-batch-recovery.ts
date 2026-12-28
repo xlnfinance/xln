@@ -122,9 +122,9 @@ const prepare = ({ batch, placement, fees = { gasBumpBps: 250 } }: Case): Entity
 const run = async (state: EntityState, tx: EntityTx) => {
   const env = createEmptyEnv('batch-recovery');
   if (state.config.jurisdiction) installJurisdictions(env, state.config.jurisdiction);
-  if (tx.type === 'j_abort_sent_batch') return handleJAbortSentBatch(state, tx, env, true);
-  if (tx.type === 'j_clear_batch') return handleJClearBatch(state, tx, env, true);
-  if (tx.type === 'j_rebroadcast') return handleJRebroadcast(state, tx, env, true);
+  if (tx.type === 'j_abort_sent_batch') return handleJAbortSentBatch(state, tx, env);
+  if (tx.type === 'j_clear_batch') return handleJClearBatch(state, tx, env);
+  if (tx.type === 'j_rebroadcast') return handleJRebroadcast(state, tx, env);
   throw new Error(`BATCH_RECOVERY_CASE_INVALID:${tx.type}`);
 };
 
@@ -151,7 +151,7 @@ export const executeJBatchRecoveryVectors = async () => Promise.all(cases.map(as
     recoveredNonces: (batch?.recoveryBatches ?? []).flatMap(recovered => recovered.collateralToReserve.map(op => op.nonce)),
     recoveredFinalizations: (batch?.recoveryBatches ?? []).flatMap(recovered => recovered.disputeFinalizations).length,
     sentGasBumpBps: sentFees,
-    intentGasBumpBps: jOutputs.flatMap(output => output.jTxs).map(jTx =>
+    intentGasBumpBps: (jOutputs ?? []).flatMap(output => output.jTxs).map(jTx =>
       jTx.type === 'batch' ? jTx.data.feeOverrides?.gasBumpBps ?? null : null),
     submittedTokens: [...submitted?.keys() ?? []].sort((left, right) => left - right),
     finalizeQueued: newState.accounts.get(DISPUTED)?.activeDispute?.finalizeQueued ?? null,

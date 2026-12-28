@@ -165,7 +165,7 @@ describe('Account tx proposal disposition', () => {
       frameJHeight: 0,
     });
     expect(validation.txsToRemove).toEqual([order]);
-    expect(refusedAccountIntentEvents(LEFT, RIGHT, validation)).toEqual(told(validation.droppedTransactions[0]!.message));
+    expect(refusedAccountIntentEvents(LEFT, RIGHT, validation.failed)).toEqual(told(validation.droppedTransactions[0]!.message));
 
     // The hub refuses the signed frame. What it refused is told, the rest waits for the next frame.
     const opening: AccountTx = { type: 'add_delta', data: { tokenId: 3 } };

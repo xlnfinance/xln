@@ -9,7 +9,9 @@
  * CPU. Value validation mirrors ethers (ranges, fixed lengths, checksummed
  * addresses) so an invalid struct still throws instead of encoding garbage.
  */
-import { ethers } from 'ethers';
+import { getAddress } from 'ethers';
+import { bytesToHex } from '../../support/bytes/hex-bytes';
+import { isWellFormed, utf8Bytes } from './keccak-text';
 
 export type AbiSchema =
   | { readonly kind: 'uint'; readonly bits: number }
@@ -19,7 +21,7 @@ export type AbiSchema =
   | { readonly kind: 'bytesN'; readonly bytes: number }
   | { readonly kind: 'bytes' }
   | { readonly kind: 'string' }
-  | { readonly kind: 'array'; readonly item: AbiSchema; readonly dynamic: boolean }
+  | { readonly kind: 'array'; readonly item: AbiSchema }
   | {
       readonly kind: 'tuple';
       readonly fields: ReadonlyArray<{ readonly name: string; readonly schema: AbiSchema }>;
@@ -33,16 +35,13 @@ type ParamFragment = {
 };
 
 const isDynamic = (schema: AbiSchema): boolean =>
-  schema.kind === 'bytes'
-  || schema.kind === 'string'
-  || ((schema.kind === 'array' || schema.kind === 'tuple') && schema.dynamic);
+  schema.kind === 'tuple' ? schema.dynamic : schema.kind === 'bytes' || schema.kind === 'string' || schema.kind === 'array';
 
 /** Build the schema from a JSON ABI fragment (`{type, components}`), as used by ethers.ParamType.from. */
 export const abiSchemaFromFragment = (fragment: ParamFragment): AbiSchema => {
   const type = fragment.type;
   if (type.endsWith('[]')) {
-    const item = abiSchemaFromFragment({ ...fragment, type: type.slice(0, -2) });
-    return { kind: 'array', item, dynamic: true };
+    return { kind: 'array', item: abiSchemaFromFragment({ ...fragment, type: type.slice(0, -2) }) };
   }
   if (type === 'tuple') {
     const fields = (fragment.components ?? []).map((component, index) => ({
@@ -51,14 +50,9 @@ export const abiSchemaFromFragment = (fragment: ParamFragment): AbiSchema => {
     }));
     return { kind: 'tuple', fields, dynamic: fields.some(field => isDynamic(field.schema)) };
   }
-  if (type === 'bool') return { kind: 'bool' };
-  if (type === 'address') return { kind: 'address' };
-  if (type === 'bytes') return { kind: 'bytes' };
-  if (type === 'string') return { kind: 'string' };
-  const uint = /^uint(\d+)?$/.exec(type);
-  if (uint) return { kind: 'uint', bits: uint[1] ? Number(uint[1]) : 256 };
-  const int = /^int(\d+)?$/.exec(type);
-  if (int) return { kind: 'int', bits: int[1] ? Number(int[1]) : 256 };
+  if (type === 'bool' || type === 'address' || type === 'bytes' || type === 'string') return { kind: type };
+  const integer = /^(uint|int)(\d+)?$/.exec(type);
+  if (integer) return { kind: integer[1] === 'int' ? 'int' : 'uint', bits: integer[2] ? Number(integer[2]) : 256 };
   const bytesN = /^bytes(\d+)$/.exec(type);
   if (bytesN) return { kind: 'bytesN', bytes: Number(bytesN[1]) };
   throw new Error(`ABI_ENCODE_UNSUPPORTED_TYPE:${type}`);
@@ -72,9 +66,9 @@ const TWO_256 = 1n << 256n;
 const HEX_BYTES_RE = /^0x(?:[0-9a-fA-F]{2})*$/;
 const MIXED_CASE_RE = /([A-F].*[a-f])|([a-f].*[A-F])/;
 
-const invalid = (path: string, reason: string): never => {
+function invalid(path: string, reason: string): never {
   throw new Error(`ABI_ENCODE_INVALID_VALUE:${reason}:${path}`);
-};
+}
 
 const toBigInt = (value: unknown, path: string): bigint => {
   if (typeof value === 'bigint') return value;
@@ -93,11 +87,18 @@ const bytesHex = (value: unknown, path: string): string => {
     if (!HEX_BYTES_RE.test(value)) invalid(path, 'hex');
     return value.slice(2).toLowerCase();
   }
-  if (value instanceof Uint8Array) return ethers.hexlify(value).slice(2);
+  if (value instanceof Uint8Array) return bytesToHex(value).slice(2);
   return invalid(path, 'bytes');
 };
 
-const encodeStatic = (schema: AbiSchema, value: unknown, path: string): string => {
+const encodeDynamicBytes = (hex: string): string => {
+  const padded = hex + '0'.repeat((WORD - (hex.length % WORD)) % WORD);
+  return uintWord(BigInt(hex.length / 2)) + padded;
+};
+
+type Slot = { readonly schema: AbiSchema; readonly value: unknown; readonly path: string };
+
+const encodeValue = ({ schema, value, path }: Slot): string => {
   switch (schema.kind) {
     case 'uint': {
       const big = toBigInt(value, path);
@@ -110,73 +111,43 @@ const encodeStatic = (schema: AbiSchema, value: unknown, path: string): string =
       if (big < -half || big >= half) invalid(path, 'int-range');
       return uintWord(big < 0n ? TWO_256 + big : big);
     }
-    case 'bool': {
+    case 'bool':
       if (typeof value !== 'boolean') invalid(path, 'bool');
       return uintWord(value ? 1n : 0n);
-    }
-    case 'address': {
+    case 'address':
       if (typeof value !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(value)) invalid(path, 'address');
-      const address = value as string;
       // ethers accepts all-lower / all-upper hex; mixed case must be a valid checksum.
-      let canonical = address;
-      if (MIXED_CASE_RE.test(address.slice(2))) {
+      if (MIXED_CASE_RE.test(value.slice(2))) {
         try {
-          canonical = ethers.getAddress(address);
+          getAddress(value);
         } catch {
           invalid(path, 'address-checksum');
         }
       }
-      return canonical.slice(2).toLowerCase().padStart(WORD, '0');
-    }
+      return value.slice(2).toLowerCase().padStart(WORD, '0');
     case 'bytesN': {
       const hex = bytesHex(value, path);
       if (hex.length !== schema.bytes * 2) invalid(path, 'bytesN-length');
       return hex.padEnd(WORD, '0');
     }
-    default:
-      return invalid(path, 'static');
-  }
-};
-
-const encodeDynamicBytes = (hex: string): string => {
-  const padded = hex + '0'.repeat((WORD - (hex.length % WORD)) % WORD);
-  return uintWord(BigInt(hex.length / 2)) + padded;
-};
-
-const encodeValue = (schema: AbiSchema, value: unknown, path: string): string => {
-  switch (schema.kind) {
     case 'bytes':
       return encodeDynamicBytes(bytesHex(value, path));
-    case 'string': {
+    case 'string':
       if (typeof value !== 'string') invalid(path, 'string');
       // ethers rejects lone surrogates where TextEncoder would substitute U+FFFD.
-      let bytes: Uint8Array;
-      try {
-        bytes = ethers.toUtf8Bytes(value as string);
-      } catch {
-        return invalid(path, 'utf8');
-      }
-      return encodeDynamicBytes(ethers.hexlify(bytes).slice(2));
-    }
-    case 'array': {
+      if (!isWellFormed(value)) invalid(path, 'utf8');
+      return encodeDynamicBytes(bytesToHex(utf8Bytes(value)).slice(2));
+    case 'array':
       if (!Array.isArray(value)) invalid(path, 'array');
-      const items = value as unknown[];
-      return uintWord(BigInt(items.length)) + encodeSequence(
-        items.map(() => schema.item),
-        items,
-        items.map((_, index) => `${path}[${index}]`),
+      return uintWord(BigInt(value.length)) + encodeSequence(
+        value.map((item: unknown, index) => ({ schema: schema.item, value: item, path: `${path}[${index}]` })),
       );
-    }
     case 'tuple': {
       const values = tupleValues(schema, value, path);
-      return encodeSequence(
-        schema.fields.map(field => field.schema),
-        values,
-        schema.fields.map(field => `${path}.${field.name}`),
-      );
+      return encodeSequence(schema.fields.map((field, index) => (
+        { schema: field.schema, value: values[index], path: `${path}.${field.name}` }
+      )));
     }
-    default:
-      return encodeStatic(schema, value, path);
   }
 };
 
@@ -187,7 +158,7 @@ const tupleValues = (
 ): unknown[] => {
   if (Array.isArray(value)) {
     if (value.length !== schema.fields.length) invalid(path, 'tuple-length');
-    return value as unknown[];
+    return value;
   }
   if (typeof value !== 'object' || value === null) return invalid(path, 'tuple');
   const record = value as Record<string, unknown>;
@@ -198,24 +169,18 @@ const tupleValues = (
 };
 
 /** Standard head/tail layout: static items inline, dynamic items as offsets into the tail. */
-const encodeSequence = (schemas: readonly AbiSchema[], values: readonly unknown[], paths: readonly string[]): string => {
-  let headBytes = 0;
-  const items = schemas.map((schema, index) => {
-    const isDyn = isDynamic(schema);
-    const bytes = encodeValue(schema, values[index], paths[index] ?? `$[${index}]`);
-    headBytes += isDyn ? 32 : bytes.length / 2;
-    return { isDyn, bytes };
-  });
+const encodeSequence = (slots: readonly Slot[]): string => {
+  const encoded = slots.map(slot => ({ dynamic: isDynamic(slot.schema), hex: encodeValue(slot) }));
+  let offset = encoded.reduce((bytes, item) => bytes + (item.dynamic ? 32 : item.hex.length / 2), 0);
   let head = '';
   let tail = '';
-  let offset = headBytes;
-  for (const item of items) {
-    if (item.isDyn) {
+  for (const { dynamic, hex } of encoded) {
+    if (dynamic) {
       head += uintWord(BigInt(offset));
-      tail += item.bytes;
-      offset += item.bytes.length / 2;
+      tail += hex;
+      offset += hex.length / 2;
     } else {
-      head += item.bytes;
+      head += hex;
     }
   }
   return head + tail;
@@ -223,10 +188,10 @@ const encodeSequence = (schemas: readonly AbiSchema[], values: readonly unknown[
 
 /** `0x`-prefixed lowercase hex, identical to `AbiCoder.encode([param], [value])`. */
 export const encodeAbi = (schema: AbiSchema, value: unknown): string =>
-  `0x${encodeSequence([schema], [value], ['$'])}`;
+  `0x${encodeSequence([{ schema, value, path: '$' }])}`;
 
 /** Identical to `AbiCoder.encode(types, values)` for a parameter list. */
 export const encodeAbiParams = (schemas: readonly AbiSchema[], values: readonly unknown[]): string => {
   if (schemas.length !== values.length) invalid('$', 'params-length');
-  return `0x${encodeSequence(schemas, values, schemas.map((_, index) => `$[${index}]`))}`;
+  return `0x${encodeSequence(schemas.map((schema, index) => ({ schema, value: values[index], path: `$[${index}]` })))}`;
 };

@@ -3,16 +3,17 @@ import type { EntityFrame } from '../../types';
 import { recomputeEntityFrameHash, isCanonicalEntityFrameDigest } from '../frame';
 import { earliestNextFrameTimestamp, getPrevFrameHash } from '../frame/lineage';
 import { getEntityFrameShapeError } from '../frame/application';
-import { buildEntityHashesToSign } from '../input/hanko-witness';
+import { buildEntityHashesToSign, getEntityHashManifestMismatch } from '../input/hanko-witness';
 import { getFrameAuthorityState } from '../authority/board-activation';
 import { isSingleSignerBoard } from '../replica-validation';
 import {
-  buildEntityBftVoteBody,
+  buildFrameVoteBody,
   computeAuthorityBoardHash,
+  effectiveProposalPrepareSigner,
+  effectiveProposalView,
   hashEntityBftVoteBody,
   hasValidCommitQC,
 } from '../leader/bft-votes';
-import { effectiveProposalPrepareSigner, effectiveProposalView } from '../leader/bft-round';
 import {
   rejectEntityConsensusInput,
   type ApplyEntityInputContext,
@@ -24,12 +25,7 @@ import {
 } from './policy';
 import { TIMING } from '../../../config/constants';
 
-const reject = (
-  context: ApplyEntityInputContext,
-  code: string,
-): ApplyEntityInputResult => rejectEntityConsensusInput(context, code);
-
-const hasCanonicalProposalEnvelope = (
+const getProposalEnvelopeError = (
   context: ApplyEntityInputContext,
   frame: EntityFrame,
 ): string | null => {
@@ -46,11 +42,7 @@ const hasCanonicalProposalEnvelope = (
   if (frame.timestamp - context.env.state.timestamp > TIMING.TIMESTAMP_DRIFT_MS) {
     return 'PROPOSAL_TIMESTAMP_FUTURE';
   }
-  if (
-    !isCanonicalEntityFrameDigest(frame.hash) ||
-    !isCanonicalEntityFrameDigest(frame.stateRoot) ||
-    !isCanonicalEntityFrameDigest(frame.authorityRoot)
-  ) {
+  if (![frame.hash, frame.stateRoot, frame.authorityRoot].every(isCanonicalEntityFrameDigest)) {
     return 'PROPOSAL_DIGEST_NON_CANONICAL';
   }
   if (frame.parentFrameHash !== getPrevFrameHash(state)) {
@@ -70,25 +62,6 @@ const hasCanonicalProposalEnvelope = (
   return null;
 };
 
-const hasExactFrameManifestHead = (
-  context: ApplyEntityInputContext,
-  frame: EntityFrame,
-): boolean => {
-  const [expected] = buildEntityHashesToSign(
-    context.workingReplica.state.entityId,
-    frame.height,
-    frame.hash,
-  );
-  const received = frame.hashesToSign?.[0];
-  return Boolean(
-    expected &&
-    received &&
-    received.hash === expected.hash &&
-    received.type === expected.type &&
-    received.context === expected.context,
-  );
-};
-
 const getUniqueProposerFrameSignature = (
   frame: EntityFrame,
 ): string | null => {
@@ -103,6 +76,37 @@ const getUniqueProposerFrameSignature = (
   return matched[0];
 };
 
+const getProposalAuthenticationError = (
+  context: ApplyEntityInputContext,
+  frame: EntityFrame,
+): string | null => {
+  const { env, workingReplica: { state } } = context;
+  const envelopeError = getProposalEnvelopeError(context, frame);
+  if (envelopeError) return envelopeError;
+  if (!validateProposedFrameLeader(env, state, frame)) return 'PROPOSAL_LEADER_INVALID';
+  if (recomputeEntityFrameHash(state.entityId, frame) !== frame.hash) return 'PROPOSAL_FRAME_HASH_MISMATCH';
+  const manifestHead = buildEntityHashesToSign(state.entityId, frame.height, frame.hash);
+  if (getEntityHashManifestMismatch(manifestHead, frame.hashesToSign?.slice(0, 1))) return 'PROPOSAL_FRAME_MANIFEST_INVALID';
+
+  const { config } = getFrameAuthorityState(env, state, frame.txs);
+  if (isSingleSignerBoard(config)) {
+    const signature = getUniqueProposerFrameSignature(frame);
+    if (!signature) return 'PROPOSAL_PROPOSER_SIGNATURE_REQUIRED';
+    return verifyAccountSignature(env, frame.leader.proposerSignerId, frame.hash, signature)
+      ? null
+      : 'PROPOSAL_PROPOSER_SIGNATURE_INVALID';
+  }
+  if (frame.commitQC) return hasValidCommitQC(env, config, state.entityId, frame) ? null : 'COMMIT_QC_INVALID';
+  const { prepareSignature } = frame.leader;
+  if (!prepareSignature) return 'PROPOSAL_PREPARE_SIGNATURE_REQUIRED';
+  const prepareDigest = hashEntityBftVoteBody(buildFrameVoteBody(
+    'prepare', state.entityId, computeAuthorityBoardHash(env, config), frame, effectiveProposalView(frame),
+  ));
+  return verifyAccountSignature(env, effectiveProposalPrepareSigner(frame), prepareDigest, prepareSignature)
+    ? null
+    : 'PROPOSAL_PREPARE_SIGNATURE_INVALID';
+};
+
 /**
  * Authenticate the immutable proposal body before executing any nested tx.
  *
@@ -114,61 +118,6 @@ export const preauthenticateEntityProposal = (
   context: ApplyEntityInputContext,
   frame: EntityFrame,
 ): ApplyEntityInputResult | null => {
-  const envelopeError = hasCanonicalProposalEnvelope(context, frame);
-  if (envelopeError) return reject(context, envelopeError);
-  if (!validateProposedFrameLeader(context.env, context.workingReplica.state, frame)) {
-    return reject(context, 'PROPOSAL_LEADER_INVALID');
-  }
-  const recomputedHash = recomputeEntityFrameHash(context.workingReplica.state.entityId, frame);
-  if (recomputedHash !== frame.hash) {
-    return reject(context, 'PROPOSAL_FRAME_HASH_MISMATCH');
-  }
-  if (!hasExactFrameManifestHead(context, frame)) {
-    return reject(context, 'PROPOSAL_FRAME_MANIFEST_INVALID');
-  }
-  const authorityConfig = getFrameAuthorityState(
-    context.env,
-    context.workingReplica.state,
-    frame.txs,
-  ).config;
-  if (isSingleSignerBoard(authorityConfig)) {
-    const signature = getUniqueProposerFrameSignature(frame);
-    if (!signature) {
-      return reject(context, 'PROPOSAL_PROPOSER_SIGNATURE_REQUIRED');
-    }
-    if (!verifyAccountSignature(
-      context.env,
-      frame.leader.proposerSignerId,
-      frame.hash,
-      signature,
-    )) {
-      return reject(context, 'PROPOSAL_PROPOSER_SIGNATURE_INVALID');
-    }
-    return null;
-  }
-  if (frame.commitQC) {
-    return hasValidCommitQC(context.env, authorityConfig, context.workingReplica.state.entityId, frame)
-      ? null
-      : reject(context, 'COMMIT_QC_INVALID');
-  }
-  const prepareSignature = frame.leader.prepareSignature;
-  if (!prepareSignature) {
-    return reject(context, 'PROPOSAL_PREPARE_SIGNATURE_REQUIRED');
-  }
-  const prepareSigner = effectiveProposalPrepareSigner(frame);
-  const prepareDigest = hashEntityBftVoteBody(
-    buildEntityBftVoteBody(
-      'prepare',
-      context.workingReplica.state.entityId,
-      computeAuthorityBoardHash(context.env, authorityConfig),
-      frame.parentFrameHash,
-      frame.height,
-      effectiveProposalView(frame),
-      frame.hash,
-    ),
-  );
-  if (!verifyAccountSignature(context.env, prepareSigner, prepareDigest, prepareSignature)) {
-    return reject(context, 'PROPOSAL_PREPARE_SIGNATURE_INVALID');
-  }
-  return null;
+  const error = getProposalAuthenticationError(context, frame);
+  return error ? rejectEntityConsensusInput(context, error) : null;
 };

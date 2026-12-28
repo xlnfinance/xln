@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { describe, expect, test } from 'bun:test';
 import { AbiCoder, Wallet, ethers } from 'ethers';
 import { buildBoardQuorumHanko } from '../../../hanko/batch';
@@ -100,7 +101,7 @@ test('a reveal leaves before an aborted batch that may keep reverting', async ()
   const revealSecrets = [{ transformer: addr('51'), secret: secret('61') }];
   state.jBatchState = { ...initJBatch(), recoveryBatches: [aborted] };
   state.jBatchState.batch.revealSecrets = revealSecrets;
-  const { newState } = await handleJBroadcast(state, { type: 'j_broadcast', data: {} }, env);
+  const { newState } = await handleJBroadcast(createEntityFrameCandidateState(state), { type: 'j_broadcast', data: {} }, env);
   expect(newState.jBatchState!.sentBatch!.batch).toEqual({ ...initJBatch().batch, revealSecrets });
   expect(newState.jBatchState!.recoveryBatches).toEqual([aborted]);
 });
@@ -222,10 +223,7 @@ describe('audit dispute and HTLC regressions', () => {
       createdTimestamp: 1_000,
     });
 
-    const wake = await handleScheduledWakeEntityTx(
-      env,
-      state,
-      {
+    const wake = await handleScheduledWakeEntityTx(state, {
         type: 'scheduledWake',
         data: {
           version: 1,
@@ -233,10 +231,7 @@ describe('audit dispute and HTLC regressions', () => {
           dueAt: 120_000,
           jobs: [{ kind: 'hook', id: `htlc-secret-ack:${hashlock}`, dueAt: 120_000 }],
         },
-      },
-      false,
-      createBookIntentProgram().openSlot(),
-    );
+      }, env, { bookIntentSlot: createBookIntentProgram().openSlot(), manualBroadcastInInput: false });
     expect((wake.approvedEntityTxs ?? []).map(tx => tx.type)).toEqual(['prepareDispute', 'j_broadcast']);
   });
 
@@ -354,7 +349,7 @@ describe('audit dispute and HTLC regressions', () => {
       blockNumber: 1,
       blockHash: entity('93'),
     }, env);
-    const { newState: answered } = await handleJBroadcast(newState, { type: 'j_broadcast', data: {} }, env);
+    const { newState: answered } = await handleJBroadcast(createEntityFrameCandidateState(newState), { type: 'j_broadcast', data: {} }, env);
     expect(answered.jBatchState!.sentBatch!.batch).toMatchObject({
       counterDisputes: [{ counterNonce: 2 }],
       revealSecrets: [{ transformer: auditTransformerAddress, secret: preimage }],
@@ -387,10 +382,10 @@ describe('audit dispute and HTLC regressions', () => {
     if (!account) throw new Error('TEST_ACCOUNT_MISSING');
     account.status = 'disputed';
     state.reserves.set(1, 1_000n);
-    await expect(handleR2C(env, state, {
+    await expect((async () => handleR2C(createEntityFrameCandidateState(state), {
       type: 'r2c',
       data: { counterpartyId: auditPeerId, tokenId: 1, amount: 100n },
-    })).rejects.toMatchObject({ disposition: 'reject', rejection: expect.stringContaining('is disputed') });
+    }, env))()).rejects.toMatchObject({ disposition: 'reject', rejection: expect.stringContaining('is disputed') });
     expect(state.jBatchState?.batch.reserveToCollateral ?? []).toHaveLength(0);
   });
 

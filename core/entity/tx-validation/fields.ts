@@ -28,6 +28,8 @@ export type EntityTxDataSchema = Readonly<{
   required?: Readonly<Record<string, EntityTxFieldKind>>;
   optional?: Readonly<Record<string, EntityTxFieldKind>>;
   literals?: Readonly<Record<string, readonly unknown[]>>;
+  /** What the fields must say together, asked after each one passed on its own. */
+  refine?: (data: Record<string, unknown>, code: string) => void;
 }>;
 
 const requireCanonicalEntityId = (value: unknown, code: string): void => {
@@ -84,13 +86,11 @@ const validateField = (
 };
 
 export const validateEntityTxDataFields = (
-  value: unknown,
+  data: Record<string, unknown>,
   schema: EntityTxDataSchema,
   code: string,
 ): void => {
-  const data = requireBoundaryRecord(value, code);
-  const required = schema.required ?? {};
-  const optional = schema.optional ?? {};
+  const { required = {}, optional = {} } = schema;
   requireExactBoundaryKeys(
     data,
     Object.keys(required),
@@ -110,4 +110,5 @@ export const validateEntityTxDataFields = (
       throw new Error(`${code}_${field.toUpperCase()}_VALUE`);
     }
   }
+  schema.refine?.(data, code);
 };

@@ -275,7 +275,7 @@ type ProposalCommitmentStatus = 'uncommitted' | 'current' | 'ancestor';
 // (4) cryptographic Hub Hanko signature verification (`isValidPeerHankoForHashSync`),
 // (5) every tx in the frame matching a committed route/pull/close on this replica.
 // Stripping the atomic marker on a coherent 2-leg committed pair lets Stage 1
-// `classifyAccountInputReplay` / `handleStaleIncomingFrame` drop stale frames
+// `handleReplayOrObsoleteAccountInput` / `handleStaleIncomingFrame` drop stale frames
 // with zero state changes and zero proposal ACKs on ancestor legs (a `'current'`
 // leg in a mixed pair retains its existing duplicate-ACK behavior). Counterexample: forged Hanko,
 // tampered stateHash/tx/amount/fillRatio, or a bundled live ACK returns
@@ -1385,7 +1385,7 @@ const ackLegCommitmentStatus = (
     ack.height === account.currentHeight - 1
     && (!account.currentFrame.prevFrameHash || normalizeNonEmptyHex(account.currentFrame.prevFrameHash) !== ackHash)
   ) {
-    // Match immediatePredecessorAckError (ack-commit.ts:165): reject wrong hash at height - 1.
+    // Match requireImmediatePredecessorAck (ack-commit.ts): reject wrong hash at height - 1.
     return 'uncommitted';
   }
   if (

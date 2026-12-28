@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../../core/entity/state-clone';
 import { buildDefaultBankTermsTxs } from '../../../core/books/lend/default-terms';
 import { state as base, executeSameJFinancialEntitySemanticVector } from './same-j-financial';
 import { handleLendingPolicy } from '../../../core/entity/tx/handlers/payments/lending-policy';
@@ -47,7 +48,7 @@ export async function executeLendingBookVectors() {
       const s = base();
       s.profile!.isHub = isHub;
       try {
-        const r = handleLendingPolicy(s, tx as Extract<EntityTx, { type: 'lendingSetTerms' | 'lendingApprove' }>);
+        const r = handleLendingPolicy(createEntityFrameCandidateState(s), tx as Extract<EntityTx, { type: 'lendingSetTerms' | 'lendingApprove' }>);
         policies.push({ isHub, tx, lending: r.newState.lending, events: readEntityFrameEvents(r.newState) });
       } catch (e) {
         policies.push({ isHub, tx, error: String(e) });
@@ -80,7 +81,7 @@ export async function executeLendingBookVectors() {
     if (mode === 'facility-demand') d.termId = 'demand';
     if (mode === 'facility-negative') d.maxPrincipal = -1n;
     try {
-      const r = handleLendingPolicy(s, tx as Extract<EntityTx, { type: 'lendingSetTerms' | 'lendingApprove' }>);
+      const r = handleLendingPolicy(createEntityFrameCandidateState(s), tx as Extract<EntityTx, { type: 'lendingSetTerms' | 'lendingApprove' }>);
       invalidPolicies.push({ mode, tx, lending: r.newState.lending });
     } catch (e) {
       invalidPolicies.push({ mode, tx, error: e instanceof Error ? e.message : String(e) });
@@ -96,7 +97,7 @@ export async function executeLendingBookVectors() {
   for (const tx of commands)
     Object.assign(
       s,
-      handleLendingPolicy(s, tx as Extract<EntityTx, { type: 'lendingSetTerms' | 'lendingApprove' }>).newState,
+      handleLendingPolicy(createEntityFrameCandidateState(s), tx as Extract<EntityTx, { type: 'lendingSetTerms' | 'lendingApprove' }>).newState,
     );
   const snapshots: unknown[] = [];
   const wire = (v: unknown): unknown =>
@@ -280,12 +281,13 @@ export async function executeLendingTokenVectors() {
     let accountTxs: AccountTxTarget[] = [];
     try {
       validateEntityTx(tx, 'ENTITY_TX');
+      const candidate = createEntityFrameCandidateState(s);
       const result =
         tx.type === 'lendingOffer'
-          ? handleLendingOfferEntityTx(s, tx)
+          ? handleLendingOfferEntityTx(candidate, tx)
           : tx.type === 'lendingApprove'
-            ? handleLendingPolicy(s, tx)
-            : handleLendingRepayEntityTx(s, tx);
+            ? handleLendingPolicy(candidate, tx)
+            : handleLendingRepayEntityTx(candidate, tx);
       s = result.newState;
       outputs = result.outputs;
       if ('accountTxs' in result) accountTxs = result.accountTxs ?? [];

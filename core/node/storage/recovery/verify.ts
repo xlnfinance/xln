@@ -4,7 +4,7 @@ import {
   buildStorageReplicaMetaCommitmentFromCheckpointPlan,
 } from '../replica/replicas';
 import { computeCanonicalStateHashFromEnv } from '../canonical-hash';
-import { buildRuntimeCheckpointHeadPlan } from '../../../entity/consensus/certified-head-plan';
+import { buildCertifiedEntityHeadPlan } from '../../../entity/consensus/certified-head-plan';
 import { buildReplayVerifiableRuntimePostStateView } from '../wal/snapshot';
 import { computeRuntimePostStateComponentDigests } from '../hashes';
 import {
@@ -48,7 +48,7 @@ export const computeReplayedPostState = (
     'height' | 'timestamp' | 'materializedState' | 'runtimeOutputCount' | 'runtimeOutputsDigest'>,
 ) => {
   const lineage = frame.materializedState === true
-    ? buildRuntimeCheckpointHeadPlan(env)
+    ? buildCertifiedEntityHeadPlan(env)
     : null;
   const replicaMeta = lineage
     ? buildStorageReplicaMetaCommitmentFromCheckpointPlan(env, lineage)

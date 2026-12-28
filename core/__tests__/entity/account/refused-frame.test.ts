@@ -212,7 +212,7 @@ describe.each(SIDES)('a stale frame sent to a $side user', ({ userIsLeft }) => {
       starterCounterProofbodyHash: `0x${'00'.repeat(32)}`, observedOnChain: true, finalizeQueued: false,
     };
     const { state } = user.replica;
-    expect(selectFinalProof(state, state, account, hub.id, env)).toMatchObject({
+    expect(selectFinalProof(state, account, hub.id, env)).toMatchObject({
       shouldUseCounterProof: true, finalNonce: started.nonce + 1, finalProofbodyHash: committedBody,
     });
   });
@@ -1006,7 +1006,7 @@ describe.each(SIDES)('a Hub that serves from an older copy of its store, with a 
       starterCounterProofbodyHash: `0x${'00'.repeat(32)}`, observedOnChain: true, finalizeQueued: false,
     };
     const { state } = user.replica;
-    expect(selectFinalProof(state, state, account, hub.id, env)).toMatchObject({
+    expect(selectFinalProof(state, account, hub.id, env)).toMatchObject({
       shouldUseCounterProof: true, finalNonce: signed.at(-1)!.nonce, finalProofbodyHash: signed.at(-1)!.body,
     });
 

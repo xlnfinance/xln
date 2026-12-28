@@ -5,6 +5,8 @@ import { buildAccountProofBodyFromJurisdictions } from '../../../account/consens
 import { approvedLendingDraw, lendingFacilityKey, lendingTermsKey } from '../../../books/lend/policy';
 import { applyRejectedLendingDraws } from '../../../entity/consensus/account/failed-proposal-followups';
 import { entity, makeAccount } from '../../helpers/cross-j';
+import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
+import { createEmptyEnv } from '../../../runtime';
 import type { EntityState } from '../../../entity/types';
 import type { AccountTx } from '../../../types/account';
 
@@ -105,6 +107,14 @@ describe('lending_disburse refusal eviction & opening loan guard', () => {
       hanko: '0x' + '11'.repeat(65),
     });
 
+    const context = { ...createAccountConsensusContext(createEmptyEnv('disburse-refusal')), ...jurisdictions };
+    const session = (entityTimestamp: number) => ({
+      context,
+      account,
+      securityContext: { entityTimestamp, finalizedJHeight: 0, owningEntityIsHub: true, verifyHanko: context.verifyHanko },
+      events: [],
+    });
+
     // Attempt 1: first refusal rolls back pending frame and records lastRollbackFrameHash.
     account.pendingFrame = {
       height: 2,
@@ -116,18 +126,12 @@ describe('lending_disburse refusal eviction & opening loan guard', () => {
     };
     account.currentDisputeProofNonce = 1;
     const first = withdrawRefusedFrame(
-      jurisdictions,
-      account,
+      session(101_000),
       makeRefusal('0x' + 'aa'.repeat(32), 2),
-      101_000,
-      [],
       true,
     );
-    expect(first?.ok).toBe(true);
-    if (first?.ok) {
-      expect(first.pendingFrameWithdrawn).toBe(true);
-      expect(first.failedLendingDisbursements).toBeUndefined();
-    }
+    expect(first?.pendingFrameWithdrawn).toBe(true);
+    expect(first?.failedLendingDisbursements).toBeUndefined();
     expect(account.lastRollbackFrameHash).toBe('0x' + 'aa'.repeat(32));
 
     // Attempt 2: retried frame receives second standalone refusal only 1s later (< 10s REFUSED_FRAME_MIN_AGE_MS).
@@ -141,18 +145,12 @@ describe('lending_disburse refusal eviction & opening loan guard', () => {
     };
     account.currentDisputeProofNonce = 3;
     const second = withdrawRefusedFrame(
-      jurisdictions,
-      account,
+      session(103_000),
       makeRefusal('0x' + 'bb'.repeat(32), 4),
-      103_000,
-      [],
       false,
     );
-    expect(second?.ok).toBe(true);
-    if (second?.ok) {
-      expect(second.pendingFrameWithdrawn).toBe(true);
-      expect(second.failedLendingDisbursements).toEqual([disburseTx.data]);
-    }
+    expect(second?.pendingFrameWithdrawn).toBe(true);
+    expect(second?.failedLendingDisbursements).toEqual([disburseTx.data]);
     expect(account.pendingFrame).toBeUndefined();
   });
 

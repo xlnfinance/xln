@@ -6,6 +6,12 @@ type AccountMempoolSubject = Pick<AccountReplica, 'mempool'> & {
   pendingFrame?: AccountReplica['pendingFrame'] | undefined;
 };
 
+/** What this side has queued and the peer has not signed, in the order in which it would apply. */
+export const uncommittedAccountTxs = (
+  { mempool, pendingFrame }: Pick<AccountReplica, 'mempool' | 'pendingFrame'>,
+  staged: readonly AccountTx[] = [],
+): AccountTx[] => [...(pendingFrame?.accountTxs ?? []), ...mempool, ...staged];
+
 const pendingAccountTxCount = (account: AccountMempoolSubject): number =>
   account.pendingFrame?.accountTxs.length ?? 0;
 

@@ -13,13 +13,10 @@
  * 7. Runtime submits JTx via JAdapter
  */
 
-import type { EntityState, EntityInput, HashType } from '../../../types';
+import type { EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
-import type { JInput } from '../../../../jurisdiction/machine/input';
-import type { EntityTx } from '../../../../types/entity-tx';
-import type { JTx } from '../../../../types/jurisdiction-runtime';
+import type { JurisdictionConfig } from '../../../../protocol/config/jurisdiction-config';
 import { requireUsableContractAddress } from '../../../../jurisdiction/machine/contract-address';
-import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
 import {
   J_BATCH_CONTRACT_LIMITS,
@@ -30,6 +27,7 @@ import {
   assertJBatchWithinContractLimits,
   type JBatch,
   type JBatchState,
+  type SentJBatch,
 } from '../../../../jurisdiction/machine/batch';
 import { validateBatchFeeOverrides } from '../../../../jurisdiction/machine/batch-validation';
 import { dropRefusedOps, hasRefusedSentBatchOps } from '../../dispute-finalize-guards';
@@ -37,61 +35,43 @@ import {
   canSupersedeInitialBodyExitWithDirectFinalize,
   isInitialBodyExitFinalization,
 } from '../dispute/finalize-proof';
-import { checkDisputeProofHankoFreshnessSync } from '../dispute/start-hanko';
+import { latchDisputeFinalize } from '../dispute/shared';
+import { disputeProofFreshness, isUsableFreshness } from '../dispute/start-hanko';
 import { hashProofBodyStruct } from '../../../../protocol/dispute/proof-builder';
-import {
-  getJurisdictionConfigName,
-  requireRuntimeJurisdictionConfigByName,
-} from '../../../../jurisdiction/machine/jurisdiction-runtime';
-import type { EntityTxReducerResult } from '../../apply';
+import { moveOps, ORDINARY_FAMILIES } from './j-batch-reserve-admission';
+import { readConfiguredJurisdiction } from './configured-jurisdiction';
+import type { EntityTxReducerResult, EntityTxHandler } from '../../apply';
 import { createStructuredLogger, shortHash, shortId } from '../../../../support/logger';
 import { getEntityLeaderState } from '../../../consensus/leader';
 import { getEntityAccountForWrite } from '../../../state/persistent-account-map';
-import { applyEntityAccountEnvelopeUpdate } from '../../../account-envelope-update';
-import { scheduleHook } from '../../../scheduler';
+import { scheduleDisputeDeadline } from '../../../scheduler';
 import { MAX_SAFE_UNIX_MS, toUnixMs } from '../../../../protocol/units';
-import { rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
+import { refuse } from '../../processing/failures';
 import { requireBoundaryUint } from '../../../../protocol/boundary-validation';
 
 const jBatchActionLog = createStructuredLogger('entity.jbatch');
 
-const resolveBroadcastJurisdiction = (
+/** Who submits the batch and on which chain. An Entity that cannot send yet says why and keeps its draft. */
+const resolveBroadcastContext = (
   state: EntityState,
   env: EntityRuntimeContext,
-): ReturnType<typeof requireRuntimeJurisdictionConfigByName> | null => {
-  const configuredName = getJurisdictionConfigName(state.config.jurisdiction);
-  if (!configuredName) {
-    addMessage(state, '❌ No jurisdiction configured for this entity');
-    return null;
+): { jurisdiction: JurisdictionConfig; signerId: string } | undefined => {
+  const jurisdiction = readConfiguredJurisdiction(env, state, {
+    missing: 'No jurisdiction configured for this entity',
+    unavailable: 'Jurisdiction unavailable',
+  }, config => config);
+  if (!jurisdiction) return undefined;
+  state.config = { ...state.config, jurisdiction };
+  if (!BigInt(jurisdiction.chainId ?? 0)) {
+    addMessage(state, '❌ Missing chainId');
+    return undefined;
   }
-  try {
-    return requireRuntimeJurisdictionConfigByName(env, configuredName, state.config.jurisdiction);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    addMessage(state, `❌ Jurisdiction unavailable: ${message}`);
-    return null;
+  const signerId = getEntityLeaderState(state).activeValidatorId;
+  if (!signerId) {
+    addMessage(state, '❌ No signerId available');
+    return undefined;
   }
-};
-
-type PreparedBroadcast = {
-  batchHash: string;
-  batchGeneration: number;
-  encodedBatch: string;
-  jTx: JTx;
-  nextNonce: bigint;
-  opCount: number;
-};
-
-/** In the order in which the contract carries them out. */
-const ORDINARY_FAMILIES = [
-  'externalTokenToReserve', 'reserveToReserve', 'collateralToReserve', 'settlements', 'reserveToCollateral',
-  'reserveToExternalToken',
-] as const satisfies readonly (keyof JBatch)[];
-
-/** Move every op of one family after the first `keep` to the front of `to`. */
-const moveOps = <F extends keyof JBatch>(from: JBatch, to: JBatch, family: F, keep: number): void => {
-  const moved = (from[family] as JBatch[F][number][]).splice(keep);
-  to[family] = [...moved, ...to[family]] as JBatch[F];
+  return { jurisdiction, signerId };
 };
 
 /**
@@ -202,85 +182,98 @@ export const nextBroadcast = (
   return undefined;
 };
 
-const prepareBroadcast = (
-  jBatchState: NonNullable<EntityState['jBatchState']>,
-  timestamp: number,
-  batch: JBatch,
-  entityTx: Extract<EntityTx, { type: 'j_broadcast' }>,
-  entityId: string,
-  jurisdiction: ReturnType<typeof requireRuntimeJurisdictionConfigByName>,
-  signerId: string,
-): PreparedBroadcast => {
+/** The batch in flight, sent for this generation once the board has signed its hash. */
+export const submitSentBatch = (
+  { entityId, timestamp }: EntityState,
+  { batch, batchHash, encodedBatch, entityNonce }: SentJBatch,
+  batchGeneration: number,
+  feeOverrides: SentJBatch['feeOverrides'],
+  { jurisdictionName, signerId }: { jurisdictionName: string; signerId: string },
+  contextSuffix = '',
+): Pick<EntityTxReducerResult, 'jOutputs' | 'hashesToSign'> => ({
+  jOutputs: [{
+    jurisdictionName,
+    jTxs: [{
+      type: 'batch',
+      entityId,
+      data: {
+        batch: cloneJBatch(batch),
+        batchHash,
+        encodedBatch,
+        entityNonce,
+        batchGeneration,
+        ...(feeOverrides ? { feeOverrides: { ...feeOverrides } } : {}),
+        batchSize: batchOpCount(batch),
+        signerId,
+      },
+      timestamp,
+    }],
+  }],
+  hashesToSign: [{
+    hash: batchHash,
+    type: 'jBatch',
+    context: `jBatch:${entityId.slice(-4)}:nonce:${entityNonce}${contextSuffix}`,
+  }],
+});
+
+/** Sign off the selected operations as the one batch in flight and leave the rest in the draft. */
+const commitBroadcast = (
+  state: EntityState,
+  jBatchState: JBatchState,
+  feeOverrides: SentJBatch['feeOverrides'],
+  { jurisdiction, signerId }: { jurisdiction: JurisdictionConfig; signerId: string },
+  { batchClass, selected, draft, recoveryBatches }: NextBroadcast,
+): Omit<EntityTxReducerResult, 'newState' | 'outputs'> => {
+  const { entityId, timestamp } = state;
   const depositoryAddress = requireUsableContractAddress('depository', jurisdiction.depositoryAddress);
   requireUsableContractAddress('entity_registry', jurisdiction.entityRegistryAddress);
-  const chainId = BigInt(jurisdiction.chainId ?? 0);
   const nextNonce = BigInt(jBatchState.entityNonce ?? 0) + 1n;
-  assertJBatchWithinContractLimits(batch, 'j_broadcast');
-  const encodedBatch = encodeJBatch(batch);
-  const batchHash = computeBatchHankoHash(chainId, depositoryAddress, entityId, encodedBatch, nextNonce);
-  const batchSize = batchOpCount(batch);
-  const opCount = batchSize;
+  assertJBatchWithinContractLimits(selected, 'j_broadcast');
+  const encodedBatch = encodeJBatch(selected);
+  const batchHash = computeBatchHankoHash(
+    BigInt(jurisdiction.chainId ?? 0), depositoryAddress, entityId, encodedBatch, nextNonce,
+  );
+  const batchSize = batchOpCount(selected);
   const batchGeneration = jBatchState.broadcastCount + 1;
-  const jTx: JTx = {
-    type: 'batch',
-    entityId,
-    data: {
-      batch: cloneJBatch(batch),
-      batchHash,
-      encodedBatch,
-      entityNonce: requireBoundaryUint(nextNonce, 'J_BROADCAST_ENTITY_NONCE_INVALID'),
-      batchGeneration,
-      ...(entityTx.data?.feeOverrides ? { feeOverrides: { ...entityTx.data.feeOverrides } } : {}),
-      batchSize,
-      signerId,
-    },
-    timestamp,
-  };
+  const entityNonce = requireBoundaryUint(nextNonce, 'J_BROADCAST_ENTITY_NONCE_INVALID');
   jBatchActionLog.debug('broadcast.submit', {
     entity: shortId(entityId),
     jurisdiction: jurisdiction.name,
     batchSize,
-    opCount,
     nonce: nextNonce.toString(),
     batchHash: shortHash(batchHash),
   });
-  return { batchHash, batchGeneration, encodedBatch, jTx, nextNonce, opCount };
-};
-
-const commitBroadcast = (
-  jBatchState: NonNullable<EntityState['jBatchState']>,
-  timestamp: number,
-  entityTx: Extract<EntityTx, { type: 'j_broadcast' }>,
-  prepared: PreparedBroadcast,
-  { batchClass, selected, draft, recoveryBatches }: NextBroadcast,
-): void => {
-  jBatchState.sentBatch = {
+  const sentBatch: SentJBatch = {
     batch: cloneJBatch(selected),
-    batchHash: prepared.batchHash,
-    encodedBatch: prepared.encodedBatch,
-    entityNonce: requireBoundaryUint(
-      prepared.nextNonce,
-      'J_BROADCAST_ENTITY_NONCE_INVALID',
-    ),
+    batchHash,
+    encodedBatch,
+    entityNonce,
     firstSubmittedAt: timestamp,
     lastSubmittedAt: 0,
     submitAttempts: 0,
-    ...(entityTx.data?.feeOverrides ? { feeOverrides: { ...entityTx.data.feeOverrides } } : {}),
+    ...(feeOverrides ? { feeOverrides: { ...feeOverrides } } : {}),
   };
+  jBatchState.sentBatch = sentBatch;
   jBatchState.batch = draft;
   if (recoveryBatches.length === 0) delete jBatchState.recoveryBatches;
   else jBatchState.recoveryBatches = recoveryBatches;
   if (batchClass === 'dispute') jBatchState.ordinaryNext = true;
   else if (batchClass === 'ordinary') delete jBatchState.ordinaryNext;
   // What stayed behind and needs no signature goes out when this batch ends, whatever class it has.
-  if (hasAutomaticWork(jBatchState)) {
-    jBatchState.autoBroadcastDraft = true;
-  } else {
-    delete jBatchState.autoBroadcastDraft;
-  }
-  jBatchState.broadcastCount = prepared.batchGeneration;
+  if (hasAutomaticWork(jBatchState)) jBatchState.autoBroadcastDraft = true;
+  else delete jBatchState.autoBroadcastDraft;
+  // IMPORTANT: do not advance entityNonce optimistically here.
+  // If network submission fails, optimistic increment causes permanent nonce desync.
+  // entityNonce is advanced only when HankoBatchProcessed is observed.
+  jBatchState.broadcastCount = batchGeneration;
   jBatchState.lastBroadcast = timestamp;
   jBatchState.status = 'sent';
+
+  addMessage(state, `📤 Batch (${batchSize} ops) → hashesToSign [nonce=${nextNonce}]`);
+  if (batchClass !== 'ordinary') {
+    addMessage(state, '⚖️ Dispute operations broadcast before ordinary queued operations');
+  }
+  return submitSentBatch(state, sentBatch, batchGeneration, feeOverrides, { jurisdictionName: jurisdiction.name, signerId });
 };
 
 /**
@@ -291,7 +284,7 @@ const commitBroadcast = (
 const retireStaleCounterFinalizations = (
   env: EntityRuntimeContext,
   state: EntityState,
-  jBatchState: NonNullable<EntityState['jBatchState']>,
+  jBatchState: JBatchState,
 ): Set<string> => {
   const entries = jBatchState.batch.disputeFinalizations;
   if (entries.length < 2) return new Set<string>();
@@ -312,21 +305,15 @@ const retireStaleCounterFinalizations = (
     const active = account?.activeDispute;
     if (!account || !active || active.selectedCounterNonce !== undefined) return true;
     if (isInitialBodyExitFinalization(proof, active)) return true;
-    const freshness = checkDisputeProofHankoFreshnessSync(
-      state,
-      account,
-      accountId,
-      proof.finalNonce,
-      proof.proposerIsLeft,
-      hashProofBodyStruct(proof.finalProofbody),
-      proof.sig,
-      env,
-    );
-    if (freshness === 'stale' || freshness === 'no_domain') {
-      retiredAccounts.add(accountId);
-      return false;
-    }
-    return true;
+    const freshness = disputeProofFreshness(state, account, accountId, {
+      nonce: proof.finalNonce,
+      proposerIsLeft: proof.proposerIsLeft,
+      proofBodyHash: hashProofBodyStruct(proof.finalProofbody),
+      hanko: proof.sig,
+    }, env);
+    if (isUsableFreshness(freshness)) return true;
+    retiredAccounts.add(accountId);
+    return false;
   });
   return retiredAccounts;
 };
@@ -345,31 +332,11 @@ const reconcileRetiredFinalizationAccounts = (
     const account = getEntityAccountForWrite(state.accounts, accountId);
     const active = account?.activeDispute;
     if (!account || !active) continue;
-    if (sentAccounts.has(accountId)) {
-      if (!active.finalizeQueued) {
-        applyEntityAccountEnvelopeUpdate(env, accountId, account, {
-          type: 'replaceDisputeLifecycle',
-          status: account.status,
-          activeDispute: { ...active, finalizeQueued: true },
-        });
-      }
-      continue;
+    const finalizeQueued = sentAccounts.has(accountId);
+    if ((active.finalizeQueued ?? false) !== finalizeQueued) {
+      latchDisputeFinalize(env, accountId, account, active, finalizeQueued);
     }
-    if (active.finalizeQueued) {
-      applyEntityAccountEnvelopeUpdate(env, accountId, account, {
-        type: 'replaceDisputeLifecycle',
-        status: account.status,
-        activeDispute: { ...active, finalizeQueued: false },
-      });
-    }
-    if (state.crontabState) {
-      scheduleHook(state.crontabState, {
-        id: `dispute-deadline:${accountId}`,
-        triggerAt: wakeAt,
-        type: 'dispute_deadline',
-        data: { accountId },
-      });
-    }
+    if (!finalizeQueued && state.crontabState) scheduleDisputeDeadline(state.crontabState, accountId, wakeAt);
   }
 };
 
@@ -383,126 +350,50 @@ const buildCanBroadcastFinalization = (
   const active = account?.activeDispute;
   if (!account || !active || active.selectedCounterNonce !== undefined) return true;
   if (!isInitialBodyExitFinalization(proof, active)) return true;
-  return !canSupersedeInitialBodyExitWithDirectFinalize(
-    env,
-    state,
-    account,
-    accountId,
-    nowSec,
-    Number(active.disputeTimeout || 0),
-  );
+  return !canSupersedeInitialBodyExitWithDirectFinalize(env, state, account, accountId, nowSec);
 };
 
-const resolveBroadcastContext = (
-  entityState: EntityState,
-  newState: EntityState,
-  env: EntityRuntimeContext,
-): { jurisdiction: ReturnType<typeof requireRuntimeJurisdictionConfigByName>; signerId: string } | null => {
-  const jurisdiction = resolveBroadcastJurisdiction(newState, env);
-  if (!jurisdiction) return null;
-  newState.config = { ...newState.config, jurisdiction };
-  if (!BigInt(jurisdiction.chainId ?? 0)) {
-    addMessage(newState, '❌ Missing chainId');
-    return null;
-  }
-  const signerId = getEntityLeaderState(entityState).activeValidatorId;
-  if (!signerId) {
-    addMessage(newState, '❌ No signerId available');
-    return null;
-  }
-  return { jurisdiction, signerId };
-};
-
-export async function handleJBroadcast(
-  entityState: EntityState,
-  entityTx: Extract<EntityTx, { type: 'j_broadcast' }>,
-  env: EntityRuntimeContext,
-  mutableFrameState = false,
-): Promise<EntityTxReducerResult> {
-  const { feeOverrides } = entityTx.data;
-  const automatic = entityTx.data.automatic === true;
+export const handleJBroadcast: EntityTxHandler<'j_broadcast'> = (newState, { data }, env) => {
+  const { feeOverrides } = data;
+  const automatic = data.automatic === true;
   if (feeOverrides !== undefined) validateBatchFeeOverrides(feeOverrides, 'J_BROADCAST_FEES');
-  const newState = prepareEntityTxState(entityState, mutableFrameState);
-  const outputs: EntityInput[] = [];
-  const jOutputs: JInput[] = [];
+  const skipped = { newState, outputs: [] };
+  const { jBatchState } = newState;
+  const assertNothingInFlight = (): void => {
+    const sent = jBatchState?.sentBatch;
+    if (sent) throw refuse('SENT_BATCH_PENDING', `nonce=${sent.entityNonce}`, `attempts=${sent.submitAttempts}`);
+  };
 
   // A sentBatch holding an expired counter-dispute or disputed/stale settlement
   // would revert on every retry; defer superseding it until after we scrub the
   // existing draft/recovery batches so refused draft ops are not promoted.
   // Healthy in-flight batches still reject untouched before mutating the draft.
-  const jBatchState = newState.jBatchState;
-  const sent = jBatchState?.sentBatch;
-  if (automatic && jBatchState?.sentBatch) {
+  if (jBatchState?.sentBatch) {
     // Nobody waits for an answer to this request, and the end of the batch in flight sends the same work.
-    if (hasAutomaticWork(jBatchState)) jBatchState.autoBroadcastDraft = true;
-    if (!hasRefusedSentBatchOps(newState, jBatchState)) return { newState, outputs, jOutputs };
-  }
-  if (sent && !hasRefusedSentBatchOps(newState, jBatchState)) {
-    throw rejectFailure('SENT_BATCH_PENDING',
-      `SENT_BATCH_PENDING:nonce=${sent.entityNonce}:attempts=${sent.submitAttempts}`);
+    if (automatic && hasAutomaticWork(jBatchState)) jBatchState.autoBroadcastDraft = true;
+    if (!hasRefusedSentBatchOps(newState)) {
+      if (automatic) return skipped;
+      assertNothingInFlight();
+    }
   }
 
   // An Entity's own wake can broadcast before it ever had a draft: no draft is an empty draft.
   // dropRefusedOps scrubs draft + recoveryBatches (requireObservedOnChain = false) first,
   // then calls scrubRefusedSentBatch (requireObservedOnChain = true).
-  if (jBatchState) dropRefusedOps(env, newState, jBatchState);
-  const remainingSent = newState.jBatchState?.sentBatch;
-  if (remainingSent) {
-    throw rejectFailure('SENT_BATCH_PENDING',
-      `SENT_BATCH_PENDING:nonce=${remainingSent.entityNonce}:attempts=${remainingSent.submitAttempts}`);
-  }
+  dropRefusedOps(env, newState);
+  assertNothingInFlight();
   if (!jBatchState || !hasJBatchWork(jBatchState)) {
-    const msg = 'ℹ️ j_broadcast skipped: jBatch is empty';
-    addMessage(newState, msg);
-    return { newState, outputs, jOutputs };
+    addMessage(newState, 'ℹ️ j_broadcast skipped: jBatch is empty');
+    return skipped;
   }
 
-  const ctx = resolveBroadcastContext(entityState, newState, env);
-  if (!ctx) return { newState, outputs, jOutputs };
-  const { jurisdiction, signerId } = ctx;
+  const context = resolveBroadcastContext(newState, env);
+  if (!context) return skipped;
 
   const retiredAccounts = retireStaleCounterFinalizations(env, newState, jBatchState);
   const nowSec = Math.floor(newState.timestamp / 1000);
-  const next = nextBroadcast(
-    jBatchState,
-    nowSec,
-    automatic,
-    buildCanBroadcastFinalization(env, newState, nowSec),
-  );
-  reconcileRetiredFinalizationAccounts(
-    env,
-    newState,
-    retiredAccounts,
-    next?.selected.disputeFinalizations ?? [],
-  );
-  if (!next) return { newState, outputs, jOutputs };
-  const { selected, batchClass } = next;
-  const prepared = prepareBroadcast(
-    jBatchState,
-    newState.timestamp,
-    selected,
-    entityTx,
-    entityState.entityId,
-    jurisdiction,
-    signerId,
-  );
-  jOutputs.push({ jurisdictionName: jurisdiction.name, jTxs: [prepared.jTx] });
-  commitBroadcast(jBatchState, newState.timestamp, entityTx, prepared, next);
-  // IMPORTANT: do not advance entityNonce optimistically here.
-  // If network submission fails, optimistic increment causes permanent nonce desync.
-  // entityNonce is advanced only when HankoBatchProcessed is observed.
-
-  addMessage(newState, `📤 Batch (${prepared.opCount} ops) → hashesToSign [nonce=${prepared.nextNonce}]`);
-  if (batchClass !== 'ordinary') {
-    addMessage(newState, '⚖️ Dispute operations broadcast before ordinary queued operations');
-  }
-
-  // ── Return hashesToSign for entity consensus ──
-  const hashesToSign: Array<{ hash: string; type: HashType; context: string }> = [{
-    hash: prepared.batchHash,
-    type: 'jBatch',
-    context: `jBatch:${entityState.entityId.slice(-4)}:nonce:${prepared.nextNonce}`,
-  }];
-
-  return { newState, outputs, jOutputs, hashesToSign };
-}
+  const next = nextBroadcast(jBatchState, nowSec, automatic, buildCanBroadcastFinalization(env, newState, nowSec));
+  reconcileRetiredFinalizationAccounts(env, newState, retiredAccounts, next?.selected.disputeFinalizations ?? []);
+  if (!next) return skipped;
+  return { ...skipped, ...commitBroadcast(newState, jBatchState, feeOverrides, context, next) };
+};

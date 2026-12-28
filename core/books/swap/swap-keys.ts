@@ -40,10 +40,5 @@ export function swapKey(accountId: string, offerId: string): SwapKey {
   return `${account}:${asOfferId(offerId)}` as SwapKey;
 }
 
-export function compareCanonicalText(left: string, right: string): number {
-  const a = String(left || '');
-  const b = String(right || '');
-  if (a < b) return -1;
-  if (a > b) return 1;
-  return 0;
-}
+/** UTF-16 order; ids are ASCII, so it is also the byte order of the Rust engine. */
+export { compareStableText as compareCanonicalText } from '../../protocol/serialization';

@@ -53,14 +53,19 @@ export const retireDisputedLendingClaims = (state: EntityState, account: Account
   }
 };
 
+/** A saver or borrower acts for itself, on its own Account with the bank. */
+export const requireOwnRequest = (
+  { proposer, counterpartyId }: LendingFollowupContext, party: string, code: string,
+): void => {
+  if (proposer !== party || proposer !== counterpartyId) throw new Error(code);
+};
+
 export function applyLendingCloseRequest(
   context: LendingFollowupContext,
   tx: Extract<AccountTx, { type: 'lending_close_request' }>,
 ): void {
-  const { lending, counterpartyId, proposer, accountTimestamp } = context;
-  if (proposer !== tx.data.lenderEntityId || proposer !== counterpartyId) {
-    throw new Error(`LENDING_CLOSE_PROPOSER_MISMATCH:${tx.data.positionId}`);
-  }
+  const { lending, proposer, accountTimestamp } = context;
+  requireOwnRequest(context, tx.data.lenderEntityId, `LENDING_CLOSE_PROPOSER_MISMATCH:${tx.data.positionId}`);
   const pool = lending.savings.get(tx.data.positionId);
   if (!pool || pool.lenderEntityId !== proposer) {
     throw new Error(`LENDING_CLOSE_POSITION_NOT_OPEN:${tx.data.positionId}`);

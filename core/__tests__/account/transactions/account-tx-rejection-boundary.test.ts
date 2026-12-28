@@ -21,10 +21,7 @@ const expectTokenRejection = async (tx: AccountTx) => {
     true,
     1_000,
     0,
-    false,
-    undefined,
-    undefined,
-    CLOCK,
+    { htlcEnforcementClock: CLOCK },
   );
   expect(result.ok).toBe(false);
   if (result.ok) throw new Error('expected rejection');

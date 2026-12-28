@@ -46,15 +46,7 @@ export const appendEntityMempoolTransactions = (
   if (!admitted.some(tx => tx.type === 'accountInput')) return [...mempool, ...admitted];
   const seen = new AccountInputReplayIndex();
   for (const tx of mempool) if (tx.type === 'accountInput') seen.admit(tx);
-  const appended = [...mempool];
-  for (const tx of admitted) {
-    if (tx.type !== 'accountInput') {
-      appended.push(tx);
-      continue;
-    }
-    if (seen.admit(tx)) appended.push(tx);
-  }
-  return appended;
+  return [...mempool, ...admitted.filter(tx => tx.type !== 'accountInput' || seen.admit(tx))];
 };
 
 /** What a person asked for on this device and the seat has not signed yet. Every other author sends signed commands. */

@@ -28,7 +28,7 @@ import {
   storageRefsFromOverlay,
 } from './schema/overlay-docs';
 import { storageOverlayRecordKey } from '../../protocol/state/overlay';
-import { applyCertifiedEntityHeadPlan, buildRuntimeCheckpointHeadPlan } from '../../entity/consensus/certified-head-plan';
+import { applyCertifiedEntityHeadPlan, buildCertifiedEntityHeadPlan } from '../../entity/consensus/certified-head-plan';
 import { readStorageFrameRecord, readStorageHead } from './read/read';
 import {
   AUXILIARY_NODE_TAGS,
@@ -783,7 +783,7 @@ const prepareStorageFrameSave = async (options: StorageFrameSaveOptions) => {
   const frameTouched = storageRefsFromOverlay(frameOverlayRecords);
   checkpoint('overlay');
   const checkpointedLineagePlan = shouldMaterialize
-    ? buildRuntimeCheckpointHeadPlan(options.env)
+    ? buildCertifiedEntityHeadPlan(options.env)
     : null;
   if (shouldMaterialize) {
     for (const replica of options.env.state.eReplicas.values()) {

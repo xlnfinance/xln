@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -563,7 +564,7 @@ describe('atomic settlement Account transition', () => {
     });
     const workspaceHash = account.state.settlementWorkspace!.workspaceHash;
 
-    const approved = await handleSettleApprove(state, {
+    const approved = await handleSettleApprove(createEntityFrameCandidateState(state), {
       type: 'settle_approve',
       data: { counterpartyEntityId: counterparty, workspaceHash },
     }, env);
@@ -748,7 +749,7 @@ describe('atomic settlement Account transition', () => {
     expect(leftAccountAfterHanko.state.settlementWorkspace?.rightHanko).toBeUndefined();
     expect(leftAccountAfterHanko.state.settlementWorkspace?.postSettlementDisputeProof?.rightHanko).toBeDefined();
 
-    await processCommittedSettlementTransitionFollowup(
+    processCommittedSettlementTransitionFollowup(
       leftAccountAfterHanko,
       peerHankoTx,
       {
@@ -818,7 +819,7 @@ describe('atomic settlement Account transition', () => {
         hanko: '0x1234',
       },
       settlementHanko: '0x5678',
-    }), true, 2_000, 0, false, createEmptyEnv('settlement-exact-nonce-reject'));
+    }), true, 2_000, 0, { consensusContext: createEmptyEnv('settlement-exact-nonce-reject') });
 
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error('expected settlement Hanko nonce rejection');
@@ -866,9 +867,9 @@ describe('atomic settlement Account transition', () => {
     account.currentHeight = 1;
     putDelta(account, { ...createDefaultDelta(1), collateral: 0n });
     sealWritableAccounts(state);
-    const result = await handleR2C(env, state, {
+    const result = await handleR2C(createEntityFrameCandidateState(state), {
       type: 'r2c', data: { counterpartyId: peer, tokenId: 1, amount: 60n },
-    });
+    }, env);
     expect(result.newState.jBatchState?.batch.reserveToCollateral).toEqual([
       { tokenId: 1, receivingEntity: self, pairs: [{ entity: peer, amount: 60n }] },
     ]);
@@ -880,9 +881,9 @@ describe('atomic settlement Account transition', () => {
     // Rejects unilateral R2C when the token is not yet in signed account deltas
     state.reserves.set(4, 100n);
     const refused = async (from: EntityState, tokenId: number, reason: string) => {
-      await expect(handleR2C(env, from, {
+      await expect((async () => handleR2C(createEntityFrameCandidateState(from), {
         type: 'r2c', data: { counterpartyId: peer, tokenId, amount: 60n },
-      })).rejects.toMatchObject({ disposition: 'reject', rejection: `❌ Cannot deposit collateral: ${reason}` });
+      }, env))()).rejects.toMatchObject({ disposition: 'reject', rejection: `❌ Cannot deposit collateral: ${reason}` });
       expect(from.jBatchState?.batch.reserveToCollateral ?? []).toEqual([]);
     };
     await refused(state, 4, `token 4 is not in signed account deltas with ${peer.slice(-4)}`);
@@ -898,9 +899,9 @@ describe('atomic settlement Account transition', () => {
     funded.currentHeight = 1;
     putDelta(funded, { ...createDefaultDelta(1), collateral: 10n });
     sealWritableAccounts(state);
-    const topup = await handleR2C(env, state, {
+    const topup = await handleR2C(createEntityFrameCandidateState(state), {
       type: 'r2c', data: { counterpartyId: peer, tokenId: 1, amount: 60n },
-    });
+    }, env);
     expect(topup.accountTxs).toEqual([]);
     expect(topup.newState.jBatchState?.batch.reserveToCollateral).toEqual([
       { tokenId: 1, receivingEntity: self, pairs: [{ entity: peer, amount: 60n }] },
@@ -917,14 +918,14 @@ describe('atomic settlement Account transition', () => {
     addReplica(env, leftState, leftSigner);
     addReplica(env, rightState, rightSigner);
 
-    const result = await handleSettlePropose(leftState, {
+    const result = await handleSettlePropose(createEntityFrameCandidateState(leftState), {
       type: 'settle_propose',
       data: {
         counterpartyEntityId: RIGHT,
         ops: [{ type: 'r2r', tokenId: 1, amount: 4n }],
         executorIsLeft: false,
       },
-    }, env);
+    }, env, { candidateEffects: [] });
 
     expect(result.newState.accounts.get(RIGHT)?.state.settlementWorkspace).toBeUndefined();
     expect(result.outputs).toEqual([]);
@@ -957,7 +958,7 @@ describe('atomic settlement Account transition', () => {
     try {
       const result = await runAccountAuthorityEntityStage(env, authority ? {
         ownerEntityId: left, ownerSignerId: signer, provider: authority.provider,
-        occurrence: { kind: 'runtime-input', inputIndex: 0 }, deferProposal: false,
+        occurrence: { kind: 'runtime-input', inputIndex: 0 },
       } : null, () => applyEntityFrameWithMaterializedTestInfraContext(env, state, [
         signedEntityCommandTx(buildSignedEntityCommand(env, state, signer, [command])),
       ], 2_000));
@@ -1185,7 +1186,7 @@ describe('atomic settlement Account transition', () => {
     expect(applied.ok).toBe(true);
     expect(rightAccount.state.settlementWorkspace?.rightHanko).toBeUndefined();
 
-    const followup = await processCommittedSettlementTransitionFollowup(
+    processCommittedSettlementTransitionFollowup(
       rightAccount,
       tx,
       {
@@ -1203,9 +1204,6 @@ describe('atomic settlement Account transition', () => {
     // Auto-approval records exact intent. Consensus materializes its nonce and
     // secondary hashes only after every earlier Account transition drains.
     expect(rightAccount.state.settlementWorkspace?.rightHanko).toBeUndefined();
-    expect(followup.outputs).toEqual([]);
-    expect(followup.accountTxs).toEqual([]);
-    expect(followup.hashesToSign).toEqual([]);
     expect(rightState.deferredAccountProposals?.get(LEFT))
       .toBe(rightAccount.state.settlementWorkspace?.workspaceHash);
 
@@ -1223,7 +1221,7 @@ describe('atomic settlement Account transition', () => {
     const { result: replaced, account: replacedAccount } =
       await applyOnEntity(rightState, LEFT, replacement, true);
     expect(replaced.ok).toBe(true);
-    await processCommittedSettlementTransitionFollowup(
+    processCommittedSettlementTransitionFollowup(
       replacedAccount,
       replacement,
       { ...replacedAccount.currentFrame, height: 2, timestamp: 1_001, accountTxs: [replacement] },
@@ -1274,7 +1272,7 @@ describe('atomic settlement Account transition', () => {
     expect(applied.ok).toBe(true);
     expect(canAutoApproveWorkspace(rightAccount.state.settlementWorkspace!, false, rightAccount)).toBe(false);
 
-    const followup = await processCommittedSettlementTransitionFollowup(
+    processCommittedSettlementTransitionFollowup(
       rightAccount,
       tx,
       {
@@ -1289,7 +1287,6 @@ describe('atomic settlement Account transition', () => {
       env,
     );
 
-    expect(followup).toEqual({ outputs: [], accountTxs: [], hashesToSign: [] });
     expect(rightState.deferredAccountProposals?.has(LEFT) ?? false).toBe(false);
     expect(rightAccount.state.settlementWorkspace?.rightHanko).toBeUndefined();
   });
@@ -1381,7 +1378,7 @@ describe('atomic settlement Account transition', () => {
       postProof: { ...draft.data.postProof, proposerIsLeft: !modifierIsLeft, hanko: '0x1234' },
       settlementHanko: '0x5678',
     });
-    const result = await applyAccountTxToMutableReplica(account, forged, true, 2_000, 0, false, env);
+    const result = await applyAccountTxToMutableReplica(account, forged, true, 2_000, 0, { consensusContext: env });
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error('expected post-settlement proposer rejection');
     expect(result.rejection.message)
@@ -1455,9 +1452,9 @@ describe('atomic settlement Account transition', () => {
     const beforeRoot = computeCanonicalEntityConsensusStateHash(state);
     const beforeAccount = forkAccountReplicaShell(account);
 
-    const execution = handleSettleExecute(state, {
+    const execution = (async () => handleSettleExecute(createEntityFrameCandidateState(state), {
       type: 'settle_execute', data: { counterpartyEntityId: RIGHT },
-    }, env);
+    }, env))();
     await expect(execution).rejects.toBeInstanceOf(FailureDispositionError);
     await expect(execution).rejects.toMatchObject({
       disposition: 'reject', code: 'SETTLEMENT_TRANSITION_ALREADY_PENDING',
@@ -1589,10 +1586,10 @@ describe('atomic settlement Account transition', () => {
     account.state.settlementWorkspace!.rightHanko = '0x1234';
     account.state.settlementWorkspace!.settlementHash = `0x${'92'.repeat(32)}`;
 
-    await expect(handleSettleExecute(leftState, {
+    await expect((async () => handleSettleExecute(createEntityFrameCandidateState(leftState), {
       type: 'settle_execute',
       data: { counterpartyEntityId: RIGHT, disableC2RShortcut: true },
-    }, env)).rejects.toThrow('SETTLEMENT_SIGNED_NONCE_MISSING');
+    }, env))()).rejects.toThrow('SETTLEMENT_SIGNED_NONCE_MISSING');
 
     expect(leftState.jBatchState).toBeUndefined();
     expect(account.mempool).toHaveLength(0);
@@ -1613,10 +1610,10 @@ describe('atomic settlement Account transition', () => {
     account.state.settlementWorkspace!.rightHanko = '0x1234';
     account.state.settlementWorkspace!.nonceAtSign = 1;
 
-    await expect(handleSettleExecute(leftState, {
+    await expect((async () => handleSettleExecute(createEntityFrameCandidateState(leftState), {
       type: 'settle_execute',
       data: { counterpartyEntityId: RIGHT, disableC2RShortcut: true },
-    }, env)).rejects.toThrow('SETTLEMENT_SIGNED_HASH_MISSING');
+    }, env))()).rejects.toThrow('SETTLEMENT_SIGNED_HASH_MISSING');
 
     expect(leftState.jBatchState).toBeUndefined();
     expect(account.mempool).toHaveLength(0);
@@ -1763,7 +1760,6 @@ describe('atomic settlement Account transition', () => {
       true,
       2_000,
       createAccountConsensusContext(env, rightState),
-      true,
       registeredBoardHash,
     );
     expect(receiverResult).toMatchObject({ ok: true });
@@ -1806,7 +1802,7 @@ describe('atomic settlement Account transition', () => {
       accountTxs: [first, second],
     };
 
-    const staleFollowup = await processCommittedSettlementTransitionFollowup(
+    processCommittedSettlementTransitionFollowup(
       afterSecond,
       first,
       frame,
@@ -1815,7 +1811,7 @@ describe('atomic settlement Account transition', () => {
       rightState,
       env,
     );
-    const finalFollowup = await processCommittedSettlementTransitionFollowup(
+    processCommittedSettlementTransitionFollowup(
       afterSecond,
       second,
       frame,
@@ -1825,10 +1821,6 @@ describe('atomic settlement Account transition', () => {
       env,
     );
 
-    expect(staleFollowup).toEqual({ outputs: [], accountTxs: [], hashesToSign: [] });
-    expect(finalFollowup.outputs).toEqual([]);
-    expect(finalFollowup.accountTxs).toEqual([]);
-    expect(finalFollowup.hashesToSign).toEqual([]);
     expect(rightState.deferredAccountProposals?.get(LEFT))
       .toBe(afterSecond.state.settlementWorkspace?.workspaceHash);
   });
@@ -2126,7 +2118,12 @@ describe('atomic settlement Account transition', () => {
     });
     const claimBlock = async (byLeft: boolean, jHeight: number, tokenIds: number[]) => {
       return applyAccountTxToMutableReplica(
-        account, prepareClaim(jHeight, tokenIds), byLeft, 2_000, 0, false, createAccountConsensusContext(env),
+        account,
+        prepareClaim(jHeight, tokenIds),
+        byLeft,
+        2_000,
+        0,
+        { consensusContext: createAccountConsensusContext(env) },
       );
     };
     return { env, account, prepareClaim, claimBlock };
@@ -2517,11 +2514,7 @@ describe('atomic settlement Account transition', () => {
       entityNonce: 1,
     };
 
-    const result = await handleJAbortSentBatch(
-      state,
-      { type: 'j_abort_sent_batch', data: { requeueToCurrent: true, reason: 'stale' } },
-      env,
-    );
+    const result = await handleJAbortSentBatch(createEntityFrameCandidateState(state), { type: 'j_abort_sent_batch', data: { requeueToCurrent: true, reason: 'stale' } }, env);
     const resultAccount = result.newState.accounts.get(RIGHT)!;
 
     expect(result.newState.jBatchState?.batch.collateralToReserve).toEqual([]);
@@ -2599,8 +2592,8 @@ describe('atomic settlement Account transition', () => {
       'utf8',
     );
 
-    const postProofCall = accountHankoSource.indexOf('prepared.expectedDisputeHash');
-    const settlementCall = accountHankoSource.indexOf('prepared.expectedSettlementHash');
+    const postProofCall = accountHankoSource.indexOf('assertSigned(postHanko, proof.disputeHash');
+    const settlementCall = accountHankoSource.indexOf('assertSigned(settlementHanko, settlementHash');
     expect(postProofCall).toBeGreaterThanOrEqual(0);
     expect(settlementCall).toBeGreaterThan(postProofCall);
     expect(accountHankoSource.slice(postProofCall, settlementCall)).toContain('allowPreviousBoard: true');
@@ -2621,13 +2614,7 @@ describe('atomic settlement Account transition', () => {
     const state = makeState(LEFT, 100);
     const missingPeer = entity('99');
     const ops: SettlementOp[] = [{ type: 'c2r', tokenId: TOKENS.USDC, amount: 1n }];
-    await expect(
-      handleSettlePropose(
-        state,
-        { type: 'settle_propose', data: { counterpartyEntityId: missingPeer, ops } },
-        createEmptyEnv('settle-propose-missing') as never,
-      ),
-    ).rejects.toBeInstanceOf(FailureDispositionError);
+    await expect((async () => handleSettlePropose(createEntityFrameCandidateState(state), { type: 'settle_propose', data: { counterpartyEntityId: missingPeer, ops } }, createEmptyEnv('settle-propose-missing') as never, { candidateEffects: [] }))()).rejects.toBeInstanceOf(FailureDispositionError);
 
     const peerA = entity('22');
     const peerB = entity('33');
@@ -2663,13 +2650,7 @@ describe('atomic settlement Account transition', () => {
       [peerB, { workspaceHash: hashB, actions: [], broadcast: false }],
     ]);
 
-    await expect(
-      handleSettleUpdate(
-        withPeers,
-        { type: 'settle_update', data: { counterpartyEntityId: peerA, ops } },
-        createEmptyEnv('settle-update-signed') as never,
-      ),
-    ).rejects.toBeInstanceOf(FailureDispositionError);
+    await expect((async () => handleSettleUpdate(createEntityFrameCandidateState(withPeers), { type: 'settle_update', data: { counterpartyEntityId: peerA, ops } }, createEmptyEnv('settle-update-signed') as never))()).rejects.toBeInstanceOf(FailureDispositionError);
 
     // Peer A is waiting for right signature, so selector must not HOL-block ready Peer B.
     const selected = selectSettlementContinuation(withPeers);
@@ -2717,14 +2698,10 @@ describe('atomic settlement Account transition', () => {
     rightAccount.currentFrame.accountStateRoot = computeAccountStateRoot(rightAccount.state);
     leftAccount.currentFrame.accountStateRoot = computeAccountStateRoot(leftAccount.state);
 
-    const rightApproval = await handleSettleApprove(
-      rightState,
-      {
+    const rightApproval = await handleSettleApprove(createEntityFrameCandidateState(rightState), {
         type: 'settle_approve',
         data: { counterpartyEntityId: leftEntity, workspaceHash: rightAccount.state.settlementWorkspace!.workspaceHash },
-      },
-      env,
-    );
+      }, env);
     const rightHankoDraft = buildSettlementHankoDraft(
       rightApproval.newState.accounts.get(leftEntity)!,
       rightApproval.newState,
@@ -2858,14 +2835,10 @@ describe('atomic settlement Account transition', () => {
     stateAcct.counterpartyDisputeProofNonce = 24;
     stateAcct.proofHeader.nextProofNonce = 26;
 
-    const rightApproval = await handleSettleApprove(
-      rightState,
-      {
+    const rightApproval = await handleSettleApprove(createEntityFrameCandidateState(rightState), {
         type: 'settle_approve',
         data: { counterpartyEntityId: leftEntity, workspaceHash: stateAcct.state.settlementWorkspace!.workspaceHash },
-      },
-      env,
-    );
+      }, env);
     const rightHankoDraft = buildSettlementHankoDraft(
       rightApproval.newState.accounts.get(leftEntity)!,
       rightApproval.newState,

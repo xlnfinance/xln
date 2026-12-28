@@ -1,4 +1,4 @@
-import type { AccountReplica, AccountTx, AccountOutput } from '../../../../types/account';
+import type { AccountOutput, AccountReplica, AccountTx } from '../../../../types/account';
 import type { JurisdictionEvent } from '../../../../types/jurisdiction-events';
 import { getAccountPerspective } from '../../../state/perspective';
 import {
@@ -67,17 +67,16 @@ export function handleJEventClaim(
   accountTx: Extract<AccountTx, { type: 'j_event_claim' }>,
   byLeft: boolean,
   myEntityId: string,
-  candidateEffects: AccountOutput[],
   jurisdictions: AccountJurisdictionView,
 ): ApplyAccountTxResult {
   const { jHeight, jBlockHash, events } = accountTx.data;
   jEventClaimLog.debug('claim.received', { jHeight, hash: shortHash(jBlockHash), byLeft });
   const { counterparty } = getAccountPerspective(account.state, myEntityId);
   if (!isCanonicalAccountJClaimTx(accountTx)) {
-    return accountTxValidationRejected(`ACCOUNT_J_CLAIM_NOT_CANONICAL:${jHeight}`, []);
+    return accountTxValidationRejected(`ACCOUNT_J_CLAIM_NOT_CANONICAL:${jHeight}`);
   }
   const decision = decideAccountJClaim(account.state, accountTx, byLeft);
-  if (decision.kind === 'conflict') return accountTxValidationRejected(decision.message, []);
+  if (decision.kind === 'conflict') return accountTxValidationRejected(decision.message);
   if (decision.kind === 'stale' || decision.kind === 'idempotent') {
     return accountTxApplied([`ℹ️ j_event_claim ${decision.kind}`]);
   }
@@ -88,10 +87,10 @@ export function handleJEventClaim(
   const skippedToken = findSkippedSettlementToken(account, events);
   if (skippedToken !== undefined) {
     const message = `J_CLAIM_SKIPS_SETTLEMENT:jHeight=${jHeight}:token=${skippedToken}`;
-    return accountTxRejected(settlementFrozenRejection('j_event_claim', message), []);
+    return accountTxRejected(settlementFrozenRejection('j_event_claim', message));
   }
 
-  candidateEffects.push(...receivedOnChain(account, myEntityId, counterparty, events));
+  const received = receivedOnChain(account, myEntityId, counterparty, events);
   // `applyAccountTx` already owns the Account transition. Opening another
   // transition here would make draft Patricia collections appear committed and
   // break exact rollback. Finality mutates the existing owned view; rejection
@@ -123,23 +122,15 @@ export function handleJEventClaim(
     collateral: String(last.data.collateral),
     ondelta: String(last.data.ondelta),
   };
-  candidateEffects.push({
-    kind: 'runtimeEvent',
-    eventName: 'account_settled_finalized_bilateral',
-    data,
-  });
-  candidateEffects.push({
-    kind: 'debug',
-    payload: {
-      level: 'info',
-      code: 'REB_STEP',
-      step: 5,
-      status: 'ok',
-      event: 'account_settled_finalized_bilateral',
-      ...data,
-    },
-  });
-  return accountTxApplied([unadmitted === 0
-    ? '✅ J-event claim finalized bilaterally'
-    : `✅ J-event claim finalized bilaterally; unadmitted asset rows excluded: ${unadmitted}`]);
+  const eventName = 'account_settled_finalized_bilateral';
+  return accountTxApplied(
+    [unadmitted === 0
+      ? '✅ J-event claim finalized bilaterally'
+      : `✅ J-event claim finalized bilaterally; unadmitted asset rows excluded: ${unadmitted}`],
+    [
+      ...received,
+      { kind: 'runtimeEvent', eventName, data },
+      { kind: 'debug', payload: { level: 'info', code: 'REB_STEP', step: 5, status: 'ok', event: eventName, ...data } },
+    ],
+  );
 }

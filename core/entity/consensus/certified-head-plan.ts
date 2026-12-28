@@ -28,10 +28,7 @@ export type CertifiedEntityHeadPlan = {
   headByReplicaKey: Map<string, CertifiedEntityFrameLink | undefined>;
 };
 
-type ReplicaEntry = {
-  replicaKey: string;
-  replica: EntityReplica;
-};
+type ReplicaEntry = Omit<SelectedEntityReplicaHead, 'state'>;
 
 const replicaHeadHash = (replica: EntityReplica): string => {
   if (replica.state.height === 0) return 'genesis';
@@ -64,9 +61,6 @@ const assertExactCertifiedHead = (
   if (replica.state.height === 0) {
     if (link !== undefined) {
       throw new Error(`STORAGE_ENTITY_GENESIS_CERTIFIED_HEAD_FORBIDDEN:${entityId}:${replica.signerId}`);
-    }
-    if (replicaHeadHash(replica) !== 'genesis') {
-      throw new Error(`STORAGE_ENTITY_GENESIS_HEAD_INVALID:${entityId}:${replica.signerId}`);
     }
     return undefined;
   }
@@ -130,9 +124,9 @@ export const assertSameEntityReplicaEndpointAtEqualHeight = (
   );
 };
 
-const buildPlan = (sourceReplicas: ReadonlyMap<string, EntityReplica>): CertifiedEntityHeadPlan => {
+export const buildCertifiedEntityHeadPlan = (env: EntityReplicasEnv): CertifiedEntityHeadPlan => {
   const byEntity = new Map<string, ReplicaEntry[]>();
-  for (const [rawReplicaKey, replica] of sourceReplicas) {
+  for (const [rawReplicaKey, replica] of env.state.eReplicas) {
     if (!replica?.state) continue;
     const entityId = toEntityId(replica.entityId || replica.state.entityId || '');
     if (!entityId) throw new Error(`STORAGE_ENTITY_REPLICA_ID_MISSING:${String(rawReplicaKey)}`);
@@ -169,17 +163,6 @@ const buildPlan = (sourceReplicas: ReadonlyMap<string, EntityReplica>): Certifie
     });
   }
   return { lookup, headByReplicaKey };
-};
-
-export const buildCertifiedEntityHeadPlan = (env: EntityReplicasEnv): CertifiedEntityHeadPlan =>
-  buildPlan(env.state.eReplicas);
-
-export const buildRuntimeCheckpointHeadPlan = (
-  env: EntityReplicasEnv,
-  sourceReplicas: ReadonlyMap<string, EntityReplica> = env.state.eReplicas,
-): CertifiedEntityHeadPlan => {
-  void env;
-  return buildPlan(sourceReplicas);
 };
 
 /** Install only the exact current head selected by the validated plan. */

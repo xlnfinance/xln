@@ -109,6 +109,6 @@ Rebalance follows an explicit Account protocol:
 
 1. `core/types/entity-tx.ts` and `core/types/account.ts` — `EntityTx`, `AccountInput`, `AccountTx`, `AccountFrame`, `AccountState`, `AccountReplica`.
 2. `core/entity/tx/handlers/payments/direct-payment.ts` and `core/entity/tx/handlers/htlc/payment.ts` — direct and onion-routed intent handlers.
-3. `core/account/consensus/index.ts`, `core/account/tx/apply.ts`, `core/account/tx/mutation.ts` — bilateral consensus, validation, and mutation dispatch.
+3. `core/account/consensus/index.ts`, `core/account/tx/apply.ts`, `core/account/tx/handlers/` — bilateral consensus, validation, and mutation dispatch.
 4. `core/runtime/frame/process.ts` — three-stage `RuntimeFrame` barrier and WAL boundary.
 5. Verification suites: `core/__tests__/finance/state/derive-delta-property.test.ts`, `core/__tests__/account/consensus/account-frame-integrity.test.ts`, and `core/__tests__/runtime/commit/runtime-frame-atomicity.test.ts`.

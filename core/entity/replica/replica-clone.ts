@@ -1,35 +1,26 @@
 import type { EntityReplica } from '../types';
-import {
-  cloneIsolatedEntityLeaderCertificate,
-  cloneIsolatedEntityLeaderTimeoutVote,
-  cloneIsolatedProposedEntityFrame,
-} from '../state/input-clone';
-import {
-  cloneEntityBftQC,
-  cloneEntityBftRoundState,
-  cloneEntityBftVotedViews,
-} from '../consensus/leader/bft-votes';
-import {
-  copyEntityRegistryActionSubmitState,
-  copyJPrefixRound,
-  copyJSubmitState,
-} from './envelope-copy';
+import { cloneIsolatedProtocolValue } from '../../protocol/state/isolated-value-clone';
 
-const copyValidatorJHistory = (
-  history: NonNullable<EntityReplica['jHistory']>,
-): NonNullable<EntityReplica['jHistory']> => ({
-  jurisdictionRef: history.jurisdictionRef,
-  scannedThroughHeight: history.scannedThroughHeight,
-  contiguousThroughHeight: history.contiguousThroughHeight,
-  tipBlockHash: history.tipBlockHash,
-  eventBlocks: new Map(
-    Array.from(history.eventBlocks.entries()).map(([height, block]) => [
-      height,
-      structuredClone(block),
-    ]),
-  ),
-  blockHashes: new Map(history.blockHashes),
-});
+/** What one input attempt may change in place. Every other field is immutable or replaced as a whole. */
+const ISOLATED_FIELDS = [
+  'proposal',
+  'lockedFrame',
+  'bftRound',
+  'lockedQC',
+  'pendingPrepareQC',
+  'commitQC',
+  'bftVotedViews',
+  'leaderVotes',
+  'pendingLeaderCertificate',
+  'jHistory',
+  'jPrefixRound',
+  'jSubmitState',
+  'entityRegistryActionSubmitState',
+] as const satisfies readonly (keyof EntityReplica)[];
+
+const isolateField = <K extends keyof EntityReplica>(replica: EntityReplica, field: K): void => {
+  if (replica[field] !== undefined) replica[field] = cloneIsolatedProtocolValue(replica[field], 'ENTITY_REPLICA_FORK');
+};
 
 /**
  * Fork only the bounded validator-private envelope for one input attempt.
@@ -42,10 +33,9 @@ export const forkEntityReplicaForInput = (
   replica: EntityReplica,
   shareMempool = false,
 ): EntityReplica => {
+  if (replica.entityId !== replica.state.entityId) throw new Error('ENTITY_REPLICA_FORK_ID_MISMATCH');
   const forked: EntityReplica = {
-    entityId: replica.entityId,
-    signerId: replica.signerId,
-    state: replica.state,
+    ...replica,
     // Plain AccountInput admission never mutates the inherited array: it
     // installs a new appended array before returning. Sharing that immutable
     // prefix avoids copying 1+2+...+N Hub transactions in one Runtime frame.
@@ -53,86 +43,8 @@ export const forkEntityReplicaForInput = (
     mempool: Array.isArray(replica.mempool)
       ? (shareMempool ? replica.mempool : [...replica.mempool])
       : [],
-    ...(replica.proposal && {
-      proposal: cloneIsolatedProposedEntityFrame(replica.proposal),
-    }),
-    ...(replica.lockedFrame && {
-      lockedFrame: cloneIsolatedProposedEntityFrame(replica.lockedFrame),
-    }),
-    ...(replica.bftRound && {
-      bftRound: cloneEntityBftRoundState(replica.bftRound),
-    }),
-    ...(replica.lockedQC && {
-      lockedQC: cloneEntityBftQC(replica.lockedQC),
-    }),
-    ...(replica.pendingPrepareQC && {
-      pendingPrepareQC: cloneEntityBftQC(replica.pendingPrepareQC),
-    }),
-    ...(replica.commitQC && {
-      commitQC: cloneEntityBftQC(replica.commitQC),
-    }),
-    ...(replica.bftVotedViews && {
-      bftVotedViews: cloneEntityBftVotedViews(replica.bftVotedViews),
-    }),
-    // Every change installs a new value.
-    ...(replica.ownCommands && { ownCommands: replica.ownCommands }),
-    ...(replica.memberSync && { memberSync: replica.memberSync }),
-    ...(replica.confirmedObservers && { confirmedObservers: replica.confirmedObservers }),
-    ...(replica.paymentHoldWake && { paymentHoldWake: replica.paymentHoldWake }),
-    isProposer: replica.isProposer,
-    ...(replica.position && { position: { ...replica.position } }),
-    ...(replica.candidate && { candidate: replica.candidate }),
-    ...(replica.certifiedFrameHead && {
-      certifiedFrameHead: replica.certifiedFrameHead,
-    }),
-    ...(replica.hankoWitness && {
-      hankoWitness: new Map(
-        Array.from(replica.hankoWitness.entries()).map(([hash, entry]) => [
-          hash,
-          { ...entry },
-        ]),
-      ),
-    }),
-    ...(replica.leaderVotes && {
-      leaderVotes: new Map(
-        Array.from(replica.leaderVotes.entries()).map(([key, vote]) => [
-          key,
-          cloneIsolatedEntityLeaderTimeoutVote(vote),
-        ]),
-      ),
-    }),
-    ...(replica.pendingLeaderCertificate && {
-      pendingLeaderCertificate: cloneIsolatedEntityLeaderCertificate(
-        replica.pendingLeaderCertificate,
-      ),
-    }),
-    ...(replica.localLeaderTimeoutView && {
-      localLeaderTimeoutView: {
-        targetHeight: replica.localLeaderTimeoutView.targetHeight,
-        toView: replica.localLeaderTimeoutView.toView,
-      },
-    }),
-    ...(replica.lastConsensusProgressAt !== undefined && {
-      lastConsensusProgressAt: replica.lastConsensusProgressAt,
-    }),
-    ...(replica.jHistory && {
-      jHistory: copyValidatorJHistory(replica.jHistory),
-    }),
-    ...(replica.jPrefixRound && {
-      jPrefixRound: copyJPrefixRound(replica.jPrefixRound),
-    }),
-    ...(replica.jSubmitState && {
-      jSubmitState: copyJSubmitState(replica.jSubmitState),
-    }),
-    ...(replica.entityRegistryActionSubmitState && {
-      entityRegistryActionSubmitState: copyEntityRegistryActionSubmitState(
-        replica.entityRegistryActionSubmitState,
-      ),
-    }),
   };
-
-  if (forked.entityId !== forked.state.entityId) {
-    throw new Error('ENTITY_REPLICA_FORK_ID_MISMATCH');
-  }
+  if (forked.hankoWitness) forked.hankoWitness = new Map(forked.hankoWitness);
+  for (const field of ISOLATED_FIELDS) isolateField(forked, field);
   return forked;
 };

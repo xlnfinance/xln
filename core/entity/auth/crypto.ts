@@ -22,24 +22,24 @@ export const requireEntityEncryptionPrivateKey = (
   throw new Error(`ENTITY_ENCRYPTION_PRIVATE_KEY_UNAVAILABLE:entity=${entityId}`);
 };
 
-/** Install owner-custodied Entity key material into process-local infrastructure. */
-export const deriveEntityEncryptionPublicKey = (privateKey: string, entityId: string): string => {
-  const normalizedPrivateKey = privateKey.trim().toLowerCase();
-  if (!/^0x[0-9a-f]{64}$/.test(normalizedPrivateKey)) {
+const canonicalPrivateKey = (privateKey: string, entityId: string): string => {
+  const canonical = privateKey.trim().toLowerCase();
+  if (!/^0x[0-9a-f]{64}$/.test(canonical)) {
     throw new Error(`ENTITY_ENCRYPTION_PRIVATE_KEY_INVALID:entity=${entityId}`);
   }
-  return pubKeyToHex(x25519PublicKey(getBytes(normalizedPrivateKey))).toLowerCase();
+  return canonical;
 };
 
+export const deriveEntityEncryptionPublicKey = (privateKey: string, entityId: string): string =>
+  pubKeyToHex(x25519PublicKey(getBytes(canonicalPrivateKey(privateKey, entityId)))).toLowerCase();
+
+/** Install owner-custodied Entity key material into process-local infrastructure. */
 export const provisionEntityEncryptionKey = (
   env: EntityRuntimeContext,
   entityId: string,
   privateKey: string,
 ): string => {
-  const normalizedPrivateKey = privateKey.trim().toLowerCase();
-  if (!/^0x[0-9a-f]{64}$/.test(normalizedPrivateKey)) {
-    throw new Error(`ENTITY_ENCRYPTION_PRIVATE_KEY_INVALID:entity=${entityId}`);
-  }
+  const normalizedPrivateKey = canonicalPrivateKey(privateKey, entityId);
   const keyId = entityEncryptionKeyId(entityId);
   const existing = env.infrastructure?.entityEncryptionPrivateKeys?.get(keyId);
   if (existing && existing !== normalizedPrivateKey) {

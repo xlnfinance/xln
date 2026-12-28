@@ -1,4 +1,4 @@
-import { haltRuntimeFailure } from "../../../../../../protocol/errors/failure-taxonomy";
+import { halt } from '../../../../processing/failures';
 
 import {
   applyCommand,
@@ -11,13 +11,13 @@ import {
 import { createStructuredLogger, shortOrder } from '../../../../../../support/logger';
 import { resolveCrossJurisdictionExecutionPriceTicks } from '../../../../../../extensions/cross-j/orderbook';
 import {
-  aggregateCrossTradeFills,
+  aggregateTradeFills,
   collectTradeEvents,
   rejectEventsForOrder,
 } from '../helpers';
 import { prepareCrossOrderbookOffer } from './admission';
 import { classifyCrossBookMaker } from './book';
-import { getWorkingCrossBook, queueCrossOfferCancellation, requireCrossMarketOffer } from './pass';
+import { crossProjectionFailure, getWorkingCrossBook, queueCrossOfferCancellation, requireCrossMarketOffer } from './pass';
 import type {
   CrossOrderbookPass,
   PreparedCrossOffer,
@@ -34,45 +34,32 @@ const crossExecutionPriceTicks = (
   takerSide: 0 | 1,
 ): bigint => takerSide === 1 ? takerPriceTicks : makerPriceTicks;
 
-const crossExecutionQtyMultiple = (
-  offer: PreparedCrossOffer,
-  priceTicks: bigint,
-): bigint => {
-  const { baseTokenDecimals, quoteTokenDecimals } = getSwapPairDimensions(offer.marketOffer.side, offer.marketOffer.offer);
-  return getSwapExactQuoteLotMultipleAtPriceForDimensions(
-    baseTokenDecimals,
-    quoteTokenDecimals,
-    priceTicks,
-  );
-};
-
 const applySpeculativeCrossCommand = (
   pass: CrossOrderbookPass,
   offer: PreparedCrossOffer,
   bookOverride?: ReturnType<typeof getWorkingCrossBook>,
 ): ReturnType<typeof applyCommand> | null => {
+  const { marketOffer } = offer;
+  const { baseTokenDecimals, quoteTokenDecimals } = getSwapPairDimensions(marketOffer.side, marketOffer.offer);
   try {
     return applyCommand(
-      bookOverride ?? getWorkingCrossBook(pass, offer.marketOffer.pairId, offer.committedBook),
+      bookOverride ?? getWorkingCrossBook(pass, marketOffer.pairId, offer.committedBook),
       {
         kind: 0,
-        ownerId: offer.marketOffer.makerId,
+        ownerId: marketOffer.makerId,
         orderId: offer.namespacedOrderId,
-        side: offer.marketOffer.side,
+        side: marketOffer.side,
         tif: offer.rawOffer.timeInForce,
         postOnly: false,
-        priceTicks: offer.marketOffer.priceTicks,
+        priceTicks: marketOffer.priceTicks,
         qtyLots: offer.qtyLots,
       },
       {
         suspendedOrderIds: pass.suspendedOrderIds,
-        makerDisposition: maker => classifyCrossBookMaker(
-          pass,
-          offer.marketOffer.pairId,
-          maker,
-        ),
+        makerDisposition: maker => classifyCrossBookMaker(pass, marketOffer.pairId, maker),
         executionPriceTicksForMatch: crossExecutionPriceTicks,
-        executionQtyMultipleAtPrice: (priceTicks) => crossExecutionQtyMultiple(offer, priceTicks),
+        executionQtyMultipleAtPrice: priceTicks =>
+          getSwapExactQuoteLotMultipleAtPriceForDimensions(baseTokenDecimals, quoteTokenDecimals, priceTicks),
       },
     );
   } catch (error) {
@@ -82,9 +69,8 @@ const applySpeculativeCrossCommand = (
       queueCrossOfferCancellation(pass, offer.namespacedOrderId);
       return null;
     }
-    return pass.rejectInvalidCrossOffer(
-      offer.accountId,
-      offer.rawOffer.offerId,
+    throw crossProjectionFailure(
+      offer.rawOffer,
       `cross-pair-error:${error instanceof Error ? error.message : String(error)}`,
     );
   }
@@ -108,7 +94,7 @@ const commitRestingCrossOffer = (
   result: ReturnType<typeof applyCommand>,
 ): void => {
   if (collectTradeEvents(result.events).length > 0) {
-    throw haltRuntimeFailure("ORDERBOOK_CROSS_J_COMMITTED_WRITE_TRADED", `ORDERBOOK_CROSS_J_COMMITTED_WRITE_TRADED: order=${offer.namespacedOrderId}`);
+    throw halt('ORDERBOOK_CROSS_J_COMMITTED_WRITE_TRADED', ` order=${offer.namespacedOrderId}`);
   }
   // Keep the active Book overlay until the owning Entity frame certifies once.
   // Sealing here would publish a detached Book and bypass the candidate map's
@@ -135,19 +121,13 @@ const aggregateCrossTrades = (
     pass.suspendedOrderIds.add(event.makerOrderId);
     pass.suspendedOrderIds.add(event.takerOrderId);
   }
-  for (const [orderId, fill] of aggregateCrossTradeFills(trades)) {
+  for (const [orderId, fill] of aggregateTradeFills(trades)) {
     const current = pass.aggregatedFills.get(orderId);
-    if (current) {
-      current.filledLots += fill.filledLots;
-      current.weightedCost += fill.weightedCost;
-      if (orderId === takerOrderId && cancelTakerRemainder) current.cancelRemainder = true;
-    } else {
-      pass.aggregatedFills.set(orderId, {
-        filledLots: fill.filledLots,
-        weightedCost: fill.weightedCost,
-        cancelRemainder: orderId === takerOrderId && cancelTakerRemainder,
-      });
-    }
+    pass.aggregatedFills.set(orderId, {
+      filledLots: (current?.filledLots ?? 0n) + fill.filledLots,
+      weightedCost: (current?.weightedCost ?? 0n) + fill.weightedCost,
+      cancelRemainder: current?.cancelRemainder || (orderId === takerOrderId && cancelTakerRemainder),
+    });
   }
 };
 
@@ -157,6 +137,41 @@ const isExpectedLifecycleReject = (reason: string): boolean =>
   reason === 'BOOK_PAGE_SEQUENCE_EXHAUSTED' ||
   reason === 'STP cancel taker';
 
+/** True when the book refused this offer for a reason of normal trading. Any other refusal stops this Hub. */
+const isRefusedByMarket = (
+  offer: PreparedCrossOffer,
+  { events }: ReturnType<typeof applyCommand>,
+  failure: string,
+): boolean => {
+  const reasons = rejectEventsForOrder(events, offer.namespacedOrderId).map(event => event.reason);
+  if (reasons.every(isExpectedLifecycleReject)) return reasons.length > 0;
+  throw crossProjectionFailure(offer.rawOffer, `${failure}:${reasons.join(',')}`);
+};
+
+/** False when the book of the committed rows cannot hold this offer, which is then cancelled. */
+const restCrossOffer = (
+  pass: CrossOrderbookPass,
+  offer: PreparedCrossOffer,
+  result: ReturnType<typeof applyCommand>,
+): boolean => {
+  const { pairId } = offer.marketOffer;
+  if (!pass.speculativeTradePairs.has(pairId)) {
+    commitRestingCrossOffer(pass, offer, result);
+    return true;
+  }
+  // A prior trade diverged workingBookCache from bookCache. Commit onto
+  // bookCache BEFORE publishing into workingBookCache so a capacity/reject
+  // failure never leaves a cancelled order matchable in workingBookCache.
+  const committed = applySpeculativeCrossCommand(pass, offer, pass.bookCache.get(pairId) ?? offer.committedBook);
+  if (!committed) return false;
+  if (isRefusedByMarket(offer, committed, 'cross-committed-reject')) {
+    queueCrossOfferCancellation(pass, offer.namespacedOrderId);
+    return false;
+  }
+  commitRestingCrossOffer(pass, offer, { ...committed, state: commitBookOverlay(committed.state) });
+  return true;
+};
+
 export const processCrossOrderbookOffer = (
   pass: CrossOrderbookPass,
   rawOffer: CrossJurisdictionWorkingOrderbookOffer,
@@ -165,68 +180,15 @@ export const processCrossOrderbookOffer = (
   if (!offer) return;
   const result = applySpeculativeCrossCommand(pass, offer);
   if (!result) return;
-  const rejects = rejectEventsForOrder(result.events, offer.namespacedOrderId);
+  const { pairId } = offer.marketOffer;
   const trades = canonicalCrossTradeEvents(pass, collectTradeEvents(result.events));
-  const expectedLifecycleReject = rejects.length > 0 && rejects.every(event =>
-    isExpectedLifecycleReject(event.reason));
-  if (rejects.length > 0 && trades.length === 0) {
-    if (expectedLifecycleReject) {
-      queueCrossOfferCancellation(pass, offer.namespacedOrderId);
-      return;
-    }
-    return pass.rejectInvalidCrossOffer(
-      offer.accountId,
-      rawOffer.offerId,
-      `cross-post-only-reject:${rejects.map(event => event.reason).join(',')}`,
-    );
-  }
-  if (rejects.length > 0 && !expectedLifecycleReject) {
-    return pass.rejectInvalidCrossOffer(
-      offer.accountId,
-      rawOffer.offerId,
-      `cross-order-reject:${rejects.map(event => event.reason).join(',')}`,
-    );
-  }
+  const refused = isRefusedByMarket(offer, result, trades.length === 0 ? 'cross-post-only-reject' : 'cross-order-reject');
+  if (refused && trades.length === 0) return queueCrossOfferCancellation(pass, offer.namespacedOrderId);
   const working = commitBookOverlay(result.state);
-  if (trades.length === 0) {
-    if (!pass.speculativeTradePairs.has(offer.marketOffer.pairId)) {
-      commitRestingCrossOffer(pass, offer, { ...result, state: working });
-      // Fork before storing in workingBookCache so a later speculative trade on
-      // this pair cannot mutate the published bookCache/bookUpdates overlay.
-      pass.workingBookCache.set(offer.marketOffer.pairId, forkBookState(working));
-    } else {
-      // A prior trade diverged workingBookCache from bookCache. Commit onto
-      // bookCache BEFORE publishing into workingBookCache so a capacity/reject
-      // failure never leaves a cancelled order matchable in workingBookCache.
-      const committedBook = pass.bookCache.get(offer.marketOffer.pairId) ?? offer.committedBook;
-      const committedResult = applySpeculativeCrossCommand(pass, offer, committedBook);
-      if (!committedResult) return;
-      const committedRejects = rejectEventsForOrder(committedResult.events, offer.namespacedOrderId);
-      if (committedRejects.length > 0) {
-        if (committedRejects.every(event => isExpectedLifecycleReject(event.reason))) {
-          queueCrossOfferCancellation(pass, offer.namespacedOrderId);
-          return;
-        }
-        return pass.rejectInvalidCrossOffer(
-          offer.accountId,
-          rawOffer.offerId,
-          `cross-committed-reject:${committedRejects.map(event => event.reason).join(',')}`,
-        );
-      }
-      commitRestingCrossOffer(pass, offer, {
-        ...committedResult,
-        state: commitBookOverlay(committedResult.state),
-      });
-      pass.workingBookCache.set(offer.marketOffer.pairId, forkBookState(working));
-    }
-  } else {
-    pass.workingBookCache.set(offer.marketOffer.pairId, forkBookState(working));
-    pass.speculativeTradePairs.add(offer.marketOffer.pairId);
-  }
-  aggregateCrossTrades(
-    pass,
-    trades,
-    offer.namespacedOrderId,
-    rawOffer.timeInForce !== 0 || expectedLifecycleReject,
-  );
+  if (trades.length > 0) pass.speculativeTradePairs.add(pairId);
+  else if (!restCrossOffer(pass, offer, { ...result, state: working })) return;
+  // Fork before storing in workingBookCache so a later speculative trade on
+  // this pair cannot mutate the published bookCache/bookUpdates overlay.
+  pass.workingBookCache.set(pairId, forkBookState(working));
+  aggregateCrossTrades(pass, trades, offer.namespacedOrderId, rawOffer.timeInForce !== 0 || refused);
 };

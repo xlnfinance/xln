@@ -35,10 +35,7 @@ const accountWithOffer = async (timeInForce: 0 | 1 | 2, amount = AMOUNT): Promis
     true,
     1_000,
     7,
-    false,
-    undefined,
-    undefined,
-    CLOCK,
+    { htlcEnforcementClock: CLOCK },
   );
   expect(created.ok).toBe(true);
   return account;
@@ -55,10 +52,7 @@ const resolve = (
     false,
     2_000,
     8,
-    false,
-    undefined,
-    undefined,
-    CLOCK,
+    { htlcEnforcementClock: CLOCK },
   );
 
 const halfFill = {
@@ -194,7 +188,7 @@ test('FOK bid at 2500 accepts its entire base leg at 2400', async () => {
       giveAmount: 2500n * quoteUnit, wantAmount: base,
       maxFee: 0n, minNetReceive: base, timeInForce: 2,
     },
-  }, true, 1000, 7, false, undefined, undefined, CLOCK);
+  }, true, 1000, 7, { htlcEnforcementClock: CLOCK });
   expect(offered.ok).toBe(true);
   const result = await resolve(account, 'improved-fok', {
     giveAmount: 2400n * quoteUnit, wantAmount: base,

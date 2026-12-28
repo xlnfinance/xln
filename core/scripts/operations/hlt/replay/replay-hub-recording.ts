@@ -631,11 +631,7 @@ const runTrial = async (offeredEntityInputsPerSecond: number): Promise<ReplayTri
     const seconds = Math.max(elapsedMs / 1_000, Number.EPSILON);
     const economic = subtractEconomicCounters(readEconomicCounters(env), economicBaseline);
     const authorityExecution = accountAuthorityExecutionLedger();
-    if (
-      authorityExecution.authoritativeOperations < 1
-        || authorityExecution.typescriptApplyAccountInput !== 0
-        || authorityExecution.typescriptProposeAccountFrame !== 0
-    ) {
+    if (authorityExecution.authoritativeOperations < 1) {
       throw new Error(
         `HLT_REPLAY_TS_WORKER_NOT_EXCLUSIVE:${safeStringify(authorityExecution)}`,
       );

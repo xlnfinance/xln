@@ -1,7 +1,7 @@
-import { accountInputAck, accountInputDisputeHanko, accountInputProposal } from '../../../../account/consensus/flush';
 import { primeRecoveredHankoSignatures } from '../../../../hanko/codec';
 import { cryptoPoolEnabled } from '../../../../protocol/crypto/crypto-pool';
 import type { EntityTx } from '../../../../types/entity-tx';
+import { accountInputHankos } from '../../input/hanko-witness';
 
 /**
  * Every inbound Account input carries the digests its Hankos sign (frame
@@ -17,28 +17,9 @@ export const primeProposalHankos = (
   scope: 'frame-and-dispute' | 'frame',
 ): Promise<number> | null => {
   if (!cryptoPoolEnabled()) return null;
-  const items: { digest: string; hanko: string }[] = [];
-  for (const tx of txs) {
-    if (tx.type !== 'accountInput') continue;
-    const input = tx.data;
-    const proposal = accountInputProposal(input);
-    if (proposal?.frameHanko) {
-      items.push({ digest: proposal.frame.stateHash, hanko: proposal.frameHanko });
-      if (scope === 'frame-and-dispute' && proposal.disputeHanko?.hanko) {
-        items.push({ digest: proposal.disputeHanko.hash, hanko: proposal.disputeHanko.hanko });
-      }
-    }
-    const ack = accountInputAck(input);
-    if (ack?.frameHanko) {
-      items.push({ digest: ack.frameHash, hanko: ack.frameHanko });
-      if (scope === 'frame-and-dispute' && ack.disputeHanko?.hanko) {
-        items.push({ digest: ack.disputeHanko.hash, hanko: ack.disputeHanko.hanko });
-      }
-    }
-    const disputeHanko = accountInputDisputeHanko(input);
-    if (scope === 'frame-and-dispute' && disputeHanko?.hanko)
-      items.push({ digest: disputeHanko.hash, hanko: disputeHanko.hanko });
-  }
+  const items = txs.flatMap(tx => tx.type === 'accountInput' ? accountInputHankos(tx.data) : [])
+    .flatMap(({ hash, type, hanko }) =>
+      hanko && (type === 'accountFrame' || scope === 'frame-and-dispute') ? [{ digest: hash, hanko }] : []);
   if (items.length === 0) return null;
   return primeRecoveredHankoSignatures(items);
 };

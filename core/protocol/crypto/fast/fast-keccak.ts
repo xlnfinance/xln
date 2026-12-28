@@ -11,6 +11,7 @@
  */
 import { keccak_256 } from '@noble/hashes/sha3.js';
 import { keccak256 } from 'ethers';
+import { bytesEqual } from '../../../support/bytes/hex-bytes';
 
 type WasmHasher = {
   init(): unknown;
@@ -49,9 +50,7 @@ export const installFastKeccak = (): Promise<boolean> => {
       const probe = new TextEncoder().encode('xln-fast-keccak-probe');
       hasher.init();
       hasher.update(probe);
-      const wasmDigest = hasher.digest('binary');
-      const jsDigest = keccak_256(probe);
-      if (wasmDigest.length !== jsDigest.length || wasmDigest.some((byte, index) => byte !== jsDigest[index])) {
+      if (!bytesEqual(hasher.digest('binary'), keccak_256(probe))) {
         return false;
       }
       wasmHasher = hasher;

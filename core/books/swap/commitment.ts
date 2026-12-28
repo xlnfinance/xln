@@ -7,12 +7,8 @@ import {
 
 const UTF8 = new TextEncoder();
 
-const u32 = (value: number): Uint8Array => {
-  if (!Number.isSafeInteger(value) || value < 0 || value > 0xffff_ffff) {
-    throw haltRuntimeFailure("ORDERBOOK_COMMITMENT_U32_INVALID", `ORDERBOOK_COMMITMENT_U32_INVALID:${String(value)}`);
-  }
-  return Uint8Array.of(value >>> 24, value >>> 16, value >>> 8, value);
-};
+const u32 = (value: number): Uint8Array =>
+  Uint8Array.of(value >>> 24, value >>> 16, value >>> 8, value);
 
 const concat = (parts: readonly Uint8Array[]): Uint8Array => {
   const total = parts.reduce((sum, part) => sum + part.byteLength, 0);

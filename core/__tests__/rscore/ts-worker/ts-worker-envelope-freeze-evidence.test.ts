@@ -115,7 +115,6 @@ const runFrame = async (
       ownerSignerId: SIGNER,
       unsupportedEntityTxTypes: ['entityCommand'] as const,
       occurrence: { kind: 'runtime-input' as const, inputIndex: 0 },
-      deferProposal: false,
     };
     await authority.provider.executeAccountInboundBatch({
       ...common,

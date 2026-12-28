@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { describe, expect, test } from 'bun:test';
 
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey, signAccountFrame } from '../../../account/crypto';
@@ -139,7 +140,7 @@ describe('single-anchor Entity-certified J history', () => {
     const before = makeState(signerId, 3);
     const range = signedRange(before, signerId, env, eventBlock(4));
 
-    const state = (await applyJEvent(before, range, env)).newState;
+    const state = (await applyJEvent(createEntityFrameCandidateState(before), range, env, { candidateEffects: [] })).newState;
 
     expect(state.lastFinalizedJHeight).toBe(4);
     expect(state.jHistoryFinality?.tipBlockHash).toBe(blockHash(4));
@@ -156,7 +157,7 @@ describe('single-anchor Entity-certified J history', () => {
     expect(restored.jHistoryFinality).toEqual(state.jHistoryFinality);
     expect(() => assertCertifiedJHistoryIntegrity(restored)).not.toThrow();
 
-    expect((await applyJEvent(state, range, env)).newState).toBe(state);
+    expect((await applyJEvent(state, range, env, { candidateEffects: [] })).newState).toBe(state);
     const stale = signedRange(makeState(signerId, 1), signerId, env, eventBlock(2));
     expect(reconcileJEventRangeWithFinalizedState(state, stale)).toEqual({ kind: 'noop' });
   });
@@ -182,7 +183,7 @@ describe('single-anchor Entity-certified J history', () => {
       observedAt: 4,
     };
 
-    const next = (await applyJEvent(state, range, env)).newState;
+    const next = (await applyJEvent(createEntityFrameCandidateState(state), range, env, { candidateEffects: [] })).newState;
 
     expect(next.lastFinalizedJHeight).toBe(4);
     expect(next.jHistoryFinality?.eventHistoryRoot).toBe(finalizedJHistoryRoot(state));

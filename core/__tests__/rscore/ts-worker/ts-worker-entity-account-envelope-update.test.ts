@@ -80,7 +80,6 @@ const rootAfter = async (workers: number, write: EntityWrite): Promise<string> =
       ownerSignerId: SIGNER,
       unsupportedEntityTxTypes: ['entityCommand'] as const,
       occurrence: { kind: 'runtime-input' as const, inputIndex: 0 },
-      deferProposal: false,
     };
     await authority.provider.executeAccountInboundBatch({
       ...common,
@@ -114,7 +113,7 @@ const rootAfter = async (workers: number, write: EntityWrite): Promise<string> =
 };
 
 const setRebalancePolicy: EntityWrite = (state, env) => {
-  handleSetRebalancePolicyEntityTx(env, state, {
+  handleSetRebalancePolicyEntityTx(state, {
     type: 'setRebalancePolicy',
     data: {
       counterpartyEntityId: COUNTERPARTY,
@@ -123,7 +122,7 @@ const setRebalancePolicy: EntityWrite = (state, env) => {
       hardLimit: 100n,
       maxAcceptableFee: 5n,
     },
-  }, true);
+  }, env);
 };
 
 const prepareAccountDispute: EntityWrite = (state, env) => {

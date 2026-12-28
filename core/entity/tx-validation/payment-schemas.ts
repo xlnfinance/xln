@@ -1,3 +1,4 @@
+import type { EntityTx } from '../../types/entity-tx';
 import type { EntityTxDataSchema } from './fields';
 
 export const ENTITY_TX_PAYMENT_SCHEMAS = {
@@ -8,6 +9,13 @@ export const ENTITY_TX_PAYMENT_SCHEMAS = {
     },
     optional: { senderAmount: 'bigint', description: 'string', trustedGatewayEntityId: 'entityId' },
     literals: { deliveryMode: ['direct', 'trusted'] },
+    refine: (data, code) => {
+      const trusted = data['deliveryMode'] === 'trusted';
+      const hasGateway = data['trustedGatewayEntityId'] !== undefined;
+      if (trusted && !hasGateway) throw new Error(`${code}_TRUSTED_GATEWAY_REQUIRED`);
+      if (!trusted && hasGateway) throw new Error(`${code}_DIRECT_GATEWAY_FORBIDDEN`);
+      if (trusted !== (data['senderAmount'] !== undefined)) throw new Error(`${code}_SENDER_AMOUNT_INVALID`);
+    },
   },
   resolveHtlcLock: {
     required: { counterpartyEntityId: 'entityId', lockId: 'string', secret: 'string' },
@@ -45,4 +53,4 @@ export const ENTITY_TX_PAYMENT_SCHEMAS = {
     optional: { description: 'string' },
   },
   processHtlcTimeouts: { optional: { expiredLocks: 'array' } },
-} as const satisfies Readonly<Record<string, EntityTxDataSchema>>;
+} as const satisfies Partial<Record<EntityTx['type'], EntityTxDataSchema>>;

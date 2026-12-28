@@ -1,7 +1,7 @@
 import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
 import { getKnownTokenIds } from '../../../../account/utils';
 import { cloneCrossJurisdictionRoute } from '../../../../extensions/cross-j';
-import { rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
+import { refuse } from '../../processing/failures';
 
 /**
  * Registration prices both legs through the static token
@@ -12,10 +12,7 @@ export const assertCrossJurisdictionRouteTokensKnown = (route: CrossJurisdiction
   const knownTokenIds = getKnownTokenIds();
   for (const tokenId of [route.source.tokenId, route.target.tokenId]) {
     if (!knownTokenIds.includes(Number(tokenId))) {
-      throw rejectFailure(
-        'CROSS_J_TOKEN_METADATA_UNAVAILABLE',
-        `CROSS_J_TOKEN_METADATA_UNAVAILABLE:${route.orderId}:${String(tokenId)}`,
-      );
+      throw refuse('CROSS_J_TOKEN_METADATA_UNAVAILABLE', route.orderId, String(tokenId));
     }
   }
 };

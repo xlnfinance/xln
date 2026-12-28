@@ -23,68 +23,29 @@ export const txFingerprint = (tx: FingerprintableTx): string => {
   return fingerprint;
 };
 
-type CompactAccountInput = {
-  kind: string;
-  fromEntityId: string;
-  toEntityId: string;
-  domain?: unknown;
-  disputeConfig?: unknown;
-  watchSeed?: unknown;
-  proposal?: {
-    frame: {
-      height: number; stateHash: string; prevFrameHash: string; accountStateRoot: string;
-      timestamp: number; jHeight: number; byLeft: boolean; accountTxs: readonly unknown[];
-    };
-    frameHanko?: string;
-    disputeHanko?: { hash: string; hanko?: string };
-  };
-  ack?: { height: number; frameHash: string; frameHanko?: string; disputeHanko?: { hash: string; hanko?: string } };
-};
-
-const hankoKey = (disputeHanko: { hash: string; hanko?: string } | undefined): string =>
-  disputeHanko ? `${disputeHanko.hash}:${disputeHanko.hanko ?? ''}` : '';
-
 /**
- * Content digest of one complete tx body (canonical binary form). Peer-claimed hashes and Hankos are not an
- * identity before body validation: two envelopes claiming one `stateHash`
- * over different txs must never share a mempool key.
+ * Digest of the complete body (canonical binary form), far cheaper than rendering every onion layer to JSON.
+ * Peer-claimed hashes and Hankos are not an identity before body validation: two envelopes claiming one
+ * `stateHash` over different txs must never share a mempool key.
  */
-const accountInputBodyDigest = (input: object): string =>
-  keccakBytesHash(encodeBinaryPayload(input, { omitSymbolKeys: true }));
-
-/**
- * A Hub mempool is mostly Account inputs. The key carries the routing scalars
- * for readable diagnostics and the verified body digest for identity; the
- * canonical binary walk is far cheaper than rendering every onion layer to
- * JSON and runs once per queued object.
- */
-const compactAccountInputFingerprint = (data: unknown): string | undefined => {
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return undefined;
-  const input = data as CompactAccountInput;
-  if (input.kind !== 'ack_frame' && input.kind !== 'ack') return undefined;
-  if (typeof input.fromEntityId !== 'string' || typeof input.toEntityId !== 'string') return undefined;
-  const proposal = input.kind === 'ack' ? undefined : input.proposal;
-  const ack = input.ack;
-  const envelope = safeStringify([input.domain ?? null, input.disputeConfig ?? null, input.watchSeed ?? null]);
-  return `accountInput:${input.kind}|${input.fromEntityId}|${input.toEntityId}|${envelope}` +
-    `|${proposal
-      ? `${proposal.frame.height}:${proposal.frame.stateHash}:${proposal.frameHanko ?? ''}:${hankoKey(proposal.disputeHanko)}`
-        + `:${proposal.frame.prevFrameHash}:${proposal.frame.accountStateRoot}:${proposal.frame.timestamp}:${proposal.frame.jHeight}`
-        + `:${proposal.frame.accountTxs.length}`
-      : ''}` +
-    `|${ack ? `${ack.height}:${ack.frameHash}:${ack.frameHanko ?? ''}:${hankoKey(ack.disputeHanko)}` : ''}` +
-    `|${accountInputBodyDigest(input)}`;
-};
-
 const txFingerprintUncached = (tx: FingerprintableTx): string => {
-  if (tx.type === 'accountInput') {
-    const compact = compactAccountInputFingerprint(tx.data);
-    if (compact !== undefined) return compact;
-  }
   if (!tx.data || typeof tx.data !== 'object' || Array.isArray(tx.data)) {
     return `${tx.type}:${safeStringify(tx.data)}`;
   }
-  return `${tx.type}:${accountInputBodyDigest(tx.data)}`;
+  return `${tx.type}:${keccakBytesHash(encodeBinaryPayload(tx.data, { omitSymbolKeys: true }))}`;
+};
+
+const addOne = <K>(counts: Map<K, number>, key: K): void => {
+  counts.set(key, (counts.get(key) ?? 0) + 1);
+};
+
+/** Takes one of the key out of the multiset; false when none is left. */
+const takeOne = <K>(counts: Map<K, number>, key: K): boolean => {
+  const count = counts.get(key);
+  if (count === undefined) return false;
+  if (count === 1) counts.delete(key);
+  else counts.set(key, count - 1);
+  return true;
 };
 
 /**
@@ -102,28 +63,13 @@ export const removeCommittedTxsFromMempool = <
   // Committed txs are usually the exact mempool objects: pair by identity
   // first and fingerprint (full stringify) only what identity could not pair.
   const byIdentity = new Map<T, number>();
-  for (const tx of committedTxs) byIdentity.set(tx, (byIdentity.get(tx) ?? 0) + 1);
-  const remaining: T[] = [];
-  for (const tx of mempool) {
-    const count = byIdentity.get(tx) ?? 0;
-    if (count <= 0) remaining.push(tx);
-    else if (count === 1) byIdentity.delete(tx);
-    else byIdentity.set(tx, count - 1);
-  }
+  for (const tx of committedTxs) addOne(byIdentity, tx);
+  const remaining = mempool.filter(tx => !takeOne(byIdentity, tx));
   if (byIdentity.size === 0) return remaining;
 
   const pendingRemovals = new Map<string, number>();
   for (const [tx, count] of byIdentity) {
-    const fingerprint = txFingerprint(tx);
-    pendingRemovals.set(fingerprint, (pendingRemovals.get(fingerprint) ?? 0) + count);
+    for (let index = 0; index < count; index += 1) addOne(pendingRemovals, txFingerprint(tx));
   }
-
-  return remaining.filter(tx => {
-    const fingerprint = txFingerprint(tx);
-    const remaining = pendingRemovals.get(fingerprint) ?? 0;
-    if (remaining <= 0) return true;
-    if (remaining === 1) pendingRemovals.delete(fingerprint);
-    else pendingRemovals.set(fingerprint, remaining - 1);
-    return false;
-  });
+  return remaining.filter(tx => !takeOne(pendingRemovals, txFingerprint(tx)));
 };

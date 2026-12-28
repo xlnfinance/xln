@@ -202,11 +202,11 @@ export async function walletAway(runtimeReplica: RuntimeReplica): Promise<Runtim
   const keepState = (wallet: RecoveryActor): DisputeStart => {
     const { state } = recoveryReplica(hub);
     const account = accountOf(hub, wallet);
-    const proof = loadStartProof(state, state, account, wallet.id, hub.env.state);
+    const proof = loadStartProof(state, account, wallet.id, hub.env.state);
     if (!proof) throw new Error(`WALLET_AWAY_STATE_UNSIGNED:${wallet.id}`);
     return {
       counterentity: wallet.id,
-      nonce: resolveStoredDisputeStartNonce(account, proof.proofBodyHash).signedNonce,
+      nonce: resolveStoredDisputeStartNonce(account, proof.proofBodyHash),
       proposerIsLeft: proof.proposerIsLeft,
       proofbodyHash: proof.proofBodyHash,
       initialProofbody: proof.initialProofbody,

@@ -102,9 +102,6 @@ export const buildCertifiedEntityFrameLink = (
     collectedSigs: head,
     ...(frame.hankos ? { hankos: frame.hankos.slice(0, 1) } : {}),
   } : frame);
-  if (!cloned.hashesToSign[0]) {
-    throw new Error(`ENTITY_CERTIFIED_LINK_FRAME_MANIFEST_MISSING:${frame.height}:${frame.hash}`);
-  }
   trustLocallyCertifiedEntityFrame(cloned);
   return { frame: cloned, postAuthority };
 };

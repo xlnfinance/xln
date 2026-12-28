@@ -27,21 +27,19 @@ const assertExactFields = (value: Record<string, unknown>, allowed: ReadonlySet<
   }
 };
 
+const requireUint256 = (value: unknown, item: string, details?: Record<string, unknown>): void => {
+  if (typeof value !== 'bigint') {
+    throw new FinancialDataCorruptionError(`${item} must be bigint`, details);
+  }
+  if (value < 0n || value > UINT256_MAX) {
+    throw new FinancialDataCorruptionError(`${item} out of uint256 range`, details);
+  }
+};
+
 export const validateRequestedRebalanceAmounts = (value: unknown, context: string): void => {
-  const amounts = validateAccountStateCollection(value, context);
-  for (const [tokenId, amount] of amounts) {
-    if (typeof amount !== 'bigint') {
-      throw new FinancialDataCorruptionError(`${context}[${String(tokenId)}] must be bigint`, {
-        key: String(tokenId),
-        value: amount,
-      });
-    }
-    if (amount < 0n || amount > UINT256_MAX) {
-      throw new FinancialDataCorruptionError(`${context}[${String(tokenId)}] out of uint256 range`, {
-        key: String(tokenId),
-        value: amount.toString(),
-      });
-    }
+  for (const [tokenId, amount] of validateAccountStateCollection(value, context)) {
+    const key = String(tokenId);
+    requireUint256(amount, `${context}[${key}]`, { key, value: typeof amount === 'bigint' ? amount.toString() : amount });
   }
 };
 
@@ -54,18 +52,8 @@ export const validateRequestedRebalanceFeeState = (value: unknown, context: stri
     if (!Number.isSafeInteger(feeTokenId) || feeTokenId < 0 || feeTokenId > TOKENS.MAX_TOKEN_ID) {
       throw new FinancialDataCorruptionError(`${item}.feeTokenId out of range`);
     }
-    if (typeof state['feePaidUpfront'] !== 'bigint') {
-      throw new FinancialDataCorruptionError(`${item}.feePaidUpfront must be bigint`);
-    }
-    if (state['feePaidUpfront'] < 0n || state['feePaidUpfront'] > UINT256_MAX) {
-      throw new FinancialDataCorruptionError(`${item}.feePaidUpfront out of uint256 range`);
-    }
-    if (typeof state['requestedAmount'] !== 'bigint') {
-      throw new FinancialDataCorruptionError(`${item}.requestedAmount must be bigint`);
-    }
-    if (state['requestedAmount'] < 0n || state['requestedAmount'] > UINT256_MAX) {
-      throw new FinancialDataCorruptionError(`${item}.requestedAmount out of uint256 range`);
-    }
+    requireUint256(state['feePaidUpfront'], `${item}.feePaidUpfront`);
+    requireUint256(state['requestedAmount'], `${item}.requestedAmount`);
     validateNumber(state['policyVersion'], `${item}.policyVersion`);
     validateNumber(state['requestedAt'], `${item}.requestedAt`);
     if (typeof state['requestedByLeft'] !== 'boolean') {
@@ -121,11 +109,8 @@ export const validateRebalanceFeePolicySnapshot = (value: unknown, context: stri
       throw new FinancialDataCorruptionError(`${context}.${fee} is invalid`);
     }
   }
-  const liquidityFeeBps = policy['liquidityFeeBps'];
-  if (typeof liquidityFeeBps !== 'bigint') {
-    throw new FinancialDataCorruptionError(`${context}.liquidityFeeBps is invalid`);
-  }
-  if (liquidityFeeBps > 10_000n) {
+  const { liquidityFeeBps } = policy;
+  if (typeof liquidityFeeBps === 'bigint' && liquidityFeeBps > 10_000n) {
     throw new FinancialDataCorruptionError(`${context}.liquidityFeeBps exceeds 10000`);
   }
 };
@@ -142,7 +127,8 @@ export const validateRebalanceFeePolicies = (value: unknown, context: string): v
     if (sides['left'] === undefined && sides['right'] === undefined) {
       throw new FinancialDataCorruptionError(`${item} must contain left or right policy`);
     }
-    if (sides['left'] !== undefined) validateRebalanceFeePolicySnapshot(sides['left'], `${item}.left`);
-    if (sides['right'] !== undefined) validateRebalanceFeePolicySnapshot(sides['right'], `${item}.right`);
+    for (const side of POLICY_SIDES) {
+      if (sides[side] !== undefined) validateRebalanceFeePolicySnapshot(sides[side], `${item}.${side}`);
+    }
   }
 };

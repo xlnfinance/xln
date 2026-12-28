@@ -7,7 +7,7 @@
  * The own Hankos of the Entity cannot be under that hash: they are attached after it is signed, and each seat holds
  * its own valid subset of signatures. They prove themselves against the hash that they sign.
  */
-import type { AccountFrame, AccountInput, AccountReplica, AccountTx } from '../../../types/account';
+import type { AccountFrame, AccountInput, AccountReplica } from '../../../types/account';
 import type { HankoString } from '../../../types/hanko';
 import type { CertifiedBoardRecord } from '../../../types/entity-board-registry';
 import type { EntityRuntimeContext } from '../../runtime-context';
@@ -28,6 +28,7 @@ import { keccakBytesHash } from '../../../protocol/crypto/keccak-text';
 import { compareStableText } from '../../../protocol/serialization';
 import { encodeCanonicalConsensusBytes } from '../../../protocol/serialization/binary-codec';
 import { isSingleSignerBoard } from '../config-validation';
+import { accountInputHankos, settlementTxHankos } from '../input/hanko-witness';
 
 const frameWithoutHankos = (frame: AccountFrame): AccountFrame =>
   ({ ...frame, accountTxs: frame.accountTxs.map(accountTxWithoutPostCommitHankos) });
@@ -112,25 +113,6 @@ export const withoutUncoveredBodies = (account: AccountReplica): AccountReplica 
   };
 };
 
-const settlementTxHankos = (txs: readonly AccountTx[]): { hanko: HankoString | undefined; hash: string }[] =>
-  txs.flatMap(tx => tx.type !== 'settle_transition' || tx.data.kind !== 'hanko' ? [] : [
-    ...(tx.data.settlementHash === undefined
-      ? []
-      : [{ hanko: tx.data.settlementHanko, hash: tx.data.settlementHash }]),
-    { hanko: tx.data.postProof.hanko, hash: tx.data.postProof.disputeHash },
-  ]);
-
-const inputHankos = (input: AccountInput): { hanko: HankoString | undefined; hash: string }[] => {
-  const proposal = accountInputProposal(input);
-  const parts = [accountInputAck(input), accountInputBoardHankoRefresh(input)];
-  return [
-    ...parts.flatMap(part => part ? [{ hanko: part.frameHanko, hash: part.frameHash }] : []),
-    ...(proposal ? [{ hanko: proposal.frameHanko, hash: proposal.frame.stateHash }] : []),
-    ...[...parts, proposal].flatMap(part => part?.disputeHanko ?? []).map(({ hanko, hash }) => ({ hanko, hash })),
-    ...settlementTxHankos(proposal?.frame.accountTxs ?? []),
-  ];
-};
-
 /**
  * The chain names the last three boards of an Entity. A board before them cannot be checked, only the signatures.
  * That is enough: the chain and every counterparty refuse a Hanko of a board outside its grace, a made-up one like a
@@ -191,8 +173,9 @@ export const assertUncoveredAccountParts = (env: EntityRuntimeContext, state: En
       check('currentDisputeProofHanko', account.currentDisputeProofHanko, [account.currentDisputeHash], awaitsRefresh);
     }
     const retained = [
-      ...(lastOutboundAckFrame ? inputHankos(lastOutboundAckFrame.response) : []),
-      ...(pendingAccountInput ? inputHankos(pendingAccountInput) : []),
+      ...[lastOutboundAckFrame?.response, pendingAccountInput].flatMap(input => input
+        ? [...accountInputHankos(input), ...settlementTxHankos(accountInputProposal(input)?.frame.accountTxs ?? [])]
+        : []),
       ...settlementTxHankos([...account.mempool, ...pendingFrame?.accountTxs ?? []]),
       ...ownSettlementHankos(account, isOwnerLeft(account)).filter(({ hanko }) => hanko !== undefined),
     ];

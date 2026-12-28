@@ -240,7 +240,6 @@ export {
   draftFreeReserves,
   getOpenOutgoingDebtTotals,
   simulateDraftBatchReserveAvailability,
-  type LockedOwnControlConfig,
 } from './reserve-simulation';
 export type { DraftBatchReserveIssue } from './reserve-simulation';
 

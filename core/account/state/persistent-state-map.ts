@@ -32,9 +32,6 @@ export const ACCOUNT_STATE_MAP_NAMESPACES = [
 
 export type AccountStateMapNamespace = (typeof ACCOUNT_STATE_MAP_NAMESPACES)[number];
 export type AccountStateMapKey = number | string;
-type AccountStateRadixKey = Uint8Array & {
-  readonly __accountStateRadixKey: 'AccountStateRadixKey';
-};
 
 export const ACCOUNT_STATE_COLLECTION: unique symbol = Symbol('ACCOUNT_STATE_COLLECTION');
 const READONLY_ACCOUNT_STATE_MAP: unique symbol = Symbol('READONLY_ACCOUNT_STATE_MAP');
@@ -58,7 +55,6 @@ interface ReadonlyAccountStateMap<K extends AccountStateMapKey, V>
 
 const MAX_ACCOUNT_STATE_LEAF_BYTES = 10_000;
 
-const SMALL_TOKEN_KEY_LIMIT = 256;
 const buildTokenKeyBytes = (tokenId: number): Uint8Array => {
   if (!Number.isSafeInteger(tokenId) || tokenId < 0) {
     throw new Error(`ACCOUNT_STATE_TOKEN_KEY_INVALID:${String(tokenId)}`);
@@ -71,25 +67,11 @@ const buildTokenKeyBytes = (tokenId: number): Uint8Array => {
   }
   return output;
 };
-const SMALL_TOKEN_KEY_BYTES: readonly Uint8Array[] = Array.from(
-  { length: SMALL_TOKEN_KEY_LIMIT },
-  (_, index) => buildTokenKeyBytes(index),
-);
-const tokenKeyBytes = (tokenId: number): Uint8Array => {
-  const cached = Number.isInteger(tokenId) && tokenId >= 0 && tokenId < SMALL_TOKEN_KEY_LIMIT
-    ? SMALL_TOKEN_KEY_BYTES[tokenId]
-    : undefined;
-  return cached ?? buildTokenKeyBytes(tokenId);
-};
+const SMALL_TOKEN_KEY_BYTES: readonly Uint8Array[] = Array.from({ length: 256 }, (_, tokenId) => buildTokenKeyBytes(tokenId));
 
 /** Prefix-free raw key bytes: uint256 tokens or length-prefixed UTF-8 IDs. */
-const encodeAccountStateRadixKey = <N extends AccountStateMapNamespace>(
-  _namespace: N,
-  key: AccountStateMapKey,
-): AccountStateRadixKey => {
-  const bytes = typeof key === 'number' ? tokenKeyBytes(key) : encodeRawRadixTextKey(key);
-  return bytes as AccountStateRadixKey;
-};
+const accountStateKeyBytes = (key: AccountStateMapKey): Uint8Array =>
+  typeof key === 'number' ? SMALL_TOKEN_KEY_BYTES[key] ?? buildTokenKeyBytes(key) : encodeRawRadixTextKey(key);
 
 const sealValue = <V>(value: V): V => {
   if (value === null || typeof value !== 'object') return value;
@@ -147,7 +129,7 @@ const createNamespaceOptions = <K extends AccountStateMapKey, V>(
 ): PersistentRadixValueMapOptions<K, V> => ({
   radix: 16,
   ownKey: (key: K): K => key,
-  keyBytes: (key: K): Uint8Array => encodeAccountStateRadixKey(namespace, key),
+  keyBytes: accountStateKeyBytes,
   valueHash: (value: V): string => valueHash(namespace, value),
   ownValue: (value: V): V => {
     const sealed = sealValue(value);

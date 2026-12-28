@@ -79,24 +79,24 @@ describe('EntityInput typed failure dispositions', () => {
     const targetId = `0x${'22'.repeat(32)}`;
     const state = makeTestEntityState(entityId);
 
-    const r2eErr = await handleR2E(state, {
+    const r2eErr = await (async () => handleR2E(createEntityFrameCandidateState(state), {
       type: 'r2e',
       data: { receivingEntity: `0x${'00'.repeat(12)}${'22'.repeat(20)}`, tokenId: 1, amount: 100n },
-    }).catch(e => e);
+    }))().catch(e => e);
     expect(r2eErr).toBeInstanceOf(MalformedEntityFrameInputError);
     expect(entityInputFailureDisposition(classifyEntityInputApplyFailure(r2eErr))).toBe('reject');
 
-    const r2rErr = await handleR2R(state, {
+    const r2rErr = await (async () => handleR2R(createEntityFrameCandidateState(state), {
       type: 'r2r',
       data: { toEntityId: targetId, tokenId: 1, amount: 100n },
-    }).catch(e => e);
+    }))().catch(e => e);
     expect(r2rErr).toBeInstanceOf(MalformedEntityFrameInputError);
     expect(entityInputFailureDisposition(classifyEntityInputApplyFailure(r2rErr))).toBe('reject');
 
-    const e2rErr = await handleE2R(state, {
+    const e2rErr = await (async () => handleE2R(createEntityFrameCandidateState(state), {
       type: 'e2r',
       data: { contractAddress: '0x0000000000000000000000000000000000000000', amount: 10n },
-    }).catch(e => e);
+    }))().catch(e => e);
     expect(e2rErr).toBeInstanceOf(MalformedEntityFrameInputError);
     expect(entityInputFailureDisposition(classifyEntityInputApplyFailure(e2rErr))).toBe('reject');
   });
@@ -108,16 +108,16 @@ describe('EntityInput typed failure dispositions', () => {
       data: { contractAddress: `0x${'22'.repeat(20)}`, targetEntityId: recipient, amount: 7n },
     } as const;
     expect(validateEntityTx(deposit, 'E2R_RECIPIENT')).toEqual(deposit);
-    const { newState } = await handleE2R(makeTestEntityState(`0x${'11'.repeat(32)}`), deposit);
+    const { newState } = await handleE2R(createEntityFrameCandidateState(makeTestEntityState(`0x${'11'.repeat(32)}`)), deposit);
     expect(newState.jBatchState?.batch.externalTokenToReserve[0]?.entity).toBe(recipient);
     const zero = { ...deposit, data: { ...deposit.data, targetEntityId: `0x${'00'.repeat(32)}` } };
-    const refused = await handleE2R(makeTestEntityState(`0x${'11'.repeat(32)}`), zero).catch(error => error);
+    const refused = await (async () => handleE2R(createEntityFrameCandidateState(makeTestEntityState(`0x${'11'.repeat(32)}`)), zero))().catch(error => error);
     expect(refused).toBeInstanceOf(MalformedEntityFrameInputError);
   });
 
   test('a deposit stores one spelling of its token address and refuses what Rust cannot hold', async () => {
     const deposit = async (data: { contractAddress: string; tokenType?: number; externalTokenId?: bigint }) =>
-      handleE2R(makeTestEntityState(`0x${'11'.repeat(32)}`), { type: 'e2r', data: { ...data, amount: 7n } }).then(
+      (async () => handleE2R(createEntityFrameCandidateState(makeTestEntityState(`0x${'11'.repeat(32)}`)), { type: 'e2r', data: { ...data, amount: 7n } }))().then(
         ({ newState }) => newState.jBatchState?.batch.externalTokenToReserve[0]?.contractAddress,
         error => error instanceof MalformedEntityFrameInputError ? 'refused' : error,
       );
@@ -132,7 +132,7 @@ describe('EntityInput typed failure dispositions', () => {
   test('an R2R the Depository would refuse is rejected at entry, as in Rust', async () => {
     const state = makeTestEntityState(`0x${'11'.repeat(32)}`);
     const refusal = (toEntityId: string, amount: bigint) =>
-      handleR2R(state, { type: 'r2r', data: { toEntityId, tokenId: 1, amount } }).catch(error => error);
+      (async () => handleR2R(createEntityFrameCandidateState(state), { type: 'r2r', data: { toEntityId, tokenId: 1, amount } }))().catch(error => error);
     const zeroAmount = await refusal(`0x${'22'.repeat(32)}`, 0n);
     expect(zeroAmount).toBeInstanceOf(MalformedEntityFrameInputError);
     expect(zeroAmount.message).toContain('TOKEN_OR_AMOUNT_INVALID');
@@ -147,9 +147,9 @@ describe('EntityInput typed failure dispositions', () => {
     const [entityId, receivingEntityId, counterpartyId] = ['11', '22', '33'].map(byte => `0x${byte.repeat(32)}`);
     const state = makeTestEntityState(entityId!);
     state.reserves.set(1, UINT256_MAX);
-    const deposit = (from: EntityState, amount: bigint) => handleR2C(env, from, {
+    const deposit = async (from: EntityState, amount: bigint) => handleR2C(createEntityFrameCandidateState(from), {
       type: 'r2c', data: { receivingEntityId: receivingEntityId!, counterpartyId: counterpartyId!, tokenId: 1, amount },
-    });
+    }, env);
     const { newState } = await deposit(state, UINT256_MAX);
     const refused = await deposit(newState, 1n).catch(error => error);
     expect(refused).toBeInstanceOf(MalformedEntityFrameInputError);
@@ -164,9 +164,7 @@ describe('EntityInput typed failure dispositions', () => {
     const account = makeAccount(toEntityId(entityId!), toEntityId(peerId!));
     markPeerSigned(account);
     state.accounts = PersistentEntityAccountMap.fromEntries([[peerId!, account]], entityId!, computeEntityAccountValueHash);
-    const prepare = (minCooldownMs: number) => handlePrepareDispute(
-      state, { type: 'prepareDispute', data: { counterpartyEntityId: peerId!, minCooldownMs } }, env,
-    );
+    const prepare = (minCooldownMs: number) => handlePrepareDispute(createEntityFrameCandidateState(state), { type: 'prepareDispute', data: { counterpartyEntityId: peerId!, minCooldownMs } }, env, { storageChanges: [] });
     const last = Number.MAX_SAFE_INTEGER - state.timestamp;
     await expect(prepare(last + 1)).rejects.toMatchObject({
       disposition: 'reject', code: 'PREPARE_DISPUTE_COOLDOWN_INVALID',
