@@ -9,7 +9,8 @@ import { compactEntityCoreForRemote } from '../../../../core/node/api/runtime-ad
 import { emptyPageMeta } from '../../../../core/node/api/runtime-adapter/read/context';
 import type { EntityState } from '../../../../core/entity/types';
 import type { RuntimeAdapterViewFrame } from '@xln/core/node/api/public/runtime-module';
-import { availableAt } from './move';
+import { availableAt, reservePreview } from './move';
+import { estimateFoundationFee, foundationDraft } from '../../../../core/runtime/j-submit/gas/foundation-fee';
 
 const debtor = entity('22');
 const creditor = entity('11');
@@ -165,4 +166,68 @@ test('Move MAX applies a signed debt release only at the settlement step and onl
   expect(reserveAvailable(frameFor(state), 1)).toBe(0n);
   settlement.forgiveDebts = [];
   expect(reserveAvailable(frameFor(state), 1)).toBe(250n);
+});
+
+test('Move Max leaves the fixed fee when adding the sixth transfer to a five-row draft', () => {
+  const state = makeState(debtor, addr('33'), makeJurisdiction('Ethereum', 31_337, 'dd', 'ee'));
+  const queue = initJBatch();
+  state.jBatchState = queue;
+  state.reserves.set(1, 7n);
+  const transfer = (amount: bigint) => ({ receivingEntity: creditor, tokenId: 1, amount });
+  queue.batch.reserveToReserve = Array.from({ length: 5 }, () => transfer(1n));
+  const wallet = { entityId: debtor, frame: frameFor(state), accounts: [] };
+  const config = { feeTokenId: 1n, feeAmount: 1n, pendingTokenId: 0n, pendingAmount: 0n, effectiveAt: 0n };
+  const price = (batch = queue.batch) => {
+    const draft = foundationDraft(state, batch);
+    if (!draft) throw new Error('MOVE_MAX_FOUNDATION_DRAFT_MISSING');
+    return estimateFoundationFee(draft, config, 1n);
+  };
+  const estimate = (amount: bigint) => {
+    const batch = { ...queue.batch, reserveToReserve: [...queue.batch.reserveToReserve, transfer(amount)] };
+    return price(batch);
+  };
+  const before = price();
+  expect(before).toBeNull();
+  expect(estimate(2n)).toMatchObject({ amount: 1n, insufficient: true });
+  expect(estimate(1n)).toMatchObject({ amount: 1n, insufficient: false });
+  const quote = {
+    entityId: debtor, height: state.height, estimate: before,
+    unit: { tokenId: Number(config.feeTokenId), amount: config.feeAmount },
+  };
+  const max = (to: 'reserve' | 'external' | 'account') => {
+    const preview = reservePreview(wallet, queue.batch, {
+      quote, to, tokenId: 1, targetEntityId: debtor, targetHubId: creditor,
+    });
+    return availableAt('reserve', wallet, 1, '', [], to, preview);
+  };
+  expect(max('external')).toBe(2n);
+  expect(max('reserve')).toBe(1n);
+  expect(max('account')).toBe(1n);
+  expect(queue.batch.reserveToReserve).toHaveLength(5);
+});
+
+test('Move Max counts collateral rows, preserves existing fees and never charges the wrong token', () => {
+  const state = makeState(debtor, addr('33'), makeJurisdiction('Ethereum', 31_337, 'dd', 'ee'));
+  const queue = initJBatch();
+  state.jBatchState = queue;
+  state.reserves.set(1, 9_007_199_254_740_999n);
+  const row = () => ({ receivingEntity: creditor, tokenId: 1, amount: 1n });
+  queue.batch.reserveToReserve = Array.from({ length: 4 }, row);
+  queue.batch.reserveToCollateral.push({ receivingEntity: debtor, tokenId: 1, pairs: [{ entity: creditor, amount: 1n }] });
+  const max = (targetEntityId: string, tokenId = 1, height = state.height) => {
+    const wallet = { entityId: debtor, frame: frameFor(state), accounts: [] };
+    const quote = { entityId: debtor, height, estimate: null, unit: { tokenId, amount: 2n } };
+    const preview = reservePreview(wallet, queue.batch, {
+      quote, to: 'account', tokenId: 1, targetEntityId, targetHubId: entity('44'),
+    });
+    return availableAt('reserve', wallet, 1, '', [], 'account', preview);
+  };
+  const net = 9_007_199_254_740_994n;
+  expect(max(debtor)).toBe(net);
+  expect(max(entity('55'), 2)).toBe(net);
+  expect(max(entity('55'), 1, state.height + 1)).toBe(net);
+  expect(max(entity('55'))).toBe(net - 2n);
+  queue.batch.reserveToReserve.push(row());
+  expect(max(debtor)).toBe(net - 3n);
+  expect(queue.batch.reserveToCollateral[0]?.pairs).toHaveLength(1);
 });
