@@ -1,6 +1,8 @@
 /** Bun Worker entry for the resident TypeScript Account-shard prototype. */
 
 import { applyAccountInput, proposeAccountFrame } from '../../../account/consensus';
+import { rejectAccountInput } from '../../../account/consensus/result';
+import { FailureDispositionError, StorageFailureError } from '../../../protocol/errors/failure-taxonomy';
 import { applyAccountEnvelopeUpdate } from '../../../account/envelope/entity-update';
 import type { AccountConsensusContext } from '../../../account/consensus/context';
 import type { HandleAccountInputResult } from '../../../account/consensus/types';
@@ -47,6 +49,7 @@ type PhaseWorkspace = Readonly<{
   touched: Set<string>;
   forRead(accountId: string): AccountReplica;
   forWrite(accountId: string): AccountReplica;
+  restore(accountId: string, snapshot: AccountReplica): void;
 }>;
 
 /**
@@ -105,6 +108,9 @@ const createWorkspace = (
       working.set(accountId, fork);
       touched.add(accountId);
       return fork;
+    },
+    restore(accountId, snapshot): void {
+      working.set(accountId, snapshot);
     },
   };
 };
@@ -171,24 +177,36 @@ const applyInbound = async (
       entityFrameStartLastAckHeight = account.lastOutboundAckFrame?.height ?? 0;
       frameStartLastAckHeightByAccount.set(item.accountId, entityFrameStartLastAckHeight);
     }
-    const result = await applyAccountInput(context, account, item.input, {
-      entityTimestamp: input.entityTimestamp,
-      finalizedJHeight: input.finalizedJHeight,
-      owningEntityIsHub: input.owningEntityIsHub,
-      entityFrameStartAccountHeight,
-      entityFrameStartLastAckHeight,
-      ...(input.chainId !== undefined ? { chainId: input.chainId } : {}),
-      ...(item.refusalReason === undefined ? {} : { refusalReason: item.refusalReason }),
-      verifyHanko: context.verifyHanko,
-      ...(item.counterpartyBoardAuthority
-        ? {
-            counterpartyCertifiedBoard: {
-              boardHash: item.counterpartyBoardAuthority.boardHash,
-              boardEpoch: item.counterpartyBoardAuthority.boardEpoch,
-            },
-          }
-        : {}),
-    });
+    const priorAccount = forkAccountReplicaShell(account);
+    let result: HandleAccountInputResult;
+    try {
+      result = await applyAccountInput(context, account, item.input, {
+        entityTimestamp: input.entityTimestamp,
+        finalizedJHeight: input.finalizedJHeight,
+        owningEntityIsHub: input.owningEntityIsHub,
+        entityFrameStartAccountHeight,
+        entityFrameStartLastAckHeight,
+        ...(input.chainId !== undefined ? { chainId: input.chainId } : {}),
+        ...(item.refusalReason === undefined ? {} : { refusalReason: item.refusalReason }),
+        verifyHanko: context.verifyHanko,
+        ...(item.counterpartyBoardAuthority
+          ? {
+              counterpartyCertifiedBoard: {
+                boardHash: item.counterpartyBoardAuthority.boardHash,
+                boardEpoch: item.counterpartyBoardAuthority.boardEpoch,
+              },
+            }
+          : {}),
+      });
+    } catch (error) {
+      if (
+        error instanceof StorageFailureError
+        || (error instanceof FailureDispositionError && error.disposition === 'halt_runtime')
+      ) throw error;
+      workspace.restore(item.accountId, priorAccount);
+      const message = error instanceof Error ? error.message : String(error);
+      result = rejectAccountInput('ACCOUNT_INPUT_FRAME_STRUCTURE_INVALID', message, []);
+    }
     effects.push({ phase: 'inbound', order: item.order, accountId: item.accountId, result });
   }
   return effects;

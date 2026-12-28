@@ -14,7 +14,7 @@ type Review = readonly [
 const preparedTests = 'jurisdiction/submission/recovery/j-submit-prepared-reconciliation';
 const importTests = 'orchestrator/recovery/runtime-import-external-side-effects';
 const reviews: readonly Review[] = [
-  ['workers/account/**/*.ts', 'fatal', 'rscore/ts-worker/ts-worker-parity', '177/2ea2251ac5e1dd78'],
+  ['workers/account/**/*.ts', 'fatal', 'rscore/ts-worker/ts-worker-parity', '178/1715b58b8a62f18f'],
   ['{frame/assertions,frame/lifecycle/start,observability/runtime-trace,observability/parity-evidence}.ts',
     'debug-assert', 'runtime/observability/parity-evidence', '10/19135c34181c397e'],
   ['frame/intake/discard.ts', 'debug-assert', 'runtime/commit/runtime-frame-atomicity', '1/09c76694103500b6'],

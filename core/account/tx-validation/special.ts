@@ -8,6 +8,20 @@ import {
 } from '../../protocol/boundary-validation';
 import { validateAccountTxDataFields } from './fields';
 import { assertSettlementTokenId } from '../../protocol/settlement/operations';
+import { LIMITS } from '../../config/constants';
+import { rejectFailure } from '../../protocol/errors/failure-taxonomy';
+
+const UTF8_ENCODER = new TextEncoder();
+const MAX_HTLC_REASON_BYTES = 1024;
+
+const assertBoundedHtlcString = (value: unknown, code: string, maxBytes: number): void => {
+  if (typeof value !== 'string' || value.length === 0) {
+    throw rejectFailure('ACCOUNT_TX_ID_INVALID', code);
+  }
+  if (UTF8_ENCODER.encode(value).byteLength > maxBytes) {
+    throw rejectFailure('ACCOUNT_TX_ID_TOO_LONG', code);
+  }
+};
 
 const validateHtlcEnvelope = (value: unknown): void => {
   assertOpaqueHtlcCiphertext(value);
@@ -34,12 +48,20 @@ const validateHtlcResolve = (value: unknown, code: string): void => {
   if (data['outcome'] === 'secret') {
     requireExactBoundaryKeys(data, ['lockId', 'outcome', 'secret'], [], `${code}_FIELDS`);
     if (typeof data['lockId'] !== 'string' || typeof data['secret'] !== 'string') throw new Error(`${code}_SECRET`);
+    assertBoundedHtlcString(data['lockId'], `${code}_LOCK_ID`, LIMITS.MAX_SWAP_OFFER_ID_LENGTH);
+    assertBoundedHtlcString(data['secret'], `${code}_SECRET`, LIMITS.MAX_SWAP_OFFER_ID_LENGTH);
     return;
   }
   if (data['outcome'] !== 'error') throw new Error(`${code}_OUTCOME`);
   requireExactBoundaryKeys(data, ['lockId', 'outcome'], ['reason'], `${code}_FIELDS`);
   if (typeof data['lockId'] !== 'string') throw new Error(`${code}_LOCK_ID`);
-  if (data['reason'] !== undefined && typeof data['reason'] !== 'string') throw new Error(`${code}_REASON`);
+  assertBoundedHtlcString(data['lockId'], `${code}_LOCK_ID`, LIMITS.MAX_SWAP_OFFER_ID_LENGTH);
+  if (data['reason'] !== undefined) {
+    if (typeof data['reason'] !== 'string') throw new Error(`${code}_REASON`);
+    if (UTF8_ENCODER.encode(data['reason']).byteLength > MAX_HTLC_REASON_BYTES) {
+      throw rejectFailure('ACCOUNT_TX_ID_TOO_LONG', `${code}_REASON`);
+    }
+  }
 };
 
 const validateSettlementOps = (value: unknown, code: string): void => {

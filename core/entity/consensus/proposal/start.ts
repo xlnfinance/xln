@@ -21,6 +21,7 @@ import {
 } from '../frame';
 import { applyEntityFrame, getEntityFrameShapeError } from '../frame/application';
 import { findCounterpartyBoardActivationConflict } from './policy';
+import { FailureDispositionError, StorageFailureError } from '../../../protocol/errors/failure-taxonomy';
 import { copyProposableAccounts } from '../account/touched-accounts';
 import {
   buildEntityHashesToSign,
@@ -133,7 +134,7 @@ const replayPreparedFrameForRelay = async (
     frame.txs,
     frame.timestamp,
     false,
-    'halt',
+    'reject',
     activatesBoard ? frameLeader : undefined,
   );
   if (!entityFrameEventsEqual(applied.events, frame.events)) {
@@ -196,6 +197,32 @@ const replayPreparedFrameForRelay = async (
   };
 };
 
+const tryReplayPreparedFrameForRelay = async (
+  env: EntityRuntimeContext,
+  workingReplica: EntityReplica,
+  preparedFrame: EntityFrame,
+): Promise<EntityCandidate | null> => {
+  try {
+    return await replayPreparedFrameForRelay(env, workingReplica, preparedFrame);
+  } catch (error) {
+    if (
+      error instanceof StorageFailureError
+      || (error instanceof FailureDispositionError && error.disposition === 'halt_runtime')
+    ) throw error;
+    await env.accountAuthorityEntityStage?.discardFinishedAttempt?.();
+    entityLog.warn('leader.prepared_frame_relay_rejected', {
+      entity: shortId(workingReplica.state.entityId),
+      frame: shortHash(preparedFrame.hash),
+      error: error instanceof Error ? error.message : String(error),
+    });
+    delete workingReplica.pendingLeaderCertificate;
+    if (workingReplica.lockedFrame?.hash === preparedFrame.hash) {
+      delete workingReplica.lockedFrame;
+    }
+    return null;
+  }
+};
+
 export const relayPreparedFrameIfReady = async (
   context: ApplyEntityInputContext,
   localCanPropose: boolean,
@@ -242,11 +269,8 @@ export const relayPreparedFrameIfReady = async (
   const relayBaseState = getFrameAuthorityState(env, workingReplica.state, preparedFrame.txs, preparedFrame.height);
   const proposerId = expectedCommittedLeaderState(relayBaseState, preparedFrame).activeValidatorId;
   if (validateFrameJRange(context, preparedFrame, proposerId, 'RELAY')) return;
-  const candidate = await replayPreparedFrameForRelay(
-    env,
-    workingReplica,
-    preparedFrame,
-  );
+  const candidate = await tryReplayPreparedFrameForRelay(env, workingReplica, preparedFrame);
+  if (!candidate) return;
   workingReplica.candidate = candidate;
   const relayed = cloneIsolatedProposedEntityFrame(preparedFrame);
   delete relayed.hankos;

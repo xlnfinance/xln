@@ -1,5 +1,5 @@
 import { automaticBroadcast, isExplicitBroadcast } from '../../tx/handlers/j-batch/automatic-broadcast';
-import { FailureDispositionError, haltRuntimeFailure } from '../../../protocol/errors/failure-taxonomy';
+import { FailureDispositionError, StorageFailureError, haltRuntimeFailure } from '../../../protocol/errors/failure-taxonomy';
 
 /**
  * Entity consensus: validator replicas agree on entity frames, then route
@@ -481,7 +481,10 @@ async function applyEntityTxsInOrder(context: ApplyEntityTxsInOrderContext): Pro
         error.frameTx = entityTx;
         throw error;
       }
-      if (context.plainTxErrorPolicy === 'reject' && !(error instanceof FailureDispositionError)) {
+      const isDowngradableReject =
+        !(error instanceof FailureDispositionError)
+        || (error.disposition === 'reject' && !(error instanceof StorageFailureError));
+      if (context.plainTxErrorPolicy === 'reject' && isDowngradableReject) {
         const message = error instanceof Error ? error.message : String(error);
         const rawCode = message.split(':')[0]?.trim() || 'ENTITY_TX_UNEXPECTED_ERROR';
         entityLog.warn('tx.unexpected_error_downgraded_to_reject', {
@@ -1432,6 +1435,21 @@ const getTopLevelEntityTxError = (entityTxs: readonly EntityTx[]): string | null
   return `ENTITY_COMMAND_REQUIRED:${stray.type}`;
 };
 
+const getInboundAccountParticipantError = (
+  ownerEntityId: string,
+  entityTxs: readonly EntityTx[],
+): string | null => {
+  const expectedOwner = ownerEntityId.trim().toLowerCase();
+  for (const tx of entityTxs) {
+    if (tx.type !== 'accountInput') continue;
+    const toEntityId = String(tx.data.toEntityId || '').trim().toLowerCase();
+    if (toEntityId !== expectedOwner) return 'ACCOUNT_INPUT_RECIPIENT_MISMATCH';
+    const fromEntityId = String(tx.data.fromEntityId || '').trim().toLowerCase();
+    if (fromEntityId === expectedOwner) return 'ACCOUNT_INPUT_SELF_SENDER';
+  }
+  return null;
+};
+
 /**
  * Shape rules of a proposed Entity frame that need no execution. Validators
  * reject a proposal that breaks one (preauthentication): it comes from one
@@ -1447,6 +1465,7 @@ export const getEntityFrameShapeError = (
   getEntityFrameTxByteBudgetError(entityTxs) ??
   getEntityFrameJRangeBudgetError(entityTxs) ??
   getScheduledWakeFrameOrderError(entityTxs) ??
+  getInboundAccountParticipantError(entityState.entityId, entityTxs) ??
   (entityTxs.some(entityTxContainsCrossJSetup) && entityTxs.some(entityTxContainsAccountTransition)
     ? 'CROSS_J_SETUP_ACCOUNT_TRANSITION_MIXED'
     : null) ??

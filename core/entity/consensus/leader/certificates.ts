@@ -227,6 +227,13 @@ const validatePreparedFrameEvidence = (
   if (evidence.leader.relayCertificate) {
     throw new Error(`ENTITY_PREPARED_RELAY_CERTIFICATE_NESTED:${evidence.hash}`);
   }
+  const owner = state.entityId.trim().toLowerCase();
+  for (const tx of evidence.txs) {
+    if (tx.type !== 'accountInput') continue;
+    if (String(tx.data.toEntityId || '').trim().toLowerCase() !== owner) {
+      throw new Error(`ENTITY_PREPARED_ACCOUNT_INPUT_RECIPIENT_MISMATCH:${evidence.hash}`);
+    }
+  }
   const evidenceView = highQC.view;
   if (evidenceView >= certificate.toView) {
     throw new Error(`ENTITY_PREPARED_VIEW_NOT_LOWER:${evidence.hash}:${evidenceView}:${certificate.toView}`);

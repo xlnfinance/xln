@@ -5,45 +5,45 @@ const TERM_IDS = ['1h', '1d', '1m'] as const;
 export const ACCOUNT_TX_LENDING_SCHEMAS = {
   lending_fund: {
     required: {
-      positionId: 'string', hubEntityId: 'entityId', lenderEntityId: 'entityId',
+      positionId: 'boundedId', hubEntityId: 'entityId', lenderEntityId: 'entityId',
       tokenId: 'tokenId', amount: 'bigint', termId: 'string', interestBps: 'integer',
     },
     literals: { termId: [...TERM_IDS, 'demand'] },
   },
   lending_rate: {
-    required: { positionId: 'string', hubEntityId: 'entityId', lenderEntityId: 'entityId',
-      tokenId: 'tokenId', claimHash: 'string', interestBps: 'integer' },
+    required: { positionId: 'boundedId', hubEntityId: 'entityId', lenderEntityId: 'entityId',
+      tokenId: 'tokenId', claimHash: 'boundedId', interestBps: 'integer' },
   },
   lending_borrow_request: {
     required: {
-      requestId: 'string', hubEntityId: 'entityId', borrowerEntityId: 'entityId',
+      requestId: 'boundedId', hubEntityId: 'entityId', borrowerEntityId: 'entityId',
       tokenId: 'tokenId', amount: 'bigint', termId: 'string', maxInterestBps: 'integer', maxLateMs: 'integer', expiresAt: 'integer',
     },
     literals: { termId: TERM_IDS },
   },
   lending_repay: {
     required: {
-      loanId: 'string', hubEntityId: 'entityId', borrowerEntityId: 'entityId',
-      tokenId: 'tokenId', amount: 'bigint', claimHash: 'string',
+      loanId: 'boundedId', hubEntityId: 'entityId', borrowerEntityId: 'entityId',
+      tokenId: 'tokenId', amount: 'bigint', claimHash: 'boundedId',
     },
   },
   lending_disburse: {
     required: {
-      loanId: 'string', hubEntityId: 'entityId', requestId: 'string', maxInterestBps: 'integer', maxLateMs: 'integer', lateMs: 'integer', expiresAt: 'integer',
+      loanId: 'boundedId', hubEntityId: 'entityId', requestId: 'boundedId', maxInterestBps: 'integer', maxLateMs: 'integer', lateMs: 'integer', expiresAt: 'integer',
       borrowerEntityId: 'entityId', tokenId: 'tokenId', amount: 'bigint',
       termId: 'string', interestBps: 'integer',
     },
     literals: { termId: TERM_IDS },
   },
   lending_close_request: {
-    required: { positionId: 'string', hubEntityId: 'entityId', lenderEntityId: 'entityId' },
+    required: { positionId: 'boundedId', hubEntityId: 'entityId', lenderEntityId: 'entityId' },
   },
   credit_request: {
-    required: { requestId: 'string', requesterEntityId: 'entityId', tokenId: 'tokenId', amount: 'bigint' },
+    required: { requestId: 'boundedId', requesterEntityId: 'entityId', tokenId: 'tokenId', amount: 'bigint' },
   },
   lending_close_payout: {
     required: {
-      positionId: 'string', hubEntityId: 'entityId', lenderEntityId: 'entityId',
+      positionId: 'boundedId', hubEntityId: 'entityId', lenderEntityId: 'entityId',
       tokenId: 'tokenId', amount: 'bigint',
     },
   },

@@ -21,7 +21,7 @@ export const ACCOUNT_TX_PAYMENT_SCHEMAS = {
   },
   rebalance_refund: {
     required: {
-      requestId: 'string', requestTokenId: 'tokenId', amount: 'bigint', reason: 'string',
+      requestId: 'boundedId', requestTokenId: 'tokenId', amount: 'bigint', reason: 'string',
     },
     literals: { reason: ['policy_mismatch', 'timeout', 'fee_too_low', 'manual'] },
   },
@@ -34,7 +34,7 @@ export const ACCOUNT_TX_PAYMENT_SCHEMAS = {
   },
   cross_pull_lock: { required: { leg: 'string', route: 'record' } },
   cross_pull_close: {
-    required: { pullId: 'string', crossJurisdiction: 'record', binary: 'string' },
+    required: { pullId: 'boundedId', crossJurisdiction: 'record', binary: 'string' },
     optional: { executionAmount: 'bigint' },
   },
   swap_offer: {
@@ -46,10 +46,10 @@ export const ACCOUNT_TX_PAYMENT_SCHEMAS = {
     optional: { priceTicks: 'bigint', timeInForce: 'integer' },
     literals: { timeInForce: [0, 1, 2] },
   },
-  swap_cancel_request: { required: { offerId: 'string' } },
+  swap_cancel_request: { required: { offerId: 'offerId' } },
   swap_resolve: {
     required: {
-      offerId: 'string', giveTokenId: 'tokenId', wantTokenId: 'tokenId',
+      offerId: 'offerId', giveTokenId: 'tokenId', wantTokenId: 'tokenId',
       expectedRestingGiveAmount: 'bigint', giveAmount: 'bigint', wantAmount: 'bigint',
       feeAmount: 'bigint', cancelRemainder: 'boolean',
     },

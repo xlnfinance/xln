@@ -1,6 +1,6 @@
 import { shortHash } from '../../../support/logger';
 import type { EntityFrame, EntityCandidate } from '../../types';
-import { applyEntityFrame } from '../frame/application';
+import { applyEntityFrame, getEntityFrameShapeError } from '../frame/application';
 import {
   resolveReplayLeaderBaseState,
   verifyReplayedEntityFrame,
@@ -22,6 +22,17 @@ import { assertEntityInfraContextAuthority } from '../frame/infra-context-valida
 export type CommitExecutionResolution =
   | { kind: 'execution'; execution: EntityCandidate }
   | { kind: 'result'; result: ApplyEntityInputResult };
+
+const rejectInvalidCommitShape = (
+  context: ApplyEntityInputContext,
+  replayBaseState: Parameters<typeof getEntityFrameShapeError>[0],
+  frame: EntityFrame,
+): CommitExecutionResolution | null => {
+  const shapeError = getEntityFrameShapeError(replayBaseState, frame.entityContext, frame.txs);
+  if (!shapeError) return null;
+  entityLog.warn('commit.frame_shape_rejected', { entity: shortHash(frame.hash), reason: shapeError });
+  return { kind: 'result', result: rejectEntityConsensusInput(context, 'COMMIT_FRAME_INPUT_REJECTED') };
+};
 
 export const replayCommitFrame = async (
   context: ApplyEntityInputContext,
@@ -55,6 +66,8 @@ export const replayCommitFrame = async (
         workingReplica.state.entityId,
       ),
     });
+    const shapeRejection = rejectInvalidCommitShape(context, replayBaseState, frame);
+    if (shapeRejection) return shapeRejection;
     applied = await applyEntityFrame(
       env,
       replayBaseState,
@@ -62,7 +75,7 @@ export const replayCommitFrame = async (
       frame.txs,
       frame.timestamp,
       false,
-      'halt',
+      'reject',
       activatedLeader,
     );
   } catch (error) {

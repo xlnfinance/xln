@@ -22,12 +22,13 @@ import type {
   AccountAuthorityInboundPreState,
   EntityRuntimeContext,
 } from '../../runtime-context';
-import { accountInputApplied } from '../../../account/consensus/result';
+import { accountInputApplied, rejectAccountInput } from '../../../account/consensus/result';
 import { acceptsInboundAccountInput, staysThroughFreeze } from '../../../account/consensus/dispute/policy';
 import { isHeldTrustedForward } from '../../../account/consensus/held-forward';
 import { planLocalAccountTxAdmission } from '../../../account/input/local-tx-admission';
 import { assertAccountMempoolAdmission } from '../../../account/input/mempool';
-import { accountTxAdmissionError } from '../../../account/tx/admission-policy';
+import { accountTxAdmissionError, assertAccountTxsAdmissible } from '../../../account/tx/admission-policy';
+import { decodeAccountInput } from '../../../account/validation/input-validation';
 import { getInboundAccountProposalPreRejectError, refusedAccountFrames } from '../../account/inbound-pre-reject';
 import { requirePersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { inboundArrivals, type InboundArrival } from '../../account/inbound-arrivals';
@@ -387,6 +388,51 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     }
   }
 
+  private preValidateExistingInboundArrival(
+    request: AccountAuthorityFrameBeginRequest,
+    accountId: EntityId,
+    arrival: InboundArrival,
+  ): boolean {
+    let preRefused = false;
+    this.refused.judge(arrival.input, () => {
+      const frameTx = request.entityTxs.find(tx => tx.type === 'accountInput' && tx.data === arrival.input);
+      if (
+        toEntityId(arrival.input.fromEntityId) !== accountId
+        || toEntityId(arrival.input.toEntityId) !== this.ownerEntityId
+      ) {
+        preRefused = true;
+        throw Object.assign(
+          refusedAccountInput(
+            accountId,
+            rejectAccountInput(
+              'ACCOUNT_INPUT_PARTY_MISMATCH',
+              `ACCOUNT_INPUT_PARTICIPANTS_MISMATCH:expected=${this.ownerEntityId}:got=${arrival.input.toEntityId}`,
+              [],
+            ),
+          ),
+          { frameTx },
+        );
+      }
+      try {
+        decodeAccountInput(arrival.input, 'ACCOUNT_AUTHORITY_INBOUND_INPUT');
+      } catch (error) {
+        preRefused = true;
+        throw Object.assign(
+          refusedAccountInput(
+            accountId,
+            rejectAccountInput(
+              'ACCOUNT_INPUT_FRAME_STRUCTURE_INVALID',
+              error instanceof Error ? error.message : String(error),
+              [],
+            ),
+          ),
+          { frameTx },
+        );
+      }
+    });
+    return !preRefused;
+  }
+
   private async beginEntityAccountFrameInner(request: AccountAuthorityFrameBeginRequest): Promise<void> {
     if (toEntityId(request.ownerEntityId) !== this.ownerEntityId) {
       throw new Error(`ACCOUNT_AUTHORITY_FRAME_OWNER_MISMATCH:${this.ownerEntityId}:${request.ownerEntityId}`);
@@ -409,9 +455,8 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
       const accountId = toEntityId(arrival.accountId);
       const existing = request.accountForWrite(accountId) ?? newAccounts.get(accountId);
       if (existing !== undefined) {
-        // Entity owns the frozen-input drop and pre-worker admission guards
-        // before Account consensus. Do not speculatively execute an arrival
-        // which prepareAccountConsensusRun will reject on pre-state.
+        if (!this.preValidateExistingInboundArrival(request, accountId, arrival)) return [];
+        // Skip arrivals rejected by Entity pre-worker admission guards.
         if (!acceptsInboundAccountInput(existing, arrival.input)) return [];
         if (isPreRejectedInboundProposal(request.entityState, existing, arrival.input)) {
           this.refused.inputs.add(arrival.input);
@@ -843,21 +888,16 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
         return prepared.result;
       }
       const stagedId = toEntityId(request.account.proofHeader.toEntity);
-      // Enforce deduplication and mempool-size rules before staging so Stage-3 worker replay
-      // never halts on duplicate/overflow. If a tx is inadmissible, skip Stage-2 fingerprinting
-      // (which throws XLN_BINARY_CODEC_UNSUPPORTED on out-of-range numbers) and let Stage-3
-      // applyAccountEnqueue reject it with the full apply+discard AggregateError.
+      // Enforce admissibility, deduplication, and mempool-size rules before staging so Stage-3
+      // worker replay never halts on invalid/duplicate/overflow local AccountTxs.
       const admissible = !request.input.txs.some(tx => accountTxAdmissionError(tx) !== undefined);
+      if (!admissible) assertAccountTxsAdmissible(request.input.txs);
       const existingStaged = this.stagedTxs.get(stagedId) ?? [];
       const virtualAccount = existingStaged.length > 0
         ? { ...request.account, mempool: [...request.account.mempool, ...existingStaged] }
         : request.account;
-      const { admitted, rejections } = admissible
-        ? planLocalAccountTxAdmission(virtualAccount, request.input.txs)
-        : { admitted: [...request.input.txs], rejections: [] };
-      if (admissible) {
-        assertAccountMempoolAdmission(virtualAccount, admitted.length, 'account:localInput');
-      }
+      const { admitted, rejections } = planLocalAccountTxAdmission(virtualAccount, request.input.txs);
+      assertAccountMempoolAdmission(virtualAccount, admitted.length, 'account:localInput');
       if (
         request.account.currentHeight === 0
         && request.account.currentFrame.height === 0

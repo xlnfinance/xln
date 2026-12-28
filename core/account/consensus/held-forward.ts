@@ -68,5 +68,11 @@ export const owedToPayee = (txs: readonly AccountTx[]): { toEntityId: string; to
 };
 
 /** Trusted payments that this hub may still take for the payee of this Account. */
-export const heldForwardRoom = (account: AccountReplica): number => LIMITS.MAX_HELD_TRUSTED_PAYMENTS
-  - [...account.mempool, ...account.pendingFrame?.accountTxs ?? []].filter(isHeldTrustedForward).length;
+export const heldForwardRoom = (account: AccountReplica): number => Math.max(
+  0,
+  Math.min(
+    LIMITS.MAX_HELD_TRUSTED_PAYMENTS
+      - [...account.mempool, ...account.pendingFrame?.accountTxs ?? []].filter(isHeldTrustedForward).length,
+    LIMITS.ACCOUNT_MEMPOOL_SIZE - account.mempool.length,
+  ),
+);

@@ -4,10 +4,17 @@ import {
   requireChainAmount,
   requireExactBoundaryKeys,
 } from '../../protocol/boundary-validation';
+import { LIMITS } from '../../config/constants';
+import { isCanonicalOfferId } from '../../books/swap/swap-keys';
 import { asTokenId } from '../../protocol/units';
 import { rejectFailure } from '../../protocol/errors/failure-taxonomy';
 
+const UTF8_ENCODER = new TextEncoder();
+const MAX_BOUNDED_ID_BYTES = LIMITS.MAX_SWAP_OFFER_ID_LENGTH;
+
 type AccountTxFieldKind =
+  | 'boundedId'
+  | 'offerId'
   | 'entityId'
   | 'entityIdArray'
   | 'array'
@@ -27,6 +34,21 @@ export type AccountTxDataSchema = Readonly<{
 
 const validateField = (value: unknown, kind: AccountTxFieldKind, code: string): void => {
   // Identity must have one spelling before bank policy and Account authorization.
+  if (kind === 'boundedId') {
+    if (typeof value !== 'string' || value.length === 0) {
+      throw rejectFailure('ACCOUNT_TX_ID_INVALID', code);
+    }
+    if (UTF8_ENCODER.encode(value).byteLength > MAX_BOUNDED_ID_BYTES) {
+      throw rejectFailure('ACCOUNT_TX_ID_TOO_LONG', code);
+    }
+    return;
+  }
+  if (kind === 'offerId') {
+    if (typeof value !== 'string' || !isCanonicalOfferId(value)) {
+      throw rejectFailure('ACCOUNT_TX_OFFER_ID_INVALID', code);
+    }
+    return;
+  }
   if (kind === 'entityId') {
     if (typeof value !== 'string' || !/^0x[0-9a-f]{64}$/.test(value)) {
       throw rejectFailure('ACCOUNT_TX_ENTITY_ID_NON_CANONICAL', code);
