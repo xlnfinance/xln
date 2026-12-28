@@ -257,7 +257,8 @@ export const getEntityQuorumSafetyWarning = (config: ConsensusConfig): string | 
   return null;
 };
 
-export const hasEntityLeaderWork = (replica: EntityReplica, includePendingAccount = true): boolean => {
+/** Admission and timeout scheduling must agree when the first work after an idle period arrives. */
+export const hasEntityLeaderWork = (replica: EntityReplica): boolean => {
   const certifiedJPrefixAhead = Boolean(
     replica.jPrefixRound?.certificate &&
     replica.jPrefixRound.certificate.selected.scannedThroughHeight > replica.state.lastFinalizedJHeight,
@@ -273,8 +274,11 @@ export const hasEntityLeaderWork = (replica: EntityReplica, includePendingAccoun
     certifiedJPrefixAhead ||
     isFrozenBaseJPrefixRollAuthorized(replica, replica.jPrefixRound?.certificate)
   ) return true;
-  const accountWork = includePendingAccount
-    ? hasQueuedOrPendingAccountWork(replica.state)
-    : getQueuedAccountIds(replica.state).size > 0;
+  // Waiting for a peer's ACK alone cannot justify another rotation at the same height.
+  const { leaderState, height } = replica.state;
+  const justRotated = leaderState?.changedAtHeight === height && leaderState.view > 0;
+  const accountWork = justRotated
+    ? getQueuedAccountIds(replica.state).size > 0
+    : hasQueuedOrPendingAccountWork(replica.state);
   return accountWork || hasActionableSettlementContinuation(replica.state);
 };
