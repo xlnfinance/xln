@@ -228,6 +228,7 @@
     "hub": "Hub",
     "accountWithHub": "在 Hub 的 Account",
     "limitPrice": "限价",
+    "invalidLimitPrice": "请输入大于零的价格，最小变动单位为 {{step}} {{symbol}}。",
     "hubFee": "Hub 手续费",
     "youGetAtLeast": "扣除手续费后至少获得",
     "route": "路径",

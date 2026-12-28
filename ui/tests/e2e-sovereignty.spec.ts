@@ -156,9 +156,26 @@ test(
     await expect(page.getByTestId('desk-table').locator('tbody tr')).not.toHaveCount(0);
     await expect(page.getByTestId('desk-net')).toContainText('$100.00');
     await flowStep('Open Pay from the command palette.');
-    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k');
-    await expect(page.getByTestId('palette')).toBeVisible();
-    await page.getByTestId('palette-input').fill('pay');
+    const opener = page.getByRole('link', { name: 'Home' }).first();
+    await opener.focus();
+    const shortcut = process.platform === 'darwin' ? 'Meta+k' : 'Control+k';
+    await page.keyboard.press(shortcut);
+    const palette = page.getByTestId('palette');
+    const search = palette.getByRole('combobox');
+    await expect(search).toBeFocused();
+    const active = palette.getByRole('option', { selected: true });
+    for (const direction of ['ArrowDown', 'ArrowUp']) {
+      for (let i = 0; i < 15; i++) await search.press(direction);
+      await expect(active).toBeInViewport({ ratio: 1 });
+      await expect(active).toContainText(direction === 'ArrowDown' ? 'Settings' : 'Pay');
+      await expect(search).toHaveAttribute('aria-activedescendant', (await active.getAttribute('id'))!);
+    }
+    await search.fill('no-such-command');
+    await expect(search).not.toHaveAttribute('aria-activedescendant');
+    await search.press('Escape');
+    await expect(opener).toBeFocused();
+    await page.keyboard.press(shortcut);
+    await search.fill('pay');
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/\/pay/);
     await flowStep('Return to the usual look.');

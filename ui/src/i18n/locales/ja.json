@@ -228,6 +228,7 @@
     "hub": "ハブ",
     "accountWithHub": "ハブとの Account",
     "limitPrice": "指値価格",
+    "invalidLimitPrice": "{{step}} {{symbol}} 刻みで、0 より大きい価格を入力してください。",
     "hubFee": "ハブ手数料",
     "youGetAtLeast": "手数料後の最低受取額",
     "route": "ルート",

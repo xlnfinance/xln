@@ -228,6 +228,7 @@
     "hub": "허브",
     "accountWithHub": "허브와의 Account",
     "limitPrice": "지정가",
+    "invalidLimitPrice": "{{step}} {{symbol}} 단위로 0보다 큰 가격을 입력하세요.",
     "hubFee": "허브 수수료",
     "youGetAtLeast": "수수료 제외 최소 수령액",
     "route": "경로",

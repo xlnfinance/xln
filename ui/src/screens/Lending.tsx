@@ -79,10 +79,11 @@ export function Lending() {
 	const [borrowTermId, setBorrowTermId] = useAnswer<TermId>('lend.borrowTermId', '1d');
 	const termId = side === 'lend' ? lendTermId : borrowTermId;
 	const setTermId = side === 'lend' ? setLendTermId : setBorrowTermId;
-	/** The highest rate per term the borrower accepts, in percent. Initialized from the live bank quote. */
-	const [rateText, setRateText] = useAnswer('lend.rateText', '');
-	const [rateTouched, setRateTouched] = useState(false);
 	const stateKey = `${hubId}:${wallet.entityId}:${tokenId}`;
+	// A ceiling belongs to this borrower, bank, asset and term. An emptied field is also an answer.
+	const rateKey = `${stateKey}:${borrowTermId}`;
+	const [ceilings, setCeilings] = useAnswer<Readonly<Record<string, string>>>('lend.ceilings', {});
+	const rateText = ceilings[rateKey];
 	const [snapshot, setSnapshot] = useState<{ key: string; state: LendingState | null; at: number; error: string } | null>(null);
 	// Changing selection hides the old result in this render, before effects or HTTP complete.
 	const state = snapshot?.key === stateKey ? snapshot.state : null;
@@ -142,16 +143,19 @@ export function Lending() {
 
 	useEffect(() => {
 		setCreditDecision('');
-		setRateTouched(false);
-	}, [side, tokenId, hubId, wallet.entityId]);
+	}, [side, stateKey, termId]);
 
 	useEffect(() => {
-		if (side !== 'borrow' || !bankTerms || rateTouched) return;
-		// Default borrower slippage ceiling to ~1.25× the live quoted hub rate (minimum 1 bp above quote), never a hardcoded 2.5%.
+		if (side !== 'borrow' || !bankTerms || rateText !== undefined) return;
+		// Suggest a ceiling once. A new bank quote must never raise it.
 		const defaultBps = Math.max(bankTerms.loanInterestBps, Math.min(10_000, Math.ceil(bankTerms.loanInterestBps * 1.25)));
 		const formatted = (defaultBps / 100).toFixed(2).replace(/\.?0+$/, '');
-		setRateText(formatted || '0.01');
-	}, [side, bankTerms?.loanInterestBps, rateTouched, setRateText]);
+		setCeilings(previous => previous[rateKey] === undefined ? { ...previous, [rateKey]: formatted || '0.01' } : previous);
+	}, [side, bankTerms, rateText, rateKey, setCeilings]);
+
+	useEffect(() => {
+		if (rateTooLow && loanSheet === 'review') setLoanSheet('closed');
+	}, [rateTooLow, loanSheet]);
 
 	const [hubOffers, setHubOffers] = useState<HubLendingStateResult[]>([]);
 	const hubIdsKey = hubs.map(account => account.counterpartyId).join(',');
@@ -251,7 +255,7 @@ export function Lending() {
 			toast('The Jurisdiction has not confirmed this currency yet. Try again in a moment.', 'danger');
 			return;
 		}
-		if (!bankTerms || bankOfferUnavailable || needsRiskConsent || needsReceiveCapacity || needsOwnMoney || quoteError) return;
+		if (!bankTerms || bankOfferUnavailable || rateTooLow || needsRiskConsent || needsReceiveCapacity || needsOwnMoney || quoteError) return;
 		if (!wallet.signerId || !hubId || !hub) return;
 		const coSigned = (wallet.frame?.activeEntity?.core.config.validators.length ?? 1) > 1;
 		setBusy(true);
@@ -297,6 +301,7 @@ export function Lending() {
 		}
 	};
 
+	const poolTotals = state?.totalsByToken.find(row => row.tokenId === tokenId);
 	const myLoans = state?.loans.filter(loan => loan.borrowerEntityId.toLowerCase() === wallet.entityId) ?? [];
 	const myPools = state?.savings.filter(pool => pool.lenderEntityId.toLowerCase() === wallet.entityId) ?? [];
 	const activePools = myPools.filter(pool => pool.status !== 'closed' && pool.status !== 'disputed');
@@ -334,7 +339,7 @@ export function Lending() {
 			/>
 			<BankRequests wallet={wallet} />
 			{wallet.frame?.activeEntity?.core.profile?.isHub === true && <BankLendingPolicy wallet={wallet} />}
-			{loanSheet === 'review' && loanTerms && <LoanReview terms={loanTerms} meta={meta} notice={creditDecision} busy={busy} onConfirm={() => void submit()} onClose={() => setLoanSheet('closed')} />}
+			{loanSheet === 'review' && loanTerms && !rateTooLow && <LoanReview terms={loanTerms} meta={meta} notice={creditDecision} busy={busy} onConfirm={() => void submit()} onClose={() => setLoanSheet('closed')} />}
 			{loanSheet === 'sent' && openRequest && requestStatus && <LoanReceipt loan={myLoans.find(loan => loan.requestId === openRequest.id && loan.status !== 'opening')} meta={meta} hubLabel={bankName}
 				status={requestStatus} onClose={() => setLoanSheet('closed')} />}
 			{hub && <BankAnswers requests={state?.requests} kind="loan" bank={hub.label} catalog={tokenCatalog} stands={stands} />}
@@ -420,8 +425,11 @@ export function Lending() {
 								</div>
 								<div className="field-row">
 									<input className="input" inputMode="decimal" readOnly={side === 'lend'} placeholder={!state && !stateError ? '' : bankOffer.kind === 'not-lending' ? 'Not offered' : 'No offer'}
-										value={side === 'borrow' ? rateText : quotedRate && String(Number(quotedRate) / 100)} data-testid="lend-rate"
-										onChange={event => { const next = event.target.value.replace(',', '.'); if (RATE_INPUT.test(next)) { setRateTouched(true); setRateText(next); } }} />
+										value={side === 'borrow' ? rateText ?? '' : quotedRate && String(Number(quotedRate) / 100)} data-testid="lend-rate"
+										onChange={event => {
+											const next = event.target.value.replace(',', '.');
+											if (RATE_INPUT.test(next)) setCeilings(previous => ({ ...previous, [rateKey]: next }));
+										}} />
 									<span className="muted">{termId === 'demand' ? '% per year' : '% for the term'}</span>
 								</div>
 							</div>
@@ -547,19 +555,19 @@ export function Lending() {
 								{state && snapshot && <p>What you see is the last answer of the hub, from {new Date(snapshot.at).toLocaleTimeString()}.</p>}
 							</div>
 						) : null}
-						{state ? (
+						{poolTotals ? (
 							<>
 								<div>
 									<span>Saved here</span>
-									<span>{formatPoolTotal(state.totals.savingsPrincipal)}</span>
+									<span>{formatPoolTotal(poolTotals.savingsPrincipalAmount)}</span>
 								</div>
 								<div>
 									<span>Lent out</span>
-									<span>{formatPoolTotal(state.totals.loanPrincipal)}</span>
+									<span>{formatPoolTotal(poolTotals.loanPrincipalAmount)}</span>
 								</div>
 								<div>
 									<span>Lent out, not in default</span>
-									<span>{formatPoolTotal(state.totals.activePrincipal)}</span>
+									<span>{formatPoolTotal(poolTotals.activePrincipalAmount)}</span>
 								</div>
 							</>
 						) : stateError ? null : loading ? <Loading rows={2} label="Reading the pool…" /> : (

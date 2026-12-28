@@ -1552,8 +1552,14 @@ textarea.input.boxed {
 }
 
 /* ⌘K palette */
+.palette::backdrop { background: var(--scrim); }
 .palette {
-	position: absolute;
+	position: fixed;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	color: inherit;
+	max-width: none;
 	left: 50%;
 	top: 12vh;
 	transform: translateX(-50%);
@@ -1580,8 +1586,8 @@ textarea.input.boxed {
 .palette-list {
 	max-height: min(56dvh, 420px);
 	overflow-y: auto;
-	padding: 6px 6px 20px;
-	mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent);
+	padding: 6px;
+	scroll-padding-block: 6px;
 }
 .palette-item {
 	display: flex;

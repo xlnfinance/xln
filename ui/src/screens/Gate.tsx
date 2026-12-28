@@ -200,6 +200,7 @@ export function Gate() {
 
   const switchMode = (next: GateMode): void => {
     setError(null);
+    setRemoteChoice(null);
     setNewWords('');
     if (next === 'landing') setRestore(false);
     setMode(next);
@@ -237,6 +238,7 @@ export function Gate() {
     if (navigationType === 'PUSH') openedKeys.current.add(location.key);
     if (navigationType !== 'POP' || isPairing || isCheckingLocal) return;
     action.current?.abort();
+    setRemoteChoice(null);
     setBusyStep(null);
     setProgress(null);
     setPasswordEntry(null);
@@ -310,7 +312,12 @@ export function Gate() {
   const [wsUrl, setWsUrl] = useState('wss://xln.finance/ws');
   const [authKey, setAuthKey] = useState('');
   const [importSource, setImportSource] = useState('');
-  const [remoteEntities, setRemoteEntities] = useState<RuntimeAdapterEntitySummary[] | null>(null);
+  const [remoteChoice, setRemoteChoice] = useState<{ endpoint: string; entities: RuntimeAdapterEntitySummary[] } | null>(null);
+  const remoteEntities = remoteChoice?.endpoint === wsUrl.trim() ? remoteChoice.entities : null;
+  const changeEndpoint = (endpoint: string): void => {
+    setRemoteChoice(null);
+    setWsUrl(endpoint);
+  };
   /** The own node that waits for its first owner. */
   const [emptyNode, setEmptyNode] = useState<string | null>(null);
   const pairedAdapter = useRef<Awaited<ReturnType<typeof connectRemote>> | null>(null);
@@ -343,7 +350,7 @@ export function Gate() {
           if (!first) throw new Error(`The local node has no wallet to open. ${OPEN_AGAIN}`);
           setWsUrl(entry.wsUrl);
           if (owned.length === 1) openRemoteEntity(entry.wsUrl, first);
-          else setRemoteEntities(owned);
+          else setRemoteChoice({ endpoint: entry.wsUrl.trim(), entities: owned });
         } catch (error) {
           if (pairedAdapter.current && pairedAdapter.current === getAdapter()) disconnectAdapter();
           pairedAdapter.current = null;
@@ -372,7 +379,7 @@ export function Gate() {
         setMode('remote-import');
       }
       if (request) {
-        setWsUrl(request.wsUrl);
+        changeEndpoint(request.wsUrl);
         setAuthKey(request.authKey);
         setMode('remote');
       }
@@ -979,9 +986,10 @@ export function Gate() {
   };
 
   const connectRemoteRuntime = (entityId?: string): void => {
+    const endpoint = wsUrl.trim();
     void run(async signal => {
       show('Connecting to runtime', signal);
-      await connectRemote(wsUrl.trim(), authKey.trim() || undefined);
+      await connectRemote(endpoint, authKey.trim() || undefined);
       // Connecting is not opening a wallet: the app stays on this screen until
       // an entity is chosen, so a runtime that offers none has to say so.
       show('Reading its entities', signal);
@@ -990,13 +998,13 @@ export function Gate() {
       if (!summaries.length) throw new Error('This key opens no entity there.');
       const chosen = entityId ? summaries.find(entry => entry.entityId === entityId) : summaries[0];
       if (summaries.length > 1 && !entityId) {
-        setRemoteEntities(summaries);
+        setRemoteChoice({ endpoint, entities: summaries });
         setBusyStep(null);
         return;
       }
       if (!chosen) throw new Error('That entity is no longer there. Choose another one.');
-      openRemoteEntity(wsUrl.trim(), chosen);
-      setRemoteEntities(null);
+      openRemoteEntity(endpoint, chosen);
+      setRemoteChoice(null);
       setBusyStep(null);
     });
   };
@@ -1005,7 +1013,7 @@ export function Gate() {
     if (vault.kind === 'remote') {
       // A remote runtime holds the keys; asking this person for a seed phrase
       // they never had is the wrong question. Reopen the endpoint instead.
-      if (vault.remote?.wsUrl) setWsUrl(vault.remote.wsUrl);
+      changeEndpoint(vault.remote?.wsUrl ?? wsUrl);
       setMode('remote');
       return;
     }
@@ -1225,7 +1233,7 @@ export function Gate() {
         source={importSource}
         onBack={() => setMode('landing')}
         onSelect={entry => {
-          setWsUrl(entry.wsUrl);
+          changeEndpoint(entry.wsUrl);
           setAuthKey(entry.token);
           setMode('remote');
         }}
@@ -1437,9 +1445,10 @@ export function Gate() {
         {(mode === 'remote' || isPairing) && remoteEntities && (
           <div className="gate-cards fade-in">
             <p className="muted">That runtime serves more than one entity. Pick the one to open.</p>
-            {remoteEntities.map(entry => (
+            {remoteEntities.map((entry, index) => (
               <button
                 key={entry.entityId}
+                autoFocus={index === 0}
                 type="button"
                 className="gate-card"
                 onClick={() => {
@@ -1452,7 +1461,7 @@ export function Gate() {
                     openRemoteEntity(wsUrl, entry);
                     return;
                   }
-                  setRemoteEntities(null);
+                  setRemoteChoice(null);
                   setError(`The local node disconnected. ${OPEN_AGAIN}`);
                 }}
               >
@@ -1466,7 +1475,7 @@ export function Gate() {
                 <Icon name="chevronRight" size={16} />
               </button>
             ))}
-            {!isPairing && <button type="button" className="btn quiet" onClick={() => setRemoteEntities(null)}>
+            {!isPairing && <button type="button" className="btn quiet" onClick={() => setRemoteChoice(null)}>
               Back
             </button>}
           </div>
@@ -1477,7 +1486,7 @@ export function Gate() {
             <button type="button" className="btn quiet" onClick={() => {
               if (pairedAdapter.current && pairedAdapter.current === getAdapter()) disconnectAdapter();
               pairedAdapter.current = null;
-              setRemoteEntities(null);
+              setRemoteChoice(null);
               if (isLocalWalletOrigin(new URL(window.location.href))) {
                 setError(OPEN_AGAIN);
               } else {
@@ -1503,7 +1512,7 @@ export function Gate() {
             </p>
             <label className="field">
               <span className="field-label">Runtime endpoint</span>
-              <input className="input mono" value={wsUrl} onChange={e => setWsUrl(e.target.value)} autoFocus />
+              <input className="input mono" value={wsUrl} onChange={e => changeEndpoint(e.target.value)} autoFocus />
             </label>
             <label className="field">
               <span className="field-label">Access key · optional</span>

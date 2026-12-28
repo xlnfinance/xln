@@ -228,6 +228,7 @@
     "hub": "Хаб",
     "accountWithHub": "Account у хаба",
     "limitPrice": "Лимитная цена",
+    "invalidLimitPrice": "Введите цену больше нуля с шагом {{step}} {{symbol}}.",
     "hubFee": "Комиссия хаба",
     "youGetAtLeast": "Вы получите минимум после комиссии",
     "route": "Маршрут",

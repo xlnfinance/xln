@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Icon, type IconName } from './Icons';
+import { useModalDialog } from './Sheet';
 import { useApp } from '../runtime/store';
 import { manageHref, manageParts } from './account/manage-parts';
 import { setTourActive } from '../tour/progress';
@@ -23,7 +24,7 @@ export function Palette() {
 			if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
 				event.preventDefault();
 				setOpen(value => !value);
-			} else if (event.key === 'Escape') setOpen(false);
+			}
 		};
 		window.addEventListener('keydown', onKey);
 		return () => window.removeEventListener('keydown', onKey);
@@ -43,12 +44,10 @@ function OpenPalette({ onClose }: { onClose: () => void }) {
 	const wallet = useWallet(entityId);
 	const entities = useServedEntities(true);
 	const [query, setQuery] = useState('');
-	const [cursor, setCursor] = useState(0);
-	const input = useRef<HTMLInputElement>(null);
-
-	useEffect(() => {
-		input.current?.focus();
-	}, []);
+	const [selectedId, setSelectedId] = useState<string | null>(null);
+	const dialog = useModalDialog();
+	const listId = useId();
+	const selectedRow = useRef<HTMLButtonElement>(null);
 
 	const commands = useMemo<Command[]>(() => {
 		const go = (to: string) => () => navigate(to);
@@ -115,40 +114,57 @@ function OpenPalette({ onClose }: { onClose: () => void }) {
 		return commands.filter(command => `${command.title} ${command.hint ?? ''} ${command.keywords ?? ''}`.toLowerCase().includes(needle)).slice(0, 32);
 	}, [commands, query]);
 
+	const cursor = Math.max(0, matches.findIndex(command => command.id === selectedId));
+	const active = matches[cursor];
+	useLayoutEffect(() => {
+		selectedRow.current?.scrollIntoView({ block: 'nearest' });
+	}, [active?.id, cursor, query]);
+
 	const pick = (command: Command): void => {
 		onClose();
 		command.run();
 	};
 
 	return (
-		<div className="scrim" onClick={onClose} data-testid="palette">
-			<div className="palette" role="dialog" aria-modal="true" aria-label="Command palette" onClick={event => event.stopPropagation()}>
+		<dialog ref={dialog} className="palette" aria-label="Command palette" data-testid="palette"
+			onCancel={event => { event.preventDefault(); onClose(); }}
+			onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
 				<div className="palette-input">
 					<Icon name="search" size={16} />
 					<input
-						ref={input}
+						role="combobox"
+						aria-label="Command palette"
+						aria-expanded="true"
+						aria-controls={listId}
+						aria-activedescendant={active ? `${listId}-${active.id}` : undefined}
 						className="input"
 						placeholder="Jump to… (⌘K)"
 						value={query}
 						onChange={event => {
 							setQuery(event.target.value);
-							setCursor(0);
+							setSelectedId(null);
 						}}
 						onKeyDown={event => {
-							if (event.key === 'ArrowDown') {
+							if (event.nativeEvent.isComposing) return;
+							if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
 								event.preventDefault();
-								setCursor(value => Math.min(matches.length - 1, value + 1));
-							} else if (event.key === 'ArrowUp') {
+								const next = matches[cursor + (event.key === 'ArrowDown' ? 1 : -1)];
+								if (next) setSelectedId(next.id);
+							} else if (event.key === 'Enter' && active) {
 								event.preventDefault();
-								setCursor(value => Math.max(0, value - 1));
-							} else if (event.key === 'Enter' && matches[cursor]) pick(matches[cursor]);
+								pick(active);
+							}
 						}}
 						data-testid="palette-input"
 					/>
 				</div>
-				<div className="palette-list" role="listbox">
-					{matches.map((command, index) => (
-						<button key={command.id} type="button" role="option" aria-selected={index === cursor} className={`palette-item${index === cursor ? ' active' : ''}`} onMouseEnter={() => setCursor(index)} onClick={() => pick(command)} {...(command.testId ? { 'data-testid': command.testId } : {})}>
+				<div className="palette-list" role="listbox" id={listId} aria-label="Commands">
+					{matches.map(command => (
+						<button key={command.id} id={`${listId}-${command.id}`} ref={command === active ? selectedRow : null}
+							type="button" role="option" tabIndex={-1} aria-selected={command === active}
+							className={`palette-item${command === active ? ' active' : ''}`}
+							onMouseMove={() => setSelectedId(command.id)} onClick={() => pick(command)}
+							{...(command.testId ? { 'data-testid': command.testId } : {})}>
 							<Icon name={command.icon} size={15} />
 							<span className="t">{command.title}</span>
 							{command.hint ? <span className="s">{command.hint}</span> : null}
@@ -156,7 +172,6 @@ function OpenPalette({ onClose }: { onClose: () => void }) {
 					))}
 					{matches.length === 0 ? <p className="note" style={{ padding: '12px 16px' }}>Nothing matches.</p> : null}
 				</div>
-			</div>
-		</div>
+		</dialog>
 	);
 }

@@ -1,18 +1,7 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Icon } from './Icons';
 
-/** Bottom sheet on phones, centered dialog on desktop. Escape and scrim both close it. */
-export function Sheet({
-	title,
-	onClose,
-	children,
-	testId,
-}: {
-	title?: string;
-	onClose: () => void;
-	children: ReactNode;
-	testId?: string;
-}) {
+export function useModalDialog() {
 	const dialog = useRef<HTMLDialogElement>(null);
 	useLayoutEffect(() => {
 		const node = dialog.current;
@@ -26,7 +15,22 @@ export function Sheet({
 			if (opener?.isConnected) opener.focus({ preventScroll: true });
 		};
 	}, []);
+	return dialog;
+}
 
+/** Bottom sheet on phones, centered dialog on desktop. Escape and scrim both close it. */
+export function Sheet({
+	title,
+	onClose,
+	children,
+	testId,
+}: {
+	title?: string;
+	onClose: () => void;
+	children: ReactNode;
+	testId?: string;
+}) {
+	const dialog = useModalDialog();
 	return (
 		<dialog ref={dialog} className="sheet" aria-label={title ?? 'Details'}
 			onCancel={event => { event.preventDefault(); onClose(); }}

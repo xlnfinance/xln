@@ -1,6 +1,13 @@
 import { asTokenDecimals } from '@xln/core/account/tx/units';
 import { expect, test } from 'bun:test';
-import { formatExactMoney, formatLimit, formatMoment, formatMoney, formatUsdLimit, parseAmount, signableAmount } from './format';
+import { formatExactMoney, formatLimit, formatMoment, formatMoney, formatUsdLimit, parseAmount, parseLimitPrice, signableAmount } from './format';
+
+test('only a blank swap limit permits an implied price', () => {
+  for (const text of [null, '', '  ']) expect(parseLimitPrice(text)).toEqual({ kind: 'empty' });
+  for (const text of ['0', '0.00', '.0', '0.00001', '-1', 'bad']) expect(parseLimitPrice(text)).toEqual({ kind: 'invalid' });
+  expect(parseLimitPrice('0.0001')).toEqual({ kind: 'limit', ticks: 1n });
+  expect(parseLimitPrice('2500')).toEqual({ kind: 'limit', ticks: 25_000_000n });
+});
 
 test('amount input never reinterprets a comma', () => {
   expect(parseAmount('1.5', asTokenDecimals(6))).toBe(1_500_000n);

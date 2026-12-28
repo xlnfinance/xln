@@ -176,3 +176,14 @@ export function formatMoment(timestamp: number, now = Date.now()): string {
 
 /** Orderbook prices have four fixed decimal places. */
 export const PRICE_DECIMALS = asTokenDecimals(4);
+
+/** Only a blank price may defer to a requested amount or to the order book. */
+export function parseLimitPrice(text: string | null): { kind: 'empty' } | { kind: 'invalid' } | { kind: 'limit'; ticks: bigint } {
+	if (!text?.trim()) return { kind: 'empty' };
+	try {
+		const ticks = parseAmount(text, PRICE_DECIMALS);
+		return ticks > 0n ? { kind: 'limit', ticks } : { kind: 'invalid' };
+	} catch {
+		return { kind: 'invalid' };
+	}
+}

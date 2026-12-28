@@ -54,7 +54,7 @@ import {
 } from '../runtime/financial/swap';
 import { noticeOrderWaits } from '../runtime/financial/order-notice';
 import { orderNoticeKey } from '../runtime/financial/outcomes';
-import { PRICE_DECIMALS, amountInputText, formatMoment, formatMoney, formatLimit, parseAmount } from '../runtime/format';
+import { PRICE_DECIMALS, amountInputText, formatMoment, formatMoney, formatLimit, parseAmount, parseLimitPrice } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
 import { resolvePickedLevelHub } from '../runtime/financial/relay-book-snapshot';
 import { useEntityCore, useWallet, type AccountView } from '../runtime/views';
@@ -95,13 +95,7 @@ export function Swap() {
   const [typedWantText, setWantTextState] = useAnswer('swap.typedWantText', '');
   // A typed or tapped limit price decides what is received; typing the received amount decides the price.
   const [limitText, setLimitText] = useAnswer<string | null>('swap.limitText', null);
-  const limitTicks = useMemo(() => {
-    try {
-      return limitText?.trim() ? parseAmount(limitText, PRICE_DECIMALS) : 0n;
-    } catch {
-      return 0n;
-    }
-  }, [limitText]);
+  const limit = useMemo(() => parseLimitPrice(limitText), [limitText]);
   const setWantText = (text: string): void => {
     setLimitText(null);
     setWantTextState(text);
@@ -345,15 +339,15 @@ export function Swap() {
     side: (sellsBase ? 1 : 0) as 0 | 1,
   }), [giveMeta.decimals, wantMeta.decimals, sellsBase]);
   const atLimit = useMemo(
-    () => parsedGive && limitTicks > 0n && !sameToken
-      ? requantizeRemainingSwapAtPriceForDimensions(giveTokenId, wantTokenId, parsedGive, limitTicks, dimensions)
+    () => parsedGive && limit.kind === 'limit' && !sameToken
+      ? requantizeRemainingSwapAtPriceForDimensions(giveTokenId, wantTokenId, parsedGive, limit.ticks, dimensions)
       : null,
-    [parsedGive, limitTicks, sameToken, giveTokenId, wantTokenId, dimensions],
+    [parsedGive, limit, sameToken, giveTokenId, wantTokenId, dimensions],
   );
-  const wantText = limitTicks > 0n ? (atLimit ? amountInputText(atLimit.effectiveWant, wantMeta.decimals) : '') : typedWantText;
+  const wantText = limitText === null ? typedWantText : atLimit ? amountInputText(atLimit.effectiveWant, wantMeta.decimals) : '';
   // Cross amounts require an explicit minimum or an explicit price.
   const impliedWantText = useMemo(() => {
-    if (!assetsReady || mode === 'cross' || !book || limitTicks > 0n || wantText.trim() || !giveText.trim()) return '';
+    if (!assetsReady || mode === 'cross' || !book || limit.kind !== 'empty' || wantText.trim() || !giveText.trim()) return '';
     let give: bigint;
     try {
       give = parseAmount(giveText, giveMeta.decimals);
@@ -368,7 +362,7 @@ export function Swap() {
   }, [
     mode,
     book,
-    limitTicks,
+    limit.kind,
     wantText,
     giveText,
     giveTokenId,
@@ -410,8 +404,8 @@ export function Swap() {
       return (error as Error).message;
     }
   };
-  const priceError = limitText && inputError(limitText, PRICE_DECIMALS)
-    ? `Enter a price in steps of ${formatMoney(1n, PRICE_DECIMALS, 4)} ${bookMetadata.quote.symbol}`
+  const priceError = limit.kind === 'invalid'
+    ? t('swap.invalidLimitPrice', { step: formatMoney(1n, PRICE_DECIMALS, 4), symbol: bookMetadata.quote.symbol })
     : null;
   const amountError = inputError(giveText, giveMeta.decimals) ?? inputError(wantText, wantMeta.decimals) ?? priceError;
   const prepared = useMemo(() => {
@@ -542,7 +536,7 @@ export function Swap() {
   };
 
   const place = async (): Promise<void> => {
-    if (placing.current || !wallet.frame || !hub || !prepared || !wallet.signerId || marketError()) return;
+    if (placing.current || !wallet.frame || !hub || !prepared || !wallet.signerId || amountError || marketError()) return;
     placing.current = true;
     setSubmitting(true);
     try {
@@ -686,8 +680,8 @@ export function Swap() {
         ? null
         : !parsedGive
           ? `Enter how much ${giveMeta.symbol} to pay`
-          : limitTicks > 0n && !atLimit
-            ? minimumAtPrice(limitTicks)
+          : limit.kind === 'limit' && !atLimit
+            ? minimumAtPrice(limit.ticks)
             : !parsedWant
               ? mode === 'cross' ? 'Enter the minimum to receive, or a limit price' : 'This book has no price yet. Enter a limit price.'
               : 'This amount is below the smallest step of this market. Enter a larger amount.';
@@ -957,7 +951,8 @@ export function Swap() {
             <input
               className="input"
               inputMode="decimal"
-              aria-label="Limit price"
+              aria-label={t('swap.limitPrice')}
+              aria-invalid={limit.kind === 'invalid'}
               placeholder={mode === 'same' ? 'Best price in the book' : 'Price you accept'}
               value={limitText ?? (prepared ? amountInputText(prepared.priceTicks, PRICE_DECIMALS) : '')}
               onChange={event => setLimitText(event.target.value)}

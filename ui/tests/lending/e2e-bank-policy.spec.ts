@@ -1,11 +1,10 @@
 import { openAccount } from '../open-account';
 import { expect, flowStep, test } from '../test';
 import { enterStack } from '../stack';
-import { choose } from '../wallet-ui';
+import { choose, openMore, openSection } from '../wallet-ui';
 import { readBankOwnerConnection } from './bank-policy';
 import { readAccount } from './financial-evidence';
 import { submitLoanRequest } from './loan-request';
-import { openSection } from '../wallet-ui';
 
 test(
   'bank officer publishes prices, approves and revokes a real borrower facility',
@@ -36,15 +35,24 @@ test(
     try {
       await flowStep('The bank officer connects to the Runtime of the hub.');
       await officer.goto(new URL('/', page.url()).href);
-      await officer.getByTestId('gate-advanced').locator('summary').click();
+      await openMore(officer);
       await officer.getByRole('button', { name: 'Connect a remote runtime', exact: true }).click();
-      await officer.getByLabel('Runtime endpoint', { exact: true }).fill(entry.wsUrl);
+      const endpoint = officer.getByLabel('Runtime endpoint', { exact: true });
+      await endpoint.fill(entry.wsUrl);
       await officer.getByLabel('Access key · optional', { exact: true }).fill(entry.token);
       await officer.getByRole('button', { name: 'Connect', exact: true }).click();
-      await officer
-        .locator('button.gate-card')
-        .filter({ hasText: hubId.slice(0, 18) })
-        .click();
+      const bank = officer.locator('button.gate-card').filter({ hasText: hubId.slice(0, 18) });
+      await expect(bank).toBeVisible();
+      await officer.goBack();
+      await openMore(officer);
+      await officer.getByRole('button', { name: 'Connect a remote runtime', exact: true }).click();
+      await expect(endpoint).toBeFocused();
+      await endpoint.clear();
+      await expect(bank).toHaveCount(0);
+      await endpoint.fill(entry.wsUrl);
+      await officer.getByLabel('Access key · optional', { exact: true }).fill(entry.token);
+      await officer.getByRole('button', { name: 'Connect', exact: true }).click();
+      await bank.click();
       await expect(officer.getByTestId('home-total')).toBeVisible();
       await flowStep('The officer opens the bank administration.');
       await openSection(officer, 'lend');

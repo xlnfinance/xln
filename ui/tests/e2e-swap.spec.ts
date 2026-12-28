@@ -140,6 +140,21 @@ async function swapAndLock(page: Page, screenshot: string) {
   const limit = page.getByTestId('swap-limit-price');
   const bestPrice = await limit.inputValue();
   await flowStep('Edit the price and the amount: mistakes are refused.');
+  const want = page.getByTestId('swap-want');
+  for (const price of ['0', '0.00', '0.00001']) {
+    await limit.fill(price);
+    await expect(limit).toHaveAttribute('aria-invalid', 'true');
+    await expect(submit).toBeDisabled();
+    await expect(page.getByTestId('swap-disabled-reason')).toContainText('Enter a positive price');
+    await expect(hubFee).toHaveCount(0);
+    await expect(want).toHaveValue('');
+    await expect(want).toHaveAttribute('placeholder', '0.00');
+    await limit.clear();
+    await expect(submit).toBeEnabled();
+    await want.fill('0.0125');
+  }
+  await limit.fill('0.0001');
+  await expect(limit).toHaveAttribute('aria-invalid', 'false');
   await limit.fill('2500.5');
   await giveInput.fill('10');
   await expect(submit).toBeDisabled();

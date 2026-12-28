@@ -228,6 +228,7 @@
     "hub": "Hub",
     "accountWithHub": "Account beim Hub",
     "limitPrice": "Limitpreis",
+    "invalidLimitPrice": "Geben Sie einen positiven Preis in Schritten von {{step}} {{symbol}} ein.",
     "hubFee": "Hub-Gebühr",
     "youGetAtLeast": "Du erhältst mindestens nach Gebühr",
     "route": "Route",

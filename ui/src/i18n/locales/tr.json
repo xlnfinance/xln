@@ -228,6 +228,7 @@
     "hub": "Hub",
     "accountWithHub": "Hub ile Account",
     "limitPrice": "Limit fiyat",
+    "invalidLimitPrice": "{{step}} {{symbol}} adımlarıyla sıfırdan büyük bir fiyat girin.",
     "hubFee": "Hub ücreti",
     "youGetAtLeast": "Ücret sonrası en az alacağınız",
     "route": "Rota",
