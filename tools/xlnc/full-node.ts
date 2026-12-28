@@ -35,8 +35,14 @@ function requireFreePort(port: number) {
   });
 }
 
-export function observerArgs(network: Network, root: string, file: string, desktopOrigin?: string): string[] {
+export function observerArgs(
+  network: Network,
+  root: string,
+  file: string,
+  env: Readonly<Record<string, string | undefined>> = {},
+): string[] {
   // The desktop server owns a stable loopback port. A CLI node needs no browser access.
+  const desktopOrigin = env['XLNC_DESKTOP'] === '1' ? env['XLNC_DESKTOP_ORIGIN'] ?? '' : undefined;
   if (desktopOrigin !== undefined) {
     const port = Number(/^http:\/\/127\.0\.0\.1:([1-9]\d{3,4})$/.exec(desktopOrigin)?.[1]);
     requireFact(port >= 1024 && port <= 65535, 'DESKTOP_ORIGIN');
@@ -147,8 +153,7 @@ export async function runObserver(root: string, signal: AbortSignal) {
   const config = await observerGenesis(root, pin);
   signal.throwIfAborted();
   console.log('XLNC_OBSERVER_CHECKPOINT:' + pin.number);
-  const origin = process.env['XLNC_DESKTOP'] === '1' ? process.env['XLNC_DESKTOP_ORIGIN'] : undefined;
-  const child = spawn(besu, observerArgs(network, root, config, origin), { stdio: ['ignore', 'inherit', 'inherit'] });
+  const child = spawn(besu, observerArgs(network, root, config, process.env), { stdio: ['ignore', 'inherit', 'inherit'] });
   const pending = new AbortController();
   let escalation: ReturnType<typeof setTimeout> | undefined;
   const stop = () => {
@@ -166,21 +171,21 @@ export async function runObserver(root: string, signal: AbortSignal) {
     });
   });
   signal.addEventListener('abort', stop, { once: true });
+  const ready = waitForNode(network, pin, pending.signal).then(async height => {
+    if (height === undefined || signal.aborted || pending.signal.aborted) return;
+    if (site) await site.accept();
+    if (!signal.aborted && !pending.signal.aborted) console.log('XLNC_OBSERVER_READY:' + height);
+  });
   try {
-    await Promise.race([
-      closed,
-      waitForNode(network, pin, pending.signal).then(async height => {
-        if (height === undefined || signal.aborted || pending.signal.aborted) return;
-        if (site) await site.accept();
-        if (!signal.aborted && !pending.signal.aborted) console.log('XLNC_OBSERVER_READY:' + height);
-      }),
-    ]);
+    await Promise.race([closed, ready]);
     await closed;
   } catch (error) {
     if (!signal.aborted) throw error;
   } finally {
     signal.removeEventListener('abort', stop);
     stop();
+    // Drain any in-flight checkpoint read or write even if Besu exited first.
+    await Promise.allSettled([ready]);
     try { await closed; } finally { clearTimeout(escalation); }
   }
 }

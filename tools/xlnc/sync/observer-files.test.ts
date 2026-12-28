@@ -47,10 +47,13 @@ test('the installed observer accepts configured DNS peers, keeping the rehearsal
   expect(main).toContain('--Xdns-enabled=true');
   expect(main).toContain('--rpc-http-port=19455');
   expect(main.some(arg => arg.startsWith('--rpc-http-cors-origins'))).toBe(false);
-  const api = (origin: string) => observerArgs(MAINNET_OBSERVER, '/data', '/genesis', origin);
-  expect(api('http://127.0.0.1:61943')).toContain('--rpc-http-cors-origins=http://127.0.0.1:61943');
-  for (const origin of ['*', 'http://127.0.0.1:0', 'http://127.0.0.1:65536', 'http://127.0.0.1:8080/', 'https://example.org']) {
-    expect(() => api(origin)).toThrow('DESKTOP_ORIGIN');
+  const api = (env: Record<string, string>) => observerArgs(MAINNET_OBSERVER, '/data', '/genesis', env);
+  expect(api({ XLNC_DESKTOP_ORIGIN: '*' })).toEqual(main);
+  expect(() => api({ XLNC_DESKTOP: '1' })).toThrow('DESKTOP_ORIGIN');
+  const desktop = (origin: string) => api({ XLNC_DESKTOP: '1', XLNC_DESKTOP_ORIGIN: origin });
+  expect(desktop('http://127.0.0.1:61943')).toContain('--rpc-http-cors-origins=http://127.0.0.1:61943');
+  for (const origin of ['', '*', 'http://127.0.0.1:0', 'http://127.0.0.1:65536', 'http://127.0.0.1:8080/', 'https://example.org']) {
+    expect(() => desktop(origin)).toThrow('DESKTOP_ORIGIN');
   }
   expect(main).toContain('--snapsync-synchronizer-pre-checkpoint-headers-only-enabled=true');
   expect(observerArgs(nativeNetwork(), '/data', '/genesis')).not.toContain('--Xdns-enabled=true');

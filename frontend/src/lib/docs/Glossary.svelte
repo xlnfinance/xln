@@ -8,7 +8,11 @@
   } from 'lucide-svelte';
   import { firstTerms, glossaryMatches, type GlossaryTerm } from './glossary.ts';
 
-  let { terms, referenceId }: { terms: readonly GlossaryTerm[]; referenceId: string } = $props();
+  let { terms, referenceId, introHtml }: {
+    terms: readonly GlossaryTerm[];
+    referenceId: string;
+    introHtml: string;
+  } = $props();
   const alphabet = '#ABCDEFGHIJKLMNOPQRSTUVWXYZ';
   const initials = $derived(firstTerms(terms));
   let query = $state('');
@@ -16,6 +20,7 @@
   let input: HTMLInputElement;
 
   function iconFor(id: string) {
+    if (id === 'jea' || id === 'rjea') return Layers;
     if (/operator|signer|counterparty|borrower|^entity$/.test(id)) return User;
     if (/board|committee|quorum|authority|membership|consensus/.test(id)) return Users;
     if (/custod|lending|savings|loan|deposit|reserve|foundation|jurisdiction/.test(id)) return Landmark;
@@ -53,16 +58,26 @@
     if (!target) return;
     target.scrollIntoView({ block: 'start' });
     if (id === 'terms') input.focus({ preventScroll: true });
-    else target.querySelector<HTMLElement>('.term-name')?.focus({ preventScroll: true });
+    else if (target.matches('h2, h3, h4')) {
+      target.tabIndex = -1;
+      target.focus({ preventScroll: true });
+    } else target.querySelector<HTMLElement>('.term-name')?.focus({ preventScroll: true });
   }
 
   $effect(() => { void reveal(page.url.hash); });
 
-  function follow(event: MouseEvent & { currentTarget: HTMLAnchorElement }) {
-    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.button !== 0) return;
-    // Keep native links and history. Clicking the current fragment fires no hashchange.
-    query = '';
-    if (event.currentTarget.hash === location.hash) void reveal(location.hash);
+  // Repeating a fragment from the introduction or the reference tables fires no hashchange.
+  function followLinks(section: HTMLElement) {
+    function follow(event: MouseEvent) {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.button !== 0) return;
+      const link = event.target instanceof Element ? event.target.closest('a[href^="#"]') : null;
+      if (!(link instanceof HTMLAnchorElement)) return;
+      query = '';
+      if (link.hash === location.hash) void reveal(location.hash);
+    }
+    const layout = section.closest<HTMLElement>('.docs-layout') ?? section;
+    layout.addEventListener('click', follow);
+    return { destroy: () => layout.removeEventListener('click', follow) };
   }
 
   function clear() {
@@ -73,7 +88,10 @@
 
 <svelte:window onhashchange={() => void reveal(location.hash)} />
 
-<section id="terms" aria-label="Glossary terms" data-testid="glossary">
+<section id="terms" aria-label="Glossary terms" data-testid="glossary" use:followLinks>
+  {#if introHtml}
+    <div class="glossary-lead">{@html introHtml}</div>
+  {/if}
   <div class="tools">
     <div class="filter">
       <Search size={17} aria-hidden="true" />
@@ -86,14 +104,14 @@
     <span role="status" aria-live="polite">
       {matches.length}{query.trim() ? ' of ' + terms.length : ''} {matches.length === 1 && !query.trim() ? 'term' : 'terms'}
     </span>
-    <a href={'#' + referenceId} onclick={follow} class="reference">Reference tables <ArrowDown size={15} aria-hidden="true" /></a>
+    <a href={'#' + referenceId} class="reference">Reference tables <ArrowDown size={15} aria-hidden="true" /></a>
   </div>
 
   <nav class="alphabet" aria-label="Jump to a letter" data-testid="glossary-index">
     {#each alphabet.split('') as letter}
       {@const target = initials.get(letter)}
       {#if target}
-        <a href={'#' + target} onclick={follow} aria-label={letter === '#' ? 'Numbers and symbols' : letter}>{letter}</a>
+        <a href={'#' + target} aria-label={letter === '#' ? 'Numbers and symbols' : letter}>{letter}</a>
       {:else}
         <span aria-hidden="true">{letter}</span>
       {/if}
@@ -106,14 +124,17 @@
       <div class="entry" id={term.id} data-testid="glossary-entry">
         <dt>
           <Icon size={36} strokeWidth={1.5} aria-hidden="true" />
-          <a href={'#' + term.id} class="term-name" onclick={follow}>{term.title}</a>
+          <a href={'#' + term.id} class="term-name">{term.title}</a>
         </dt>
         <dd>
           <p>{term.definition}</p>
+          {#if term.examples.length}
+            <p class="examples">Examples · {term.examples.join(' · ')}</p>
+          {/if}
           <div class="related">
             <span>Related</span>
             {#each term.related as link}
-              <a href={'#' + link.id} onclick={follow}>{link.title}</a>
+              <a href={'#' + link.id}>{link.title}</a>
             {/each}
           </div>
         </dd>
@@ -146,6 +167,23 @@
       --paper: #08070d;
     }
   }
+  .glossary-lead {
+    max-width: 84ch;
+    margin-bottom: 24px;
+    color: var(--body);
+    line-height: 1.6;
+  }
+  .glossary-lead :global(p) { margin: 0; }
+  .glossary-lead :global(ul) {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 32px;
+    list-style: none;
+    margin: 12px 0 0;
+    padding: 0;
+  }
+  .glossary-lead :global(li) { padding: 5px 0; white-space: nowrap; }
+  .glossary-lead :global(a) { color: var(--accent); text-underline-offset: 3px; }
   a, button { color: inherit; font: inherit; text-decoration: none; }
   button { background: none; border: 0; padding: 0; cursor: pointer; }
   :is(a, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 2px; }
@@ -216,6 +254,7 @@
   dt :global(svg) { color: var(--icon); }
   .term-name { justify-self: start; }
   p { color: var(--body); font-size: clamp(1rem, 1.65cqi, 1.125rem); line-height: 1.55; letter-spacing: -.012em; }
+  dd .examples { margin-top: 10px; font-size: .875rem; color: var(--muted); }
   .related { display: flex; align-items: baseline; gap: 0 16px; flex-wrap: wrap; margin-top: 6px; font-size: .875rem; }
   .related span { color: var(--muted); }
   .related a { color: var(--accent); padding: 4px 0; line-height: 1.4; }
@@ -226,6 +265,8 @@
     .entry { grid-template-columns: 35% minmax(0, 1fr); }
   }
   @container (max-width: 680px) {
+    .glossary-lead :global(ul) { display: block; }
+    .glossary-lead :global(li a) { display: inline-block; padding: 3px 0; }
     .filter { flex-basis: 100%; max-width: none; }
     .tools { gap: 6px; }
     .alphabet { grid-template-columns: repeat(9, minmax(0, 1fr)); padding-top: 0; }

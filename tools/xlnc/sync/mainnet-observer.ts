@@ -27,7 +27,7 @@ export function readInstallation(text: string, genesisText: string) {
   exactKeys(installation, ['chainId', 'genesisFileSha256', 'genesisHash', 'depository',
     'entityRegistry', 'entityRegistryDeploymentBlock', 'peers'], 'XLNC_INSTALLATION');
   const { chainId, genesisFileSha256, genesisHash, depository, entityRegistry, entityRegistryDeploymentBlock, peers } = installation;
-  requireFact(chainId === profile.chainId && typeof genesisHash === 'string' && /^0x[0-9a-f]{64}$/.test(genesisHash) &&
+  requireFact(chainId === profile.chainId && typeof genesisHash === 'string' && /^0x(?!0{64}$)[0-9a-f]{64}$/.test(genesisHash) &&
     createHash('sha256').update(genesisText).digest('hex') === genesisFileSha256, 'INSTALLATION_GENESIS');
   const { deployer } = verifyMainnetGenesis(safeParse(genesisText));
   const at = (nonce: number) => getCreateAddress({ from: deployer, nonce }).toLowerCase();

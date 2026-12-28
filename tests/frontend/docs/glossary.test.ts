@@ -41,3 +41,17 @@ test('search finds terms and definitions independent of case and whitespace', ()
   expect(glossaryMatches(terms, '   ')).toEqual(terms);
   expect(glossaryMatches(terms, 'xyz-no-such-term')).toEqual([]);
 });
+
+test('familiar financial terms lead to the broader JEA role without introducing separate primitives', () => {
+  const examples = [
+    ['blockchain', 'Jurisdiction'], ['blockchains', 'Jurisdiction'], ['Rollup', 'Jurisdiction'],
+    ['companies', 'Entity'], ['signing policies', 'Board'], ['reserve-credit bound', 'Reserve–credit bound'],
+    ['DAO', 'Entity'], ['DAOs', 'Entity'], ['clearinghouse', 'Entity'],
+    ['channel', 'Account'], ['channels', 'Account'], [' payment  channel ', 'Account'],
+    ['state channels', 'Account'], ['overdraft', 'Credit limit'], ['escrow', 'Collateral'],
+  ] as const;
+  for (const [query, expected] of examples) {
+    expect(glossaryMatches(terms, query)[0]?.title).toBe(expected);
+  }
+  expect(terms.find(term => term.id === 'jea')?.related.map(link => link.id)).toEqual(['jurisdiction', 'entity', 'account', 'rjea']);
+});

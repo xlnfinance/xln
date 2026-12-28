@@ -550,10 +550,7 @@
         {#if terms.length}
           <div class="glossary-intro">
             {@render docHeader(currentDoc)}
-            {#if glossaryIntro}
-              <div class="glossary-lead">{@html glossaryIntro}</div>
-            {/if}
-            <Glossary {terms} referenceId={headings[0]?.id ?? 'terms'} />
+            <Glossary {terms} introHtml={glossaryIntro} referenceId={headings[0]?.id ?? 'terms'} />
           </div>
         {/if}
         <article class="docs-article-wrap">
@@ -1231,14 +1228,6 @@
   }
 
   .glossary-intro .doc-meta-row { margin-bottom: 32px; }
-  .glossary-lead {
-    max-width: 70ch;
-    margin-bottom: 24px;
-    line-height: 1.6;
-    color: #4a4953;
-  }
-  .glossary-lead :global(p) { margin: 0; }
-  .glossary-lead :global(a) { color: #6b16c9; text-underline-offset: 3px; }
   .glossary-intro .doc-title {
     font-size: clamp(2.35rem, 4vw, 3.15rem);
     font-weight: 500;
@@ -1269,7 +1258,7 @@
     .glossary-doc .margin-note-card { border-left-color: #bd96ff; }
     .glossary-doc :is(.margin-note-tag, .margin-note-close) { color: #b4b2bf; }
     .glossary-doc .margin-note-title { color: #f9f9fb; }
-    .glossary-doc :is(.margin-note-body, .glossary-lead) { color: #c1bfcb; }
+    .glossary-doc .margin-note-body { color: #c1bfcb; }
     .glossary-doc :is(.search-field, .catalog-button, .mobile-close) {
       background: #15141d;
       border-color: #34323d;
@@ -1290,7 +1279,7 @@
     .glossary-doc .markdown-body,
     .glossary-doc .markdown-body :global(:is(p, li, td)) { color: #c1bfcb; }
     .glossary-doc .markdown-body :global(:is(h2, h3, h4, th, strong, td:first-child)) { color: #f9f9fb; }
-    .glossary-doc :is(.markdown-body, .glossary-lead) :global(a) { color: #caa8ff; }
+    .glossary-doc .markdown-body :global(a) { color: #caa8ff; }
     .glossary-doc .markdown-body :global(a:hover) { text-decoration-color: currentColor; }
     .glossary-doc .markdown-body :global(code) { color: #e8e4ef; background: #211e2c; }
     .glossary-doc .markdown-body :global(.docs-math-inline-rendered),

@@ -20,7 +20,7 @@ import { xlncCatalogRpc, xlncWalletRpc } from './xlnc-rpc';
 
 const jurisdictionConfigLog = createStructuredLogger('runtime.jurisdiction_config');
 
-export const isActiveJurisdictionStatus = (value: unknown, chainId?: number): boolean =>
+export const isActiveJurisdictionStatus = (value: unknown, chainId: number): boolean =>
   catalogStatus(chainId, value) === 'active';
 
 /**

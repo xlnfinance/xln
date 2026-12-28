@@ -102,6 +102,7 @@ test('a full node starts only with a matching mainnet installation and pinned ge
   const parse = (change: Partial<typeof local>) => readInstallation(safeStringify({ ...local, ...change }), genesis);
   expect(parse({}).chainId).toBe(2050);
   expect(() => parse({ genesisFileSha256: '0'.repeat(64) })).toThrow('GENESIS');
+  expect(() => parse({ genesisHash: ZeroHash })).toThrow('GENESIS');
   expect(() => parse({ chainId: 391337 })).toThrow('GENESIS');
   expect(() => parse({ depository: create(2) })).toThrow('DEPLOYMENT');
   expect(() => parse({ entityRegistryDeploymentBlock: 4 })).toThrow('DEPLOYMENT');

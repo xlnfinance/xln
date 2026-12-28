@@ -43,7 +43,7 @@ export function nativeRestUpstream(data: JurisdictionsData, pathname: string, me
   const allowed = operation ? (lane === 'walletsolidity' ? SOLIDITY_METHODS : FULL_METHODS).get(operation) : undefined;
   if (!allowed?.includes(method)) throw new RpcProxyError(400, 'TRON_PROXY_METHOD_DENIED', method);
   const configs = Object.values(data.jurisdictions).filter(
-    config => config.chainId === Number(chain) && config.mode === 'tron' && isActiveJurisdictionStatus(config.status),
+    config => config.chainId === Number(chain) && config.mode === 'tron' && isActiveJurisdictionStatus(config.status, config.chainId),
   );
   const config = configs[0];
   if (configs.length !== 1 || !config || config.mode !== 'tron')

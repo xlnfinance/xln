@@ -7,8 +7,12 @@ export const XLNC_MAINNET_CHAIN_ID = 2050;
 
 /** A launch announcement for XLNC needs an explicit active status before clients may use it. */
 export function catalogStatus(chainId: unknown, status: unknown): string {
+  // Inactive announcements can be incomplete. An active deployment always needs a numeric identity.
+  const explicit = typeof status === 'string' ? status.trim().toLowerCase() : undefined;
+  if (explicit === 'pending' || explicit === 'disabled') return explicit;
+  if (typeof chainId !== 'number' || !Number.isSafeInteger(chainId) || chainId <= 0) return 'invalid';
   if (status === undefined || status === null) return chainId === XLNC_MAINNET_CHAIN_ID ? 'pending' : 'active';
-  return typeof status === 'string' ? status.trim().toLowerCase() : 'invalid';
+  return explicit ?? 'invalid';
 }
 
 /**

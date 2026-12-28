@@ -83,6 +83,33 @@ test.describe('Docs site', () => {
     await assertNoDocsFailures(failures);
   });
 
+  test('a repeated glossary link restores the filtered term and keyboard focus', { tag: '@functional' }, async ({ page }) => {
+    await page.goto('/docs?doc=glossary#jurisdiction');
+    const target = page.locator('#jurisdiction .term-name');
+    await expect(target).toBeFocused();
+    const search = page.getByTestId('glossary-search');
+    await search.fill('blockchain');
+    await expect(page.locator('.term-name').first()).toHaveText('Jurisdiction');
+    await search.fill('DAO');
+    await expect(page.locator('.term-name').first()).toHaveText('Entity');
+    await search.fill('payment channels');
+    await expect(page.locator('.term-name').first()).toHaveText('Account');
+    await search.fill('no-matching-term');
+    await expect(target).toHaveCount(0);
+    await page.locator('.glossary-lead a[href="#jurisdiction"]').click();
+    await expect(search).toHaveValue('');
+    await expect(target).toBeFocused();
+    await expect(target).toBeInViewport();
+    await search.fill('no-matching-term');
+    const fromTable = page.getByTestId('docs-article').locator('a[href="#jurisdiction"]').first();
+    await fromTable.press('Enter');
+    await expect(target).toBeFocused();
+    await page.getByRole('link', { name: 'Reference tables', exact: true }).press('Enter');
+    await expect(page.getByTestId('docs-article').locator('h2').first()).toBeFocused();
+    await page.goBack();
+    await expect(target).toBeFocused();
+  });
+
   test('mobile docs navigation stays usable', { tag: '@functional' }, async ({ browser }, testInfo) => {
     const context: BrowserContext = await browser.newContext({
       ...devices['iPhone 15 Pro'],

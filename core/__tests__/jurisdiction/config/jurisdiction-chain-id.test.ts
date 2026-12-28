@@ -7,7 +7,7 @@ import type { JurisdictionConfig } from '../../../entity/types';
 import { XLN_EXTENSION_ORIGIN, XLN_MOBILE_ORIGIN } from '../../../support/site-origin';
 import { isRpcTransportUnavailable, RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
 import {
-  DEV_CHAIN_IDS, VALUELESS_CHAIN_IDS, XLNC_CHAIN_ID, XLNC_MAINNET_CHAIN_ID, isXlncKindChainId,
+  catalogStatus, DEV_CHAIN_IDS, VALUELESS_CHAIN_IDS, XLNC_CHAIN_ID, XLNC_MAINNET_CHAIN_ID, isXlncKindChainId,
 } from '../../../jurisdiction/adapter/chain-ids';
 import {
   XLNC_OBSERVER_RPC, XLNC_PUBLIC_RPC, assertXlncObserverStatus, requireXlncRpc, stoppedXlncObserverStatus,
@@ -24,6 +24,17 @@ const jurisdiction = (chainId: number | undefined): JurisdictionConfig => ({
 });
 
 describe('jurisdiction chain identity', () => {
+  test('the network identity is required for activation even when the status is omitted', () => {
+    expect(catalogStatus(2050, undefined)).toBe('pending');
+    expect(catalogStatus(2050, ' ACTIVE ')).toBe('active');
+    expect(catalogStatus(1, undefined)).toBe('active');
+    for (const invalid of [undefined, '2050', 0, -1, 1.5]) {
+      expect(catalogStatus(invalid, undefined)).toBe('invalid');
+      expect(catalogStatus(invalid, 'active')).toBe('invalid');
+      expect(catalogStatus(invalid, 'disabled')).toBe('disabled');
+    }
+  });
+
   test('XLNC mainnet has its own chain identity and no test privileges', () => {
     expect(XLNC_MAINNET_CHAIN_ID).toBe(2050);
     expect(XLNC_CHAIN_ID).toBe(391337);

@@ -2,7 +2,11 @@
 
 **[← Index](readme.md)** | **[Prev: RJEA Cascade](core/rjea-architecture.md)**
 
-Explore the terms used in the XLN wallet, the contracts and the software that runs them. Start with [Entity](#entity), [Account](#account) and [Jurisdiction](#jurisdiction).
+[JEA](#jea) is a unified superset of the financial roles of blockchains, DAOs and channels. XLN uses three names for those roles.
+
+- Blockchain → [Jurisdiction](#jurisdiction)
+- DAO → [Entity](#entity)
+- Two-party channel → [Account](#account)
 
 ## Terms
 
@@ -14,9 +18,17 @@ A signing policy with one authorized signer whose approval is sufficient. Losing
 
 ### Account
 
-A signed agreement between two parties that records balances, credit and conditions for their transfers. Either party can present the agreed state to the contracts if cooperation stops.
+A signed agreement between two Entities that tracks what each owes the other. A fully funded payment channel is the case with both credit limits set to zero. The same Account can support credit, several tokens and conditional payments.
 
-**Related** [Entity](#entity) · [Collateral](#collateral) · [Dispute](#dispute)
+**Examples** Payment channel · Two-party state channel · Correspondent banking
+
+**Related** [Entity](#entity) · [Collateral](#collateral) · [Credit limit](#credit-limit) · [Dispute](#dispute) · [JEA](#jea)
+
+### Account frame
+
+A group of changes to one bilateral agreement at a particular step. Both parties sign the agreed update. Later they can use that signed state to establish what they owe.
+
+**Related** [Account](#account) · [Frame](#frame) · [ACK](#ack) · [Off-chain](#off-chain)
 
 ### Account proposal work
 
@@ -114,6 +126,12 @@ An offer to buy the base token at a stated price. The highest bid is the best pr
 
 **Related** [Ask](#ask) · [Order book](#order-book) · [Base token](#base-token)
 
+### Bilateral netting
+
+Two parties offset what they owe in the same token. If one owes 70 and the other owes 50, they can settle the difference of 20 in a single direction.
+
+**Related** [Account](#account) · [Net balance](#net-balance) · [Settlement](#settlement)
+
 ### Block
 
 A numbered step in a Jurisdiction's history that records an ordered group of transactions. One transaction can carry several XLN operations in a J-batch.
@@ -146,15 +164,17 @@ A block's position in a chain, starting at zero for the genesis block. XLN uses 
 
 ### Board
 
-The signing rules for an Entity, including whose approvals count and the weight each approval carries. A board can require several people to agree before funds move.
+An Entity’s rule for deciding whose approvals count and how much each is worth. A two-of-three multisig wallet is one example. Another Board might give one director twice the voting weight of another.
 
-**Related** [Hanko](#hanko) · [Quorum](#quorum) · [Signer](#signer)
+**Examples** Multisig · Signing policy
+
+**Related** [Hanko](#hanko) · [Quorum](#quorum) · [Signer](#signer) · [Governance](#governance)
 
 ### Book
 
 The records and rules a party uses to coordinate actions across several Accounts. For example, an exchange can match orders from different customers while keeping their individual balances separate.
 
-**Related** [Paybook](#paybook) · [Order book](#order-book) · [Lendbook](#lendbook)
+**Related** [Paybook](#paybook) · [Order book](#order-book) · [Lendbook](#lendbook) · [Clearing](#clearing)
 
 ### C2R
 
@@ -192,9 +212,17 @@ The contract component that calculates the effect of a condition when an agreeme
 
 **Related** [Clause](#clause) · [Court](#court) · [ProofBody](#proofbody)
 
+### Clearing
+
+The process of working out who owes what before funds move. A clearinghouse can act as one Entity with a separate Account for each member.
+
+**Related** [Bilateral netting](#bilateral-netting) · [Entity](#entity) · [Settlement](#settlement)
+
 ### Collateral
 
-Tokens locked on a network to back the amounts owed under an Account. If the two parties have locked 100 tokens together, their secured shares divide those 100 tokens.
+Tokens locked in a Jurisdiction for one Account. They serve an escrow function. With 100 tokens locked, the parties’ secured shares always add up to 100. Any further credit depends on the borrower’s ability to repay.
+
+**Examples** Escrow · Initial margin
 
 **Related** [Secured balance](#secured-balance) · [R2C](#r2c) · [C2R](#c2r)
 
@@ -242,9 +270,11 @@ The part of the contract system that resolves a disagreement using signed Accoun
 
 ### Credit limit
 
-The largest unsecured amount one party agrees the other may owe in a particular token. Giving a limit of 50 lets the other party borrow up to 50 under that agreement.
+The largest unsecured amount one party agrees the other may owe in a particular token. A bank granting an overdraft of 50 lets its customer borrow up to 50. Cutting that limit affects new borrowing. It leaves existing debt in place.
 
-**Related** [Unsecured balance](#unsecured-balance) · [Receive capacity](#receive-capacity) · [Delta](#delta)
+**Examples** Overdraft · Credit line
+
+**Related** [Exposure](#exposure) · [Unsecured balance](#unsecured-balance) · [Reserve–credit bound](#reservecredit-bound)
 
 ### Crontab
 
@@ -269,6 +299,12 @@ The arrangement that determines who has the authority to move an asset. A custod
 A single hash summarizing the deployments, observed blocks and available state roots in the daily record from xln.finance. The planned XLNC startup compares that record with the local network settings.
 
 **Related** [Checkpoint](#checkpoint) · [State root](#state-root) · [XLNC](#xlnc)
+
+### Default
+
+A failure to pay an obligation when it is due. Locked funds can cover part of the amount. The lender still bears the risk that the borrower cannot repay the rest.
+
+**Related** [Collateral](#collateral) · [Exposure](#exposure) · [Enforceable debt](#enforceable-debt)
 
 ### Delta
 
@@ -304,7 +340,7 @@ A payment between two Entities that already share an Account. The parties update
 
 A request for the contracts to enforce a signed agreement when the parties cannot settle together. The other party has a limited time to respond with evidence.
 
-**Related** [Court](#court) · [Counter-dispute](#counter-dispute) · [Watchtower](#watchtower)
+**Related** [Court](#court) · [Counter-dispute](#counter-dispute) · [Watchtower](#watchtower) · [Unilateral exit](#unilateral-exit)
 
 ### Dispute window
 
@@ -330,11 +366,19 @@ The shortfall recorded when collateral and the debtor’s available reserve cann
 
 **Related** [Reserve](#reserve) · [Outstanding debt](#outstanding-debt) · [Court](#court)
 
+### Enforcement
+
+Applying the rules of a signed agreement when the parties stop cooperating. For example, either party can ask the Court to decide how to distribute the tokens locked for their Account.
+
+**Related** [Jurisdiction](#jurisdiction) · [Dispute](#dispute) · [Court](#court)
+
 ### Entity
 
-A person or organization represented by an identity that can authorize actions, hold reserves and sign agreements. One wallet can manage several of these identities.
+A party that can hold reserves, authorize actions and enter agreements in its own name. A person can act alone. A decentralized autonomous organization (DAO) can act through a group whose approvals carry different weights. Both are Entities.
 
-**Related** [Account](#account) · [Hanko](#hanko) · [Wallet](#wallet)
+**Examples** DAO · Individual · Company · Clearinghouse
+
+**Related** [Account](#account) · [Board](#board) · [Hanko](#hanko) · [JEA](#jea)
 
 ### Entity ID
 
@@ -346,7 +390,7 @@ The identifier XLN uses for a party to a payment or agreement. It can identify a
 
 The contract that records registered identities and the rules for who may act on their behalf. It also records the shares associated with an organization.
 
-**Related** [Numbered Entity](#numbered-entity) · [Board](#board) · [Control shares](#control-shares)
+**Related** [Numbered Entity](#numbered-entity) · [Board](#board) · [Control shares](#control-shares) · [Jurisdiction identity](#jurisdiction-identity)
 
 ### ERC-20
 
@@ -365,6 +409,12 @@ The Ethereum Virtual Machine runs smart contracts on compatible networks. XLN us
 The sequence number of a transaction from one sending address on an EVM network. When replacing a pending transaction to offer a higher fee, XLN keeps the same sender, nonce and contract call.
 
 **Related** [EVM](#evm) · [Signer](#signer) · [Priority fee](#priority-fee)
+
+### Exposure
+
+The amount one party stands to lose if the other fails to pay. If a claim for 80 tokens has 60 tokens of backing, 20 tokens are exposed to the other party’s default.
+
+**Related** [Credit limit](#credit-limit) · [Collateral](#collateral) · [Default](#default)
 
 ### External balance
 
@@ -412,7 +462,7 @@ When the fee is enabled, the submitting Entity pays a fixed amount in a reserve 
 
 An ordered record of one step in a machine's history. A RuntimeFrame records the applied input, the resulting state hash and a digest of the outgoing messages.
 
-**Related** [Height](#height) · [Frame timestamp](#frame-timestamp) · [Output](#output)
+**Related** [Height](#height) · [Frame timestamp](#frame-timestamp) · [Output](#output) · [Account frame](#account-frame)
 
 ### Frame timestamp
 
@@ -450,9 +500,17 @@ The first block of a chain and the initial settings used to create it. The XLNC 
 
 **Related** [Chain ID](#chain-id) · [Block hash](#block-hash) · [Checkpoint](#checkpoint)
 
+### Governance
+
+The rules for choosing who can act for an organization and how those rules can change. A vote can propose a new Board. The change takes effect when the proposal is activated after the required delay.
+
+**Related** [Entity](#entity) · [Board](#board) · [Control shares](#control-shares)
+
 ### Hanko
 
-An approval record that proves an Entity authorized one particular action under its signing rules. It can combine signatures from several people or other Entities.
+A record showing that an Entity approved a particular action under its signing rules. It serves the role of a corporate seal and can combine approvals from people or other Entities.
+
+**Examples** Corporate seal · Board resolution
 
 **Related** [Board](#board) · [Quorum](#quorum) · [Signer](#signer)
 
@@ -540,6 +598,12 @@ A group of instructions a party submits to a Jurisdiction together. One submissi
 
 **Related** [Foundation fee](#foundation-fee) · [Settlement](#settlement) · [BatchScratch](#batchscratch)
 
+### JEA
+
+Jurisdiction, Entity and Account are the three financial roles in XLN. A Jurisdiction enforces agreements, an Entity authorizes actions and an Account records what two Entities agree to. For example, when two shops trade, each shop is an Entity. They sign the balance of their Account and can ask a Jurisdiction to settle it.
+
+**Related** [Jurisdiction](#jurisdiction) · [Entity](#entity) · [Account](#account) · [RJEA](#rjea)
+
 ### JEvent
 
 A Jurisdiction event decoded from a contract log and identified by its block number, block hash and transaction hash. An Entity can use it to apply a confirmed settlement.
@@ -560,9 +624,17 @@ The ordered frames after a particular checkpoint. A recovery bundle identifies t
 
 ### Jurisdiction
 
-A network together with the XLN contracts that hold funds, register parties and settle disagreements. Choosing one determines which contracts can enforce a payment.
+The system that holds reserves, settles transfers and enforces signed agreements. A blockchain can host several Jurisdictions, each with its own settlement contracts. An interbank settlement system and a court perform parts of the same role.
 
-**Related** [Depository](#depository) · [Court](#court) · [EntityRegistry](#entityregistry)
+**Examples** Blockchain · Rollup · Interbank settlement system
+
+**Related** [Entity](#entity) · [Depository](#depository) · [Court](#court) · [Jurisdiction identity](#jurisdiction-identity) · [JEA](#jea) · [Enforcement](#enforcement)
+
+### Jurisdiction identity
+
+The chain ID and the address of the Depository together identify a settlement system in XLN. Two deployments on one blockchain can have different contracts and separate balances. Changing the RPC alone leaves the identity unchanged.
+
+**Related** [Jurisdiction](#jurisdiction) · [Chain ID](#chain-id) · [Depository](#depository) · [RPC](#rpc) · [On-chain](#on-chain)
 
 ### Late period
 
@@ -677,6 +749,18 @@ A link that fills in details of an existing Jurisdiction for someone else to rev
 An identity assigned a number by a specific registry contract. The same number in another registry can refer to a different organization.
 
 **Related** [Entity ID](#entity-id) · [EntityRegistry](#entityregistry) · [Foundation](#foundation)
+
+### Off-chain
+
+An update that the parties agree to without submitting a transaction to a blockchain. For example, two parties can sign a series of payments and submit only their final settlement.
+
+**Related** [Account frame](#account-frame) · [On-chain](#on-chain) · [Bilateral netting](#bilateral-netting)
+
+### On-chain
+
+An action that a blockchain records and executes. Moving tokens from an Entity’s reserve into collateral is one example. Each party can check the resulting transaction receipt.
+
+**Related** [Jurisdiction](#jurisdiction) · [Off-chain](#off-chain) · [Transaction receipt](#transaction-receipt)
 
 ### Operator
 
@@ -830,9 +914,9 @@ Reserve to reserve. The Depository moves tokens from one party’s reserve to an
 
 ### RCPAN
 
-Reserve–Credit Provable Account Network is the model behind an XLN Account. Two parties can update what they owe as long as the result stays within their collateral and agreed credit limits.
+Reserve–Credit Provable Account Network is the model behind an XLN Account. Collateral and credit limits determine how much new debt each party can take on for each token.
 
-**Related** [Reserve](#reserve) · [Credit limit](#credit-limit) · [Collateral](#collateral)
+**Related** [Reserve](#reserve) · [Credit limit](#credit-limit) · [Collateral](#collateral) · [Reserve–credit bound](#reservecredit-bound)
 
 ### Rebalance
 
@@ -894,6 +978,12 @@ Tokens a party holds in the Depository on a particular network. This balance can
 
 **Related** [Depository](#depository) · [External balance](#external-balance) · [Outstanding debt](#outstanding-debt)
 
+### Reserve–credit bound
+
+The range that limits new credit exposure for one token. Locked collateral covers the middle of the range. Each party can extend the range on one side by granting credit to the other. With both limits at zero, only collateral backs new payments. Parties can still repay or offset debt above a reduced limit.
+
+**Related** [RCPAN](#rcpan) · [Delta](#delta) · [Credit limit](#credit-limit) · [Collateral](#collateral)
+
 ### Resting order
 
 An order already on a hub's order book that is waiting for a matching trade. The open amount ties up capacity until the order fills or closes.
@@ -902,9 +992,9 @@ An order already on a hub's order book that is waiting for a matching trade. The
 
 ### RJEA
 
-The four parts of the XLN system are Runtime, Jurisdiction, Entity and Account. The Runtime runs the software, the Jurisdiction enforces agreements, an Entity makes decisions and an Account records what two parties owe.
+Runtime, Jurisdiction, Entity and Account describe how XLN runs. The Runtime stores data, schedules work and carries messages. The other three roles determine who can act, what the parties agree to and where they can enforce it.
 
-**Related** [Runtime](#runtime) · [Entity](#entity) · [Account](#account)
+**Related** [Runtime](#runtime) · [JEA](#jea) · [Frame](#frame)
 
 ### Route fee
 
@@ -934,7 +1024,7 @@ The component that reads blocks and events from a Jurisdiction through RPC. It c
 
 The local engine that runs Entity and Account replicas. It records each frame before sending messages or submitting work to a Jurisdiction.
 
-**Related** [Replica](#replica) · [Frame](#frame) · [WAL](#wal)
+**Related** [Replica](#replica) · [Frame](#frame) · [WAL](#wal) · [RJEA](#rjea)
 
 ### Saved block
 
@@ -976,7 +1066,7 @@ The total the payer needs to send through the first Account on a route. If the r
 
 A change agreed by both parties that makes their balance or collateral adjustment effective on the network. Many earlier payments can contribute to one settlement.
 
-**Related** [Account](#account) · [J-batch](#j-batch) · [Dispute](#dispute)
+**Related** [Account](#account) · [J-batch](#j-batch) · [Dispute](#dispute) · [Bilateral netting](#bilateral-netting)
 
 ### Signer
 
@@ -1106,9 +1196,15 @@ Short for transaction, a request to change one machine's state. An EntityTx can 
 
 ### UFT
 
-Unified Financial Theory is the vocabulary XLN uses to describe who can act, what two parties agree to and where they can enforce that agreement.
+Unified Financial Theory describes financial arrangements through the roles of a settlement system, an acting party and an agreement between two parties. XLN calls those roles Jurisdiction, Entity and Account.
 
-**Related** [Entity](#entity) · [Account](#account) · [Jurisdiction](#jurisdiction)
+**Related** [JEA](#jea) · [RCPAN](#rcpan) · [Settlement](#settlement)
+
+### Unilateral exit
+
+Either party can start a dispute to recover its share of the funds backing an Account if the other party stops cooperating. The party that opens the dispute must wait for a response. The other party can accept the initial proof immediately if it contains no conditional payments or pulls.
+
+**Related** [Account](#account) · [Dispute window](#dispute-window) · [Enforcement](#enforcement)
 
 ### Unlimited allowance
 
@@ -1144,7 +1240,7 @@ The write-ahead log, an ordered record of committed Runtime frames. After a rest
 
 The application you use to manage identities, inspect balances and authorize actions. It shows where funds are held and what each proposed transfer would change.
 
-**Related** [Entity](#entity) · [Account](#account) · [Signer](#signer)
+**Related** [Entity](#entity) · [Account](#account) · [Signer](#signer) · [JEA](#jea)
 
 ### Watcher cursor
 
@@ -1178,9 +1274,9 @@ The steps that carry a request from input to completion. A payment can span seve
 
 ### XLN
 
-A network where people and organizations sign changes to their shared financial accounts. They can settle the result or bring a disagreement to the contracts on a chosen network.
+A financial network where parties sign updates to their agreements. They can pay one another many times, then settle the difference or take a disagreement to the system that holds their funds.
 
-**Related** [Entity](#entity) · [Account](#account) · [Jurisdiction](#jurisdiction)
+**Related** [JEA](#jea) · [Runtime](#runtime) · [RCPAN](#rcpan)
 
 ### XLNC
 
@@ -1194,14 +1290,14 @@ XLN's reference EVM network for settlement and disputes. Its isolated test netwo
 
 | Traditional finance | Crypto / DeFi | UFT term | Definition |
 |---|---|---|---|
-| Central bank + RTGS + CSD + court | L1 blockchain / rollup | Jurisdiction (J) | Asset registry, custody, net settlement, and dispute court (`Depository`, `Court`, `EntityRegistry`, `ClauseEvaluator`) |
-| Individual, firm, bank, broker, CCP | EOA, multisig, DAO, pool | Entity (E) | Economic principal with internal authority (Hanko), J-reserves, risk policy, and Books |
+| Central bank + RTGS + CSD + court | L1 blockchain / rollup | [Jurisdiction](#jurisdiction) (J) | Asset registry, custody, net settlement, and dispute court (`Depository`, `Court`, `EntityRegistry`, `ClauseEvaluator`) |
+| Individual, firm, bank, broker, CCP | EOA, multisig, DAO, pool | [Entity](#entity) (E) | Economic principal with internal authority (Hanko), J-reserves, risk policy, and Books |
 | Corporate seal, board resolution | ECDSA signature, account abstraction | Hanko | Recursive weighted quorum witness proving an Entity authorized specific bytes ([hanko.md](architecture/hanko.md)) |
 | Directors / voting Class A / economic Class B | Governance token / LP share | Board / Control / Dividend | Executive quorum (`Board`), fixed-supply governance shares (`Control`), and fixed-supply economic shares (`Dividend`) ([contracts.md §3](architecture/contracts.md#3-corporate-governance-board-control-dividend)) |
-| Deposit, nostro/vostro, margin account | Payment/state channel, escrow | Account (A) | Bilateral signed contract between two Entities (`Left < Right`) governed by `−L_L ≤ Δ ≤ C + L_R` |
+| Deposit, nostro/vostro, margin account | Payment/state channel, escrow | [Account](#account) (A) | Bilateral signed contract between two Entities (`Left < Right`) governed by `−L_L ≤ Δ ≤ C + L_R` |
 | Central-bank reserve balance | Direct vault balance | J-Reserve | Direct asset balance in `Depository._reserves`, spendable net of `debtOutstanding` for that token |
 | Initial margin / two-party escrow | Locked channel collateral | Collateral ($C$) | Two-party custody locked in J backing the secured Account interval `[0, C]` |
-| Credit line, overdraft | *(absent in channels; opaque in CEXs)* | Credit Limit ($L_L, L_R$) | Maximum unsecured counterparty exposure accepted off-chain ($L_L$: Right lends to Left; $L_R$: Left lends to Right) |
+| Credit line, overdraft | Zero in a fully funded payment channel | Credit Limit ($L_L, L_R$) | Maximum unsecured counterparty exposure accepted off-chain ($L_L$: Right lends to Left; $L_R$: Left lends to Right) |
 | Judgment lien / bankruptcy claim | *(socialized loss / slashing)* | Enforceable Debt | Unpaid same-token shortfall recorded in `Depository._debts` FIFO queue and swept before subsequent outflows |
 | Contract covenant, letter of credit, repo | "Smart contract", HTLC | Clause | Stateless conditional $\Delta$ term inside an Account, evaluated by `ClauseEvaluator.sol` only on dispute |
 | Core banking engine, matching book | Router, AMM pool, lending pool | Book | Entity-owned Paybook, Orderbook, or Lendbook coordinating Clauses across Accounts |

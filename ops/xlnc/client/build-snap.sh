@@ -5,7 +5,8 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 jdk="${JAVA_HOME:?Set JAVA_HOME to JDK 21.0.11}/bin"
 [[ $("$jdk/javac" -version) == "javac 21.0.11" ]] || { echo 'XLNC SNAP requires JDK 21.0.11' >&2; exit 1; }
-module="$2/besu-ethereum-eth-25.9.0.jar"
+lib=$(cd "$2" && pwd)
+module="$lib/besu-ethereum-eth-25.9.0.jar"
 work=$3
 name=org/hyperledger/besu/ethereum/eth/sync/SavePreMergeHeadersStep
 entry="$name.class"
@@ -13,8 +14,8 @@ mkdir "$work"
 work=$(cd "$work" && pwd)
 mkdir "$work/classes" "$work/before" "$work/after"
 tar -xzOf "$1" "besu-25.9.0/ethereum/eth/src/main/java/$name.java" > "$work/SavePreMergeHeadersStep.java"
-(cd "$work" && git apply "$here/snap.patch")
-"$jdk/javac" -proc:none -g:none --release 21 -cp "$2/*" -d "$work/classes" "$work/SavePreMergeHeadersStep.java"
+(cd "$work" && GIT_CEILING_DIRECTORIES="$(dirname "$work")" git apply "$here/snap.patch")
+"$jdk/javac" -proc:none -g:none --release 21 -cp "$lib/*" -d "$work/classes" "$work/SavePreMergeHeadersStep.java"
 
 # Keep the original manifest and every other entry. Never load a shadow class from a second JAR.
 cp "$module" "$work/new.jar"
