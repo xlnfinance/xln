@@ -119,10 +119,13 @@ test('webp images, mp3 audio, and web manifests keep canonical MIME types', asyn
 test('another origin may read the release record and the public documents, not the wallet', async () => {
   const root = mkdtempSync(join(tmpdir(), 'xln-public-files-')); roots.push(root);
   mkdirSync(join(root, 'docs-catalog'));
-  for (const name of ['release.json', 'docs-catalog/manifest.json', 'index.html']) writeFileSync(join(root, name), '{}');
+  mkdirSync(join(root, 'recordings'));
+  for (const name of ['release.json', 'docs-catalog/manifest.json', 'recordings/index.json', 'recordings/ahb.xln', 'index.html']) writeFileSync(join(root, name), '{}');
   const allowed = async (path: string) =>
     (await serveStaticApp(new Request('http://localhost:8080' + path), path, root, root))?.headers.get('access-control-allow-origin');
   expect(await allowed('/ui/release.json')).toBe('*');
   expect(await allowed('/docs-catalog/manifest.json')).toBe('*');
+  expect(await allowed('/recordings/index.json')).toBe('*');
+  expect(await allowed('/recordings/ahb.xln')).toBe('*');
   expect(await allowed('/ui/')).toBeNull();
 });

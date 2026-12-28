@@ -32,13 +32,13 @@ test('adds exactly the canonical wallet include without changing TLS, API, relay
   expect(configureWalletNginx(configured, fragment)).toBe(configured);
 });
 
-test('the recordings that /qa reads come from the server, not from the page that answers every unknown address', () => {
+test.each(['qa-evidence', 'docs-catalog', 'recordings'])('serve /%s files through Runtime with their original headers', folder => {
   const routes = readFileSync(join(import.meta.dir, 'nginx-wallet.conf'), 'utf8');
-  expect(routes).toContain('location ^~ /qa-evidence/ {\n    proxy_pass http://127.0.0.1:8080;');
+  expect(routes).toContain(`location ^~ /${folder}/ {\n    proxy_pass http://127.0.0.1:8080;`);
 });
 
 test('rejects a competing wallet or worker owner instead of adding duplicate locations', () => {
-  for (const route of ['location /ui/', 'location = /ui', 'location ^~ /ui/', 'location = /ui2', 'location ^~ /ui2/', 'location ^~ /qa-evidence/', 'location = /account-worker.js']) {
+  for (const route of ['location /ui/', 'location = /ui', 'location ^~ /ui/', 'location = /ui2', 'location ^~ /ui2/', 'location ^~ /qa-evidence/', 'location ^~ /recordings/', 'location ^~ /docs-catalog/', 'location = /account-worker.js']) {
     const competing = site.replace('    location = /app', `    ${route} { return 404; }\n    location = /app`);
     expect(() => configureWalletNginx(competing, fragment)).toThrow('NGINX_WALLET_CONFLICTING_ROUTE');
   }
