@@ -170,13 +170,18 @@ test('a J-batch that waits here is never called sent', async () => {
 
 test('the Foundation quote shows exact net amounts only on its own draft', async () => {
   installBrowser();
-  const { currentFoundationFee, feeReserveWarning, FoundationFee } = await import('./PendingBatch');
+  const { currentFoundationFee, currentReserveIssue, feeReserveWarning, FoundationFee } = await import('./PendingBatch');
   const beforeSend: Pick<JGasCheck, 'foundationFee' | 'sentFoundationFee'> = {
     foundationFee: { entityId: 'payer', height: 10, estimate: null },
   };
   expect(currentFoundationFee(beforeSend.sentFoundationFee, 'payer', 11)).toBe('pending');
   expect(currentFoundationFee(beforeSend.foundationFee, 'payer', 11)).toBe('pending');
   expect(currentFoundationFee({ entityId: 'payer', height: 9, estimate: null }, 'payer', 9)).toBeNull();
+  const freeButBlocked = { entityId: 'payer', height: 9, estimate: null, reserveIssue: 'active-debt' as const };
+  expect(feeReserveWarning(null, currentReserveIssue(freeButBlocked, 'payer', 9))).toContain('unpaid debt');
+  expect(feeReserveWarning('unavailable', currentReserveIssue({ ...freeButBlocked, reserveIssue: 'reserve' }, 'payer', 9))).toContain('revert');
+  expect(feeReserveWarning(null, currentReserveIssue(freeButBlocked, 'other', 9))).toBeNull();
+  expect(feeReserveWarning(null, currentReserveIssue(freeButBlocked, 'payer', 10))).toBeNull();
   const catalog = [
     { tokenId: asTokenId(1), symbol: 'USDC', name: 'USD Coin', decimals: asTokenDecimals(6) },
     { tokenId: asTokenId(3), symbol: 'USDT', name: 'Tether USD', decimals: asTokenDecimals(6) },
@@ -191,9 +196,14 @@ test('the Foundation quote shows exact net amounts only on its own draft', async
   const html = renderToStaticMarkup(<FoundationFee catalog={catalog} fee={currentFoundationFee(quote, 'payer', 9)} />);
   expect(html).toContain('0.010001 USDC');
   expect(html).toContain('1.00 USDT');
-  const changing = renderToStaticMarkup(<FoundationFee catalog={catalog} fee={{
-    ...estimate, tokenId: 0, amount: 0n, upcoming: { tokenId: 3, amount: 21_000n, effectiveAtMs: Date.parse('2030-01-01T12:34:59Z') },
-  }} />);
+  const scheduled = {
+    ...estimate, tokenId: 0, amount: 0n,
+    upcoming: { tokenId: 3, amount: 21_000n, effectiveAtMs: Date.parse('2030-01-01T12:34:59Z'), insufficient: true },
+  };
+  const changing = renderToStaticMarkup(<FoundationFee catalog={catalog} fee={scheduled} />);
+  expect(changing).toContain('cannot cover the scheduled fee');
+  expect(feeReserveWarning(scheduled)).toBeNull();
+  expect(html).not.toContain('cannot cover the scheduled fee');
   expect(changing).toContain('0.021 USDT');
   expect(changing).toContain('2030-01-01 12:34:59 UTC');
   expect(changing).not.toContain('token #0');

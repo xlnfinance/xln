@@ -93,8 +93,15 @@ export function batchItems(batch: JBatch, { entityId: self, names, accounts }: P
 export const batchWords = (...batch: Parameters<typeof batchItems>): string =>
 	batchItems(...batch).map(({ act, how, notes }) => `${act} ${how}${notes.length > 0 ? ` (${notes.join(' ')})` : ''}`).join('; ');
 
-export const currentFoundationFee = (quote: JGasCheck['foundationFee'], entity: string, height: number | undefined) =>
-	quote && quote.entityId === entity && quote.height === height ? quote.estimate : 'pending';
+const matchingQuote = (quote: JGasCheck['foundationFee'], entity: string, height: number | undefined) =>
+	quote && quote.entityId === entity && quote.height === height ? quote : undefined;
+
+export function currentFoundationFee(...args: Parameters<typeof matchingQuote>) {
+	const quote = matchingQuote(...args);
+	return quote ? quote.estimate : 'pending' as const;
+}
+
+export const currentReserveIssue = (...args: Parameters<typeof matchingQuote>) => matchingQuote(...args)?.reserveIssue;
 
 /** A busy Entity can advance before every RPC completes. Stop waiting after one RPC budget.
  * A stale result never authorizes a price. The signer sees an explicit unconfirmed-fee action. */
@@ -114,11 +121,15 @@ function useFoundationQuote(
 	return pending && expired === activeKey ? 'unavailable' as const : fee;
 }
 
-export function feeReserveWarning(fee: ReturnType<typeof currentFoundationFee>): string | null {
-	if (!fee || typeof fee !== 'object') return null;
-	if (fee.blocked === 'active-debt') return 'An unpaid debt blocks this transfer. Check all tokens and settle the remaining debts before signing.';
-	if (fee.blocked) return 'Check the reserve operations before signing. This batch would revert.';
-	return fee.insufficient ? 'Your available Reserve after these operations cannot cover the Foundation fee.' : null;
+export function feeReserveWarning(
+	fee: ReturnType<typeof currentFoundationFee>,
+	localIssue?: ReturnType<typeof currentReserveIssue>,
+): string | null {
+	const price = fee && typeof fee === 'object' ? fee : null;
+	const issue = localIssue ?? price?.blocked;
+	if (issue === 'active-debt') return 'An unpaid debt blocks this transfer. Check all tokens and settle the remaining debts before signing.';
+	if (issue) return 'Check the reserve operations before signing. This batch would revert.';
+	return price?.insufficient ? 'Your available Reserve after these operations cannot cover the Foundation fee.' : null;
 }
 
 export function FoundationFee({ fee, catalog }: { fee: ReturnType<typeof currentFoundationFee>; catalog: readonly TokenCatalogEntry[] }) {
@@ -134,6 +145,9 @@ export function FoundationFee({ fee, catalog }: { fee: ReturnType<typeof current
 			<p>Estimated Foundation fee from your Reserve · {fee.amount ? money(fee.tokenId, fee.amount) : '0'}</p>
 			{fee.upcoming ? (
 				<p role="status">For batches confirmed from {new Date(fee.upcoming.effectiveAtMs).toISOString().slice(0, 19).replace('T', ' ')} UTC, the estimated total is {fee.upcoming.amount ? money(fee.upcoming.tokenId, fee.upcoming.amount) : '0'}.</p>
+			) : null}
+			{fee.upcoming?.insufficient ? (
+				<p role="alert" className="note issue">Your Reserve cannot cover the scheduled fee. If the batch confirms after the change, it may fail.</p>
 			) : null}
 			{fee.changes.map(({ tokenId, delta }) => (
 				<p key={tokenId}>Net Reserve change including the fee · {delta > 0n ? '+' : ''}{money(tokenId, delta)}</p>
@@ -346,9 +360,9 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 	const speedUpCost = feeRead.data ? formatFee(BigInt(feeRead.data.ceilingFeeWei), nativeGasAsset(chainId)) : '';
 	const gasNow = gasRead.data;
 	const returnsToDraft = Boolean(sentBatch?.feeOverrides && !hasDisputeSteps(sentBatch.batch));
-	const sentWarning = feeReserveWarning(sentFee);
+	const sentWarning = feeReserveWarning(sentFee, currentReserveIssue(gasNow?.sentFoundationFee, wallet.entityId, height));
 	const warning = mode === 'draft'
-		? reserveWarning(reservePreview(wallet)) ?? feeReserveWarning(foundation)
+		? reserveWarning(reservePreview(wallet)) ?? feeReserveWarning(foundation, currentReserveIssue(gasNow?.foundationFee, wallet.entityId, height))
 		: null;
 	const price = sentCount === 0 ? gasNow?.price ?? null : null;
 	const fee = price && gasFee(price, pick);

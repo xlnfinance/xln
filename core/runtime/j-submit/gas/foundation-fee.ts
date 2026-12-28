@@ -20,6 +20,7 @@ type Draft = {
   entityId: string;
   height: number;
   charges: number;
+  exempt?: boolean;
   maxFeeByToken: Map<number, bigint>;
   blocked?: 'active-debt' | 'reserve';
   reserveChanges: Map<number, bigint>;
@@ -53,13 +54,16 @@ export const foundationDraft = (
   batch = state.jBatchState?.batch,
 ): Draft | null => {
   const { entityId, height } = state;
-  if (!batch || entityId === FOUNDATION || feeOperations(batch) === 0) return null;
-  const calls = feeOperations(batch) < MIN_BATCH_FEE_OPS ? [] : ordinaryCalls(batch);
-  const charges = calls.filter(chargeable).length;
+  if (!batch) return null;
+  const rows = feeOperations(batch);
+  if (!rows && !batch.reserveToExternalToken.length) return null;
+  const exempt = entityId === FOUNDATION || !rows;
+  // Every call must settle its own reserve deficit, including calls below the fee threshold.
+  const calls = ordinaryCalls(batch);
+  const charges = exempt ? 0 : calls.filter(chargeable).length;
   const maxFeeByToken = new Map<number, bigint>();
   const reserveChanges = new Map<number, bigint>();
-  const draft = { entityId, height, charges, maxFeeByToken, reserveChanges };
-  if (!charges) return draft;
+  const draft = { entityId, height, charges, exempt, maxFeeByToken, reserveChanges };
 
   // At each boundary, the sum of fees due so far must fit the remaining spendable reserve.
   // Tokens absent at the first charge can never be used, even if credited later.
@@ -67,6 +71,7 @@ export const foundationDraft = (
   const result = simulateReserveSequence(
     entityId, state.reserves, calls, getOpenOutgoingDebtTotals(state.outDebtsByToken), state.outDebtsByToken,
     undefined, (call, { reservesByToken, outgoingDebtByToken }) => {
+      if (!charges) return;
       if (chargeable(call)) {
         due++;
         if (due === 1n) {
@@ -81,6 +86,8 @@ export const foundationDraft = (
   );
   const issue = result.issues[0];
   if (issue) return { ...draft, blocked: issue.blockedByActiveDebt ? 'active-debt' : 'reserve' };
+  if (exempt) return null;
+  if (!charges) return draft;
   for (const id of new Set([...state.reserves.keys(), ...result.reservesByToken.keys()])) {
     const delta = (result.reservesByToken.get(id) ?? 0n) - (state.reserves.get(id) ?? 0n);
     if (delta) reserveChanges.set(id, delta);
@@ -94,15 +101,17 @@ export const estimateFoundationFee = (draft: Draft, config: FeeSchedule, blockTi
   const tokenId = Number(pending ? config.pendingTokenId : config.feeTokenId);
   const unitFee = pending ? config.pendingAmount : config.feeAmount;
   const amount = BigInt(draft.charges) * unitFee;
+  const cannotCover = (id: number, fee: bigint) => !draft.blocked && (draft.maxFeeByToken.get(id) ?? 0n) < fee;
   const upcoming = config.effectiveAt > blockTime && draft.charges > 0 ? {
     tokenId: Number(config.pendingTokenId),
     amount: BigInt(draft.charges) * config.pendingAmount,
     effectiveAtMs: Number(config.effectiveAt) * 1_000,
+    insufficient: cannotCover(Number(config.pendingTokenId), config.pendingAmount),
   } : undefined;
   if (!amount && !upcoming) return null;
   const changes = new Map(draft.reserveChanges);
   if (amount && !draft.blocked) changes.set(tokenId, (changes.get(tokenId) ?? 0n) - amount);
-  const insufficient = !draft.blocked && (draft.maxFeeByToken.get(tokenId) ?? 0n) < unitFee;
+  const insufficient = cannotCover(tokenId, unitFee);
   return { tokenId, amount, insufficient, ...(draft.blocked ? { blocked: draft.blocked } : {}), ...(upcoming ? { upcoming } : {}), changes: Array.from(changes, ([id, delta]) => ({ tokenId: id, delta })) };
 };
 

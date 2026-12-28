@@ -26,6 +26,8 @@ type FoundationQuote = {
   entityId: string;
   height: number;
   estimate: Awaited<ReturnType<typeof readFoundationFee>>;
+  /** A local failure is conclusive even when the network cannot quote its fee. */
+  reserveIssue?: 'active-debt' | 'reserve';
 };
 
 /** What a person has to know before signing chain work, and why signed work does not arrive. Amounts are in wei, on TRON in sun. */
@@ -197,14 +199,16 @@ export const readGasCheck = async (
     projection: CommittedGasFacts['draft'], identity: CommittedGasFacts['draftIdentity'],
   ): Promise<FoundationQuote | undefined> => {
     if (!projection) return identity ? { ...identity, estimate: null } : undefined;
-    const { entityId, height } = projection;
+    const { entityId, height, blocked } = projection;
+    const local = { entityId, height, ...(blocked ? { reserveIssue: blocked } : {}) };
+    if (projection.exempt) return { ...local, estimate: null };
     if (adapter) {
       // A zero charge is a valid answer. A late or failed RPC leaves the charge unknown.
       const answer = await withinAnswerTime(readFoundationFee(adapter, projection).then(estimate => ({ estimate })))
         .catch(() => null);
-      if (answer) return { entityId, height, estimate: answer.estimate };
+      if (answer) return { ...local, estimate: answer.estimate };
     }
-    return { entityId, height, estimate: 'unavailable' };
+    return { ...local, estimate: 'unavailable' };
   };
   const gas = async (): Promise<JGasCheck> => {
     if (!adapter) return { ...unknown, chainError: 'J_GAS_NETWORK_NOT_CONNECTED' };

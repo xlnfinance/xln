@@ -95,6 +95,8 @@ const payment: Say = (tx, words) => {
 	}
 };
 
+const foundationWarning = 'Each batch of six or more fee-bearing operations may incur a Foundation fee from our reserve. The amount is unconfirmed for this vote.';
+
 const reserve: Say = (tx, { here, money, name, payee, prepared }) => {
 	switch (tx.type) {
 		case 'r2c': {
@@ -115,11 +117,15 @@ const reserve: Say = (tx, { here, money, name, payee, prepared }) => {
 		case 'mintReserves':
 			return `Create ${money(tx.data.tokenId, tx.data.amount)} of test money in our reserve on ${here}.`;
 		case 'j_broadcast':
-			return `Send the prepared transactions to ${here}${prepared ? `: ${prepared}` : ''}. Each batch of six or more fee-bearing operations may incur a Foundation fee from our reserve. The amount is unconfirmed for this vote.`;
+			return `Send the prepared transactions to ${here}${prepared ? `: ${prepared}` : ''}. ${foundationWarning}`;
 		case 'j_rebroadcast':
 			return `Send our last transaction to ${here} again${tx.data.gasBumpBps ? ` with a Jurisdiction fee that is ${percentOf(tx.data.gasBumpBps)} higher` : ''}.`;
-		case 'j_abort_sent_batch':
-			return `Stop waiting for our last transaction on ${here}${tx.data.requeueToCurrent ? ' and prepare it again' : ''}.${note(tx.data.reason)}`;
+		case 'j_abort_sent_batch': {
+			const retry = tx.data.requeueToCurrent !== false
+				? ` The wallet may send these operations again automatically. ${foundationWarning}`
+				: '';
+			return `Stop waiting for our last transaction on ${here}.${retry}${note(tx.data.reason)}`;
+		}
 		case 'j_clear_batch':
 			return `Throw away the prepared transactions that were not sent${prepared ? `: ${prepared}` : ''}.`;
 		default:

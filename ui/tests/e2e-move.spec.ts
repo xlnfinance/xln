@@ -154,8 +154,26 @@ test(`Move ${isLeft ? 'LEFT' : 'RIGHT'} refuses an unfunded reserve, then conser
   await page.getByTestId('move-amount').fill('100');
   await expect(page.getByTestId('move-draft')).toBeEnabled();
   await page.getByTestId('move-draft').click();
-  // The J-batch is a dark card on every page: what is white on it reads, and the accent of a light page does not.
-  await expect(page.getByTestId('gas-own')).toHaveCSS('color', 'rgb(255, 255, 255)');
+  // The batch follows the wallet theme. Measure the actual text against the card it sits on.
+  const gasAction = page.getByTestId('gas-own');
+  await expect(gasAction).toBeVisible();
+  const contrast = await gasAction.evaluate(button => {
+    const card = button.closest('section.batch');
+    if (!card) throw new Error('Gas action must belong to a batch');
+    const luminance = (color: string) => {
+      const rgb = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(color);
+      if (!rgb) throw new Error('Expected opaque batch colors, got ' + color);
+      const linear = (channel: string) => {
+        const value = Number(channel) / 255;
+        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * linear(rgb[1]!) + 0.7152 * linear(rgb[2]!) + 0.0722 * linear(rgb[3]!);
+    };
+    const text = luminance(getComputedStyle(button).color);
+    const background = luminance(getComputedStyle(card).backgroundColor);
+    return (Math.max(text, background) + 0.05) / (Math.min(text, background) + 0.05);
+  });
+  expect(contrast).toBeGreaterThanOrEqual(4.5);
   await signBatch(page);
   await page.getByTestId('nav-home').locator('visible=true').first().click();
   await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 15_000 });

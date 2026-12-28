@@ -2,7 +2,17 @@ import { expect, test } from 'bun:test';
 import { nextBroadcast } from '../../../entity/tx/handlers/j-batch/j-broadcast';
 import { createEmptyBatch, initJBatch, J_BATCH_CONTRACT_LIMITS, type JBatch } from '../../../jurisdiction/machine/batch';
 import { createJAdapter } from '../../../jurisdiction/adapter';
+import type { JAdapter } from '../../../jurisdiction/adapter/types';
+import { readGasCheck } from '../../../runtime/j-submit/gas/gas-check';
 import { estimateFoundationFee, foundationDraft, readFoundationFee } from '../../../runtime/j-submit/gas/foundation-fee';
+
+type Projection = ReturnType<typeof foundationDraft>;
+const gasFor = (draft: Projection, adapter?: JAdapter, sentDraft: Projection = null) =>
+  readGasCheck({
+    adapter, signerId: '0x' + '11'.repeat(20), leads: true, signerPays: true, gasUnits: [], wires: null,
+    draft, sentDraft, draftIdentity: null, sentIdentity: null,
+    failure: null, deadline: null, failedReveals: [], awaitedEnds: [],
+  });
 
 const entity = (id: number) => '0x' + id.toString(16).padStart(64, '0');
 const first = entity(1);
@@ -83,6 +93,7 @@ test('a fee activates on block time, keeping reserve deltas in their own tokens'
   };
   const config = { feeTokenId: 1n, feeAmount: 10_000n, pendingTokenId: 2n, pendingAmount: 11n, effectiveAt: 500n };
   expect(estimateFoundationFee(draft, config, 499n)?.insufficient).toBe(true);
+  expect(estimateFoundationFee(draft, config, 499n)?.upcoming?.insufficient).toBe(false);
   expect(estimateFoundationFee(draft, config, 500n)?.insufficient).toBe(false);
   expect(estimateFoundationFee(draft, config, 499n)?.changes).toEqual([{ tokenId: 1, delta: -110_000n }]);
   expect(estimateFoundationFee(draft, config, 500n)?.changes).toEqual([
@@ -131,20 +142,76 @@ test('a later collateral release cannot pay a fee owed in an earlier call', () =
   expect(quote(10n)).toMatchObject({ amount: 10n, insufficient: false });
 });
 
-test('a debt in another token blocks the operation before the fee and changes no reserves', () => {
+test('a debt in another token blocks the operation before the fee and changes no reserves', async () => {
   const debt = {
     tokenId: 2, debtId: 'd1', debtor: payer, creditor: first, counterparty: first, direction: 'out',
     createdAmount: 1n, paidAmount: 0n, remainingAmount: 1n, status: 'open',
     createdDebtIndex: 0, currentDebtIndex: 0, createdAtBlock: 1, createdSeq: 1n, createdTxHash: entity(40),
     lastUpdatedBlock: 1, lastUpdatedTxHash: entity(40), lastEventType: 'DebtCreated',
   } as const;
-  const draft = foundationDraft({
+  const project = (count: number) => foundationDraft({
     entityId: payer, height: 11, reserves: new Map([[1, 500_000n]]),
     outDebtsByToken: new Map([[2, new Map([['d1', debt]])]]),
-    jBatchState: { ...initJBatch(), batch: draftWithTransfers(6) },
+    jBatchState: { ...initJBatch(), batch: draftWithTransfers(count) },
   })!;
+  const draft = project(6);
+  const { foundationFee, sentFoundationFee } = await gasFor(draft, undefined, project(1));
+  const expected = { entityId: payer, height: 11, estimate: 'unavailable', reserveIssue: 'active-debt' };
+  expect(foundationFee).toEqual(expected);
+  expect(sentFoundationFee).toEqual(expected);
   const config = { feeTokenId: 1n, feeAmount: 10n, pendingTokenId: 0n, pendingAmount: 0n, effectiveAt: 0n };
   expect(estimateFoundationFee(draft, config, 500n)).toMatchObject({
     blocked: 'active-debt', insufficient: false, changes: [],
   });
+});
+
+test('a future charge uses its own token and only blocks signing once active', () => {
+  const draft = foundationDraft({
+    entityId: payer, height: 3, reserves: new Map([[1, 500_000n], [2, 4n]]),
+    jBatchState: { ...initJBatch(), batch: draftWithTransfers(6) },
+  })!;
+  const config = { feeTokenId: 0n, feeAmount: 0n, pendingTokenId: 2n, pendingAmount: 5n, effectiveAt: 500n };
+  expect(estimateFoundationFee(draft, config, 499n)).toMatchObject({
+    amount: 0n, insufficient: false,
+    upcoming: { tokenId: 2, amount: 5n, effectiveAtMs: 500_000, insufficient: true },
+  });
+  expect(estimateFoundationFee(draft, config, 500n)).toMatchObject({ tokenId: 2, amount: 5n, insufficient: true });
+});
+
+test('a later release cannot cover an earlier transfer even with no fee or no RPC', async () => {
+  const adapter = await createJAdapter({ mode: 'browservm', chainId: 31337 });
+  try {
+    for (const count of [J_BATCH_CONTRACT_LIMITS.maxTotalOps, 5]) {
+      const batch = createEmptyBatch();
+      batch.externalTokenToReserve = Array.from({ length: J_BATCH_CONTRACT_LIMITS.maxTotalOps - count }, deposit);
+      batch.reserveToReserve = Array.from({ length: count }, (_, i) => ({
+        receivingEntity: entity(i + 10), tokenId: 2, amount: 1n,
+      }));
+      batch.collateralToReserve.push({ counterparty: entity(3), tokenId: 2, amount: 1n, nonce: 1, sig: '0x1234' });
+      const project = (amount: bigint) => foundationDraft({
+        entityId: payer, height: 3, reserves: new Map([[2, amount]]), jBatchState: { ...initJBatch(), batch },
+      });
+      const blocked = project(BigInt(count - 1));
+      expect(blocked?.charges).toBe(count === 5 ? 0 : 1);
+      const local = { entityId: payer, height: 3, reserveIssue: 'reserve' };
+      expect((await gasFor(blocked, adapter)).foundationFee).toEqual({ ...local, estimate: null });
+      expect((await gasFor(blocked)).foundationFee).toEqual({ ...local, estimate: 'unavailable' });
+      expect((await gasFor(project(BigInt(count)), adapter)).foundationFee).toEqual({
+        entityId: payer, height: 3, estimate: null,
+      });
+    }
+  } finally {
+    await adapter.close();
+  }
+});
+
+test('fee-exempt outflows still report local reserve issues without a network', async () => {
+  const withdrawal = createEmptyBatch();
+  withdrawal.reserveToExternalToken.push({ receivingEntity: first, tokenId: 1, amount: 1n });
+  const transfers = draftWithTransfers(6);
+  for (const op of transfers.reserveToReserve) op.receivingEntity = payer;
+  for (const [entityId, batch] of [[payer, withdrawal], [first, transfers]] as const) {
+    const draft = foundationDraft({ entityId, height: 3, reserves: new Map(), jBatchState: { ...initJBatch(), batch } });
+    expect((await gasFor(draft)).foundationFee).toEqual({ entityId, height: 3, estimate: null, reserveIssue: 'reserve' });
+  }
 });
