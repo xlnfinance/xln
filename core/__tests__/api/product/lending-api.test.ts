@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 
 import { handleLendingStateRequest } from '../../../node/api/server/entities/lending';
+import { decodeLendingState } from '../../../node/api/lending/wallet';
 import type { RuntimeReplica } from '../../../runtime/types';
 
 const entity = (byte: string): string => `0x${byte.repeat(32)}`;
@@ -31,6 +32,17 @@ describe('lending API boundary', () => {
     const body = await response.json();
     expect(body).toMatchObject({ success: true, hubEntityId: HUB, savings: [], loans: [] });
     expect(body.now).toBeGreaterThanOrEqual(askedAt);
+    expect(body).not.toHaveProperty('totals');
+    expect(decodeLendingState(body, { hubEntityId: HUB, tokenId: 1 }).totalsByToken).toEqual([
+      { tokenId: 1, savingsPrincipalAmount: 0n, loanPrincipalAmount: 0n, activePrincipalAmount: 0n },
+    ]);
+    const all = await handleLendingStateRequest({
+      req: new Request(`http://xln.local/api/lending/state?hubEntityId=${HUB}`), env, headers: {}, activeHubEntityIds: [HUB],
+    });
+    expect(all.status).toBe(200);
+    const empty = await all.json();
+    expect(empty).not.toHaveProperty('totals');
+    expect(decodeLendingState(empty, { hubEntityId: HUB }).totalsByToken).toEqual([]);
   });
 
   test('rejects malformed, fractional, scientific, zero, and unsafe tokenId query values', async () => {

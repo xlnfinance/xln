@@ -37,6 +37,22 @@ test.each([5, 44, 45, 300])('the history of the receiver goes past one received 
   expect(env.infrastructure!.operatorStatus).toBeUndefined();
 
   const latest = await xln.getPersistedLatestHeight(env);
+  const delivered = new Set<string>();
+  for (let height = 1; height <= latest;) {
+    const page = await readRuntimeFrameReceipts({
+      latestHeight: () => xln.getPersistedLatestHeight(env),
+      journals: (from, to) => xln.readPersistedRuntimeActivityJournals(env, from, to),
+    }, { fromHeight: height, entityId: receiver.personal, eventNames: ['DirectPaymentReceived'] });
+    for (const receipt of page.receipts) for (const log of receipt.logs) {
+      expect(log.data).toMatchObject({ entityId: receiver.personal, fromEntity: peer.personal, tokenId: 1, amount: '1' });
+      expect(log.data?.['description']).toBeUndefined();
+      const id = log.data?.['paymentId'];
+      if (typeof id !== 'string') throw new Error('RECEIPT_PAYMENT_ID_MISSING');
+      delivered.add(id);
+    }
+    height = page.toHeight + 1;
+  }
+  expect(delivered.size).toBe(count + 1);
   const receipts = (): Promise<unknown> => read(async () => {
     let height = 1;
     let total = 0;

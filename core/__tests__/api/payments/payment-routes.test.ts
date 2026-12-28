@@ -28,7 +28,7 @@ const query = {
 };
 const path = [query.sourceEntityId, hubId, query.targetEntityId];
 
-const signedProfile = (seed: string, capacity = 100_000n, lastUpdated = 1) => {
+const signedProfile = (seed: string, capacity = 100_000n, lastUpdated = 1, tokenId = 7) => {
   const isHub = seed === hub;
   return certifySingleSignerProfileFixture(buildCryptographicProfileFixture({
     entityId: deriveSingleSignerFixtureEntityId(seed),
@@ -40,7 +40,7 @@ const signedProfile = (seed: string, capacity = 100_000n, lastUpdated = 1) => {
     accounts: isHub ? [] : [{
       counterpartyId: hubId,
       domain: { chainId: 31337, depositoryAddress: `0x${'1'.repeat(40)}` },
-      tokenCapacities: { 7: { inCapacity: capacity, outCapacity: capacity } },
+      tokenCapacities: { [tokenId]: { inCapacity: capacity, outCapacity: capacity } },
     }],
   }), seed);
 };
@@ -70,10 +70,8 @@ test('local quotes work offline and respect the payer Account even when publishe
   await expect(findPaymentRoutes(env, local)).rejects.toThrow('no payment route');
 });
 
-test('a wallet pays its whole balance although it publishes only two digits of it', async () => {
-  const balance = 267_605_690n;
+const walletWithBalance = (balance: bigint) => {
   const published = floorProfileCapacity(balance);
-  expect(published).toBe(260_000_000n);
   const fixture = createEntityProposalFixture(payer, 1n, ['1']);
   const { env, replica, signerId } = fixture.createValidator('1');
   const account = makeAccount(fixture.entityId, hubId);
@@ -90,6 +88,61 @@ test('a wallet pays its whole balance although it publishes only two digits of i
   const quote = async (amount: bigint, funding = {}) => (await findPaymentRoutes(env, {
     ...query, amount: String(amount), discovery: 'local', ...funding,
   })).routes[0];
+  return { env, replica, published, quote };
+};
+
+test('local first-hop capacity can spend an advertised token rounded down to zero', async () => {
+  const { published, quote } = walletWithBalance(999n);
+  expect(published).toBe(0n);
+  expect((await quote(500n))?.path).toEqual(path);
+  await expect(quote(1_000n)).rejects.toThrow('no payment route');
+});
+
+test('a local payer with a live balance can use the first hop from a peer token row', async () => {
+  const { env, quote } = walletWithBalance(10_000n);
+  const peer = certifySingleSignerProfileFixture(buildCryptographicProfileFixture({
+    entityId: hubId, signingSeed: hub, name: hub, isHub: true, lastUpdated: 1,
+    publicAccounts: [query.sourceEntityId],
+    accounts: [{
+      counterpartyId: query.sourceEntityId,
+      domain: { chainId: 31337, depositoryAddress: `0x${'1'.repeat(40)}` },
+      tokenCapacities: { 7: { inCapacity: 100_000n, outCapacity: 100_000n } },
+    }],
+  }), hub);
+  const other = signedProfile(payer, 100_000n, 1, 8);
+  for (const rows of [[peer, other], [other, peer]]) {
+    env.gossip = createGossipLayer();
+    for (const profile of rows) env.gossip.announce(profile);
+    env.gossip.announce(signedProfile(payee));
+    expect((await quote(2_000n))?.path).toEqual(path);
+    await expect(quote(10_001n)).rejects.toThrow('no payment route');
+  }
+});
+
+test('a hub row for another token cannot be bypassed by a customer mirror in either order', async () => {
+  const env = createEmptyEnv('direct-profile-precedence');
+  const other = certifySingleSignerProfileFixture(buildCryptographicProfileFixture({
+    entityId: hubId, signingSeed: hub, name: hub, isHub: true, lastUpdated: 1,
+    publicAccounts: [query.targetEntityId],
+    accounts: [{
+      counterpartyId: query.targetEntityId,
+      domain: { chainId: 31337, depositoryAddress: `0x${'1'.repeat(40)}` },
+      tokenCapacities: { 8: { inCapacity: 100_000n, outCapacity: 100_000n } },
+    }],
+  }), hub);
+  const recipient = signedProfile(payee);
+  for (const rows of [[other, recipient], [recipient, other]]) {
+    env.gossip = createGossipLayer();
+    env.gossip.announce(signedProfile(payer));
+    for (const profile of rows) env.gossip.announce(profile);
+    await expect(findPaymentRoutes(env, { ...query, discovery: 'local' })).rejects.toThrow('no payment route');
+  }
+});
+
+test('a wallet pays its whole balance although it publishes only two digits of it', async () => {
+  const balance = 267_605_690n;
+  const { env, replica, published, quote } = walletWithBalance(balance);
+  expect(published).toBe(260_000_000n);
   // The Pay screen reads the fee of the whole balance first and takes it off the amount.
   const fee = BigInt((await quote(balance, { fundingAccountId: hubId }))?.totalFee ?? 0);
   expect(fee).toBeGreaterThan(0n);

@@ -256,6 +256,31 @@ const installGossipProfile = (
   );
 };
 
+const networkGraph = (profiles: Map<string, Profile>, options: GossipLayerOptions): ReturnType<GossipLayer['getNetworkGraph']> => ({
+  findPaths: async (
+    source: string,
+    target: string,
+    amount?: bigint,
+    tokenId = 1,
+    fundingAccountId?: string,
+    firstHopCapacity?: (nextHop: string) => bigint,
+  ) => {
+    const graphProfiles = new Map(profiles);
+    for (const liveProfile of options.getLiveProfiles?.() || []) {
+      graphProfiles.set(liveProfile.entityId, canonicalizeProfile(liveProfile));
+    }
+    const finder = new PathFinder(
+      buildNetworkGraph(
+        graphProfiles,
+        tokenId,
+        fundingAccountId ? { sourceEntityId: source, accountId: fundingAccountId } : undefined,
+        firstHopCapacity ? source : undefined,
+      ),
+    );
+    return finder.findRoutes(source, target, amount ?? 1n, tokenId, 100, fundingAccountId, firstHopCapacity);
+  },
+});
+
 export function createGossipLayer(options: GossipLayerOptions = {}): GossipLayer {
   const profiles = new Map<string, Profile>();
   const jurisdictions = new Map<string, JurisdictionGossipAnnouncement>();
@@ -305,29 +330,6 @@ export function createGossipLayer(options: GossipLayerOptions = {}): GossipLayer
     // every already-durable profile through the external persistence callback.
     for (const profile of next) restoreProfile(profile);
   };
-  const getNetworkGraph = () => ({
-    findPaths: async (
-      source: string,
-      target: string,
-      amount?: bigint,
-      tokenId = 1,
-      fundingAccountId?: string,
-      firstHopCapacity?: (nextHop: string) => bigint,
-    ) => {
-      const graphProfiles = new Map(profiles);
-      for (const liveProfile of options.getLiveProfiles?.() || []) {
-        graphProfiles.set(liveProfile.entityId, canonicalizeProfile(liveProfile));
-      }
-      const finder = new PathFinder(
-        buildNetworkGraph(
-          graphProfiles,
-          tokenId,
-          fundingAccountId ? { sourceEntityId: source, accountId: fundingAccountId } : undefined,
-        ),
-      );
-      return finder.findRoutes(source, target, amount ?? 1n, tokenId, 100, fundingAccountId, firstHopCapacity);
-    },
-  });
 
   return {
     profiles,
@@ -353,6 +355,6 @@ export function createGossipLayer(options: GossipLayerOptions = {}): GossipLayer
     getJurisdictions,
     getHubs,
     setProfiles,
-    getNetworkGraph,
+    getNetworkGraph: () => networkGraph(profiles, options),
   };
 }

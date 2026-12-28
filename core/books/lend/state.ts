@@ -2,7 +2,7 @@ import { ethers } from 'ethers';
 
 import type { AccountLendingCovenant, AccountState } from '../../types/account';
 import type { EntityState } from '../../entity/types';
-import type { LendingBankTerms, LendingFacility, LendingLoan, LendingRequest, LendingSavings, LendingState, LendingTermId } from '../../types/finance/lending';
+import type { LendingBankTerms, LendingFacility, LendingLoan, LendingPrincipalTotals, LendingRequest, LendingSavings, LendingState, LendingTermId } from '../../types/finance/lending';
 import { lendingMaximumAmount, lendingExitAmount, assertLendingCovenant, LENDING_YEAR_MS, type LendingClock } from '../../protocol/dispute/lending-covenant';
 import { deriveDelta } from '../../account/utils';
 import { compareStableText } from '../../protocol/serialization';
@@ -108,6 +108,37 @@ export const getAccountOutCapacity = (
   return deriveDelta(delta, normalized === left).outCapacity;
 };
 
+/** Totals are bank-wide, even when the visible positions are filtered by customer. */
+const principalTotals = (book: LendingState, tokenId?: number): LendingPrincipalTotals<string>[] => {
+  const sums = new Map<number, { savings: bigint; loans: bigint; active: bigint }>();
+  const bucket = (id: number) => {
+    const known = sums.get(id);
+    if (known) return known;
+    const amount = { savings: 0n, loans: 0n, active: 0n };
+    sums.set(id, amount);
+    return amount;
+  };
+  // A filtered wallet must see three explicit zeros even before the first position in that asset.
+  if (tokenId !== undefined) bucket(tokenId);
+  for (const position of book.savings.values()) {
+    if (tokenId !== undefined && position.tokenId !== tokenId) continue;
+    const sum = bucket(position.tokenId);
+    if (position.status === 'open' || position.status === 'queued') sum.savings += position.principalAmount;
+  }
+  for (const loan of book.loans.values()) {
+    if (tokenId !== undefined && loan.tokenId !== tokenId) continue;
+    const sum = bucket(loan.tokenId);
+    if (loan.status !== 'repaid' && loan.status !== 'disputed') sum.loans += loan.principalAmount;
+    if (loan.status === 'opening' || loan.status === 'active' || loan.status === 'closing') sum.active += loan.principalAmount;
+  }
+  return [...sums].sort(([left], [right]) => left - right).map(([id, amount]) => ({
+    tokenId: id,
+    savingsPrincipalAmount: String(amount.savings),
+    loanPrincipalAmount: String(amount.loans),
+    activePrincipalAmount: String(amount.active),
+  }));
+};
+
 export const summarizeLendingState = (
   state: EntityState,
   filter?: { userEntityId?: string; tokenId?: number; requestId?: string },
@@ -119,11 +150,7 @@ export const summarizeLendingState = (
   /** Absent when nobody asked, like the bank's own state. */
   requests?: LendingRequest[];
   requestStatus: LendingLoan['status'] | 'unseen' | 'not-funded' | null;
-  totals: {
-    savingsPrincipalAmount: string;
-    loanPrincipalAmount: string;
-    activePrincipalAmount: string;
-  };
+  totalsByToken: LendingPrincipalTotals<string>[];
 } => {
   const lending: LendingState = state.lending ?? { savings: new Map(), loans: new Map() };
   const userEntityId = String(filter?.userEntityId || '').toLowerCase();
@@ -153,15 +180,6 @@ export const summarizeLendingState = (
     .sort((left, right) => right.updatedAt - left.updatedAt || compareStableText(left.loanId, right.loanId))
     .map(loan => loan.status === 'active' || loan.status === 'defaulted'
       ? { ...loan, repaymentAmount: loan.repaidAmount + lendingLoanRepaymentAmount(loan, state.timestamp) } : loan);
-  const allPools = Array.from(lending.savings.values()).filter(position => tokenId === undefined || position.tokenId === tokenId);
-  const allLoans = Array.from(lending.loans.values()).filter(loan => tokenId === undefined || loan.tokenId === tokenId);
-  const savingsPrincipalAmount = allPools.filter(position => position.status === 'open' || position.status === 'queued')
-    .reduce((sum, position) => sum + position.principalAmount, 0n);
-  const loanPrincipalAmount = allLoans.filter(loan => loan.status !== 'repaid' && loan.status !== 'disputed')
-    .reduce((sum, loan) => sum + loan.principalAmount, 0n);
-  const activePrincipalAmount = allLoans
-    .filter(loan => loan.status === 'opening' || loan.status === 'active' || loan.status === 'closing')
-    .reduce((sum, loan) => sum + loan.principalAmount, 0n);
   const requests = [...lending.requests?.values() ?? []].filter(value => value.borrowerEntityId === userEntityId && (tokenId === undefined || value.tokenId === tokenId));
   return {
     requestStatus,
@@ -170,10 +188,6 @@ export const summarizeLendingState = (
     terms: [...lending.terms?.values() ?? []].filter(value => tokenId === undefined || value.tokenId === tokenId),
     facilities: [...lending.facilities?.values() ?? []].filter(value => value.borrowerEntityId === userEntityId && (tokenId === undefined || value.tokenId === tokenId)),
     ...(requests.length === 0 ? {} : { requests }),
-    totals: {
-      savingsPrincipalAmount: savingsPrincipalAmount.toString(),
-      loanPrincipalAmount: loanPrincipalAmount.toString(),
-      activePrincipalAmount: activePrincipalAmount.toString(),
-    },
+    totalsByToken: principalTotals(lending, tokenId),
   };
 };

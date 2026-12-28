@@ -66,7 +66,7 @@ function makeFixture(chainId = 31337) {
         facilities: [],
         bankAheadMs: 0,
         requestStatus: null,
-        totals: { savingsPrincipal: 0n, loanPrincipal: 0n, activePrincipal: 0n },
+        totalsByToken: [{ tokenId: 1, savingsPrincipalAmount: 0n, loanPrincipalAmount: 0n, activePrincipalAmount: 0n }],
       };
     },
     waitFor: async predicate => {
@@ -103,7 +103,7 @@ function makeFixture(chainId = 31337) {
       facilities: [],
       bankAheadMs: 0,
       requestStatus: null,
-      totals: { savingsPrincipal: 0n, loanPrincipal: 0n, activePrincipal: 0n },
+      totalsByToken: [{ tokenId: 1, savingsPrincipalAmount: 0n, loanPrincipalAmount: 0n, activePrincipalAmount: 0n }],
     },
     coSigned: false,
     onCreditDecision: () => {},
@@ -389,7 +389,7 @@ describe('submitLendingOrder cross-runtime and domain guards', () => {
         facilities: [],
         bankAheadMs: 0,
         requestStatus: null,
-        totals: { savingsPrincipal: 0n, loanPrincipal: 0n, activePrincipal: 0n },
+        totalsByToken: [{ tokenId: 1, savingsPrincipalAmount: 0n, loanPrincipalAmount: 0n, activePrincipalAmount: 0n }],
       };
     };
 

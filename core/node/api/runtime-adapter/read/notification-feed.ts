@@ -22,6 +22,11 @@ export function projectNotifications(
         if (typeof hashlock !== 'string' || !hashlock) throw new Error('RECEIPT_HASHLOCK_MISSING');
         seen.add(owner + ':' + hashlock.toLowerCase());
       }
+      if (log.message === 'DirectPaymentReceived' && ownsWallet(owner)) {
+        const paymentId = log.data?.['paymentId'];
+        if (typeof paymentId !== 'string' || !paymentId) throw new Error('RECEIPT_PAYMENT_ID_MISSING');
+        seen.add(`${owner}:direct:${paymentId}`);
+      }
       return owner === selected;
     });
     if (seen.size) incoming.push({ height: receipt.height, count: seen.size });

@@ -1,5 +1,13 @@
 export type LendingTermId = '1h' | '1d' | '1m' | 'demand';
 
+/** One Depository token per row. Amounts are decimal strings over HTTP and exact integers in the wallet. */
+export type LendingPrincipalTotals<Amount extends string | bigint> = Readonly<{
+  tokenId: number;
+  savingsPrincipalAmount: Amount;
+  loanPrincipalAmount: Amount;
+  activePrincipalAmount: Amount;
+}>;
+
 /** Bank-owned pricing; the Account domain prevents reuse on another deployment. */
 export type LendingBankTerms = Readonly<{
   chainId: number;

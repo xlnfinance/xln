@@ -187,6 +187,36 @@ const currentClaimHash = (state: EntityState, loanId: string): string => {
 };
 
 describe('payer-authenticated hub lending', () => {
+  test('bank totals separate principal in different token units', async () => {
+    const state = makeState();
+    state.accounts = state.accounts.updated(BORROWER, makeAccount(BORROWER));
+    authorizeTestLending(state, BORROWER, { loanInterestBps: 200, maxPrincipal: 2_500n });
+    const request = { requestId: BORROW_REQUEST_ID, hubEntityId: HUB, borrowerEntityId: BORROWER,
+      tokenId: 1, amount: 2_500n, termId: '1d' as const, maxInterestBps: 200,
+      maxLateMs: 0, expiresAt: 9_000_000_000_000 };
+    const [draw] = await commit(state, BORROWER, { type: 'lending_borrow_request', data: request }, false, 2_000);
+    await commit(state, BORROWER, draw!.tx, true, 2_001);
+    const book = state.lending;
+    const first = book?.loans.values().next().value;
+    if (!book || !first) throw new Error('Expected the first booked loan');
+    // Insertion order and lexical sorting both put 10 before 2.
+    book.loans.set('tenth', { ...first, loanId: 'tenth', status: 'defaulted', tokenId: 10, principalAmount: 7n });
+    book.loans.set('second', { ...first, loanId: 'second', status: 'opening', tokenId: 2, principalAmount: 10n ** 18n });
+    const summary = summarizeLendingState(state);
+    expect(summary).not.toHaveProperty('totals');
+    expect(summary.totalsByToken).toEqual([
+      { tokenId: 1, activePrincipalAmount: '2500', loanPrincipalAmount: '2500', savingsPrincipalAmount: '0' },
+      { tokenId: 2, activePrincipalAmount: '1000000000000000000', loanPrincipalAmount: '1000000000000000000', savingsPrincipalAmount: '0' },
+      { tokenId: 10, activePrincipalAmount: '0', loanPrincipalAmount: '7', savingsPrincipalAmount: '0' },
+    ]);
+    for (const row of summary.totalsByToken) {
+      expect(summarizeLendingState(state, { tokenId: row.tokenId }).totalsByToken).toEqual([row]);
+    }
+    expect(summarizeLendingState(state, { tokenId: 3 }).totalsByToken).toEqual([
+      { tokenId: 3, savingsPrincipalAmount: '0', loanPrincipalAmount: '0', activePrincipalAmount: '0' },
+    ]);
+  });
+
   test('partial repayment reduces bank exposure, restores its signed facility and survives book recovery', async () => {
     const state = makeState();
     state.accounts = state.accounts.updated(BORROWER, makeAccount(BORROWER));
@@ -208,7 +238,7 @@ describe('payer-authenticated hub lending', () => {
     const restored = decodeValidatedBuffer(encodeBuffer(projectEntityCoreDoc(state)), validateStorageEntityCoreDocValue);
     expect(restored.lending).toEqual(state.lending);
     state.lending = restored.lending!;
-    expect(summarizeLendingState(state).totals.loanPrincipalAmount).toBe('1500');
+    expect(summarizeLendingState(state).totalsByToken).toMatchObject([{ tokenId: 1, loanPrincipalAmount: '1500' }]);
     const approval = (amount: bigint) => approvedLendingDraw(state, state.accounts.get(BORROWER)!, BORROWER,
       { ...request, requestId: 'borrow-3333333333333333', amount }, at);
     expect(approval(1_000n).ok).toBe(true);
@@ -235,7 +265,7 @@ describe('payer-authenticated hub lending', () => {
         amount: 60n, termId: '1d', interestBps: 100,
       } }, false, 1_000);
     }
-    expect(summarizeLendingState(state).totals.savingsPrincipalAmount).toBe('120');
+    expect(summarizeLendingState(state).totalsByToken).toMatchObject([{ tokenId: 1, savingsPrincipalAmount: '120' }]);
     const [draw] = await commit(state, BORROWER, { type: 'lending_borrow_request', data: {
       requestId: BORROW_REQUEST_ID, hubEntityId: HUB, borrowerEntityId: BORROWER,
       tokenId: 1, amount, termId: '1d', maxInterestBps: 100,
@@ -247,8 +277,11 @@ describe('payer-authenticated hub lending', () => {
     expect(loan).not.toHaveProperty('positionId');
     await commit(state, BORROWER, draw!.tx, true, 2_001);
     expect(loan.status).toBe('active');
-    expect(summarizeLendingState(state).totals).toMatchObject({ savingsPrincipalAmount: '120', loanPrincipalAmount: String(amount) });
-    expect(summarizeLendingState(state, { userEntityId: LENDER }).loans).toEqual([]);
+    const summary = summarizeLendingState(state);
+    expect(summary.totalsByToken).toMatchObject([{ tokenId: 1, savingsPrincipalAmount: '120', loanPrincipalAmount: String(amount) }]);
+    const customer = summarizeLendingState(state, { userEntityId: LENDER });
+    expect(customer.loans).toEqual([]);
+    expect(customer.totalsByToken).toEqual(summary.totalsByToken);
     const restored = decodeValidatedBuffer(encodeBuffer(projectEntityCoreDoc(state)), validateStorageEntityCoreDocValue);
     expect(restored.lending).toEqual(state.lending);
     const loanWithOldAllocation = { ...loan, positionId: POSITION_ID };

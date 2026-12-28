@@ -63,8 +63,9 @@ for (const saverIsLeft of [true, false]) for (const overdue of [false, true]) {
     }, env);
     expect(result.newState.lending?.savings.get(positionId)).toMatchObject({ status: 'disputed', principalAmount: 10_000n });
     expect(result.newState.reserves).toEqual(state.reserves);
-    expect(summarizeLendingState(result.newState).totals.savingsPrincipalAmount).toBe('0');
-    expect(summarizeLendingState(result.newState).totals.loanPrincipalAmount).toBe('2500');
+    expect(summarizeLendingState(result.newState).totalsByToken).toEqual([
+      { tokenId: 1, savingsPrincipalAmount: '0', loanPrincipalAmount: '2500', activePrincipalAmount: '2500' },
+    ]);
     expect(result.newState.accounts.get(saver)?.state.subcontracts?.size).toBe(0);
     expect(result.newState.accounts.get(saver)?.state.lendingIntents?.has(`payout:${positionId}`)).toBe(false);
     expect(state.lending?.savings.get(positionId)?.status).toBe('open');

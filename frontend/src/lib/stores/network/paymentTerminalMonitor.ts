@@ -4,6 +4,7 @@ import { RuntimeNotificationFeed, type RuntimeNotificationPage } from '../../../
 const PAYMENT_TERMINAL_EVENT_NAMES = [
   'HtlcFinalized',
   'HtlcReceived',
+  'DirectPaymentReceived',
   'HtlcFailed',
   'SettlementRefused',
 ] as const;
@@ -142,7 +143,14 @@ const terminalEventKey = (
   entityId: string,
   receipt: PaymentTerminalReceipt,
   log: PaymentTerminalLog,
-): string => `${runtimeId}:${entityId}:${receipt.height}:${log.id}:${log.message}`;
+): string => {
+  if (log.message === 'DirectPaymentReceived') {
+    const paymentId = log.data?.['paymentId'];
+    if (typeof paymentId !== 'string' || !paymentId) throw new Error('RECEIPT_PAYMENT_ID_MISSING');
+    return `${runtimeId}:${entityId}:direct:${paymentId}`;
+  }
+  return `${runtimeId}:${entityId}:${receipt.height}:${log.id}:${log.message}`;
+};
 
 const defaultWaitBeforeRetry = (): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, DEFAULT_RETRY_MS));

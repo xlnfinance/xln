@@ -13,7 +13,7 @@ const oracleDigest = (value: unknown): string =>
 
 test('production TS lending edges reproduce the Rust differential oracle', async () => {
   const actual = await executeLendingEdges();
-  expect(oracleDigest(actual)).toBe('ca14013b5bba0cd87779898966474456e5338b3b8704f2a836ddf680d427931e');
+  expect(oracleDigest(actual)).toBe('ab99732ca4e330e7c37d069185d00fc57232a65b3adf3255f92e01d9828e1b23');
   expect(new Set(actual.cases.flatMap(row => row.steps.map(step => step.txType))).size).toBe(7);
 });
 
@@ -29,7 +29,7 @@ test('production TS bank commands, lifecycle and snapshots reproduce the Rust or
     expect(snapshot.wire.slice(29)).toEqual([null, null]);
   }
   expect(oracleDigest(vectors)).toBe(
-    'a836a4bd27677e1aff48d010b7d4e36af820161eaa143f508833d13e8764befe',
+    '5bc0e3948d73bf0a4b84b9e61985f2aa1c161719ecda64aac4da7499372b0e71',
   );
 });
 
@@ -50,7 +50,7 @@ test('production TS withdrawal, renewal, finality and API projections reproduce 
     }],
   });
   expect(oracleDigest(vectors)).toBe(
-    '4f6189d53d9cc0b5afc11afb89f84bf2ba5d616cc6f06c2f2af4ed8891efa0c5',
+    '5a3512e041645432f34cd39105e6d8ae6f1efc1ebac1849c1206171c2aa2b3a0',
   );
 });
 

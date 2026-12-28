@@ -278,19 +278,19 @@
           ]
         },
         {
-          "accountStateRoot": "0xad632111acd3e865b4b7092dee35380712ee8ea9ab70d42ca44d963f44c34a31",
+          "accountStateRoot": "0x20ec327ac8bd3082fa24a42dfa4660c7fdae4bfe8add77a9551024044896d3df",
           "byLeft": false,
           "claimEntries": [
             [
               "lend-1111111111111111",
               {
-                "accruedAt": 1000,
+                "accruedAt": 86401000,
                 "accruedInterest": {
                   "__xlnType": "BigInt",
-                  "value": "0"
+                  "value": "100"
                 },
                 "creditorIsLeft": false,
-                "interestBps": 100,
+                "interestBps": 0,
                 "interestRemainder": {
                   "__xlnType": "BigInt",
                   "value": "0"
@@ -326,7 +326,7 @@
           "offdelta": "10000",
           "outputCount": 0,
           "rightCreditLimit": "20000",
-          "subcontractsRoot": "0xf5ba03c9db7ed88d6b05ed5c5130a5ff3a06942ae0f54f3155b96349727767fc",
+          "subcontractsRoot": "0xc0e1012e7a4936c812b33c83d5438058b924113caa0ae9da3d750c27e18da3db",
           "timestamp": 86401000,
           "txType": "lending_close_request",
           "txWire": [

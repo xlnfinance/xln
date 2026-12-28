@@ -133,7 +133,7 @@ describe('lending wallet tx builders validate inputs loudly', () => {
       loans: [],
       terms: [],
       facilities: [],
-      totals: { savingsPrincipalAmount: '0', loanPrincipalAmount: '0', activePrincipalAmount: '0' },
+      totalsByToken: [{ tokenId: 1, savingsPrincipalAmount: '0', loanPrincipalAmount: '0', activePrincipalAmount: '0' }],
     };
     const pool = {
       positionId: 'lend-1111111111111111',

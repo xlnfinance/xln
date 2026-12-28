@@ -947,7 +947,8 @@ describe('wallet P1 regressions', () => {
     expect(lendingScreen).toContain('BROWSER_LENDING_SUBMIT_DEPS');
     expect(lendingScreen).toContain('<TokenMark tokenId={pool.tokenId} catalog={tokenCatalog} />');
     expect(lendingScreen).toContain('<TokenMark tokenId={loan.tokenId} catalog={tokenCatalog} />');
-    expect(lendingScreen).toContain('formatPoolTotal(state.totals.savingsPrincipal)');
+    expect(lendingScreen).toContain('state?.totalsByToken.find(row => row.tokenId === tokenId)');
+    expect(lendingScreen).toContain('formatPoolTotal(poolTotals.savingsPrincipalAmount)');
 
     const lendingSubmitSrc = readFileSync('ui/src/runtime/financial/lending-submit.ts', 'utf8');
     expect(lendingSubmitSrc).not.toContain('resolveDefaultDeps');

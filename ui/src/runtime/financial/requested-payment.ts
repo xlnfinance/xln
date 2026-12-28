@@ -15,12 +15,14 @@ type Invoice = {
 export const useRequestedPayment = create<{ invoice?: Invoice | undefined; incoming?: PaymentTerminalEvent | undefined }>(() => ({}));
 
 export const answers = (invoice: Invoice, event: PaymentTerminalEvent): boolean =>
-  event.name === 'HtlcReceived' && event.runtimeId === invoice.runtimeId && event.height >= invoice.fromHeight &&
+  (event.name === 'HtlcReceived' || event.name === 'DirectPaymentReceived') &&
+  event.runtimeId === invoice.runtimeId && event.height >= invoice.fromHeight &&
   event.data['entityId'] === invoice.entityId && event.data['toEntity'] === invoice.entityId &&
+  typeof event.data['amount'] === 'string' && /^[1-9]\d*$/.test(event.data['amount']) &&
   event.data['tokenId'] === invoice.tokenId && (invoice.amount === 0n || event.data['amount'] === invoice.amount.toString()) &&
   (event.data['description'] ?? '') === invoice.description;
 
 export function observeRequestedPayment(event: PaymentTerminalEvent): void {
-  const { invoice } = useRequestedPayment.getState();
-  if (invoice && answers(invoice, event)) useRequestedPayment.setState({ incoming: event });
+  const { invoice, incoming } = useRequestedPayment.getState();
+  if (invoice && !incoming && answers(invoice, event)) useRequestedPayment.setState({ incoming: event });
 }

@@ -1,6 +1,6 @@
 /** What a wallet reads from a bank and sends to it. Every wallet, also the console, uses these shapes. */
 import type { EntityTx } from '../../../types/entity-tx';
-import type { LendingBankTerms, LendingFacility, LendingLoanStatus, LendingRequest, LendingTermId } from '../../../types/finance/lending';
+import type { LendingBankTerms, LendingFacility, LendingLoanStatus, LendingPrincipalTotals, LendingRequest, LendingTermId } from '../../../types/finance/lending';
 import { decodeLendingBankTerms, decodeLendingFacility } from '../../../books/lend/policy';
 import { decodeLendingRequest } from '../../../books/lend/requests';
 import { isTokenId } from '../../../protocol/units';
@@ -93,7 +93,7 @@ export type LendingState = {
 	requestStatus: LendingLoanStatus | 'unseen' | 'not-funded' | null;
 	/** What this wallet asked the bank for, with the answer. Absent when it asked nothing. */
 	requests?: LendingRequest[];
-	totals: { savingsPrincipal: bigint; loanPrincipal: bigint; activePrincipal: bigint };
+	totalsByToken: LendingPrincipalTotals<bigint>[];
 };
 
 const money = (value: unknown, field: string): bigint => {
@@ -128,15 +128,36 @@ const positiveTokenId = (value: unknown, field: string): number => {
 
 const term = normalizeLendingTerm;
 
+const decodePrincipalTotals = (rows: unknown, selected?: number): LendingPrincipalTotals<bigint>[] => {
+  if (!Array.isArray(rows)) throw new Error('LENDING_TOTALS_BY_TOKEN_REQUIRED');
+  const seen = new Set<number>();
+  const totals = rows.map((value: unknown) => {
+    const row = record(value, 'totalsByToken');
+    const tokenId = positiveTokenId(row['tokenId'], 'totalsByToken.tokenId');
+    if (seen.has(tokenId)) throw new Error('LENDING_TOTALS_TOKEN_DUPLICATE');
+    seen.add(tokenId);
+    return {
+      tokenId,
+      savingsPrincipalAmount: money(row['savingsPrincipalAmount'], 'totalsByToken.savingsPrincipalAmount'),
+      loanPrincipalAmount: money(row['loanPrincipalAmount'], 'totalsByToken.loanPrincipalAmount'),
+      activePrincipalAmount: money(row['activePrincipalAmount'], 'totalsByToken.activePrincipalAmount'),
+    };
+  });
+  if (selected !== undefined && (totals.length !== 1 || !seen.has(selected))) {
+    throw new Error('LENDING_TOTALS_TOKEN_MISMATCH');
+  }
+  return totals;
+};
+
 export function decodeLendingState(
   result: Record<string, unknown>,
-  input: { hubEntityId: string; requestId?: string },
+  input: { hubEntityId: string; requestId?: string; tokenId?: number },
 ): LendingState {
   if (!Array.isArray(result['savings']) || !Array.isArray(result['loans']))
     throw new Error('Bank lending book schema mismatch');
   const savings = result['savings'].map(value => record(value, 'savings'));
   const loans = result['loans'].map(value => record(value, 'loans'));
-  const totals = record(result['totals'], 'totals');
+  const totalsByToken = decodePrincipalTotals(result['totalsByToken'], input.tokenId);
   if (!Array.isArray(result['terms']) || !Array.isArray(result['facilities']))
     throw new Error('Bank lending policy unavailable');
   const requests = result['requests'];
@@ -213,11 +234,7 @@ export function decodeLendingState(
       lateMs: clock(loan['lateMs'], 0),
       status: String(loan['status'] || ''),
     })),
-    totals: {
-      savingsPrincipal: money(totals['savingsPrincipalAmount'], 'totals.savingsPrincipalAmount'),
-      loanPrincipal: money(totals['loanPrincipalAmount'], 'totals.loanPrincipalAmount'),
-      activePrincipal: money(totals['activePrincipalAmount'], 'totals.activePrincipalAmount'),
-    },
+    totalsByToken,
   };
 }
 

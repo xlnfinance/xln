@@ -1,5 +1,6 @@
 import type { FrameLogEntry } from '../../../types/logging';
 import { RuntimeAdapterError } from './errors';
+import { directPaymentReceipts } from './read/direct-payment-receipts';
 import type { RuntimeAdapterFrameReceiptResponse, RuntimeAdapterReadQuery } from './types';
 
 type ReceiptSource = {
@@ -31,6 +32,7 @@ const receiptFilter = (query: RuntimeAdapterReadQuery) => {
   );
   return {
     active: Boolean(entityId || eventNames.size > 0),
+    directPayments: eventNames.has('DirectPaymentReceived'),
     matches: (log: FrameLogEntry): boolean => {
       if (eventNames.size > 0 && !eventNames.has(log.message)) return false;
       if (!entityId) return true;
@@ -60,7 +62,14 @@ export const readRuntimeFrameReceipts = async (
         `frame receipt history is unavailable for contiguous range ${range.fromHeight}-${range.pageToHeight}`,
       );
     }
-    const logs = activity.logs.filter(filter.matches);
+    // Project the requested receipts at the read boundary. The journal and the activity history keep one original row.
+    const logs: FrameLogEntry[] = [];
+    for (const log of activity.logs) {
+      if (filter.matches(log)) logs.push(log);
+      if (filter.directPayments && log.message === 'AccountFrameReceived') {
+        for (const payment of directPaymentReceipts(log)) if (filter.matches(payment)) logs.push(payment);
+      }
+    }
     if (!filter.active || logs.length > 0) receipts.push({ height, timestamp: activity.timestamp, logs });
     height += 1;
   }

@@ -412,6 +412,17 @@ test('a stranger pays from the shared link and the payee screen says Paid', { ta
     await expect.poll(() => money(returned, entityId), { timeout: CONSENSUS_TIMEOUT })
       .toEqual({ owned: '12000000', held: '0', pending: false, mempool: 0 });
     await expect.poll(async () => (await money(page, payer)).held, { timeout: CONSENSUS_TIMEOUT }).toBe('0');
+    await flowStep('The payee sees a Trusted credit for the requested amount after the hub delivers it.');
+    await page.getByTestId('receipt-done').click();
+    await returned.getByTestId('home-receive').click();
+    await returned.getByTestId('receive-amount').fill('5');
+    await expect(returned.getByTestId('receive-paid')).toHaveCount(0);
+    await pay(/Trusted/);
+    await expect(returned.getByTestId('receive-paid')).toContainText('Paid 5.00 USDC', { timeout: CONSENSUS_TIMEOUT });
+    await expect.poll(() => money(returned, entityId), { timeout: CONSENSUS_TIMEOUT })
+      .toEqual({ owned: '17000000', held: '0', pending: false, mempool: 0 });
+    await returned.getByTestId('receive-receipt').click();
+    await expect(returned.getByTestId('receipt-kicker')).toHaveText('Received');
   } finally { await other.close(); }
 });
 

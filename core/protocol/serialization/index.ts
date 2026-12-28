@@ -107,19 +107,19 @@ const stableString = (value: TaggedJsonValue): string => JSON.stringify(value);
 export const compareStableText = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0;
 
-const compareTaggedValues = (left: TaggedJsonValue, right: TaggedJsonValue): number => {
-  const leftEncoded = stableString(left);
-  const rightEncoded = stableString(right);
-  return compareStableText(leftEncoded, rightEncoded);
-};
-
-const compareTaggedEntries = (
-  left: [TaggedJsonValue, TaggedJsonValue],
-  right: [TaggedJsonValue, TaggedJsonValue],
-): number => {
-  const byKey = compareTaggedValues(left[0], right[0]);
-  if (byKey !== 0) return byKey;
-  return compareTaggedValues(left[1], right[1]);
+// Reference identity is lost in JSON. Compare the exact normalized keys the
+// reader sees, including any fields omitted by the snapshot's exclusion list.
+const sortUniqueTagged = <T>(
+  values: readonly T[],
+  kind: 'Map' | 'Set',
+  keyOf: (value: T) => TaggedJsonValue,
+): T[] => {
+  const ordered = values.map(value => ({ value, key: stableString(keyOf(value)) }));
+  ordered.sort((left, right) => compareStableText(left.key, right.key));
+  return ordered.map(({ value, key }, index) => {
+    if (index > 0 && ordered[index - 1]?.key === key) throw taggedJsonError(`${kind}.duplicate`);
+    return value;
+  });
 };
 
 const normalizeSerializableValue = (
@@ -171,16 +171,14 @@ const normalizeSerializableValue = (
           entries.push([key, value]);
         }
       }
-      entries.sort(compareTaggedEntries);
-      return { __xlnType: 'Map', value: entries };
+      return { __xlnType: 'Map', value: sortUniqueTagged(entries, 'Map', ([key]) => key) };
     }
 
     if (input instanceof Set) {
       const values = Array.from(input.values())
         .map((value, index) => normalizeSerializableValue(value, options, stack, `${path}.<set:${index}>`))
-        .filter((value): value is TaggedJsonValue => value !== undefined)
-        .sort(compareTaggedValues);
-      return { __xlnType: 'Set', value: values };
+        .filter((value): value is TaggedJsonValue => value !== undefined);
+      return { __xlnType: 'Set', value: sortUniqueTagged(values, 'Set', item => item) };
     }
 
     if (Array.isArray(input)) {

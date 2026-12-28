@@ -301,6 +301,9 @@ test(
       }
 
       await flowStep('The buyer pays 1 USDC with Direct delivery: the wallet says when it is sent.');
+      await b.getByTestId('home-receive').click();
+      await b.getByTestId('receive-amount').fill('1');
+      await expect(b.getByTestId('receive-paid')).toHaveCount(0);
       await a.getByTestId('home-pay').click();
       await a.getByTestId('pay-to').fill(bob.entityId);
       await a.getByTestId('pay-amount').fill('1');
@@ -317,6 +320,9 @@ test(
       const sent = a.getByTestId('activity-row').first();
       await expect(sent).toContainText('Sent', WAIT);
       await expect(sent).toContainText('done');
+      await expect(b.getByTestId('receive-paid')).toContainText('Paid 1.00 USDC', WAIT);
+      await b.getByTestId('receive-receipt').click();
+      await expect(b.getByTestId('receipt-kicker')).toHaveText('Received');
       expect(errors).toEqual([]);
     } finally {
       await Promise.all([aliceContext.close(), bobContext.close()]);

@@ -53,6 +53,7 @@ export function buildNetworkGraph(
   profiles: Map<string, Profile>,
   tokenId: number,
   funding?: { sourceEntityId: string; accountId: string },
+  localSource?: string,
 ): NetworkGraph {
   const nodes = new Set<string>();
   const nonHubNodes = new Set<string>();
@@ -107,16 +108,24 @@ export function buildNetworkGraph(
       const tokenCapacity = mesh
         ? mutualHubCapacity(profile, toProfile, account, tokenId)
         : getTokenCapacity(account.tokenCapacities, tokenId);
-      if (!tokenCapacity) continue;
+      // The first local hop can use the peer's token row with a live balance.
+      // Later hops follow the HTLC quote: an owner's row rules out a mirror
+      // even if that row advertises only other tokens.
+      if (!tokenCapacity && !mesh && fromEntity === localSource) continue;
+      const accountKey = `${fromEntity}:${toEntity}:${tokenId}`;
+      directEdgeKeys.add(accountKey);
+      if (!tokenCapacity) {
+        accountCapacities.delete(accountKey);
+        continue;
+      }
 
       const baseFee = sanitizeBaseFee(profile.metadata.baseFee);
       const basePpm = sanitizeFeePPM(profile.metadata.routingFeePPM, 1);
       const feePPM = calculateDirectionalFeePPM(basePpm, tokenCapacity.outCapacity, tokenCapacity.inCapacity);
 
-      const accountKey = `${fromEntity}:${toEntity}:${tokenId}`;
-      directEdgeKeys.add(accountKey);
       if (
         tokenCapacity.outCapacity > 0n ||
+        (!mesh && fromEntity === localSource) ||
         (funding?.sourceEntityId === fromEntity && funding.accountId === toEntity)
       ) {
         pushEdge({
@@ -144,6 +153,7 @@ export function buildNetworkGraph(
         });
         if (
           tokenCapacity.inCapacity > 0n ||
+          toEntity === localSource ||
           (funding?.sourceEntityId === toEntity && funding.accountId === fromEntity)
         ) {
           pendingMirrors.push({
