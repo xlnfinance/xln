@@ -607,6 +607,17 @@ describe('remote runtime import manager utilities', () => {
     expect(removeStoredRemoteRuntimeImport(h2.wsUrl)).toEqual([]);
   });
 
+  test('one expired token blocks neither the lookup nor the removal of another runtime', () => {
+    const expired = { ...makeStored('A', 8092, 1), token: `xlnra1.full.${Date.now() - 1}.aud.kid.jti.sig` };
+    const fresh = makeStored('B', 8093, 2);
+    sessionStorage.setItem(REMOTE_RUNTIME_IMPORT_STORAGE_KEY, safeStringify([expired, fresh]));
+
+    expect(resolveStoredRemoteRuntimeAuthKey(fresh.wsUrl)).toBe(fresh.token);
+    expect(() => resolveStoredRemoteRuntimeAuthKey(expired.wsUrl)).toThrow('REMOTE_RUNTIME_TOKEN_EXPIRED:A');
+    expect(removeStoredRemoteRuntimeImport(expired.wsUrl).map(entry => entry.label)).toEqual(['B']);
+    expect(readStoredRemoteRuntimeImports().map(entry => entry.label)).toEqual(['B']);
+  });
+
   test('app boot restores saved imports; explicit import flow validates admin sources', () => {
     const xlnStore = readFileSync('frontend/src/lib/stores/xlnStore.ts', 'utf8');
     const runtimeCreation = readFileSync('frontend/src/lib/components/Views/RuntimeCreation.svelte', 'utf8');
