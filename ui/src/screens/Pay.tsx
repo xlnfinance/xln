@@ -250,8 +250,8 @@ export function Pay() {
 			if (byId && (!needle || byId.symbol.toLowerCase() === needle)) {
 				matchedTokenId = byId.tokenId;
 			} else if (rawTokenId === undefined && needle) {
-				const matches = catalogForDraft.filter(entry => entry.symbol.toLowerCase() === needle);
-				if (matches.length === 1) matchedTokenId = matches[0]!.tokenId;
+				const [match, another] = catalogForDraft.filter(entry => entry.symbol.toLowerCase() === needle);
+				if (match && !another) matchedTokenId = match.tokenId;
 			}
 			if (matchedTokenId !== null) setTokenId(matchedTokenId);
 			const rawAmount = state.draft['amount'];
