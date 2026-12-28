@@ -169,12 +169,14 @@ test.describe('Active tab lock handoff', () => {
         await openApp(projection, '/address');
         await expect(projection.getByRole('heading', { name: 'xln Address Directory' })).toBeVisible();
 
-        await expect(projection.getByText('LOCAL_RUNTIME_ACTIVE_IN_ANOTHER_TAB')).toBeVisible({ timeout: 10_000 });
+        await expect(projection.getByText('Your local wallet is open in another browser tab.')).toBeVisible({ timeout: 10_000 });
+        // The public hubs of the site stay in the list while the wallet is busy elsewhere.
+        await expect(projection.locator('article.row').first()).toBeVisible();
         await waitUntilOwnsActiveLock(wallet);
         expect(await waitForEmbeddedRuntime(wallet)).toBe(runtimeId);
         await flowStep('Refresh the directory: the wallet keeps working.');
         await projection.getByRole('button', { name: 'Refresh', exact: true }).click();
-        await expect(projection.getByText('LOCAL_RUNTIME_ACTIVE_IN_ANOTHER_TAB')).toBeVisible();
+        await expect(projection.getByText('Your local wallet is open in another browser tab.')).toBeVisible();
         await waitUntilOwnsActiveLock(wallet);
         expect(await waitForEmbeddedRuntime(wallet)).toBe(runtimeId);
         await projection.waitForTimeout(1_500);
@@ -234,7 +236,7 @@ test(
       const projection = await context.newPage();
       await openApp(projection, "/address");
       await expect(
-        projection.getByText("LOCAL_RUNTIME_ACTIVE_IN_ANOTHER_TAB"),
+        projection.getByText("Your local wallet is open in another browser tab."),
       ).toBeVisible();
       await expect(first.getByTestId("home-entity-id")).toHaveText(
         identity.entityId,
