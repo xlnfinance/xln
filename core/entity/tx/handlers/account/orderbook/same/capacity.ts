@@ -19,10 +19,10 @@ import {
   type SameAccountSubcontractObligations,
   type SameOrderbookPass,
 } from './pass';
-import { parseNamespacedOrderId } from '../helpers';
 import { getAccountPerspective } from '../../../../../../account/state/perspective';
 
 type LegCheck = {
+  accountId: string;
   key: string;
   offerKey: string;
   giveAmount: bigint;
@@ -160,7 +160,7 @@ const evaluateLegCapacity = (
 
   const hasSubcontracts = accountHasOrCreatesSubcontracts(pass, offer.accountId, account);
   if (!hasSubcontracts) {
-    return { key, offerKey, giveAmount, wantAmount, baseAvailable, hasSubcontracts, subDelta: 0n, nextObl: 0n, subRemaining: 0n };
+    return { accountId: offer.accountId, key, offerKey, giveAmount, wantAmount, baseAvailable, hasSubcontracts, subDelta: 0n, nextObl: 0n, subRemaining: 0n };
   }
   const sub = ensureSubObligations(account, offer.accountId, offer.wantTokenId, payerIsLeft);
   const sameOfferPrior = prior && prior.offerKey === offerKey ? prior : undefined;
@@ -182,6 +182,7 @@ const evaluateLegCapacity = (
     + (reserve ? scratch.commandExtraObligation.get(key) ?? 0n : 0n)
     + (sameKeyPrior ? sameKeyPrior.subDelta : 0n);
   return {
+    accountId: offer.accountId,
     key,
     offerKey,
     giveAmount,
@@ -276,11 +277,10 @@ export const sameMatchCapacity = (
   return (maker, takerOrderId, price, qty, reserve = true) => {
     syncPassQueuedDebits(pass, ensureBaseQueued, ensureSubObligations);
     if (pendingResolves && reserve) pendingResolves.committedStarted = true;
-    const makerAccountId = parseNamespacedOrderId(maker.orderId, 'ORDERBOOK_MALFORMED_BOOK_ORDER').accountId;
     const targetMap = pendingResolves ? (reserve ? pendingResolves.committed : pendingResolves.dryRun) : undefined;
     const makerLeg = evaluateLegCapacity(pass, scratch, ensureBaseQueued, ensureSubObligations, maker.orderId, price, qty, reserve);
     if (!legFits(makerLeg)) {
-      if (targetMap) addPendingResolve(targetMap, makerAccountId, maker.orderId);
+      if (targetMap) addPendingResolve(targetMap, makerLeg.accountId, maker.orderId);
       return 'cancel-maker';
     }
     const takerLeg = evaluateLegCapacity(pass, scratch, ensureBaseQueued, ensureSubObligations, takerOrderId, price, qty, reserve, makerLeg);
@@ -291,9 +291,8 @@ export const sameMatchCapacity = (
       commitLeg(scratch, takerLeg);
     }
     if (targetMap) {
-      addPendingResolve(targetMap, makerAccountId, maker.orderId);
-      const takerAccountId = parseNamespacedOrderId(takerOrderId, 'ORDERBOOK_MALFORMED_BOOK_ORDER').accountId;
-      addPendingResolve(targetMap, takerAccountId, takerOrderId);
+      addPendingResolve(targetMap, makerLeg.accountId, maker.orderId);
+      addPendingResolve(targetMap, takerLeg.accountId, takerOrderId);
     }
     return 'fill';
   };

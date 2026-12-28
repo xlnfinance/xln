@@ -76,6 +76,7 @@ import { LIMITS, TOKENS } from '../../../config/constants';
 import { getDefaultCreditLimit } from '../../../account/utils';
 import { projectSettlementDeltaOverrides } from '../../../account/settlement/settlement-projection';
 import { PersistentAccountStateMap, requirePersistentAccountStateMap } from '../../../account/state/persistent-state-map';
+import { PersistentEntityCollectionMap } from '../../../entity/state/persistent-collection-map';
 import { commitEntityAccountCandidate } from '../../../entity/state/candidate-map';
 import { accountTransitionView, beginAccountTransition, discardAccountTransition, publishAccountTransition } from '../../../account/state/candidate-overlay';
 import {
@@ -624,6 +625,96 @@ describe('atomic settlement Account transition', () => {
       type: 'settle_transition',
       data: { kind: 'hanko', settlementNonce: 7, postProof: { nonce: 8 } },
     });
+  });
+
+  test('R7 Astra P1-1 / Opus P2-1: capped forwarded htlc_lock does not block unsigned deferred settlement while uncapped backpressured forwarded htlc_lock still waits', async () => {
+    const runCase = async (locksCount: number, upstreamFull: boolean) => {
+      const env = createEmptyEnv(`settlement-fwd-cap-${locksCount}-${upstreamFull}`);
+      const jurisdiction = makeJurisdiction(`settlement-fwd-cap-${locksCount}-${upstreamFull}`, 31337, 'a8', 'b9');
+      const signer = registerTestSigner(env, `settlement-fwd-cap-${locksCount}-${upstreamFull}`, '1');
+      const self = generateLazyEntityId([signer], 1n).toLowerCase();
+      const upstream = entity('49');
+      const downstream = entity('4a');
+      const state = makeState(self, signer, jurisdiction, downstream);
+      openWritableEntityAccounts(state).set(
+        upstream,
+        makeAccount(self, upstream, { chainId: jurisdiction.chainId, depositoryAddress: jurisdiction.depositoryAddress }),
+      );
+      addReplica(env, state, signer);
+      installProofStack(env, state);
+      expect((await upsertOnState(state, downstream, {
+        revision: 1,
+        ops: [{ type: 'r2r', tokenId: 1, amount: 4n }],
+        executorIsLeft: true,
+      })).ok).toBe(true);
+      const workspaceHash = state.accounts.get(downstream)!.state.settlementWorkspace!.workspaceHash;
+      const approved = await handleSettleApprove(state, {
+        type: 'settle_approve',
+        data: { counterpartyEntityId: downstream, workspaceHash },
+      }, env);
+      expect(approved.newState.deferredAccountProposals?.get(downstream)).toBe(workspaceHash);
+
+      const fwdHash = `0x${'cc'.repeat(32)}`;
+      const entries = new Map(approved.newState.paybook.entries);
+      entries.set(fwdHash, {
+        hashlock: fwdHash,
+        tokenId: 1,
+        amount: 1n,
+        inboundEntity: upstream,
+        outboundEntity: downstream,
+        pendingFee: 0n,
+        createdTimestamp: 1_000,
+      });
+      approved.newState.paybook = {
+        ...approved.newState.paybook,
+        entries: PersistentEntityCollectionMap.from(entries, 'paybookHashlock'),
+      };
+      const upstreamAcc = writableAccount(approved.newState, upstream);
+      upstreamAcc.mempool = upstreamFull
+        ? Array.from({ length: LIMITS.ACCOUNT_MEMPOOL_SIZE }, () => ({ type: 'add_delta' as const, data: { tokenId: 1 } }))
+        : [];
+      const downAcc = writableAccount(approved.newState, downstream);
+      const lock = (index: number) => ({
+        lockId: `0x${index.toString(16).padStart(64, '0')}`,
+        hashlock: index === LIMITS.MAX_ACCOUNT_HTLC_LOCKS ? fwdHash : `0x${index.toString(16).padStart(64, '0')}`,
+        tokenId: 1,
+        amount: 1n,
+        timelock: 100_000n,
+        revealBeforeHeight: 100,
+      });
+      downAcc.state.locks = PersistentAccountStateMap.fromEntries(
+        'locks',
+        Array.from({ length: locksCount }, (_, index) => [
+          lock(index).lockId,
+          { ...lock(index), senderIsLeft: true, createdHeight: 0, createdTimestamp: 1_000 },
+        ]),
+      );
+      downAcc.mempool = [{ type: 'htlc_lock', data: lock(LIMITS.MAX_ACCOUNT_HTLC_LOCKS) }];
+      sealWritableAccounts(approved.newState);
+
+      const out = await applyEntityFrameWithMaterializedTestInfraContext(env, approved.newState, [], 2_000);
+      return {
+        stillDeferred: out.newState.deferredAccountProposals?.has(downstream) ?? false,
+        hasHanko: out.newState.accounts.get(downstream)?.mempool.some(
+          tx => tx.type === 'settle_transition' && tx.data.kind === 'hanko',
+        ) ?? false,
+      };
+    };
+
+    const runWithWorkers = async (workers: '0' | '2') => {
+      const prev = process.env['XLN_TS_ACCOUNT_WORKERS'];
+      process.env['XLN_TS_ACCOUNT_WORKERS'] = workers;
+      try {
+        return await runCase(LIMITS.MAX_ACCOUNT_HTLC_LOCKS, false);
+      } finally {
+        if (prev === undefined) delete process.env['XLN_TS_ACCOUNT_WORKERS'];
+        else process.env['XLN_TS_ACCOUNT_WORKERS'] = prev;
+      }
+    };
+    expect(await runWithWorkers('0')).toEqual({ stillDeferred: false, hasHanko: true });
+    expect(await runWithWorkers('2')).toEqual({ stillDeferred: false, hasHanko: true });
+    expect(await runCase(LIMITS.MAX_ACCOUNT_HTLC_LOCKS, true)).toEqual({ stillDeferred: false, hasHanko: true });
+    expect(await runCase(0, true)).toEqual({ stillDeferred: true, hasHanko: false });
   });
 
   test('materializes a deferred counter-Hanko beside an ordinary tx frozen by the peer-signed workspace', async () => {

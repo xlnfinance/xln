@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test';
 import { replayCommitFrame } from '../../../../entity/consensus/commit/catch-up';
+import { hasVerifiedEntityCommitPrecertificate } from '../../../../entity/consensus/commit/precheck';
 import { selectPreparedFrameFromCertificate, verifyEntityLeaderCertificate, verifyEntityRelayCertificate } from '../../../../entity/consensus/leader/certificates';
 import { handleLeaderTimeoutVote } from '../../../../entity/consensus/leader/timeout-input';
-import { hashEntityLeaderVoteBody } from '../../../../entity/consensus/leader';
+import { buildEntityLeaderCertificate, hashEntityLeaderVoteBody } from '../../../../entity/consensus/leader';
 import { relayPreparedFrameIfReady } from '../../../../entity/consensus/proposal/start';
 import { materializeEntityInfraContext } from '../../../../entity/consensus/proposal/infra-context';
 import { createEntityFrameCandidateState } from '../../../../entity/state-clone';
@@ -12,11 +13,11 @@ import { initCrontab } from '../../../../entity/scheduler';
 import { createEmptyEnv } from '../../../../runtime';
 import type { ConsensusConfig, EntityFrame, EntityLeaderCertificate, EntityReplica, EntityState } from '../../../../entity/types';
 import { createEntityFrameHashFromStateRoot } from '../../../../entity/consensus/frame';
-import { computeAuthorityBoardHash, buildEntityBftVoteBody, hashEntityBftVoteBody } from '../../../../entity/consensus/leader/bft-votes';
+import { computeAuthorityBoardHash, buildEntityBftVoteBody, hashEntityBftVoteBody, validateEntityBftMessageShape, validateEntityBftQCShape } from '../../../../entity/consensus/leader/bft-votes';
 import { buildEntityHashesToSign } from '../../../../entity/consensus/input/hanko-witness';
 import { registerSignerKey, signAccountFrame } from '../../../../account/crypto';
 import { applyEntityInput } from '../../../../entity/consensus';
-import { validateEntityLeaderCertificate, validateEntityLeaderVote } from '../../../../entity/consensus/frame/validation';
+import { validateEntityLeaderCertificate, validateEntityLeaderVote, validateProposedEntityFrame } from '../../../../entity/consensus/frame/validation';
 import { deriveEntityEncryptionPublicKey } from '../../../../entity/auth/crypto';
 import { generateLazyEntityId } from '../../../../entity/factory';
 import { FailureDispositionError, StorageFailureError } from '../../../../protocol/errors/failure-taxonomy';
@@ -276,23 +277,12 @@ test('selectPreparedFrameFromCertificate rejects bad participants/context before
   } as EntityFrame;
   expect(() => verifyEntityRelayCertificate(env, replica.state, relayFrame)).toThrow(storageErr);
 
-  // 6b. R6 (Neon P3-1 / Astra P2-5): handleLeaderTimeoutVote propagates StorageFailureError from
-  // INSIDE selectPreparedFrameFromCertificate -> validatePreparedFrameEvidence (after hashEntityLeaderVoteBody,
-  // verifyAccountSignature, AND buildEntityLeaderCertificate have all completed).
+  // 6b. R7 (Astra P2-1 / Opus P3-1): selectPreparedFrameFromCertificate -> validatePreparedFrameEvidence
+  // propagates StorageFailureError AFTER buildEntityLeaderCertificate has already returned.
   registerSignerKey(env, v1.id, getBytes(v1.wallet.privateKey));
   registerSignerKey(env, v2.id, getBytes(v2.wallet.privateKey));
   registerSignerKey(env, v3.id, getBytes(v3.wallet.privateKey));
   delete replica.pendingLeaderCertificate;
-  let entityContextReads = 0;
-  const poisonPreparedFrame = { ...cleanFrame } as EntityFrame;
-  Object.defineProperty(poisonPreparedFrame, 'entityContext', {
-    enumerable: true,
-    get() {
-      entityContextReads += 1;
-      if (entityContextReads >= 2) throw storageErr;
-      return cleanFrame.entityContext;
-    },
-  });
   const timeoutBase = {
     entityId,
     targetHeight: 1,
@@ -303,18 +293,28 @@ test('selectPreparedFrameFromCertificate rejects bad participants/context before
     nextLeaderId: v2.id,
     voterId: v1.id,
     signature: '',
-    preparedFrame: poisonPreparedFrame,
+    preparedFrame: cleanFrame,
     highQC: cleanCert.highQC,
   };
   const timeoutSig = await signAccountFrame(env, v1.id, hashEntityLeaderVoteBody(timeoutBase as never));
-  entityContextReads = 0;
-  await expect(handleLeaderTimeoutVote({
-    env,
-    workingReplica: replica,
-    entityInput: { entityId, signerId: v2.id, leaderTimeoutVote: { ...timeoutBase, signature: timeoutSig } },
-    entityOutbox: [],
-  } as never)).rejects.toBe(storageErr);
-  expect(entityContextReads).toBeGreaterThanOrEqual(2);
+  const signedTimeoutVote = { ...timeoutBase, signature: timeoutSig };
+  const builtTimeoutCert = buildEntityLeaderCertificate(timeoutBase, new Map([[v1.id, signedTimeoutVote]]));
+  let entityContextReads = 0;
+  const builtPrepared = builtTimeoutCert.preparedVotes!.get(v1.id)!.preparedFrame!;
+  const poisonPreparedFrame = { ...builtPrepared } as EntityFrame;
+  Object.defineProperty(poisonPreparedFrame, 'entityContext', {
+    enumerable: true,
+    get() {
+      entityContextReads += 1;
+      throw storageErr;
+    },
+  });
+  const poisonTimeoutCert: EntityLeaderCertificate = {
+    ...builtTimeoutCert,
+    preparedVotes: new Map([[v1.id, { ...builtTimeoutCert.preparedVotes!.get(v1.id)!, preparedFrame: poisonPreparedFrame }]]),
+  };
+  expect(() => selectPreparedFrameFromCertificate(env, replica.state, poisonTimeoutCert)).toThrow(storageErr);
+  expect(entityContextReads).toBe(1);
 
   // 7. R4 (Opus P3-3 / Astra P3-1): resolvePreparedFrameForRelay returns null (no proposal, pre-existing
   // lockedFrame untouched) when lockedQC conflicts — using valid raw-digest signatures!
@@ -482,18 +482,93 @@ test('R6 Neon P0-1 & P1-1: explicit undefined inside leader certificates/votes n
     votes: new Map([[v1.id, dummySig]]),
     preparedVotes: new Map([[v1.id, poisonedVote]]),
   };
-  // 1. Wire validation rejects explicit undefined in certificate and hash manifest.
-  expect(() => validateEntityLeaderCertificate(poisonedCert, 'cert')).toThrow('undefined');
-  // 2. Direct verifyEntityLeaderCertificate never throws XLN_BINARY_CODEC_UNSUPPORTED even if bypassed.
-  const v2Frame = {
+  // 1. Independent wire-validation fixtures so no earlier throw masks a later assertion.
+  const validPreparedFrame: EntityFrame = {
     ...poisonedPreparedFrame,
     hashesToSign: buildEntityHashesToSign(entityId, 1, validHash),
+  };
+  const cleanVote = {
+    entityId, targetHeight: 1, previousFrameHash: 'genesis', fromView: 0, toView: 1,
+    previousLeaderId: v1.id, nextLeaderId: v2.id, voterId: v1.id, signature: dummySig,
+    preparedFrame: validPreparedFrame, highQC: qc,
+  };
+  const cleanCert = {
+    entityId, targetHeight: 1, previousFrameHash: 'genesis', fromView: 0, toView: 1,
+    previousLeaderId: v1.id, nextLeaderId: v2.id,
+    preparedFrameHash: validHash,
+    votes: new Map([[v1.id, dummySig]]),
+    preparedVotes: new Map([[v1.id, cleanVote]]),
+  };
+  expect(() => validateEntityLeaderCertificate({ ...cleanCert, preparedFrameHash: undefined }, 'cert')).toThrow('undefined');
+  expect(() => validateEntityLeaderCertificate({
+    ...cleanCert,
+    preparedVotes: new Map([[v1.id, { ...cleanVote, preparedFrame: poisonedPreparedFrame }]]),
+  }, 'cert')).toThrow('unexpected key');
+  expect(() => validateEntityLeaderCertificate({
+    ...cleanCert,
+    preparedVotes: new Map([[v1.id, {
+      ...cleanVote,
+      preparedFrame: {
+        ...validPreparedFrame,
+        hashesToSign: [{ hash: validHash, type: 'entity_frame', context: undefined } as never],
+      },
+    }]]),
+  }, 'cert')).toThrow('undefined');
+  expect(() => validateProposedEntityFrame({ ...validPreparedFrame, commitQC: undefined }, 'frame')).toThrow('undefined');
+  expect(() => validateEntityBftMessageShape({
+    kind: 'synced',
+    signerId: v1.id,
+    height: 1,
+    askedAt: 1,
+    watchedTo: 1,
+    sameFrame: undefined,
+  }, 'msg')).toThrow('undefined');
+  expect(() => validateEntityLeaderCertificate({
+    ...cleanCert,
+    highQC: { ...qc, poison: undefined },
+  }, 'cert')).toThrow('unexpected key');
+  expect(() => validateEntityBftQCShape({ ...qc, poison: undefined }, 'qc')).toThrow('unexpected key');
+  expect(() => validateEntityBftQCShape({ ...qc, extra: 1 }, 'qc')).toThrow('unexpected key');
+  expect(() => validateEntityBftMessageShape({ kind: 'qc', qc: { ...qc, poison: undefined } }, 'msg')).toThrow('unexpected key');
+  expect(() => validateEntityBftMessageShape({ kind: 'qc', qc, extra: 1 }, 'msg')).toThrow('msg_FIELDS');
+
+  // 2. Direct verifyEntityLeaderCertificate never throws XLN_BINARY_CODEC_UNSUPPORTED even if bypassed.
+  const v2Frame = {
+    ...validPreparedFrame,
     leader: { proposerSignerId: v2.id, view: 1, certificate: poisonedCert },
   } as unknown as EntityFrame;
   expect(() => verifyEntityLeaderCertificate(env, replica.state, v2Frame)).not.toThrow();
   expect(verifyEntityLeaderCertificate(env, replica.state, v2Frame)).toBe(false);
 
-  // 3. P1-1: duplicate valid signed leaderTimeoutVote with preparedFrame: undefined is rejected cleanly.
+  // 2b. Opus R6 P1-1: precheck returns false (never throws XLN_BINARY_CODEC_UNSUPPORTED) when
+  // a multi-signer validator holding proposal H receives H with arbitrary collectedSigs and highQC.poison=undefined.
+  const localProposal = {
+    ...validPreparedFrame,
+    leader: { proposerSignerId: v2.id, view: 1 },
+  } as EntityFrame;
+  const precheckReplica = { ...replica, proposal: localProposal, lockedFrame: localProposal };
+  env.state.eReplicas.set(`${entityId}:${v2.id}`, precheckReplica);
+  const poisonedPrecheckFrame = {
+    ...localProposal,
+    collectedSigs: new Map([[v1.id, [dummySig]]]),
+    leader: {
+      proposerSignerId: v2.id,
+      view: 1,
+      certificate: { ...cleanCert, highQC: { ...qc, poison: undefined } },
+    },
+  } as unknown as EntityFrame;
+  expect(() => hasVerifiedEntityCommitPrecertificate(env, {
+    entityId,
+    signerId: v2.id,
+    proposedFrame: poisonedPrecheckFrame,
+  })).not.toThrow();
+  expect(hasVerifiedEntityCommitPrecertificate(env, {
+    entityId,
+    signerId: v2.id,
+    proposedFrame: poisonedPrecheckFrame,
+  })).toBe(false);
+
+  // 3. P1-1: duplicate valid signed leaderTimeoutVote with preparedFrame: undefined uses firstRes.workingReplica.
   const voteBase = {
     entityId, targetHeight: 1, previousFrameHash: 'genesis', fromView: 0, toView: 1,
     previousLeaderId: v1.id, nextLeaderId: v2.id, voterId: v1.id, signature: '',
@@ -502,11 +577,12 @@ test('R6 Neon P0-1 & P1-1: explicit undefined inside leader certificates/votes n
   const vote1 = { ...voteBase, signature: sig1 };
   const firstRes = await applyEntityInput(env, replica, { entityId, signerId: v2.id, leaderTimeoutVote: vote1 });
   expect(firstRes.outcome.kind).not.toBe('rejected');
+  expect(firstRes.workingReplica.leaderVotes?.has(v1.id)).toBe(true);
   const dupWithUndefined = { ...vote1, preparedFrame: undefined };
   expect(() => validateEntityLeaderVote(dupWithUndefined, 'vote')).toThrow('undefined');
   const directDupRes = await handleLeaderTimeoutVote({
     env,
-    workingReplica: replica,
+    workingReplica: firstRes.workingReplica,
     entityInput: { entityId, signerId: v2.id, leaderTimeoutVote: dupWithUndefined },
     entityOutbox: [],
   } as never);

@@ -86,17 +86,15 @@ export const releasedSamePairs = (
     if (!current) continue;
     const staged = stagedAccountTxs(id);
     const effectiveHeadroom = accountMempoolHeadroom(current) - staged.length;
+    if (effectiveHeadroom <= 0) continue;
     const ackClearedPending = Boolean(previous?.pendingFrame && previous.pendingFrame.stateHash === hash);
     const headroomFreed = Boolean(previous && accountMempoolHeadroom(previous) <= 0 && effectiveHeadroom > 0);
     if (!ackClearedPending && !headroomFreed) continue;
     if (current.status !== undefined && current.status !== 'active') continue;
-    const released = previous ? pendingDebits(previous) : new Set<number | 'all'>();
-    if (!headroomFreed && !released.size) continue;
     const blocked = current.pendingFrame ? pendingDebits(current) : undefined;
     const resolving = collectResolvingOfferIds(current, staged);
     for (const [offerId, offer] of current.state.swapOffers) {
       if (!previous?.state.swapOffers.has(offerId) || resolving.has(offerId)) continue;
-      if (!headroomFreed && !released.has('all') && !released.has(offer.wantTokenId)) continue;
       if (blocked?.has('all') || blocked?.has(offer.wantTokenId)) continue;
       collectCrossedOrder(ext, swapKey(id, offerId), quotes, pairs);
     }
@@ -106,8 +104,8 @@ export const releasedSamePairs = (
 
 /**
  * Re-emit committed same-j offers that are absent from the canonical orderbook
- * (e.g. deferred while headroom was 0, or freed by local proposal drops without
- * an ACK) once the Account has effective headroom and no queued cancel/resolve.
+ * (e.g. deferred while headroom was 0) on the next ACK for that Account once
+ * it has effective headroom and no queued cancel/resolve.
  */
 export const releasedDeferredSameOffers = (
   before: EntityState,

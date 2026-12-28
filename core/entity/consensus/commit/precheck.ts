@@ -1,4 +1,5 @@
 import { normalizeEntityRef } from '../../../support/boundary-guards';
+import { FailureDispositionError, StorageFailureError } from '../../../protocol/errors/failure-taxonomy';
 import { canonicalConsensusValuesEqual } from '../../../protocol/serialization/binary-codec';
 import { verifyAccountSignature } from '../../../account/crypto';
 import type { ConsensusConfig, EntityReplica, HashToSign, EntityFrame } from '../../types';
@@ -46,7 +47,14 @@ const frameBodyAndLeaderMatchesLocalReplay = (
   // Leader certificates are not part of the frame hash. Require the exact
   // metadata this validator already accepted; otherwise public frame QC bytes
   // could be attached to a forged proposer/view and steal the capped slot.
-  return canonicalConsensusValuesEqual(candidate.leader, localFrame.leader);
+  try {
+    return canonicalConsensusValuesEqual(candidate.leader, localFrame.leader);
+  } catch (error) {
+    if (error instanceof StorageFailureError || (error instanceof FailureDispositionError && error.disposition !== 'reject')) {
+      throw error;
+    }
+    return false;
+  }
 };
 
 const signerShares = (config: ConsensusConfig, signerId: string): bigint | null => {

@@ -1,5 +1,6 @@
 import {
   FinancialDataCorruptionError,
+  rejectUndefinedValues,
   rejectUnexpectedKeys,
   validateArray,
   validateMapInstance,
@@ -69,14 +70,6 @@ const validateLeaderVoteBody = (
 };
 
 const MAX_LEADER_CERT_DEPTH = 8;
-
-const rejectUndefinedValues = (obj: Record<string, unknown>, context: string): void => {
-  for (const [key, value] of Object.entries(obj)) {
-    if (value === undefined) {
-      throw new FinancialDataCorruptionError(`${context}.${key} cannot be undefined`);
-    }
-  }
-};
 
 export const validateEntityLeaderVote = (
   value: unknown,
@@ -233,6 +226,7 @@ const validateFrameIdentityAndContext = (
     ],
     context,
   );
+  rejectUndefinedValues(frame, context);
   validateNumber(frame['height'], `${context}.height`);
   validateString(frame['parentFrameHash'], `${context}.parentFrameHash`);
   for (const field of ['stateRoot', 'authorityRoot'] as const) {

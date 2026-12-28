@@ -3,6 +3,8 @@ import { LIMITS } from '../../../config/constants';
 import { requireBoundaryInteger, requireExactBoundaryKeys } from '../../../protocol/boundary-validation';
 import {
   FinancialDataCorruptionError,
+  rejectUndefinedValues,
+  rejectUnexpectedKeys,
   validateMapInstance,
   validateNumber,
   validateObject,
@@ -196,6 +198,12 @@ const validateBftBodyShape = (value: unknown, context: string): Record<string, u
 
 const validateEntityBftVoteShape = (value: unknown, context: string): void => {
   const vote = validateBftBodyShape(value, context);
+  rejectUnexpectedKeys(
+    vote,
+    ['phase', 'entityId', 'boardHash', 'parentFrameHash', 'height', 'view', 'frameHash', 'voterId', 'signature'],
+    context,
+  );
+  rejectUndefinedValues(vote, context);
   validateString(vote['voterId'], `${context}.voterId`);
   validateString(vote['signature'], `${context}.signature`);
 };
@@ -206,6 +214,12 @@ export const validateEntityBftQCShape = (
   expectedPhase?: EntityBftPhase,
 ): void => {
   const qc = validateBftBodyShape(value, context);
+  rejectUnexpectedKeys(
+    qc,
+    ['phase', 'entityId', 'boardHash', 'parentFrameHash', 'height', 'view', 'frameHash', 'votes'],
+    context,
+  );
+  rejectUndefinedValues(qc, context);
   if (expectedPhase && qc['phase'] !== expectedPhase) {
     throw new FinancialDataCorruptionError(`${context}.phase must be ${expectedPhase}`);
   }
@@ -222,12 +236,15 @@ export const validateEntityBftQCShape = (
 /** Everything but the frame of an answer, which the caller checks like any other frame. */
 export const validateEntityBftMessageShape = (value: unknown, context: string): Record<string, unknown> => {
   const msg = validateObject(value, context);
+  rejectUndefinedValues(msg, context);
   const kind = validateString(msg['kind'], `${context}.kind`);
   if (kind === 'vote') {
+    requireExactBoundaryKeys(msg, ['kind', 'vote'], [], `${context}_FIELDS`);
     validateEntityBftVoteShape(msg['vote'], `${context}.vote`);
     return msg;
   }
   if (kind === 'qc') {
+    requireExactBoundaryKeys(msg, ['kind', 'qc'], [], `${context}_FIELDS`);
     validateEntityBftQCShape(msg['qc'], `${context}.qc`);
     return msg;
   }
@@ -255,6 +272,7 @@ export const validateEntityBftMessageShape = (value: unknown, context: string): 
     }
     if (msg['fullState'] === undefined) return msg;
     const fullState = validateObject(msg['fullState'], `${context}.fullState`);
+    rejectUndefinedValues(fullState, `${context}.fullState`);
     requireExactBoundaryKeys(fullState, ['snapshot', 'hankos'], ['accountEnvelopesSignature'], `${context}_FULL_STATE_FIELDS`);
     if (msg['frame'] === undefined || !(fullState['snapshot'] instanceof Uint8Array)) {
       throw new FinancialDataCorruptionError(`${context}.fullState must have a snapshot and come with its frame`);
@@ -271,10 +289,26 @@ export const validateEntityBftMessageShape = (value: unknown, context: string): 
   throw new FinancialDataCorruptionError(`${context}.kind must be vote, qc, sync or synced`);
 };
 
-export const cloneEntityBftVote = (vote: EntityBftVote): EntityBftVote => ({ ...vote });
+export const cloneEntityBftVote = (vote: EntityBftVote): EntityBftVote => ({
+  phase: vote.phase,
+  entityId: vote.entityId,
+  boardHash: vote.boardHash,
+  parentFrameHash: vote.parentFrameHash,
+  height: vote.height,
+  view: vote.view,
+  frameHash: vote.frameHash,
+  voterId: vote.voterId,
+  signature: vote.signature,
+});
 
 export const cloneEntityBftQC = (qc: EntityBftQC): EntityBftQC => ({
-  ...qc,
+  phase: qc.phase,
+  entityId: qc.entityId,
+  boardHash: qc.boardHash,
+  parentFrameHash: qc.parentFrameHash,
+  height: qc.height,
+  view: qc.view,
+  frameHash: qc.frameHash,
   votes: new Map(qc.votes),
 });
 

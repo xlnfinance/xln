@@ -3,7 +3,10 @@ import { LIMITS } from '../../../config/constants';
 import { createDefaultDelta } from '../../../account/state/delta';
 import { accountMempoolHeadroom } from '../../../account/input/mempool';
 import {
+  applyCommand,
+  commitBookOverlay,
   createOrderbookExtState,
+  forkBookState,
   getBookOrder,
   getStaticSwapTokenDimensions,
   replaceOrderbookPair,
@@ -214,18 +217,53 @@ test('R6 single 2-ETH taker bid against two 1-ETH maker asks at maker headroom=1
 
 test('R6 taker headroom=1 with own out-of-band resting order never emits a 2nd swap_resolve after sweep', () => {
   const { hubState, ext } = setupHub();
-  const makerAsk = makeOrder('maker-ask-ref', maker, 'ask', 1);
+  const makerAsk = normalizeSwapOfferForOrderbook(
+    {
+      offerId: 'maker-ask-ref',
+      fromEntity: hub,
+      toEntity: maker,
+      makerIsLeft: false,
+      createdHeight: 1,
+      giveTokenId: 2,
+      wantTokenId: 1,
+      ...getStaticSwapTokenDimensions(2, 1),
+      giveAmount: base,
+      wantAmount: 2600_000000n,
+      minNetReceive: 2600_000000n,
+      maxFee: 0n,
+      timeInForce: 0,
+    },
+    maker,
+  );
+  const makerBid = normalizeSwapOfferForOrderbook(
+    {
+      offerId: 'maker-bid-ref',
+      fromEntity: hub,
+      toEntity: maker,
+      makerIsLeft: false,
+      createdHeight: 2,
+      giveTokenId: 1,
+      wantTokenId: 2,
+      ...getStaticSwapTokenDimensions(1, 2),
+      giveAmount: 2400_000000n,
+      wantAmount: base,
+      minNetReceive: base,
+      maxFee: 0n,
+      timeInForce: 0,
+    },
+    maker,
+  );
   const staleBid = normalizeSwapOfferForOrderbook(
     {
       offerId: 'taker-stale-bid',
       fromEntity: hub,
       toEntity: taker,
       makerIsLeft: false,
-      createdHeight: 2,
+      createdHeight: 3,
       giveTokenId: 1,
       wantTokenId: 2,
       ...getStaticSwapTokenDimensions(1, 2),
-      giveAmount: quote / 10n,
+      giveAmount: 240_000000n,
       wantAmount: base,
       minNetReceive: base,
       maxFee: 0n,
@@ -233,19 +271,38 @@ test('R6 taker headroom=1 with own out-of-band resting order never emits a 2nd s
     },
     taker,
   );
-  const newBid = makeOrder('taker-new-bid', taker, 'bid', 3);
+  const newBid = makeOrder('taker-new-bid', taker, 'bid', 4);
   const writable = new EntityAccountCandidateMap(hubState.accounts);
   seedOffer(getEntityAccountForWrite(writable, maker)!, makerAsk);
+  seedOffer(getEntityAccountForWrite(writable, maker)!, makerBid);
   seedOffer(getEntityAccountForWrite(writable, taker)!, staleBid);
   seedOffer(getEntityAccountForWrite(writable, taker)!, newBid);
   hubState.accounts = writable.sealCandidate();
 
   const seeded = processOrderbookSwaps(
     hubState,
-    [markWorkingOrderbookOffer(makerAsk), markWorkingOrderbookOffer(staleBid)],
+    [markWorkingOrderbookOffer(makerAsk), markWorkingOrderbookOffer(makerBid)],
     matchOpts,
   );
   for (const { pairId, book } of seeded.bookUpdates) replaceOrderbookPair(ext, pairId, book);
+  const pairId = seeded.bookUpdates[0]!.pairId;
+  const refBidOrder = getBookOrder(ext.books.get(pairId)!, `${maker}:${makerBid.offerId}`)!;
+  // Insert staleBid directly into the resting book outside the +-30% band around anchor=2500.
+  const staleOrderId = `${taker}:${staleBid.offerId}`;
+  const withStale = commitBookOverlay(
+    applyCommand(forkBookState(ext.books.get(pairId)!), {
+      kind: 0,
+      ownerId: taker,
+      orderId: staleOrderId,
+      side: refBidOrder.side,
+      tif: 0,
+      postOnly: false,
+      priceTicks: refBidOrder.priceTicks / 10n,
+      qtyLots: refBidOrder.qtyLots,
+    }).state,
+  );
+  replaceOrderbookPair(ext, pairId, withStale);
+  expect(getBookOrder(ext.books.get(pairId)!, staleOrderId)).not.toBeNull();
 
   const almostFull = new EntityAccountCandidateMap(hubState.accounts);
   getEntityAccountForWrite(almostFull, taker)!.mempool = Array.from({ length: LIMITS.ACCOUNT_MEMPOOL_SIZE - 1 }, () => fillerTx);
@@ -253,7 +310,11 @@ test('R6 taker headroom=1 with own out-of-band resting order never emits a 2nd s
   hubState.accounts = almostFull.sealCandidate();
 
   const matched = processOrderbookSwaps(hubState, [markWorkingOrderbookOffer(newBid)], matchOpts);
-  expect(matched.accountTxs.filter(row => row.accountId === taker).length).toBeLessThanOrEqual(1);
+  for (const { pairId: p, book } of matched.bookUpdates) replaceOrderbookPair(ext, p, book);
+  expect(getBookOrder(ext.books.get(pairId)!, staleOrderId)).toBeNull();
+  const takerTxs = matched.accountTxs.filter(row => row.accountId === taker);
+  expect(takerTxs).toHaveLength(1);
+  expect(takerTxs[0]!.tx).toMatchObject({ type: 'swap_resolve', data: { offerId: staleBid.offerId } });
 });
 
 test('R6 releasedDeferredSameOffers skips queued swap_cancel_request and stagedAccountTxs and wakes without 0->positive transition', () => {

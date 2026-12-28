@@ -216,10 +216,11 @@ test('R5 parity (Opus P2-1 / Neon P1-1a / Astra P1-1): upstream A dropping non-f
     const p1 = await bootDevice('one');
     const hub = await bootDevice('two');
     const p2 = await bootDevice('three');
+    const dummy = await bootDevice('four');
     // Guarantee deterministic canonical order A < B so A runs before B on both inline and workers.
     const [sender, receiver] = p1.personal < p2.personal ? [p1, p2] : [p2, p1];
-    connect([sender, hub, receiver]);
-    for (const d of [sender, hub, receiver]) {
+    connect([sender, hub, receiver, dummy]);
+    for (const d of [sender, hub, receiver, dummy]) {
       d.env.infrastructure!.observeOnlineEntityIds = ids => new Set(ids);
     }
     await shareCertifiedProfilesAcrossRuntimes(sender.env, hub.env);
@@ -228,6 +229,7 @@ test('R5 parity (Opus P2-1 / Neon P1-1a / Astra P1-1): upstream A dropping non-f
     await shareCertifiedProfilesAcrossRuntimes(receiver.env, hub.env);
     await openCreditLine(sender, hub, 1_000n);
     await openCreditLine(hub, receiver, 1_000n);
+    await openCreditLine(dummy, hub, 1_000n);
 
     const hubState = state(hub);
     const cand = new EntityAccountCandidateMap(hubState.accounts);
@@ -248,6 +250,22 @@ test('R5 parity (Opus P2-1 / Neon P1-1a / Astra P1-1): upstream A dropping non-f
         createdTimestamp: hubState.timestamp,
       });
     }
+    // Backpressure filler locks against a full, non-proposable dummy upstream so
+    // selectAccountProposalMempoolTxs skips them in O(1) without running 9,996 add_delta validations.
+    const fillerHashlock = `0x${'dd'.repeat(32)}`;
+    const dummyAcc = getEntityAccountForWrite(cand, dummy.personal)!;
+    dummyAcc.status = 'disputed';
+    dummyAcc.pendingFrame = undefined;
+    dummyAcc.mempool = Array.from({ length: LIMITS.ACCOUNT_MEMPOOL_SIZE }, () => ({ type: 'add_delta' as const, data: { tokenId: 1 } }));
+    entries.set(fillerHashlock, {
+      hashlock: fillerHashlock,
+      tokenId: 1,
+      amount: 1n,
+      inboundEntity: dummy.personal,
+      outboundEntity: sender.personal,
+      pendingFee: 0n,
+      createdTimestamp: hubState.timestamp,
+    });
     hubState.paybook = { ...hubState.paybook, entries: PersistentEntityCollectionMap.from(entries, 'paybookHashlock') };
 
     // B holds 4 expired forwarded locks targeting A.
@@ -261,7 +279,7 @@ test('R5 parity (Opus P2-1 / Neon P1-1a / Astra P1-1): upstream A dropping non-f
     // A has headroom === 3, and holds 1 non-forwarded expired originated htlc_lock that DROPS when A proposes
     // (raising A headroom from 3 -> 4 during proposal!).
     const originatedLock = `0x${'ee'.repeat(32)}`;
-    const fillerTx = { type: 'add_delta' as const, data: { tokenId: 1 } };
+    const fillerTx = { type: 'htlc_lock' as const, data: { lockId: fillerHashlock, hashlock: fillerHashlock, tokenId: 1, amount: 1n, timelock: 999_999_999n, revealBeforeHeight: 999 } };
     hubInbound.mempool = [
       { type: 'htlc_lock', data: { lockId: originatedLock, hashlock: originatedLock, tokenId: 1, amount: 1n, timelock: 1n, revealBeforeHeight: 1 } },
       ...Array.from({ length: LIMITS.ACCOUNT_MEMPOOL_SIZE - 4 }, () => fillerTx),
@@ -284,7 +302,7 @@ test('R5 parity (Opus P2-1 / Neon P1-1a / Astra P1-1): upstream A dropping non-f
       accountsRoot: after.accounts.rootHash(),
       remainingLocksInB: after.accounts.get(receiver.personal)!.mempool.filter(tx => tx.type === 'htlc_lock').length,
       resolvesInA: after.accounts.get(sender.personal)!.mempool.filter(tx => tx.type === 'htlc_resolve').length,
-      paybookSize: after.paybook.entries.size,
+      paybookSize: locks.filter(id => after.paybook.entries.has(id)).length,
       halted: hub.env.infrastructure?.operatorStatus,
     };
     await closeDevices();
@@ -309,9 +327,10 @@ test('R6 isolated Wave-1 headroom increase (Neon P2-1 / Astra P2-4): succeeding 
     const p1 = await bootDevice('one');
     const hub = await bootDevice('two');
     const p2 = await bootDevice('three');
+    const dummy = await bootDevice('four-w1');
     const [sender, receiver] = p1.personal < p2.personal ? [p1, p2] : [p2, p1];
-    connect([sender, hub, receiver]);
-    for (const d of [sender, hub, receiver]) {
+    connect([sender, hub, receiver, dummy]);
+    for (const d of [sender, hub, receiver, dummy]) {
       d.env.infrastructure!.observeOnlineEntityIds = ids => new Set(ids);
     }
     await shareCertifiedProfilesAcrossRuntimes(sender.env, hub.env);
@@ -320,6 +339,7 @@ test('R6 isolated Wave-1 headroom increase (Neon P2-1 / Astra P2-4): succeeding 
     await shareCertifiedProfilesAcrossRuntimes(receiver.env, hub.env);
     await openCreditLine(sender, hub, 1_000n);
     await openCreditLine(hub, receiver, 1_000n);
+    await openCreditLine(dummy, hub, 1_000n);
 
     const hubState = state(hub);
     const cand = new EntityAccountCandidateMap(hubState.accounts);
@@ -340,10 +360,24 @@ test('R6 isolated Wave-1 headroom increase (Neon P2-1 / Astra P2-4): succeeding 
         data: { lockId: id, hashlock: id, tokenId: 1, amount: 10n, timelock: futureTimelock, revealBeforeHeight: 999 },
       });
     }
+    const fillerHashlock = `0x${'cc'.repeat(32)}`;
+    const dummyAcc = getEntityAccountForWrite(cand, dummy.personal)!;
+    dummyAcc.status = 'disputed';
+    dummyAcc.pendingFrame = undefined;
+    dummyAcc.mempool = Array.from({ length: LIMITS.ACCOUNT_MEMPOOL_SIZE }, () => ({ type: 'add_delta' as const, data: { tokenId: 1 } }));
+    entries.set(fillerHashlock, {
+      hashlock: fillerHashlock,
+      tokenId: 1,
+      amount: 1n,
+      inboundEntity: dummy.personal,
+      outboundEntity: sender.personal,
+      pendingFee: 0n,
+      createdTimestamp: hubState.timestamp,
+    });
     hubState.paybook = { ...hubState.paybook, entries: PersistentEntityCollectionMap.from(entries, 'paybookHashlock') };
     // A has headroom === 3, and 1 expired originated lock that DROPS raising headroom 3 -> 4.
     const originatedLock = `0x${'ff'.repeat(32)}`;
-    const fillerTx = { type: 'add_delta' as const, data: { tokenId: 1 } };
+    const fillerTx = { type: 'htlc_lock' as const, data: { lockId: fillerHashlock, hashlock: fillerHashlock, tokenId: 1, amount: 1n, timelock: 999_999_999n, revealBeforeHeight: 999 } };
     hubInbound.mempool = [
       { type: 'htlc_lock', data: { lockId: originatedLock, hashlock: originatedLock, tokenId: 1, amount: 1n, timelock: 1n, revealBeforeHeight: 1 } },
       ...Array.from({ length: LIMITS.ACCOUNT_MEMPOOL_SIZE - 4 }, () => fillerTx),

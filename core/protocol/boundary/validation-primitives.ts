@@ -76,3 +76,14 @@ export const rejectUnexpectedKeys = (
     }
   }
 };
+
+export const rejectUndefinedValues = (
+  value: Record<string, unknown>,
+  context: string,
+): void => {
+  for (const [key, entry] of Object.entries(value)) {
+    if (entry === undefined) {
+      throw new FinancialDataCorruptionError(`${context}.${key} cannot be undefined`);
+    }
+  }
+};

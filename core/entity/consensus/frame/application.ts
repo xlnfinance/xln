@@ -89,6 +89,8 @@ import {
 } from '../../tx/handlers/account';
 import { buildSettlementHankoDraft } from '../../tx/handlers/payments/settle';
 import { failOriginatedPayment, terminatePayment } from '../../../books/pay/lifecycle';
+import { hasInboundPayment } from '../../../books/pay/views';
+import { LIMITS } from '../../../config/constants';
 import { MalformedEntityFrameInputError } from '../../tx/processing/invariant-errors';
 import { refusedAccountIntentEvents } from '../../tx/processing/command-refusal';
 import { normalizeEntityProposalBoard } from '../../tx/processing/proposals';
@@ -772,9 +774,16 @@ async function materializeDeferredSettlementApprovals(
       const proofWork = logicalQueue.filter(tx => !heldForwardWaits(visible, tx) && mutatesAccountProofBody(visible, tx));
       if ((visible.status ?? 'active') !== 'active' && logicalQueue.length > 0) continue;
       if (proofWork.length > 0) {
-        const hasBackpressuredForwardedHtlc = proofWork.some(tx =>
-          tx.type === 'htlc_lock' && Boolean(state.paybook.entries.get(tx.data.hashlock)?.inboundEntity),
-        );
+        const locksFull = (visible.state.locks?.size ?? 0) >= LIMITS.MAX_ACCOUNT_HTLC_LOCKS;
+        const hasBackpressuredForwardedHtlc = !locksFull && proofWork.some(tx => {
+          if (tx.type !== 'htlc_lock') return false;
+          const route = state.paybook.entries.get(tx.data.hashlock);
+          if (!route || !hasInboundPayment(route)) return false;
+          const inboundId = route.inboundEntity.trim().toLowerCase();
+          const inboundAccount = state.accounts.get(inboundId);
+          return inboundAccount !== undefined
+            && accountMempoolHeadroom(inboundAccount) - stagedAccountTxs(inboundId).length <= 0;
+        });
         if (
           hasBackpressuredForwardedHtlc
           || hasAccountWorkNow(env, state, { ...visible, mempool: proofWork }, state.timestamp, [], stagedAccountTxs)
