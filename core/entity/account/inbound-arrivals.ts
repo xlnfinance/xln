@@ -1,9 +1,4 @@
 import type { EntityTx } from '../../types/entity-tx';
-import { safeStringify } from '../../protocol/serialization';
-
-const fail = (code: string, detail: Readonly<Record<string, unknown>> = {}): never => {
-  throw new Error(`RSCORE_ROUND_${code}:${safeStringify(detail)}`);
-};
 
 /**
  * Every peer-wire Account input an `accountInput` Entity transaction carries
@@ -15,12 +10,15 @@ const fail = (code: string, detail: Readonly<Record<string, unknown>> = {}): nev
  * non-resident path; refusing them here halted a cutover hub on a peer's
  * ordinary board rotation.
  */
-type AccountArrivalInput = Extract<EntityTx, { type: 'accountInput' }>['data'];
+type AccountInputEntityTx = Extract<EntityTx, { type: 'accountInput' }>;
+type AccountArrivalInput = AccountInputEntityTx['data'];
 
 /** One arrival waiting to be handed over, in the order the frame carries it. */
 export type InboundArrival = Readonly<{
   accountId: string;
   input: AccountArrivalInput;
+  frameTx: AccountInputEntityTx;
+  txIndex: number;
 }>;
 
 /**
@@ -31,12 +29,11 @@ export type InboundArrival = Readonly<{
  * work and never reaches the Account layer on the way in.
  */
 export const inboundArrivals = (entityTxs: readonly EntityTx[]): InboundArrival[] =>
-  entityTxs.flatMap(entityTx => {
+  entityTxs.flatMap((entityTx, txIndex) => {
     if (entityTx.type !== 'accountInput') return [];
     const input = entityTx.data;
-    const accountId = String(input.fromEntityId ?? '')
-      .trim()
-      .toLowerCase();
-    if (accountId.length === 0) return fail('ARRIVAL_PEER_MISSING');
-    return [{ accountId, input }];
+    const accountId = typeof input.fromEntityId === 'string'
+      ? input.fromEntityId.trim().toLowerCase()
+      : '';
+    return [{ accountId, input, frameTx: entityTx, txIndex }];
   });

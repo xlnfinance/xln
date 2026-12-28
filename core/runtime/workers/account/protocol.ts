@@ -341,6 +341,12 @@ export type TsAccountWorkerRequestEnvelope =
       kind: 'release';
     }>;
 
+export type TsAccountWorkerFatalMeta = Readonly<{
+  kind: 'storage' | 'disposition';
+  disposition: import('../../../protocol/errors/failure-taxonomy').FailureDisposition;
+  code: string;
+}>;
+
 export type TsAccountWorkerResponseEnvelope =
   | Readonly<{
       requestId: number;
@@ -353,4 +359,5 @@ export type TsAccountWorkerResponseEnvelope =
       kind: 'fatal';
       error: string;
       stack?: string;
+      failure?: TsAccountWorkerFatalMeta;
     }>;

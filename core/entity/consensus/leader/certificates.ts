@@ -7,10 +7,12 @@
  * prepared frames.
  */
 import { verifyAccountSignature } from '../../../account/crypto';
+import { decodeAccountInput } from '../../../account/validation/input-validation';
 import type { ConsensusConfig, EntityBftQC, EntityCandidate, EntityLeaderCertificate, EntityLeaderTimeoutVote, EntityReplica, EntityState, HashToSign, EntityFrame } from '../../types';
 import type { EntityRuntimeContext } from '../../runtime-context';
 import { entityLog } from '../entity-log';
 import { recomputeEntityFrameHash } from '../frame';
+import { getInboundAccountParticipantError } from '../frame/account-input-commitment';
 import {
   assertEntityLeaderVoteMatchesState,
   getEntityLeaderState,
@@ -205,6 +207,32 @@ export const verifyEntityLeaderCertificate = (
   }
 };
 
+const assertPreparedFrameShape = (
+  state: EntityLeaderStateView,
+  evidence: EntityFrame,
+  expectedParent: string,
+): void => {
+  const participantError = getInboundAccountParticipantError(state.entityId, evidence.txs);
+  if (participantError) {
+    throw new Error(`ENTITY_PREPARED_${participantError}:${evidence.hash}`);
+  }
+  const owner = state.entityId.trim().toLowerCase();
+  const ctx = evidence.entityContext;
+  if (
+    !ctx
+    || ctx.entityId !== owner
+    || ctx.height !== evidence.height
+    || ctx.parentFrameHash !== expectedParent
+    || ctx.proposerReplicaId !== `${owner}:${ctx.proposerSignerId}`
+  ) {
+    throw new Error(`ENTITY_PREPARED_INFRA_CONTEXT_MISMATCH:${evidence.hash}`);
+  }
+  for (const tx of evidence.txs) {
+    if (tx.type !== 'accountInput') continue;
+    decodeAccountInput(tx.data, 'ENTITY_PREPARED_ACCOUNT_INPUT');
+  }
+};
+
 const validatePreparedFrameEvidence = (
   env: EntityRuntimeContext,
   state: EntityLeaderStateView,
@@ -227,13 +255,7 @@ const validatePreparedFrameEvidence = (
   if (evidence.leader.relayCertificate) {
     throw new Error(`ENTITY_PREPARED_RELAY_CERTIFICATE_NESTED:${evidence.hash}`);
   }
-  const owner = state.entityId.trim().toLowerCase();
-  for (const tx of evidence.txs) {
-    if (tx.type !== 'accountInput') continue;
-    if (String(tx.data.toEntityId || '').trim().toLowerCase() !== owner) {
-      throw new Error(`ENTITY_PREPARED_ACCOUNT_INPUT_RECIPIENT_MISMATCH:${evidence.hash}`);
-    }
-  }
+  assertPreparedFrameShape(state, evidence, expectedParent);
   const evidenceView = highQC.view;
   if (evidenceView >= certificate.toView) {
     throw new Error(`ENTITY_PREPARED_VIEW_NOT_LOWER:${evidence.hash}:${evidenceView}:${certificate.toView}`);

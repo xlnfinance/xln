@@ -1,7 +1,13 @@
 import type {
+  TsAccountWorkerFatalMeta,
   TsAccountWorkerRequestEnvelope,
   TsAccountWorkerResponseEnvelope,
 } from '../protocol';
+import {
+  FailureDispositionError,
+  StorageFailureError,
+  type FailureDisposition,
+} from '../../../../protocol/errors/failure-taxonomy';
 import { runtimeIsBrowser } from '../../../../support/process/runtime-process';
 
 /**
@@ -30,6 +36,18 @@ type ThreadPending = Readonly<{
 
 type RefWorker = Worker & { ref?(): void; unref?(): void };
 
+const VALID_FATAL_DISPOSITIONS = new Set<FailureDisposition>(['reject', 'retry', 'dispute', 'halt_runtime']);
+
+const isValidFatalMeta = (value: unknown): value is TsAccountWorkerFatalMeta => {
+  if (typeof value !== 'object' || value === null) return false;
+  const meta = value as Record<string, unknown>;
+  return (meta['kind'] === 'storage' || meta['kind'] === 'disposition')
+    && typeof meta['disposition'] === 'string'
+    && VALID_FATAL_DISPOSITIONS.has(meta['disposition'] as FailureDisposition)
+    && typeof meta['code'] === 'string'
+    && meta['code'].length > 0;
+};
+
 /** Validate the isolate's envelope before any settlement; never echo payloads. */
 const parseResponseEnvelope = (slot: number, data: unknown): TsAccountWorkerResponseEnvelope => {
   const envelope = (typeof data === 'object' && data !== null ? data : {}) as Record<string, unknown>;
@@ -40,7 +58,8 @@ const parseResponseEnvelope = (slot: number, data: unknown): TsAccountWorkerResp
     return envelope as TsAccountWorkerResponseEnvelope;
   }
   if (validId && kind === 'fatal' && typeof envelope['error'] === 'string'
-    && (envelope['stack'] === undefined || typeof envelope['stack'] === 'string')) {
+    && (envelope['stack'] === undefined || typeof envelope['stack'] === 'string')
+    && (envelope['failure'] === undefined || isValidFatalMeta(envelope['failure']))) {
     return envelope as TsAccountWorkerResponseEnvelope;
   }
   const fields = Object.keys(envelope).slice(0, 8).map(key => key.slice(0, 32)).join(',');
@@ -153,10 +172,15 @@ class TsAccountWorkerThread {
     // co-resident's state died with it. One stack-bearing error rejects the
     // failing request and every co-resident alike.
     if (response.kind === 'fatal') {
-      this.#retire(new Error(
+      const message =
         `TS_ACCOUNT_WORKER_THREAD_FATAL:${this.#slot}:request=${response.requestId}:${response.error}`
-        + (response.stack ? `\n${response.stack}` : ''),
-      ));
+        + (response.stack ? `\n${response.stack}` : '');
+      const reconstructed = response.failure?.kind === 'storage'
+        ? new StorageFailureError(response.failure.code, message)
+        : response.failure?.kind === 'disposition'
+          ? new FailureDispositionError(response.failure.disposition, response.failure.code, message)
+          : new Error(message);
+      this.#retire(reconstructed);
       return;
     }
     const pending = this.#pending.get(response.requestId);

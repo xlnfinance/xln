@@ -1,16 +1,32 @@
-import { expect, test } from 'bun:test';
+import { afterEach, expect, test } from 'bun:test';
 import { getEntityFrameShapeError } from '../../../../entity/consensus/frame/application';
 import { materializeEntityInfraContext } from '../../../../entity/consensus/proposal/infra-context';
 import { createEntityFrameCandidateState } from '../../../../entity/state-clone';
 import { PersistentEntityAccountMap } from '../../../../entity/state/persistent-account-map';
-import { computeEntityAccountValueHash } from '../../../../entity/consensus/state-root';
+import { computeCanonicalEntityConsensusStateHash, computeEntityAccountValueHash } from '../../../../entity/consensus/state-root';
 import { initCrontab } from '../../../../entity/scheduler';
 import { MalformedEntityFrameInputError } from '../../../../entity/tx/processing/invariant-errors';
 import { accountTxAdmissionError, AccountTxAdmissionError } from '../../../../account/tx/admission-policy';
 import { runAccountAuthorityEntityStage } from '../../../../entity/consensus/account/execution-stage';
 import { createEmptyEnv } from '../../../../runtime';
+import * as xln from '../../../../runtime';
+import { validateInboundP2PEntityInputsEnvelope } from '../../../../runtime/delivery/topology/entity-routing';
+import { signRuntimeEntityInputsEnvelope } from '../../../../runtime/admit/entity-input-envelope-auth';
+import { createRuntimeRoutingApi } from '../../../../runtime/loop/loop-routing';
+import { notifyRuntimeStateChanged } from '../../../../runtime/frame/notifications';
+import { TsAccountWorkerCoordinator } from '../../../../runtime/workers/account/coordinator';
+import { closeDevices } from '../../../helpers/consensus/board-devices';
+import { openPair, state as pairState } from '../../../helpers/consensus/settlement-race';
 import type { ConsensusConfig, EntityState } from '../../../../entity/types';
 import type { AccountReplica } from '../../../../types/account';
+
+afterEach(closeDevices);
+
+const workersBefore = process.env['XLN_TS_ACCOUNT_WORKERS'];
+afterEach(() => {
+  if (workersBefore === undefined) delete process.env['XLN_TS_ACCOUNT_WORKERS'];
+  else process.env['XLN_TS_ACCOUNT_WORKERS'] = workersBefore;
+});
 
 const makeState = (entityId: string): EntityState => createEntityFrameCandidateState({
   entityId,
@@ -27,6 +43,7 @@ const makeState = (entityId: string): EntityState => createEntityFrameCandidateS
   reserves: new Map(),
   accounts: PersistentEntityAccountMap.empty(entityId, computeEntityAccountValueHash),
   deferredAccountProposals: new Map(),
+  pendingSelfContinuations: new Map(),
   lastFinalizedJHeight: 0,
   profile: { name: 'F5 Entity', isHub: false, avatar: '', bio: '', website: '' },
   entityEncryptionPublicKey: `0x${'00'.repeat(32)}`,
@@ -35,7 +52,7 @@ const makeState = (entityId: string): EntityState => createEntityFrameCandidateS
   crontabState: initCrontab(),
 });
 
-test('getEntityFrameShapeError rejects accountInput with wrong toEntityId or self sender (Neon F5)', async () => {
+test('getEntityFrameShapeError rejects wrong recipient, non-hex sender, and self-sender accountInput (Neon F5 / Opus P0-1)', async () => {
   const owner = `0x${'11'.repeat(32)}`;
   const peer = `0x${'22'.repeat(32)}`;
   const other = `0x${'33'.repeat(32)}`;
@@ -51,23 +68,102 @@ test('getEntityFrameShapeError rejects accountInput with wrong toEntityId or sel
 
   expect(getEntityFrameShapeError(state, context, [{
     type: 'accountInput',
+    data: { kind: 'ack_frame', fromEntityId: 'not-a-hex-id', toEntityId: owner },
+  } as never])).toBe('ACCOUNT_INPUT_PARTY_INVALID');
+
+  expect(getEntityFrameShapeError(state, context, [{
+    type: 'accountInput',
     data: { kind: 'ack_frame', fromEntityId: owner, toEntityId: owner },
   } as never])).toBe('ACCOUNT_INPUT_SELF_SENDER');
 });
 
-test('AccountAuthorityEntityStage rejects mismatched inbound participants before worker dispatch (Neon F5) and inadmissible local AccountTx before Stage-3 worker (Neon F12)', async () => {
+test('P0-1: validateInboundP2PEntityInputsEnvelope rejects self-sender accountInput at ingress', async () => {
+  const pair = await openPair();
+  const { left: peer, right: victim } = pair;
+  const envelope = signRuntimeEntityInputsEnvelope(peer.env, victim.env.runtimeId!, {
+    sourceRuntimeId: peer.env.runtimeId!,
+    sourceRuntimeHeight: peer.env.state.height,
+    sourceRuntimeTimestamp: peer.env.state.timestamp,
+    entityInputs: [{
+      runtimeId: victim.env.runtimeId!,
+      entityId: victim.personal,
+      signerId: victim.signer,
+      entityTxs: [{
+        type: 'accountInput',
+        data: {
+          kind: 'ack_frame',
+          fromEntityId: victim.personal,
+          toEntityId: victim.personal,
+          ack: { height: 0, stateHash: `0x${'00'.repeat(32)}`, disputeHanko: '0x00' },
+        },
+      } as never],
+    }],
+  });
+  const routing = createRuntimeRoutingApi({ notifyEnvChange: notifyRuntimeStateChanged });
+  expect(() => validateInboundP2PEntityInputsEnvelope(
+    victim.env,
+    peer.env.runtimeId!,
+    envelope,
+    routing.getRuntimeEntityRoutingDeps(),
+  )).toThrow('INBOUND_ACCOUNT_SELF_SENDER');
+}, 60_000);
+
+test('P0-1: local proposer evicts self-sender accountInput and commits honest sibling tx identically for workers=0 and workers=2', async () => {
+  const results: Array<{ height: number; stateHash: string; prevFrameHash: string | undefined }> = [];
+  for (const workers of ['0', '2'] as const) {
+    process.env['XLN_TS_ACCOUNT_WORKERS'] = workers;
+    const pair = await openPair();
+    const { right: victim } = pair;
+    const beforeHeight = pairState(victim).height;
+    const victimReplica = victim.env.state.eReplicas.get(`${victim.personal}:${victim.signer}`)!;
+    const selfSenderTx = {
+      type: 'accountInput' as const,
+      data: {
+        kind: 'ack_frame' as const,
+        fromEntityId: victim.personal,
+        toEntityId: victim.personal,
+        ack: { height: 0, stateHash: `0x${'00'.repeat(32)}`, disputeHanko: '0x00' },
+      },
+    };
+    // Queue poisoned self-sender directly into the local proposer's mempool alongside an honest command.
+    victimReplica.mempool.push(selfSenderTx as never);
+    xln.enqueueRuntimeInput(victim.env, {
+      entityInputs: [{
+        entityId: victim.personal,
+        signerId: victim.signer,
+        entityTxs: [{ type: 'chat', data: { from: victim.signer, message: 'sibling-ok' } }],
+      }],
+    });
+    const outcome = await xln.processRuntime(victim.env, []).then(() => 'ok', (error: Error) => error.message);
+    expect(outcome).toBe('ok');
+    expect(victim.env.infrastructure!.operatorStatus).toBeUndefined();
+    const after = pairState(victim);
+    expect(after.height).toBeGreaterThan(beforeHeight);
+    const afterReplica = victim.env.state.eReplicas.get(`${victim.personal}:${victim.signer}`)!;
+    expect(afterReplica.mempool.some(tx => tx.type === 'accountInput')).toBe(false);
+    results.push({
+      height: after.height,
+      stateHash: computeCanonicalEntityConsensusStateHash(after),
+      prevFrameHash: after.prevFrameHash,
+    });
+    await closeDevices();
+  }
+  expect(results[0]!.height).toBe(results[1]!.height);
+});
+
+test('AccountAuthorityEntityStage pre-validates existing AND new counterparties with exact positional frameTx before worker dispatch (Neon F5 / F12)', async () => {
   const owner = `0x${'11'.repeat(32)}`;
   const peer = `0x${'22'.repeat(32)}`;
+  const stranger = `0x${'44'.repeat(32)}`;
   const other = `0x${'33'.repeat(32)}`;
   const state = makeState(owner);
   let workerCalls = 0;
   const host: { accountAuthorityEntityStage?: import('../../../../entity/runtime-context').AccountAuthorityEntityStageCapability } = {};
   const fakeProvider = {
-    beginEntityAccountFrame: async () => { workerCalls += 1; throw new Error('WORKER_MUST_NOT_RUN'); },
-    applyAccountInbound: async () => { workerCalls += 1; throw new Error('WORKER_MUST_NOT_RUN'); },
-    applyAccountOutbound: async () => { workerCalls += 1; throw new Error('WORKER_MUST_NOT_RUN'); },
+    executeAccountInboundBatch: async () => { workerCalls += 1; throw new Error('WORKER_MUST_NOT_RUN'); },
+    executeAccountOutboundBatch: async () => { workerCalls += 1; throw new Error('WORKER_MUST_NOT_RUN'); },
+    executeEntityBooksBatch: async () => { workerCalls += 1; throw new Error('WORKER_MUST_NOT_RUN'); },
     discardEntityFrameAttempt: async () => {},
-    discardFrame: async () => {},
   };
   const peerAccount = {
     proofHeader: { fromEntity: owner, toEntity: peer },
@@ -77,7 +173,6 @@ test('AccountAuthorityEntityStage rejects mismatched inbound participants before
     state: { deltas: new Map(), locks: new Map(), swapOffers: new Map() },
   } as unknown as AccountReplica;
 
-  // F5: mismatched toEntityId for an existing counterparty must throw MalformedEntityFrameInputError with ACCOUNT_INPUT_PARTY_MISMATCH before worker call.
   await runAccountAuthorityEntityStage(host, {
     ownerEntityId: owner,
     ownerSignerId: owner,
@@ -86,31 +181,52 @@ test('AccountAuthorityEntityStage rejects mismatched inbound participants before
     deferProposal: false,
   }, async () => {
     const stage = host.accountAuthorityEntityStage!;
-    let caughtF5: unknown;
-    try {
-      await stage.beginEntityAccountFrame({
-        ownerEntityId: owner as never,
-        entityState: state,
-        entityTxs: [{
-          type: 'accountInput',
-          data: { kind: 'ack_frame', fromEntityId: peer, toEntityId: other },
-        } as never],
-        accounts: new Map([[peer, peerAccount]]),
-        accountForWrite: (id: string) => id === peer ? peerAccount : undefined,
-        createInboundAccount: () => { throw new Error('UNEXPECTED_CREATE'); },
-        entityTimestamp: 1_000,
-        finalizedJHeight: 0,
-        owningEntityIsHub: false,
-        needShardRoot: false,
-      } as never);
-    } catch (error) {
-      caughtF5 = error;
+    const badInputs = [
+      { kind: 'ack_frame', fromEntityId: peer, toEntityId: other },
+      { kind: 'ack_frame', fromEntityId: owner, toEntityId: owner },
+      { kind: 'ack_frame', fromEntityId: 'bad-id', toEntityId: owner },
+      { kind: 'ack_frame', fromEntityId: '', toEntityId: owner },
+      { kind: 'ack_frame', fromEntityId: stranger, toEntityId: other },
+      {
+        kind: 'ack_frame',
+        fromEntityId: stranger,
+        toEntityId: owner,
+        ack: { height: 0, stateHash: `0x${'00'.repeat(32)}`, disputeHanko: '0x00' },
+        proposal: {
+          frame: {
+            parentFrameHash: 'genesis',
+            height: 1,
+            timestamp: 1_000,
+            accountTxs: [{ type: 'swap_cancel_request', data: { offerId: 'z'.repeat(65_536) } }],
+          },
+        },
+      },
+    ];
+    for (const data of badInputs) {
+      const frameTx = { type: 'accountInput' as const, data: data as never };
+      let caught: unknown;
+      try {
+        await stage.beginEntityAccountFrame({
+          ownerEntityId: owner as never,
+          entityState: state,
+          entityTxs: [frameTx],
+          accounts: new Map([[peer, peerAccount]]),
+          accountForWrite: (id: string) => id === peer ? peerAccount : undefined,
+          createInboundAccount: () => { throw new Error('CREATE_MUST_NOT_RUN'); },
+          entityTimestamp: 1_000,
+          finalizedJHeight: 0,
+          owningEntityIsHub: false,
+          needShardRoot: false,
+        } as never);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(MalformedEntityFrameInputError);
+      expect((caught as MalformedEntityFrameInputError).frameTx).toBe(frameTx);
+      expect(workerCalls).toBe(0);
     }
-    expect(caughtF5).toBeInstanceOf(MalformedEntityFrameInputError);
-    expect((caughtF5 as Error).message).toContain('ACCOUNT_INPUT_PARTY_MISMATCH');
-    expect(workerCalls).toBe(0);
 
-    // F12: inadmissible local AccountTx (policyVersion > MAX_SAFE_INTEGER) must fail on main thread before Stage-3 worker.
+    // F12: inadmissible local AccountTx fails on main thread before Stage-3 worker.
     const badLocalTx = {
       type: 'rebalance_policy' as const,
       data: { tokenId: 1, policyVersion: Number.MAX_SAFE_INTEGER + 1, baseFee: 0n, liquidityFeeBps: 0n, gasFee: 0n },
@@ -122,4 +238,34 @@ test('AccountAuthorityEntityStage rejects mismatched inbound participants before
     } as never)).rejects.toBeInstanceOf(AccountTxAdmissionError);
     expect(workerCalls).toBe(0);
   });
+});
+
+test('TsAccountWorkerCoordinator propagates untyped missing-account fatal errors without downgrading to structure reject', async () => {
+  const owner = `0x${'11'.repeat(32)}`;
+  const missingId = `0x${'55'.repeat(32)}`;
+  const coordinator = await TsAccountWorkerCoordinator.create({
+    ownerEntityId: owner,
+    workerCount: 1,
+    accounts: new Map(),
+  });
+  await coordinator.applyAccountInputs({
+    frameId: 'fatal-frame',
+    expectedAccountsRoot: coordinator.accountsRoot,
+    entityTimestamp: 1_000,
+    finalizedJHeight: 0,
+    owningEntityIsHub: false,
+    inputs: [],
+  });
+  const caught = await coordinator.proposeAccountFrames({
+    frameId: 'fatal-frame',
+    timestamp: 1_000,
+    jHeight: 0,
+    envelopeUpdates: [],
+    txs: [{ accountId: missingId, txs: [{ type: 'add_delta', data: { tokenId: 1 } } as never] }],
+    proposals: [],
+  }).then(() => null, (error: unknown) => error);
+  expect(caught).toBeInstanceOf(Error);
+  expect((caught as Error).message).toContain('TS_ACCOUNT_WORKER_COORDINATOR_FATAL');
+  expect((caught as Error).message).toContain('TS_ACCOUNT_WORKER_ACCOUNT_MISSING');
+  expect((caught as Error).message).not.toContain('ACCOUNT_INPUT_FRAME_STRUCTURE_INVALID');
 });

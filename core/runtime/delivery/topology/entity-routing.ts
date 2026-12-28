@@ -1908,10 +1908,18 @@ const validateInboundEntityCommands = (
       // may batch many independent Account lanes for one target Entity/Runtime;
       // each frame/ACK Hanko is still verified independently by
       // applyAccountInput inside the one target Entity frame.
-      if (normalizeEntityKey(tx.data.toEntityId) === normalizeEntityKey(input.entityId)) continue;
-      throw new Error(
-        `INBOUND_ACCOUNT_TARGET_MISMATCH:route=${input.entityId}:claimed=${tx.data.toEntityId}`,
-      );
+      const target = normalizeEntityKey(input.entityId);
+      if (normalizeEntityKey(tx.data.toEntityId) !== target) {
+        throw new Error(
+          `INBOUND_ACCOUNT_TARGET_MISMATCH:route=${input.entityId}:claimed=${tx.data.toEntityId}`,
+        );
+      }
+      if (normalizeEntityKey(tx.data.fromEntityId) === target) {
+        throw new Error(
+          `INBOUND_ACCOUNT_SELF_SENDER:route=${input.entityId}:from=${tx.data.fromEntityId}`,
+        );
+      }
+      continue;
     }
     if (tx.type === 'runtimeOutput') {
       if (

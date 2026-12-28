@@ -2,6 +2,8 @@
 
 import { applyAccountInput, proposeAccountFrame } from '../../../account/consensus';
 import { rejectAccountInput } from '../../../account/consensus/result';
+import { AccountInputEvidenceError } from '../../../account/input/input-rejection';
+import { AccountTxAdmissionError } from '../../../account/tx/admission-policy';
 import { FailureDispositionError, StorageFailureError } from '../../../protocol/errors/failure-taxonomy';
 import { applyAccountEnvelopeUpdate } from '../../../account/envelope/entity-update';
 import type { AccountConsensusContext } from '../../../account/consensus/context';
@@ -29,6 +31,7 @@ import {
 import { processBookSlots } from './worker-books';
 import type {
   TsAccountWorkerEffect,
+  TsAccountWorkerFatalMeta,
   TsAccountWorkerInboundPayload,
   TsAccountWorkerOutboundPayload,
   TsAccountWorkerPhaseResult,
@@ -44,12 +47,20 @@ type WorkerScope = {
   onmessage: ((event: MessageEvent<TsAccountWorkerRequestEnvelope>) => void) | null;
 };
 
+type WorkspaceAccountCheckpoint = Readonly<{
+  accountId: string;
+  hadWorking: boolean;
+  hadTouched: boolean;
+  priorAccount?: AccountReplica;
+}>;
+
 type PhaseWorkspace = Readonly<{
   working: Map<string, AccountReplica>;
   touched: Set<string>;
   forRead(accountId: string): AccountReplica;
   forWrite(accountId: string): AccountReplica;
-  restore(accountId: string, snapshot: AccountReplica): void;
+  capture(accountId: string): WorkspaceAccountCheckpoint;
+  restore(checkpoint: WorkspaceAccountCheckpoint): void;
 }>;
 
 /**
@@ -109,8 +120,24 @@ const createWorkspace = (
       touched.add(accountId);
       return fork;
     },
-    restore(accountId, snapshot): void {
-      working.set(accountId, snapshot);
+    capture(accountId): WorkspaceAccountCheckpoint {
+      const existing = working.get(accountId);
+      return {
+        accountId,
+        hadWorking: existing !== undefined,
+        hadTouched: touched.has(accountId),
+        ...(existing ? { priorAccount: forkAccountReplicaShell(existing) } : {}),
+      };
+    },
+    restore(checkpoint): void {
+      if (checkpoint.hadWorking && checkpoint.priorAccount) {
+        working.set(checkpoint.accountId, checkpoint.priorAccount);
+      } else {
+        working.delete(checkpoint.accountId);
+      }
+      if (!checkpoint.hadTouched) {
+        touched.delete(checkpoint.accountId);
+      }
     },
   };
 };
@@ -166,6 +193,8 @@ const applyInbound = async (
   const frameStartLastAckHeightByAccount = new Map<string, number>();
   const effects: TsAccountWorkerEffect[] = [];
   for (const item of input.inputs) {
+    const checkpoint = workspace.capture(item.accountId);
+    const isGenesisAccount = !checkpoint.hadWorking && !worker.accounts.has(item.accountId);
     const account = workspace.forWrite(item.accountId);
     let entityFrameStartAccountHeight = frameStartHeightByAccount.get(item.accountId);
     let entityFrameStartLastAckHeight = frameStartLastAckHeightByAccount.get(item.accountId);
@@ -177,7 +206,6 @@ const applyInbound = async (
       entityFrameStartLastAckHeight = account.lastOutboundAckFrame?.height ?? 0;
       frameStartLastAckHeightByAccount.set(item.accountId, entityFrameStartLastAckHeight);
     }
-    const priorAccount = forkAccountReplicaShell(account);
     let result: HandleAccountInputResult;
     try {
       result = await applyAccountInput(context, account, item.input, {
@@ -199,13 +227,26 @@ const applyInbound = async (
           : {}),
       });
     } catch (error) {
-      if (
-        error instanceof StorageFailureError
-        || (error instanceof FailureDispositionError && error.disposition === 'halt_runtime')
-      ) throw error;
-      workspace.restore(item.accountId, priorAccount);
+      const isTypedReject =
+        (error instanceof FailureDispositionError && error.disposition === 'reject')
+        || error instanceof AccountInputEvidenceError
+        || error instanceof AccountTxAdmissionError;
+      if (!isTypedReject) throw error;
+      workspace.restore(checkpoint);
       const message = error instanceof Error ? error.message : String(error);
-      result = rejectAccountInput('ACCOUNT_INPUT_FRAME_STRUCTURE_INVALID', message, []);
+      const code = error instanceof AccountInputEvidenceError
+        ? error.code
+        : 'ACCOUNT_INPUT_FRAME_STRUCTURE_INVALID';
+      result = rejectAccountInput(code, message, []);
+    }
+    if (
+      isGenesisAccount
+      && !result.ok
+      && result.disposition === 'rejected'
+      && (result.committedFrames?.length ?? 0) === 0
+      && !result.pendingFrameWithdrawn
+    ) {
+      workspace.restore(checkpoint);
     }
     effects.push({ phase: 'inbound', order: item.order, accountId: item.accountId, result });
   }
@@ -490,11 +531,18 @@ const postResult = (resident: Resident, requestId: number, result: unknown): voi
 
 const postFatal = (requestId: number, error: unknown): void => {
   const failure = error instanceof Error ? error : new Error(String(error));
+  const failureMeta: TsAccountWorkerFatalMeta | undefined =
+    error instanceof StorageFailureError
+      ? { kind: 'storage', disposition: error.disposition, code: error.code }
+      : error instanceof FailureDispositionError
+        ? { kind: 'disposition', disposition: error.disposition, code: error.code }
+        : undefined;
   const response: TsAccountWorkerResponseEnvelope = {
     requestId,
     kind: 'fatal',
     error: failure.message,
     ...(failure.stack ? { stack: failure.stack } : {}),
+    ...(failureMeta ? { failure: failureMeta } : {}),
   };
   scope.postMessage(response);
   // A fatal response retires this whole thread and every co-resident; this

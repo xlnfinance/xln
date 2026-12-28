@@ -31,7 +31,7 @@ const reviews: readonly Review[] = [
   ['{frame/process,frame/lifecycle/storage-failure,frame/lifecycle/writer-lock,frame/intake/reducer}.ts',
     'fatal', 'runtime/commit/runtime-frame-atomicity', '9/681c35e87fc3a705', site => site.expression.startsWith('throw new Error(')],
   ['{frame/dispatch,delivery/*}.ts', 'fatal', 'runtime/transport/runtime-output-routing', '51/ed9f3f8bbcee989b'],
-  ['delivery/topology/entity-routing.ts', 'drop', 'runtime/transport/runtime-output-routing', '17/12cea73559a51d00',
+  ['delivery/topology/entity-routing.ts', 'drop', 'runtime/transport/runtime-output-routing', '18/c3d7edbe39537201',
     site => /Inbound|Envelope/.test(site.owner)],
   ['admit/entity-input-envelope-auth.ts', 'drop', 'runtime/transport/runtime-output-routing', '4/1d75b132d80fe73a',
     site => site.owner === 'assertRuntimeEntityInputsEnvelopeSource'],

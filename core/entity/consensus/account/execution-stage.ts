@@ -38,6 +38,7 @@ import { getPerfMs } from '../../../support/time';
 import type { AccountEnvelopeUpdate } from '../../../account/envelope/entity-update';
 import { RefusedInputs } from '../../tx/processing/invariant-errors';
 import { refusedAccountInput } from '../../account/refused-input';
+import { FailureDispositionError, StorageFailureError } from '../../../protocol/errors/failure-taxonomy';
 
 const isPreRejectedInboundProposal = (
   entityState: AccountAuthorityFrameBeginRequest['entityState'],
@@ -388,49 +389,112 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     }
   }
 
-  private preValidateExistingInboundArrival(
-    request: AccountAuthorityFrameBeginRequest,
-    accountId: EntityId,
-    arrival: InboundArrival,
-  ): boolean {
-    let preRefused = false;
+  private preValidateInboundArrival(arrival: InboundArrival): EntityId | null {
+    let validAccountId: EntityId | null = null;
     this.refused.judge(arrival.input, () => {
-      const frameTx = request.entityTxs.find(tx => tx.type === 'accountInput' && tx.data === arrival.input);
-      if (
-        toEntityId(arrival.input.fromEntityId) !== accountId
-        || toEntityId(arrival.input.toEntityId) !== this.ownerEntityId
-      ) {
-        preRefused = true;
-        throw Object.assign(
-          refusedAccountInput(
-            accountId,
-            rejectAccountInput(
-              'ACCOUNT_INPUT_PARTY_MISMATCH',
-              `ACCOUNT_INPUT_PARTICIPANTS_MISMATCH:expected=${this.ownerEntityId}:got=${arrival.input.toEntityId}`,
-              [],
-            ),
-          ),
-          { frameTx },
-        );
-      }
       try {
         decodeAccountInput(arrival.input, 'ACCOUNT_AUTHORITY_INBOUND_INPUT');
       } catch (error) {
-        preRefused = true;
+        if (
+          error instanceof StorageFailureError
+          || (error instanceof FailureDispositionError && error.disposition !== 'reject')
+        ) throw error;
         throw Object.assign(
           refusedAccountInput(
-            accountId,
+            arrival.accountId,
             rejectAccountInput(
               'ACCOUNT_INPUT_FRAME_STRUCTURE_INVALID',
               error instanceof Error ? error.message : String(error),
               [],
             ),
           ),
-          { frameTx },
+          { frameTx: arrival.frameTx },
         );
       }
+      let fromId: EntityId;
+      let toId: EntityId;
+      try {
+        fromId = toEntityId(arrival.input.fromEntityId);
+        toId = toEntityId(arrival.input.toEntityId);
+      } catch (error) {
+        throw Object.assign(
+          refusedAccountInput(
+            arrival.accountId,
+            rejectAccountInput(
+              'ACCOUNT_INPUT_PARTY_MISMATCH',
+              error instanceof Error ? error.message : String(error),
+              [],
+            ),
+          ),
+          { frameTx: arrival.frameTx },
+        );
+      }
+      if (toId !== this.ownerEntityId || fromId === this.ownerEntityId) {
+        const reason = toId !== this.ownerEntityId
+          ? `ACCOUNT_INPUT_PARTICIPANTS_MISMATCH:expected=${this.ownerEntityId}:got=${toId}`
+          : `ACCOUNT_INPUT_SELF_SENDER:entity=${this.ownerEntityId}`;
+        throw Object.assign(
+          refusedAccountInput(fromId, rejectAccountInput('ACCOUNT_INPUT_PARTY_MISMATCH', reason, [])),
+          { frameTx: arrival.frameTx },
+        );
+      }
+      validAccountId = fromId;
     });
-    return !preRefused;
+    return validAccountId;
+  }
+
+  private buildInboundRequest(
+    request: AccountAuthorityFrameBeginRequest,
+    accountId: EntityId,
+    arrival: InboundArrival,
+    refusedFrames: ReadonlyMap<AccountInput, string>,
+    newAccounts: Map<string, AccountAuthorityInputRequest['account']>,
+  ): AccountAuthorityInboundBatchRequest | null {
+    const existing = request.accountForWrite(accountId) ?? newAccounts.get(accountId);
+    if (existing !== undefined) {
+      if (!acceptsInboundAccountInput(existing, arrival.input)) return null;
+      if (isPreRejectedInboundProposal(request.entityState, existing, arrival.input)) {
+        this.refused.inputs.add(arrival.input);
+        return null;
+      }
+      const refusalReason = refusedFrames.get(arrival.input);
+      return {
+        accountId,
+        account: existing,
+        input: arrival.input,
+        entityTimestamp: request.entityTimestamp,
+        finalizedJHeight: request.finalizedJHeight,
+        ...(refusalReason === undefined ? {} : { refusalReason }),
+      };
+    }
+    let created: ReturnType<typeof request.createInboundAccount> | undefined;
+    this.refused.judge(arrival.input, () => {
+      try {
+        created = request.createInboundAccount(arrival.input);
+      } catch (error) {
+        if (error instanceof Error && 'frameTx' in error) {
+          (error as { frameTx?: unknown }).frameTx = arrival.frameTx;
+        }
+        throw error;
+      }
+    });
+    if (!created) return null;
+    const actualAccountId = toEntityId(created.account.proofHeader.toEntity);
+    if (actualAccountId !== accountId) {
+      throw new Error(`ACCOUNT_AUTHORITY_INBOUND_CREATE_ACCOUNT_MISMATCH:${accountId}:${actualAccountId}`);
+    }
+    if (created.account.publicPinned === true) {
+      throw new Error(`ACCOUNT_AUTHORITY_INBOUND_CREATE_PUBLIC_PINNED:${accountId}`);
+    }
+    newAccounts.set(accountId, created.account);
+    return {
+      accountId,
+      account: created.account,
+      input: arrival.input,
+      entityTimestamp: request.entityTimestamp,
+      finalizedJHeight: request.finalizedJHeight,
+      genesisPolicy: inboundGenesisPolicy(created),
+    };
   }
 
   private async beginEntityAccountFrameInner(request: AccountAuthorityFrameBeginRequest): Promise<void> {
@@ -441,60 +505,27 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     this.unsupportedEntityTxTypes = [...new Set(request.entityTxs
       .map(tx => tx.type)
       .filter(type => type !== 'accountInput'))].sort();
-    // Entity fitting may reject one transaction after an isolated apply and
-    // rebuild the proposal. A retry is a new attempt against the same parent
-    // head, not a third Account phase. Rust reconciles its held path-copy
-    // candidate from expectedAccountsRoot before applying this batch.
     this.resetFrameQueues();
     this.frameStartAccounts = request.accounts;
     const prepareStartedAt = OP_COUNTERS_ENABLED ? getPerfMs() : 0;
     const newAccounts = new Map<string, AccountAuthorityInputRequest['account']>();
     const arrivals = this.arrivals = inboundArrivals(request.entityTxs);
-    const refusedFrames = refusedAccountFrames(request.entityState, arrivals.map(arrival => arrival.input));
-    this.inboundRequests = arrivals.flatMap(arrival => {
-      const accountId = toEntityId(arrival.accountId);
-      const existing = request.accountForWrite(accountId) ?? newAccounts.get(accountId);
-      if (existing !== undefined) {
-        if (!this.preValidateExistingInboundArrival(request, accountId, arrival)) return [];
-        // Skip arrivals rejected by Entity pre-worker admission guards.
-        if (!acceptsInboundAccountInput(existing, arrival.input)) return [];
-        if (isPreRejectedInboundProposal(request.entityState, existing, arrival.input)) {
-          this.refused.inputs.add(arrival.input);
-          return [];
-        }
-        const refusalReason = refusedFrames.get(arrival.input);
-        return [{
-          accountId,
-          account: existing,
-          input: arrival.input,
-          entityTimestamp: request.entityTimestamp,
-          finalizedJHeight: request.finalizedJHeight,
-          ...(refusalReason === undefined ? {} : { refusalReason }),
-        }];
-      }
-      let created: ReturnType<typeof request.createInboundAccount> | undefined;
-      this.refused.judge(arrival.input, () => { created = request.createInboundAccount(arrival.input); });
-      if (!created) return [];
-      const actualAccountId = toEntityId(created.account.proofHeader.toEntity);
-      if (actualAccountId !== accountId) {
-        throw new Error(`ACCOUNT_AUTHORITY_INBOUND_CREATE_ACCOUNT_MISMATCH:${accountId}:${actualAccountId}`);
-      }
-      if (created.account.publicPinned === true) {
-        throw new Error(`ACCOUNT_AUTHORITY_INBOUND_CREATE_PUBLIC_PINNED:${accountId}`);
-      }
-      newAccounts.set(accountId, created.account);
-      return [{
-        accountId,
-        account: created.account,
-        input: arrival.input,
-        entityTimestamp: request.entityTimestamp,
-        finalizedJHeight: request.finalizedJHeight,
-        genesisPolicy: inboundGenesisPolicy(created),
-      }];
+    const validatedArrivals = arrivals.flatMap(arrival => {
+      const accountId = this.preValidateInboundArrival(arrival);
+      return accountId === null ? [] : [{ accountId, arrival }];
+    });
+    const refusedFrames = refusedAccountFrames(
+      request.entityState,
+      validatedArrivals.map(entry => entry.arrival.input),
+    );
+    const arrivalFrameTxs: EntityTx[] = [];
+    this.inboundRequests = validatedArrivals.flatMap(({ accountId, arrival }) => {
+      const built = this.buildInboundRequest(request, accountId, arrival, refusedFrames, newAccounts);
+      if (!built) return [];
+      arrivalFrameTxs.push(arrival.frameTx);
+      return [built];
     });
     this.refused.throwIfAny();
-    // Capture pre-worker Account height & locks before worker execution mutates
-    // the Account replica, so prepareAccountConsensusRun sees exact pre-state.
     this.inboundPreStates = this.inboundRequests.map(item => ({
       currentHeight: item.account.currentHeight,
       locks: item.account.state.locks,
@@ -522,12 +553,11 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
       const result = materializeResult(expected);
       this.refused.judge(expected.input, () => {
         if (!isRefusedWhole(result)) return;
-        const frameTx = request.entityTxs.find(tx => tx.type === 'accountInput' && tx.data === expected.input);
+        const frameTx = arrivalFrameTxs[index];
         throw Object.assign(refusedAccountInput(expected.accountId, result), { frameTx });
       });
       return result;
     });
-    // Before any Entity work, as in Rust: the order of the rebuilds is part of the journal.
     this.refused.throwIfAny();
     countFrameApplyPhase('inbound.materialize', materializeStartedAt);
     executionLedger.authoritativeOperations += this.inboundRequests.length;

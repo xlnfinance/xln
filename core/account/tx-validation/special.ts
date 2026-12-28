@@ -47,17 +47,19 @@ const validateHtlcResolve = (value: unknown, code: string): void => {
   const data = requireBoundaryRecord(value, code);
   if (data['outcome'] === 'secret') {
     requireExactBoundaryKeys(data, ['lockId', 'outcome', 'secret'], [], `${code}_FIELDS`);
-    if (typeof data['lockId'] !== 'string' || typeof data['secret'] !== 'string') throw new Error(`${code}_SECRET`);
+    if (typeof data['lockId'] !== 'string' || typeof data['secret'] !== 'string') {
+      throw rejectFailure('ACCOUNT_TX_ID_INVALID', `${code}_SECRET`);
+    }
     assertBoundedHtlcString(data['lockId'], `${code}_LOCK_ID`, LIMITS.MAX_SWAP_OFFER_ID_LENGTH);
     assertBoundedHtlcString(data['secret'], `${code}_SECRET`, LIMITS.MAX_SWAP_OFFER_ID_LENGTH);
     return;
   }
-  if (data['outcome'] !== 'error') throw new Error(`${code}_OUTCOME`);
+  if (data['outcome'] !== 'error') throw rejectFailure('ACCOUNT_TX_ID_INVALID', `${code}_OUTCOME`);
   requireExactBoundaryKeys(data, ['lockId', 'outcome'], ['reason'], `${code}_FIELDS`);
-  if (typeof data['lockId'] !== 'string') throw new Error(`${code}_LOCK_ID`);
+  if (typeof data['lockId'] !== 'string') throw rejectFailure('ACCOUNT_TX_ID_INVALID', `${code}_LOCK_ID`);
   assertBoundedHtlcString(data['lockId'], `${code}_LOCK_ID`, LIMITS.MAX_SWAP_OFFER_ID_LENGTH);
   if (data['reason'] !== undefined) {
-    if (typeof data['reason'] !== 'string') throw new Error(`${code}_REASON`);
+    if (typeof data['reason'] !== 'string') throw rejectFailure('ACCOUNT_TX_ID_INVALID', `${code}_REASON`);
     if (UTF8_ENCODER.encode(data['reason']).byteLength > MAX_HTLC_REASON_BYTES) {
       throw rejectFailure('ACCOUNT_TX_ID_TOO_LONG', `${code}_REASON`);
     }

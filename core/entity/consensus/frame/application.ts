@@ -1,5 +1,9 @@
 import { automaticBroadcast, isExplicitBroadcast } from '../../tx/handlers/j-batch/automatic-broadcast';
 import { FailureDispositionError, StorageFailureError, haltRuntimeFailure } from '../../../protocol/errors/failure-taxonomy';
+import {
+  findInvalidInboundAccountParticipantTxs,
+  getInboundAccountParticipantError,
+} from './account-input-commitment';
 
 /**
  * Entity consensus: validator replicas agree on entity frames, then route
@@ -482,8 +486,8 @@ async function applyEntityTxsInOrder(context: ApplyEntityTxsInOrderContext): Pro
         throw error;
       }
       const isDowngradableReject =
-        !(error instanceof FailureDispositionError)
-        || (error.disposition === 'reject' && !(error instanceof StorageFailureError));
+        !(error instanceof StorageFailureError)
+        && (!(error instanceof FailureDispositionError) || error.disposition === 'reject');
       if (context.plainTxErrorPolicy === 'reject' && isDowngradableReject) {
         const message = error instanceof Error ? error.message : String(error);
         const rawCode = message.split(':')[0]?.trim() || 'ENTITY_TX_UNEXPECTED_ERROR';
@@ -1435,21 +1439,6 @@ const getTopLevelEntityTxError = (entityTxs: readonly EntityTx[]): string | null
   return `ENTITY_COMMAND_REQUIRED:${stray.type}`;
 };
 
-const getInboundAccountParticipantError = (
-  ownerEntityId: string,
-  entityTxs: readonly EntityTx[],
-): string | null => {
-  const expectedOwner = ownerEntityId.trim().toLowerCase();
-  for (const tx of entityTxs) {
-    if (tx.type !== 'accountInput') continue;
-    const toEntityId = String(tx.data.toEntityId || '').trim().toLowerCase();
-    if (toEntityId !== expectedOwner) return 'ACCOUNT_INPUT_RECIPIENT_MISMATCH';
-    const fromEntityId = String(tx.data.fromEntityId || '').trim().toLowerCase();
-    if (fromEntityId === expectedOwner) return 'ACCOUNT_INPUT_SELF_SENDER';
-  }
-  return null;
-};
-
 /**
  * Shape rules of a proposed Entity frame that need no execution. Validators
  * reject a proposal that breaks one (preauthentication): it comes from one
@@ -1477,6 +1466,21 @@ export const getEntityFrameShapeError = (
     : null) ??
   getTopLevelEntityTxError(entityTxs);
 
+const assertProposalInboundParticipants = (
+  entityState: EntityState,
+  entityTxs: readonly EntityTx[],
+  plainTxErrorPolicy: 'halt' | 'reject',
+): void => {
+  if (plainTxErrorPolicy !== 'reject') return;
+  const invalidParticipants = findInvalidInboundAccountParticipantTxs(entityState.entityId, entityTxs);
+  const firstInvalid = invalidParticipants[0];
+  if (!firstInvalid) return;
+  const rejected = new MalformedEntityFrameInputError('accountInput', firstInvalid.reason);
+  rejected.frameTx = firstInvalid.tx;
+  rejected.refusedInputs = new Set(invalidParticipants.map(entry => entry.tx.data));
+  throw rejected;
+};
+
 const prepareEntityFrameWorkingSet = async (
   env: EntityRuntimeContext,
   entityState: EntityState,
@@ -1487,6 +1491,7 @@ const prepareEntityFrameWorkingSet = async (
   activatedLeader?: FrameLeaderState,
 ): Promise<EntityFrameWorkingSet> => {
   markRuntimeEntityFramePhase(env, 'apply.entity.frame.prepare.validate');
+  assertProposalInboundParticipants(entityState, entityTxs, plainTxErrorPolicy);
   const shapeError = getEntityFrameShapeError(entityState, entityContext, entityTxs);
   if (shapeError) throw new Error(shapeError);
   const crossJSetupPhase = entityTxs.some(entityTxContainsCrossJSetup);

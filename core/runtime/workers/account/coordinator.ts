@@ -43,6 +43,7 @@ import {
   type ExpectedWorkerEffect,
 } from './coordinator/result';
 import { tsAccountWorkerThreadSlot } from './coordinator/pool';
+import { FailureDispositionError, StorageFailureError } from '../../../protocol/errors/failure-taxonomy';
 
 type PhaseDispatch = Readonly<{
   workerIndex: number;
@@ -377,7 +378,12 @@ export class TsAccountWorkerCoordinator {
   #poison(error: unknown): Error {
     const cause = asWorkerError(error);
     if (!this.#fatal) {
-      this.#fatal = new Error(`TS_ACCOUNT_WORKER_COORDINATOR_FATAL:${cause.message}`, { cause });
+      const message = `TS_ACCOUNT_WORKER_COORDINATOR_FATAL:${cause.message}`;
+      this.#fatal = cause instanceof StorageFailureError
+        ? new StorageFailureError(cause.code, message, cause)
+        : cause instanceof FailureDispositionError
+          ? new FailureDispositionError(cause.disposition, cause.code, message, { cause })
+          : new Error(message, { cause });
       for (const client of this.#clients) client.close(this.#fatal);
     }
     return this.#fatal;

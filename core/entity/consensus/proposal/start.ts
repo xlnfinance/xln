@@ -21,7 +21,7 @@ import {
 } from '../frame';
 import { applyEntityFrame, getEntityFrameShapeError } from '../frame/application';
 import { findCounterpartyBoardActivationConflict } from './policy';
-import { FailureDispositionError, StorageFailureError } from '../../../protocol/errors/failure-taxonomy';
+import { FailureDispositionError, rejectFailure } from '../../../protocol/errors/failure-taxonomy';
 import { copyProposableAccounts } from '../account/touched-accounts';
 import {
   buildEntityHashesToSign,
@@ -55,7 +55,6 @@ import {
   validateFrameJRange,
 } from '../j-prefix/prefix-round';
 import {
-  assertFrameParentMatchesState,
   getPrevFrameHash,
 } from '../frame/lineage';
 import {
@@ -102,43 +101,15 @@ const withFrameLeaderState = (
     : state;
 };
 
-const replayPreparedFrameForRelay = async (
-  env: EntityRuntimeContext,
+const verifyReplayedPreparedFrame = (
   replica: EntityReplica,
   frame: EntityFrame,
-): Promise<EntityCandidate> => {
-  await assertEntityConfigBoardAuthority(env, replica.state.entityId, replica.state.config, replica.state);
-  assertFrameParentMatchesState(replica.state, frame, 'ENTITY_PREPARED_PARENT_MISMATCH');
-  if (findCounterpartyBoardActivationConflict(replica.state.entityId, frame.txs)) {
-    throw new Error('ENTITY_PREPARED_COUNTERPARTY_BOARD_ACTIVATION_MIXED');
-  }
-  const shapeError = getEntityFrameShapeError(replica.state, frame.entityContext, frame.txs);
-  if (shapeError) throw new Error(`ENTITY_PREPARED_FRAME_SHAPE_INVALID:${shapeError}`);
-  const authorityBase = getFrameAuthorityState(env, replica.state, frame.txs, frame.height);
-  const activatesBoard = authorityBase !== replica.state;
-  const frameLeader = expectedCommittedLeaderState(authorityBase, frame);
-  await assertEntityInfraContextAuthority(env, frame.entityContext, replica.state, frame.txs);
-  await assertHtlcPreparedInfraContext({
-    state: { ...replica.state, timestamp: frame.timestamp },
-    proposalTxs: frame.txs,
-    context: frame.entityContext,
-    entityEncryptionPrivateKey: requireEntityEncryptionPrivateKey(env, replica.entityId),
-  });
-  const frameInputState = activatesBoard
-    ? replica.state
-    : withFrameLeaderState(replica.state, frameLeader);
-  const applied = await applyEntityFrame(
-    env,
-    frameInputState,
-    frame.entityContext,
-    frame.txs,
-    frame.timestamp,
-    false,
-    'reject',
-    activatesBoard ? frameLeader : undefined,
-  );
+  expectedParent: string,
+  frameLeader: ReturnType<typeof getEntityLeaderState>,
+  applied: Awaited<ReturnType<typeof applyEntityFrame>>,
+): EntityCandidate => {
   if (!entityFrameEventsEqual(applied.events, frame.events)) {
-    throw new Error('ENTITY_PREPARED_EVENTS_MISMATCH');
+    throw rejectFailure('ENTITY_PREPARED_EVENTS_MISMATCH');
   }
   const state = {
     ...applied.newState,
@@ -149,41 +120,24 @@ const replayPreparedFrameForRelay = async (
   };
   const stateRoot = computeCanonicalEntityConsensusStateHash(state);
   if (stateRoot !== frame.stateRoot) {
-    throw new Error(
-      `ENTITY_PREPARED_STATE_ROOT_MISMATCH:expected=${stateRoot}:received=${frame.stateRoot}`,
-    );
+    throw rejectFailure('ENTITY_PREPARED_STATE_ROOT_MISMATCH', `ENTITY_PREPARED_STATE_ROOT_MISMATCH:expected=${stateRoot}:received=${frame.stateRoot}`);
   }
   const authorityRoot = computeEntityFrameAuthorityRoot(buildEntityFrameAuthority(state));
   if (authorityRoot !== frame.authorityRoot) {
-    throw new Error(
-      `ENTITY_PREPARED_AUTHORITY_ROOT_MISMATCH:expected=${authorityRoot}:received=${frame.authorityRoot}`,
-    );
+    throw rejectFailure('ENTITY_PREPARED_AUTHORITY_ROOT_MISMATCH', `ENTITY_PREPARED_AUTHORITY_ROOT_MISMATCH:expected=${authorityRoot}:received=${frame.authorityRoot}`);
   }
   const replayedHash = createEntityFrameHashFromStateRoot(
-    getPrevFrameHash(replica.state),
-    frame.height,
-    frame.timestamp,
-    frame.txs,
-    frame.events,
-    state.entityId,
-    stateRoot,
-    authorityRoot,
-    frame.entityContext,
-    frame.jPrefixCertificate,
+    expectedParent, frame.height, frame.timestamp, frame.txs, frame.events,
+    state.entityId, stateRoot, authorityRoot, frame.entityContext, frame.jPrefixCertificate,
   );
   if (replayedHash !== frame.hash) {
-    throw new Error(
-      `ENTITY_PREPARED_FRAME_HASH_MISMATCH:expected=${replayedHash}:received=${frame.hash}`,
-    );
+    throw rejectFailure('ENTITY_PREPARED_FRAME_HASH_MISMATCH', `ENTITY_PREPARED_FRAME_HASH_MISMATCH:expected=${replayedHash}:received=${frame.hash}`);
   }
   const hashesToSign = buildEntityHashesToSign(
-    replica.entityId,
-    frame.height,
-    replayedHash,
-    collectBoardHashes(state, replayedHash, applied.collectedHashes),
+    replica.entityId, frame.height, replayedHash, collectBoardHashes(state, replayedHash, applied.collectedHashes),
   );
   const mismatch = getEntityHashManifestMismatch(hashesToSign, frame.hashesToSign);
-  if (mismatch) throw new Error(`ENTITY_PREPARED_MANIFEST_MISMATCH:${mismatch}`);
+  if (mismatch) throw rejectFailure('ENTITY_PREPARED_MANIFEST_MISMATCH', `ENTITY_PREPARED_MANIFEST_MISMATCH:${mismatch}`);
   return {
     frameHash: frame.hash,
     height: frame.height,
@@ -197,6 +151,45 @@ const replayPreparedFrameForRelay = async (
   };
 };
 
+const replayPreparedFrameForRelay = async (
+  env: EntityRuntimeContext,
+  replica: EntityReplica,
+  frame: EntityFrame,
+): Promise<EntityCandidate> => {
+  await assertEntityConfigBoardAuthority(env, replica.state.entityId, replica.state.config, replica.state);
+  const expectedParent = getPrevFrameHash(replica.state);
+  if (frame.parentFrameHash !== expectedParent) {
+    throw rejectFailure(
+      'ENTITY_PREPARED_PARENT_MISMATCH',
+      `ENTITY_PREPARED_PARENT_MISMATCH:expected=${expectedParent}:received=${frame.parentFrameHash}:height=${frame.height}`,
+    );
+  }
+  if (findCounterpartyBoardActivationConflict(replica.state.entityId, frame.txs)) {
+    throw rejectFailure('ENTITY_PREPARED_COUNTERPARTY_BOARD_ACTIVATION_MIXED');
+  }
+  const shapeError = getEntityFrameShapeError(replica.state, frame.entityContext, frame.txs);
+  if (shapeError) {
+    throw rejectFailure('ENTITY_PREPARED_FRAME_SHAPE_INVALID', `ENTITY_PREPARED_FRAME_SHAPE_INVALID:${shapeError}`);
+  }
+  const authorityBase = getFrameAuthorityState(env, replica.state, frame.txs, frame.height);
+  const activatesBoard = authorityBase !== replica.state;
+  const frameLeader = expectedCommittedLeaderState(authorityBase, frame);
+  await assertEntityInfraContextAuthority(env, frame.entityContext, replica.state, frame.txs);
+  await assertHtlcPreparedInfraContext({
+    state: { ...replica.state, timestamp: frame.timestamp },
+    proposalTxs: frame.txs,
+    context: frame.entityContext,
+    entityEncryptionPrivateKey: requireEntityEncryptionPrivateKey(env, replica.entityId),
+  });
+  const frameInputState = activatesBoard ? replica.state : withFrameLeaderState(replica.state, frameLeader);
+  // Keep halt policy: local bugs or untyped invariants during certified relay replay fail-stop.
+  const applied = await applyEntityFrame(
+    env, frameInputState, frame.entityContext, frame.txs, frame.timestamp,
+    false, 'halt', activatesBoard ? frameLeader : undefined,
+  );
+  return verifyReplayedPreparedFrame(replica, frame, expectedParent, frameLeader, applied);
+};
+
 const tryReplayPreparedFrameForRelay = async (
   env: EntityRuntimeContext,
   workingReplica: EntityReplica,
@@ -205,22 +198,49 @@ const tryReplayPreparedFrameForRelay = async (
   try {
     return await replayPreparedFrameForRelay(env, workingReplica, preparedFrame);
   } catch (error) {
-    if (
-      error instanceof StorageFailureError
-      || (error instanceof FailureDispositionError && error.disposition === 'halt_runtime')
-    ) throw error;
+    const isTypedPreparedReject =
+      error instanceof MalformedEntityFrameInputError
+      || (error instanceof FailureDispositionError && error.disposition === 'reject');
+    if (!isTypedPreparedReject) throw error;
     await env.accountAuthorityEntityStage?.discardFinishedAttempt?.();
     entityLog.warn('leader.prepared_frame_relay_rejected', {
       entity: shortId(workingReplica.state.entityId),
       frame: shortHash(preparedFrame.hash),
       error: error instanceof Error ? error.message : String(error),
     });
-    delete workingReplica.pendingLeaderCertificate;
-    if (workingReplica.lockedFrame?.hash === preparedFrame.hash) {
-      delete workingReplica.lockedFrame;
-    }
+    // Preserve pendingLeaderCertificate, lockedFrame, and lockedQC so a local
+    // relay rejection can never unlock a certified hash or drop highQC evidence.
     return null;
   }
+};
+
+const resolvePreparedFrameForRelay = (
+  env: EntityRuntimeContext,
+  workingReplica: EntityReplica,
+  certificate: NonNullable<EntityReplica['pendingLeaderCertificate']>,
+): EntityFrame | null => {
+  const locked = workingReplica.lockedFrame;
+  if (locked && locked.hash === certificate.preparedFrameHash) return locked;
+  const { replica: relayAuthorityReplica } = getNextAuthority(env, workingReplica);
+  try {
+    const recovered = selectPreparedFrameFromCertificate(env, relayAuthorityReplica.state, certificate)?.frame;
+    if (recovered && recovered.hash === certificate.preparedFrameHash) {
+      workingReplica.lockedFrame = recovered;
+      return recovered;
+    }
+  } catch (error) {
+    entityLog.warn('leader.prepared_frame_relay_select_failed', {
+      entity: shortId(workingReplica.state.entityId),
+      expected: shortHash(certificate.preparedFrameHash ?? ''),
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+  entityLog.warn('leader.prepared_frame_relay_missing', {
+    entity: shortId(workingReplica.state.entityId),
+    expected: shortHash(certificate.preparedFrameHash ?? ''),
+    actual: locked ? shortHash(locked.hash) : 'none',
+  });
+  return null;
 };
 
 export const relayPreparedFrameIfReady = async (
@@ -238,32 +258,8 @@ export const relayPreparedFrameIfReady = async (
     !certificate.preparedFrameHash
   ) return;
 
-  const { replica: relayAuthorityReplica } = getNextAuthority(env, workingReplica);
-  const trySelectPreparedFrame = () => {
-    try {
-      const frame = selectPreparedFrameFromCertificate(env, relayAuthorityReplica.state, certificate)?.frame;
-      return frame && frame.hash === certificate.preparedFrameHash ? frame : undefined;
-    } catch {
-      return undefined;
-    }
-  };
-  const locked = workingReplica.lockedFrame;
-  const preparedFrame = locked && locked.hash === certificate.preparedFrameHash
-    ? locked
-    : (() => {
-        const recovered = trySelectPreparedFrame();
-        if (recovered && recovered.hash === certificate.preparedFrameHash) {
-          workingReplica.lockedFrame = recovered;
-          return recovered;
-        }
-        return undefined;
-      })();
-  if (!preparedFrame || preparedFrame.hash !== certificate.preparedFrameHash) {
-    throw new Error(
-      `ENTITY_PREPARED_RELAY_FRAME_MISSING:expected=${certificate.preparedFrameHash}:` +
-        `actual=${workingReplica.lockedFrame?.hash ?? 'none'}`,
-    );
-  }
+  const preparedFrame = resolvePreparedFrameForRelay(env, workingReplica, certificate);
+  if (!preparedFrame) return;
   // The certificate stays pending: this leader relays once its watcher agrees,
   // or the next view picks another leader. A lagging watcher is not corruption.
   const relayBaseState = getFrameAuthorityState(env, workingReplica.state, preparedFrame.txs, preparedFrame.height);

@@ -68,6 +68,8 @@ export const replayCommitFrame = async (
     });
     const shapeRejection = rejectInvalidCommitShape(context, replayBaseState, frame);
     if (shapeRejection) return shapeRejection;
+    // Keep halt policy: untyped local bugs during certified commit replay must fail-stop,
+    // never reject a quorum-signed frame and leave this seat free to fork the height.
     applied = await applyEntityFrame(
       env,
       replayBaseState,
@@ -75,7 +77,7 @@ export const replayCommitFrame = async (
       frame.txs,
       frame.timestamp,
       false,
-      'reject',
+      'halt',
       activatedLeader,
     );
   } catch (error) {

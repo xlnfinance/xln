@@ -7,6 +7,7 @@
 import { LIMITS } from '../../config/constants';
 import { isLeftEntity } from '../../protocol/identity/entity-id';
 import type { AccountReplica, AccountTx } from '../../types/account';
+import { accountMempoolHeadroom } from '../input/mempool';
 import { getSignedSettlementWorkspaceTxError } from '../tx/handlers/settlement/transition';
 import { effectiveAccountOutCapacity } from '../validation/lending-risk';
 
@@ -73,6 +74,6 @@ export const heldForwardRoom = (account: AccountReplica): number => Math.max(
   Math.min(
     LIMITS.MAX_HELD_TRUSTED_PAYMENTS
       - [...account.mempool, ...account.pendingFrame?.accountTxs ?? []].filter(isHeldTrustedForward).length,
-    LIMITS.ACCOUNT_MEMPOOL_SIZE - account.mempool.length,
+    accountMempoolHeadroom(account),
   ),
 );

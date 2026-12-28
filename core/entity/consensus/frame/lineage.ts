@@ -36,17 +36,6 @@ export const getPrevFrameHash = (state: EntityState): string => {
 export const earliestNextFrameTimestamp = (state: EntityState): number =>
   state.height === 0 ? 0 : state.timestamp;
 
-export const assertFrameParentMatchesState = (
-  state: EntityState,
-  frame: EntityFrame,
-  context: string,
-): void => {
-  const expected = getPrevFrameHash(state);
-  if (frame.parentFrameHash !== expected) {
-    throw new Error(`${context}:expected=${expected}:received=${frame.parentFrameHash}:height=${frame.height}`);
-  }
-};
-
 /**
  * Recompute every commitment before a certified frame enters durable lineage.
  * A caller-provided commitment is accepted only when it was already verified

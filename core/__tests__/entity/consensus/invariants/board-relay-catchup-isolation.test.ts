@@ -12,6 +12,7 @@ import type { ConsensusConfig, EntityFrame, EntityLeaderCertificate, EntityRepli
 import { createEntityFrameHashFromStateRoot } from '../../../../entity/consensus/frame';
 import { computeAuthorityBoardHash, buildEntityBftVoteBody, hashEntityBftVoteBody } from '../../../../entity/consensus/leader/bft-votes';
 import { deriveEntityEncryptionPublicKey } from '../../../../entity/auth/crypto';
+import { generateLazyEntityId } from '../../../../entity/factory';
 import { Wallet } from 'ethers';
 
 const makeSigner = () => {
@@ -19,12 +20,17 @@ const makeSigner = () => {
   return { wallet, id: wallet.address.toLowerCase() };
 };
 
-const makeBoardReplica = (entityId: string, signerId: string, privateKey: string) => {
+const makeBoardReplica = (
+  entityId: string,
+  signer: { wallet: Wallet; id: string },
+  validators: readonly string[],
+  threshold: bigint,
+) => {
   const config: ConsensusConfig = {
     mode: 'proposer-based',
-    threshold: 1n,
-    validators: [signerId],
-    shares: { [signerId]: 1n },
+    threshold,
+    validators: [...validators],
+    shares: Object.fromEntries(validators.map(id => [id, 1n])),
   };
   const state: EntityState = createEntityFrameCandidateState({
     entityId,
@@ -36,22 +42,23 @@ const makeBoardReplica = (entityId: string, signerId: string, privateKey: string
     reserves: new Map(),
     accounts: PersistentEntityAccountMap.empty(entityId, computeEntityAccountValueHash),
     deferredAccountProposals: new Map(),
+    pendingSelfContinuations: new Map(),
     lastFinalizedJHeight: 0,
     profile: { name: 'Board Entity', isHub: false, avatar: '', bio: '', website: '' },
-    entityEncryptionPublicKey: deriveEntityEncryptionPublicKey(privateKey, entityId),
+    entityEncryptionPublicKey: deriveEntityEncryptionPublicKey(signer.wallet.privateKey, entityId),
     paybook: { entries: new Map(), feesEarned: 0n },
     swapTradingPairs: [],
     crontabState: initCrontab(),
   });
   const env = createEmptyEnv();
-  env.entityKeys = new Map([[`${entityId}:${signerId}`, privateKey]]);
+  env.entityKeys = new Map([[`${entityId}:${signer.id}`, signer.wallet.privateKey]]);
   env.infrastructure = {
     ...env.infrastructure,
-    entityEncryptionPrivateKeys: new Map([[entityId.toLowerCase(), privateKey]]),
+    entityEncryptionPrivateKeys: new Map([[entityId.toLowerCase(), signer.wallet.privateKey]]),
   } as typeof env.infrastructure;
   const replica: EntityReplica = {
     entityId,
-    signerId,
+    signerId: signer.id,
     state,
     mempool: [],
     isHub: false,
@@ -59,42 +66,43 @@ const makeBoardReplica = (entityId: string, signerId: string, privateKey: string
   return { env, replica, config };
 };
 
-test('replayCommitFrame uses reject policy and rejects creditRequest to missing Account instead of halting (Neon F9)', async () => {
+test('replayCommitFrame rejects invalid shape, but halts on untyped local bugs during certified commit replay (Neon F9 / Opus P2-2)', async () => {
   const entityId = `0x${'11'.repeat(32)}`;
   const signer = makeSigner();
-  const { env, replica } = makeBoardReplica(entityId, signer.id, signer.wallet.privateKey);
+  const { env, replica } = makeBoardReplica(entityId, signer, [signer.id], 1n);
   const entityContext = await materializeEntityInfraContext(env, replica, [], { usePersistedReplayContext: true });
-  const txs = [{
-    type: 'credit_request' as const,
-    data: { requestId: 'req-1', requesterEntityId: `0x${'22'.repeat(32)}`, tokenId: 1, amount: 10n },
+
+  // Invalid frame shape (wrong recipient) is still rejected before execution.
+  const badShapeTxs = [{
+    type: 'accountInput',
+    data: { kind: 'ack_frame', fromEntityId: `0x${'22'.repeat(32)}`, toEntityId: `0x${'33'.repeat(32)}` },
   }];
-  const frame: EntityFrame = {
+  const badShapeFrame: EntityFrame = {
     height: 1,
     timestamp: 1_000,
     parentFrameHash: 'genesis',
-    txs: txs as never,
+    txs: badShapeTxs as never,
     events: [],
     stateRoot: `0x${'00'.repeat(32)}`,
     authorityRoot: `0x${'00'.repeat(32)}`,
     entityContext,
-    hash: createEntityFrameHashFromStateRoot('genesis', 1, 1_000, txs as never, [], entityId, `0x${'00'.repeat(32)}`, `0x${'00'.repeat(32)}`, entityContext),
+    hash: createEntityFrameHashFromStateRoot('genesis', 1, 1_000, badShapeTxs as never, [], entityId, `0x${'00'.repeat(32)}`, `0x${'00'.repeat(32)}`, entityContext),
     leader: { view: 0, activeValidatorId: signer.id },
     collectedSigs: new Map(),
     hashesToSign: [],
   } as EntityFrame;
-
-  const res = await replayCommitFrame(
+  const shapeRes = await replayCommitFrame(
     { env, workingReplica: replica, entityInput: { entityId, signerId: signer.id }, entityOutbox: [] } as never,
-    frame,
+    badShapeFrame,
     { skipJRangeCheck: true },
   );
-  expect(res.kind).toBe('result');
-  if (res.kind === 'result') {
-    expect(res.result.outcome).toEqual({ kind: 'rejected', code: 'COMMIT_FRAME_INPUT_REJECTED' });
+  expect(shapeRes.kind).toBe('result');
+  if (shapeRes.kind === 'result') {
+    expect(shapeRes.result.outcome).toEqual({ kind: 'rejected', code: 'COMMIT_FRAME_INPUT_REJECTED' });
   }
 
-  // Also verify a plain-throwing nested tx inside runtimeOutput is rejected cleanly (never halting Runtime).
-  replica.state.pendingSelfContinuations = [];
+  // Plain-throwing nested tx inside a shape-valid certified commit must propagate (fail-stop),
+  // never silently reject so a 1-of-2 seat cannot fork the certified height.
   const nestedTxs = [{
     type: 'runtimeOutput',
     data: {
@@ -106,76 +114,120 @@ test('replayCommitFrame uses reject policy and rejects creditRequest to missing 
     },
   }];
   const nestedFrame: EntityFrame = {
-    ...frame,
+    ...badShapeFrame,
     txs: nestedTxs as never,
     hash: createEntityFrameHashFromStateRoot('genesis', 1, 1_000, nestedTxs as never, [], entityId, `0x${'00'.repeat(32)}`, `0x${'00'.repeat(32)}`, entityContext),
   } as EntityFrame;
-  const nestedRes = await replayCommitFrame(
+  await expect(replayCommitFrame(
     { env, workingReplica: replica, entityInput: { entityId, signerId: signer.id }, entityOutbox: [] } as never,
     nestedFrame,
     { skipJRangeCheck: true },
-  );
-  expect(nestedRes.kind).toBe('result');
-  if (nestedRes.kind === 'result') {
-    expect(nestedRes.result.outcome).toEqual({ kind: 'rejected', code: 'COMMIT_FRAME_INPUT_REJECTED' });
-  }
+  )).rejects.toThrow();
 });
 
-test('relayPreparedFrameIfReady clears invalid locked preparedFrame without halting or boot-looping (Neon F6)', async () => {
-  const entityId = `0x${'11'.repeat(32)}`;
-  const signer = makeSigner();
-  const { env, replica, config } = makeBoardReplica(entityId, signer.id, signer.wallet.privateKey);
+test('selectPreparedFrameFromCertificate rejects bad participants/context before lock, and relay preserves lockedQC/lockedFrame/pendingLeaderCertificate (Neon P0 / Opus P1-1)', async () => {
+  const v1 = makeSigner();
+  const v2 = makeSigner();
+  const v3 = makeSigner();
+  const validators = [v1.id, v2.id, v3.id];
+  const entityId = generateLazyEntityId(validators, 2n).toLowerCase();
+  const { env, replica, config } = makeBoardReplica(entityId, v2, validators, 2n);
   const entityContext = await materializeEntityInfraContext(env, replica, [], { usePersistedReplayContext: true });
-  const badTxs = [{
-    type: 'accountInput',
-    data: { kind: 'ack_frame', fromEntityId: `0x${'22'.repeat(32)}`, toEntityId: `0x${'33'.repeat(32)}` },
-  }];
-  const hash = createEntityFrameHashFromStateRoot('genesis', 1, 1_000, badTxs as never, [], entityId, `0x${'00'.repeat(32)}`, `0x${'00'.repeat(32)}`, entityContext);
-  const badFrame: EntityFrame = {
-    height: 1,
-    timestamp: 1_000,
-    parentFrameHash: 'genesis',
-    txs: badTxs as never,
-    events: [],
-    stateRoot: `0x${'00'.repeat(32)}`,
-    authorityRoot: `0x${'00'.repeat(32)}`,
-    entityContext,
-    hash,
-    leader: { view: 0, activeValidatorId: signer.id },
-    collectedSigs: new Map(),
-    hashesToSign: [],
-  } as EntityFrame;
-
   const boardHash = computeAuthorityBoardHash(env, config);
-  const voteBody = buildEntityBftVoteBody('prepare', entityId, boardHash, 'genesis', 1, 0, hash);
-  const sig = await signer.wallet.signMessage(hashEntityBftVoteBody(voteBody));
-  const highQC = { entityId, parentFrameHash: 'genesis', height: 1, view: 0, frameHash: hash, phase: 'prepare' as const, boardHash, signatures: new Map([[signer.id, sig]]) };
+
+  const makeFrame = (txs: unknown[], ctx = entityContext): EntityFrame => {
+    const hash = createEntityFrameHashFromStateRoot('genesis', 1, 1_000, txs as never, [], entityId, `0x${'00'.repeat(32)}`, `0x${'00'.repeat(32)}`, ctx);
+    return {
+      height: 1,
+      timestamp: 1_000,
+      parentFrameHash: 'genesis',
+      txs: txs as never,
+      events: [],
+      stateRoot: `0x${'00'.repeat(32)}`,
+      authorityRoot: `0x${'00'.repeat(32)}`,
+      entityContext: ctx,
+      hash,
+      leader: { view: 0, proposerSignerId: v1.id },
+      collectedSigs: new Map(),
+      hashesToSign: [],
+    } as EntityFrame;
+  };
+
+  // 1. selectPreparedFrameFromCertificate rejects wrong recipient, self-sender, and mismatched entityContext.
+  const wrongRecipient = makeFrame([{ type: 'accountInput', data: { kind: 'ack_frame', fromEntityId: `0x${'22'.repeat(32)}`, toEntityId: `0x${'33'.repeat(32)}` } }]);
+  const selfSender = makeFrame([{ type: 'accountInput', data: { kind: 'ack_frame', fromEntityId: entityId, toEntityId: entityId } }]);
+  const wrongCtx = makeFrame([], { ...entityContext, height: 99 });
+  for (const frame of [wrongRecipient, selfSender, wrongCtx]) {
+    const body = buildEntityBftVoteBody('prepare', entityId, boardHash, 'genesis', 1, 0, frame.hash);
+    const sig = await v1.wallet.signMessage(hashEntityBftVoteBody(body));
+    const qc = { entityId, parentFrameHash: 'genesis', height: 1, view: 0, frameHash: frame.hash, phase: 'prepare' as const, boardHash, votes: new Map([[v1.id, sig]]) };
+    const cert = {
+      targetHeight: 1,
+      toView: 1,
+      preparedFrameHash: frame.hash,
+      votes: new Map([[v1.id, sig]]),
+      preparedVotes: new Map([[v1.id, { highQC: qc, preparedFrame: frame, voterId: v1.id, toView: 1, targetHeight: 1, signature: sig }]]),
+    } as unknown as EntityLeaderCertificate;
+    expect(() => selectPreparedFrameFromCertificate(env, replica.state, cert)).toThrow('ENTITY_PREPARED_');
+  }
+
+  // 2. Deterministic relay rejection preserves pendingLeaderCertificate, lockedFrame, and lockedQC.
+  const voteBody = buildEntityBftVoteBody('prepare', entityId, boardHash, 'genesis', 1, 0, wrongRecipient.hash);
+  const sig = await v1.wallet.signMessage(hashEntityBftVoteBody(voteBody));
+  const highQC = { entityId, parentFrameHash: 'genesis', height: 1, view: 0, frameHash: wrongRecipient.hash, phase: 'prepare' as const, boardHash, votes: new Map([[v1.id, sig]]) };
   const cert: EntityLeaderCertificate = {
+    entityId,
     targetHeight: 1,
+    previousFrameHash: 'genesis',
+    fromView: 0,
     toView: 1,
-    preparedFrameHash: hash,
+    previousLeaderId: v1.id,
+    nextLeaderId: v2.id,
+    preparedFrameHash: wrongRecipient.hash,
     highQC,
     votes: new Map(),
   } as unknown as EntityLeaderCertificate;
-  replica.lockedFrame = badFrame;
+  replica.lockedFrame = wrongRecipient;
+  replica.lockedQC = highQC;
   replica.pendingLeaderCertificate = cert;
 
-  // Must not throw, and must clear pendingLeaderCertificate + lockedFrame so subsequent ticks never boot-loop.
   await expect(relayPreparedFrameIfReady(
-    { env, workingReplica: replica, entityInput: { entityId, signerId: signer.id }, entityOutbox: [] } as never,
+    { env, workingReplica: replica, entityInput: { entityId, signerId: v2.id }, entityOutbox: [] } as never,
     true,
     false,
   )).resolves.toBeUndefined();
-  expect(replica.pendingLeaderCertificate).toBeUndefined();
-  expect(replica.lockedFrame).toBeUndefined();
+  expect(replica.pendingLeaderCertificate).toBe(cert);
+  expect(replica.lockedFrame).toBe(wrongRecipient);
+  expect(replica.lockedQC).toBe(highQC);
+  expect(replica.proposal).toBeUndefined();
 
-  // selectPreparedFrameFromCertificate rejects bad accountInput recipient mismatch directly.
-  const badCert = {
-    targetHeight: 1,
-    toView: 1,
-    preparedFrameHash: hash,
-    votes: new Map([[signer.id, sig]]),
-    preparedVotes: new Map([[signer.id, { highQC, preparedFrame: badFrame, voterId: signer.id, toView: 1, targetHeight: 1, signature: sig }]]),
-  } as unknown as EntityLeaderCertificate;
-  expect(() => selectPreparedFrameFromCertificate(env, replica.state, badCert)).toThrow('ENTITY_PREPARED_');
+  // 3. Post-restart missing lockedFrame does not throw or clear certificate/lockedQC.
+  delete replica.lockedFrame;
+  await expect(relayPreparedFrameIfReady(
+    { env, workingReplica: replica, entityInput: { entityId, signerId: v2.id }, entityOutbox: [] } as never,
+    true,
+    false,
+  )).resolves.toBeUndefined();
+  expect(replica.pendingLeaderCertificate).toBe(cert);
+  expect(replica.lockedQC).toBe(highQC);
+
+  // 4. Local untyped Error (missing entity encryption private key) during relay rethrows without mutating locks.
+  const cleanFrame = makeFrame([]);
+  const cleanCert: EntityLeaderCertificate = {
+    ...cert,
+    preparedFrameHash: cleanFrame.hash,
+    highQC: { ...highQC, frameHash: cleanFrame.hash },
+  };
+  replica.lockedFrame = cleanFrame;
+  replica.lockedQC = cleanCert.highQC;
+  replica.pendingLeaderCertificate = cleanCert;
+  (env.infrastructure as { entityEncryptionPrivateKeys?: Map<string, string> }).entityEncryptionPrivateKeys = new Map();
+  await expect(relayPreparedFrameIfReady(
+    { env, workingReplica: replica, entityInput: { entityId, signerId: v2.id }, entityOutbox: [] } as never,
+    true,
+    false,
+  )).rejects.toThrow();
+  expect(replica.pendingLeaderCertificate).toBe(cleanCert);
+  expect(replica.lockedFrame).toBe(cleanFrame);
+  expect(replica.lockedQC).toBe(cleanCert.highQC);
 });
