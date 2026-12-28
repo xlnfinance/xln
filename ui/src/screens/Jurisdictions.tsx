@@ -186,7 +186,6 @@ function JurisdictionRow({ name, network, onShare }: LocalNetwork & { onShare: (
 
 function RemoteJurisdictions() {
   const entities = useServedEntities();
-  const catalog = useApp(state => state.networks);
   const names = [...new Set(entities.flatMap(row => row.jurisdiction ? [row.jurisdiction] : []))];
   return (
     <>
@@ -195,7 +194,7 @@ function RemoteJurisdictions() {
         <div className="jurisdiction-names">
           {names.map(name => (
             <div className="jurisdiction-name" key={name}>
-              <NetworkGlyph name={name} listed={catalog.get(name)} />
+              <NetworkGlyph name={name} listed={undefined} />
               <strong>{name}</strong>
             </div>
           ))}
@@ -212,6 +211,7 @@ function LocalJurisdictions() {
   const [draft, setDraft] = useState<NetworkDraft>();
   const [revision, nextRevision] = useState(0);
   const review = (input: NetworkDraft | undefined) => {
+    setProblem('');
     setDraft(input);
     nextRevision(n => n + 1);
   };
@@ -224,11 +224,10 @@ function LocalJurisdictions() {
     return () => clearInterval(id);
   }, []);
   useEffect(() => {
-    setProblem('');
     try {
       review(readNetworkLink(hash) ?? undefined);
     } catch (error) {
-      setDraft(undefined);
+      review(undefined);
       setProblem(error instanceof Error ? error.message : 'Invalid network link');
     }
   }, [hash]);
@@ -246,7 +245,7 @@ function LocalJurisdictions() {
           {count === 0 ? 'No networks yet' : count === 1 ? '1 network' : count + ' networks'}
         </p>
         <AddNetwork key={revision} {...(draft ? { initial: draft } : {})}
-          onClose={() => { setDraft(undefined); navigate('/jurisdictions', { replace: true }); }} />
+          onClose={() => { review(undefined); navigate('/jurisdictions', { replace: true }); }} />
       </div>
       <div className="jurisdiction-list">
         {[...env.state.jReplicas].map(([name, network]) => (

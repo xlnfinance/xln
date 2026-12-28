@@ -182,6 +182,12 @@ test('Jurisdictions connects a second EVM network by invitation from another wal
     await sender.getByText('Review network details', { exact: true }).click();
     await source.getByRole('button', { name: 'Invite or propose this network' }).click();
     await expect(sender.getByTestId('network-name')).toHaveValue('tron');
+    await sender.getByTestId('network-rpc').fill('https://rpc.example.org');
+    await sender.getByRole('button', { name: 'Dismiss', exact: true }).click();
+    await sender.getByText('Add a network', { exact: true }).click();
+    await expect(sender.getByTestId('network-name')).toHaveValue('');
+    await expect(sender.getByTestId('network-rpc')).toHaveValue('');
+    await source.getByRole('button', { name: 'Invite or propose this network' }).click();
     await sender.getByTestId('network-copy-link').click();
     const shared = sender.getByTestId('network-share-url');
     await expect(shared).toHaveValue(/#network=/);
