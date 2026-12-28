@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
-import { createEmptyBatch } from '@xln/core/jurisdiction/machine/batch';
+import { createEmptyBatch, initJBatch } from '@xln/core/jurisdiction/machine/batch';
 import { asTokenDecimals } from '@xln/core/account/tx/units';
 import { asTokenId } from '@xln/core/protocol/units';
 import type { JGasCheck } from '@xln/core/node/api/public/runtime-module';
@@ -292,4 +292,40 @@ test('the local preview closes flash credit at the call boundary even without a 
   expect(batch.reserveToReserve).toHaveLength(50);
   batch.reserveToReserve.pop();
   expect(preview(48n).issue).toBeNull();
+});
+
+const signed = { ...createEmptyBatch(), reserveToReserve: [{ receivingEntity: '0x33', tokenId: 1, amount: 1n }] };
+const queue = { ...initJBatch(), recoveryBatches: [signed] };
+const wallet = {
+  entityId: '0x11', signerId: '0x22', names: new Map(), accounts: [],
+  frame: { activeEntity: { core: { height: 3, jBatchState: queue } } },
+} as unknown as WalletView;
+
+test('the menu distinguishes work already signed from an empty queue or an editable draft', async () => {
+  installBrowser();
+  const { batchMark } = await import('./PendingBatch');
+  expect(batchMark(initJBatch(), null)).toBeNull();
+  expect(batchMark({ ...queue, batch: signed }, null)).toEqual({ text: '1 to sign', acts: true });
+  expect(batchMark(queue, null)).toEqual({ text: 'signed', acts: false });
+});
+
+test('the home screen links to the signed queue before the next automatic broadcast', async () => {
+  installBrowser();
+  const { BatchStrip } = await import('./home/BatchStrip');
+  const html = renderToStaticMarkup(<MemoryRouter><BatchStrip wallet={wallet} /></MemoryRouter>);
+  expect(html).toContain('home-batch-open');
+  expect(html).toContain('1 operation signed');
+});
+
+test('signed work alone stays visible with a fee check and no draft or resend controls', async () => {
+  installBrowser();
+  const { PendingBatch } = await import('./PendingBatch');
+  const html = renderToStaticMarkup(<MemoryRouter><PendingBatch wallet={wallet} /></MemoryRouter>);
+  expect(html).toContain('data-mode="signed"');
+  expect(html).toContain('1 operation signed');
+  expect(html).toContain('Checking the Foundation fee');
+  expect(html).not.toContain('confirms what is above');
+  for (const action of ['batch-add', 'batch-broadcast', 'batch-clear', 'batch-sign-again', 'Re-send']) {
+    expect(html).not.toContain(action);
+  }
 });
