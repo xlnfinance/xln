@@ -143,6 +143,7 @@ export type HubChild = HubProcessSpec & {
   failureCounts: ChildFailureHistory;
   lastHealth: HubHealthPayload | null;
   lastInfo: HubInfoPayload | null;
+  consecutiveHealthFailures?: number;
   recentStdout: string[];
   recentStderr: string[];
 };

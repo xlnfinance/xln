@@ -85,9 +85,9 @@ test('pending frame limits survive disconnect until admitted work finishes', () 
 test('queued bytes block new sends without evicting accepted work, then signal readiness once', () => {
   const { connect } = relay();
   const full = Math.max(32 * MiB, resolveRuntimeWsMaxMessageBytes());
-  const a = connect();
-  const b = connect();
-  const c = connect();
+  const a = connect('192.0.2.10');
+  const b = connect('192.0.2.11');
+  const c = connect('192.0.2.12');
   expect(a.canSend(full)).toBe(true);
   a.noteBuffered(full);
   expect(a.canSend(1)).toBe(false);
@@ -100,6 +100,27 @@ test('queued bytes block new sends without evicting accepted work, then signal r
   expect(ready).toBe(1);
   b.release();
   expect(ready).toBe(1);
+});
+
+test('per-IP buffered bytes cap isolates a non-reading address and resists 1-byte trickle resets (node-2-1)', () => {
+  const { connect } = relay();
+  const full = Math.max(32 * MiB, resolveRuntimeWsMaxMessageBytes());
+  const base = 10_000;
+  const attacker1 = connect('198.51.100.7');
+  const attacker2 = connect('198.51.100.7');
+  const victim = connect('198.51.100.8');
+  attacker1.bindSocket({ close: () => {} });
+  attacker1.noteBuffered(full, base);
+  expect(attacker2.canSend(1)).toBe(false);
+  expect(victim.canSend(1)).toBe(true);
+  // Draining 1 byte at a time must not reset the stall deadline.
+  attacker1.noteBuffered(full - 1, base + 14_000);
+  expect(attacker1.isStalled(base + 15_500)).toBe(true);
+  // Draining >= 16 KiB resets the stall deadline cleanly.
+  attacker1.noteBuffered(full - 1 - 16 * 1024, base + 16_000);
+  expect(attacker1.isStalled(base + 16_500)).toBe(false);
+  attacker1.drain(0);
+  expect(attacker2.canSend(1)).toBe(true);
 });
 
 test('drain re-checks pool buffer after each wake and isolates throwing callbacks', () => {

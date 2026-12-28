@@ -95,6 +95,9 @@ export const withFaucetWalletLock = async <Result>(
   const state = getFaucetWalletState(context, adapter);
   const release = await state.lock.acquire();
   try {
+    // Re-read the pending nonce per action so a reverted estimateGas or failed
+    // initial getTransactionCount never poisons subsequent faucet sends (node-1-2).
+    state.wallet.reset();
     return await action(state.wallet);
   } finally {
     release();

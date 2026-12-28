@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { deriveSignerKeySync } from '../../../account/crypto';
 import { createExternalWalletApi, type ExternalWalletApiContext } from '../../../node/api/public/external-wallet-api';
-import { provisionFaucetWalletFunding } from '../../../node/api/public/external-wallet/faucet-wallet';
+import { provisionFaucetWalletFunding, withFaucetWalletLock } from '../../../node/api/public/external-wallet/faucet-wallet';
 import {
   MAX_WALLET_SNAPSHOT_BODY_BYTES,
   MAX_WALLET_SNAPSHOT_TOKEN_ADDRESSES,
@@ -855,5 +855,24 @@ describe('external wallet snapshot admission bounds', () => {
 
     expect(response.status).toBe(413);
     expect(calls).toEqual({ catalog: 1, source: 0, snapshot: 0 });
+  });
+
+  test('withFaucetWalletLock resets cached NonceManager before each action (node-1-2)', async () => {
+    const provider = makeTestProvider();
+    const adapter = makeBrowserVmAdapter(provider);
+    const context = makeContext(adapter, async () => true);
+    let resetCalls = 0;
+    await withFaucetWalletLock(context, adapter, async wallet => {
+      const origReset = wallet.reset.bind(wallet);
+      wallet.reset = () => {
+        resetCalls += 1;
+        origReset();
+      };
+      wallet.increment();
+    });
+    await withFaucetWalletLock(context, adapter, async wallet => {
+      expect(resetCalls).toBeGreaterThanOrEqual(1);
+      expect((wallet as unknown as { _deltaNonce?: number })._deltaNonce ?? 0).toBe(0);
+    });
   });
 });
