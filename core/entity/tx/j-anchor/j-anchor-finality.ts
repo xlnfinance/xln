@@ -26,7 +26,7 @@ import {
   buildEntityProvenValuesFromFold,
   type JHistoryAnchorValues,
 } from '../../../jurisdiction/machine/state-anchor/proven-values-root';
-import { haltRuntimeFailure } from '../../../protocol/errors/failure-taxonomy';
+import { haltRuntimeFailure, rejectFailure } from '../../../protocol/errors/failure-taxonomy';
 import { encodeCanonicalConsensusBytes } from '../../../protocol/serialization/binary-codec';
 import { getEntityLeaderState } from '../../consensus/leader';
 import { isSingleSignerEntity } from '../../consensus/replica-validation';
@@ -246,7 +246,11 @@ export const applyJAnchor = (
     }
     throw haltRuntimeFailure('J_ANCHOR_REJECTED', `j_anchor rejected: ${code}`);
   };
-  if (!isSingleSignerEntity(entityState)) reject('J_ANCHOR_SINGLE_SIGNER_ONLY');
+  // A Byzantine proposer on a multi-signer board can send j_anchor in a proposal;
+  // co-validators must reject that frame cleanly instead of halting.
+  if (!isSingleSignerEntity(entityState)) {
+    throw rejectFailure('J_ANCHOR_SINGLE_SIGNER_ONLY', 'j_anchor rejected: J_ANCHOR_SINGLE_SIGNER_ONLY');
+  }
   const activeProposerId = normalizeEntityRef(getEntityLeaderState(entityState).activeValidatorId);
   if (normalizeEntityRef(data?.from) !== activeProposerId) reject('J_ANCHOR_NOT_ACTIVE_PROPOSER');
   const jurisdiction = entityState.config.jurisdiction;

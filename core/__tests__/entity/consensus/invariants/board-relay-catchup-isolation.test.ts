@@ -13,6 +13,7 @@ import { createEntityFrameHashFromStateRoot } from '../../../../entity/consensus
 import { computeAuthorityBoardHash, buildEntityBftVoteBody, hashEntityBftVoteBody } from '../../../../entity/consensus/leader/bft-votes';
 import { deriveEntityEncryptionPublicKey } from '../../../../entity/auth/crypto';
 import { generateLazyEntityId } from '../../../../entity/factory';
+import { FailureDispositionError, StorageFailureError } from '../../../../protocol/errors/failure-taxonomy';
 import { Wallet } from 'ethers';
 
 const makeSigner = () => {
@@ -122,7 +123,7 @@ test('replayCommitFrame rejects invalid shape, but halts on untyped local bugs d
     { env, workingReplica: replica, entityInput: { entityId, signerId: signer.id }, entityOutbox: [] } as never,
     nestedFrame,
     { skipJRangeCheck: true },
-  )).rejects.toThrow();
+  )).rejects.toThrow('RUNTIME_OUTPUT_PROTOCOL_INVALID');
 });
 
 test('selectPreparedFrameFromCertificate rejects bad participants/context before lock, and relay preserves lockedQC/lockedFrame/pendingLeaderCertificate (Neon P0 / Opus P1-1)', async () => {
@@ -153,22 +154,37 @@ test('selectPreparedFrameFromCertificate rejects bad participants/context before
     } as EntityFrame;
   };
 
-  // 1. selectPreparedFrameFromCertificate rejects wrong recipient, self-sender, and mismatched entityContext.
+  // 1. selectPreparedFrameFromCertificate rejects wrong recipient, self-sender, and mismatched entityContext with typed reject disposition.
   const wrongRecipient = makeFrame([{ type: 'accountInput', data: { kind: 'ack_frame', fromEntityId: `0x${'22'.repeat(32)}`, toEntityId: `0x${'33'.repeat(32)}` } }]);
   const selfSender = makeFrame([{ type: 'accountInput', data: { kind: 'ack_frame', fromEntityId: entityId, toEntityId: entityId } }]);
   const wrongCtx = makeFrame([], { ...entityContext, height: 99 });
   for (const frame of [wrongRecipient, selfSender, wrongCtx]) {
     const body = buildEntityBftVoteBody('prepare', entityId, boardHash, 'genesis', 1, 0, frame.hash);
-    const sig = await v1.wallet.signMessage(hashEntityBftVoteBody(body));
-    const qc = { entityId, parentFrameHash: 'genesis', height: 1, view: 0, frameHash: frame.hash, phase: 'prepare' as const, boardHash, votes: new Map([[v1.id, sig]]) };
+    const sig1 = await v1.wallet.signMessage(hashEntityBftVoteBody(body));
+    const sig2 = await v2.wallet.signMessage(hashEntityBftVoteBody(body));
+    const qc = {
+      entityId, parentFrameHash: 'genesis', height: 1, view: 0, frameHash: frame.hash,
+      phase: 'prepare' as const, boardHash, votes: new Map([[v1.id, sig1], [v2.id, sig2]]),
+    };
     const cert = {
       targetHeight: 1,
       toView: 1,
       preparedFrameHash: frame.hash,
-      votes: new Map([[v1.id, sig]]),
-      preparedVotes: new Map([[v1.id, { highQC: qc, preparedFrame: frame, voterId: v1.id, toView: 1, targetHeight: 1, signature: sig }]]),
+      votes: new Map([[v1.id, sig1], [v2.id, sig2]]),
+      preparedVotes: new Map([
+        [v1.id, { highQC: qc, preparedFrame: frame, voterId: v1.id, toView: 1, targetHeight: 1, signature: sig1 }],
+        [v2.id, { highQC: qc, preparedFrame: frame, voterId: v2.id, toView: 1, targetHeight: 1, signature: sig2 }],
+      ]),
     } as unknown as EntityLeaderCertificate;
-    expect(() => selectPreparedFrameFromCertificate(env, replica.state, cert)).toThrow('ENTITY_PREPARED_');
+    let caught: unknown;
+    try {
+      selectPreparedFrameFromCertificate(env, replica.state, cert);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(FailureDispositionError);
+    expect((caught as FailureDispositionError).disposition).toBe('reject');
+    expect((caught as FailureDispositionError).code).toMatch(/^ENTITY_PREPARED_/);
   }
 
   // 2. Deterministic relay rejection preserves pendingLeaderCertificate, lockedFrame, and lockedQC.
@@ -226,8 +242,24 @@ test('selectPreparedFrameFromCertificate rejects bad participants/context before
     { env, workingReplica: replica, entityInput: { entityId, signerId: v2.id }, entityOutbox: [] } as never,
     true,
     false,
-  )).rejects.toThrow();
+  )).rejects.toThrow('ENTITY_ENCRYPTION_PRIVATE_KEY_UNAVAILABLE');
   expect(replica.pendingLeaderCertificate).toBe(cleanCert);
   expect(replica.lockedFrame).toBe(cleanFrame);
   expect(replica.lockedQC).toBe(cleanCert.highQC);
+
+  // 5. StorageFailureError inside selectPreparedFrameFromCertificate propagates instead of returning null.
+  const storageErr = new StorageFailureError('STORAGE_CORRUPT', 'boom');
+  const poisonCert = {
+    ...cleanCert,
+    preparedVotes: {
+      [Symbol.iterator]: () => { throw storageErr; },
+    },
+  } as unknown as EntityLeaderCertificate;
+  delete replica.lockedFrame;
+  replica.pendingLeaderCertificate = poisonCert;
+  await expect(relayPreparedFrameIfReady(
+    { env, workingReplica: replica, entityInput: { entityId, signerId: v2.id }, entityOutbox: [] } as never,
+    true,
+    false,
+  )).rejects.toBe(storageErr);
 });

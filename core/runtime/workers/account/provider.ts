@@ -36,6 +36,7 @@ import {
   OP_COUNTERS_ENABLED,
   type OpCounterSnapshot,
 } from '../../../support/performance/op-counters';
+import { assertAccountMempoolAdmission } from '../../../account/input/mempool';
 import { failedProposalHtlcFollowup } from '../../../entity/consensus/account/failed-proposal-followups';
 import { createCanonicalAccountWorklist } from '../../../entity/consensus/account/canonical-worklist';
 import { selectCrossJOpeningAccountProposalTxs } from '../../../entity/transition/cross-j-proposer-materialization';
@@ -737,6 +738,10 @@ export class TsAccountWorkerAuthority {
       }
       if (followup.kind !== 'forwarded') continue;
       const targetId = normalizeEntityRef(followup.accountId);
+      const targetAccount = batch.entityState.accounts.get(targetId);
+      if (targetAccount) {
+        assertAccountMempoolAdmission(targetAccount, followup.input.txs.length, 'htlc-forward-followup');
+      }
       const cpBoard = certifiedBoardFor(this.#env, batch.entityState, targetId);
       const admitted = await coordinator.prepareAccountFrames({
         frameId, ...outboundFrameClock(batch),

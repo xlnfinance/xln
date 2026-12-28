@@ -14,6 +14,14 @@ import { validateInboundP2PEntityInputsEnvelope } from '../../../../runtime/deli
 import { signRuntimeEntityInputsEnvelope } from '../../../../runtime/admit/entity-input-envelope-auth';
 import { createRuntimeRoutingApi } from '../../../../runtime/loop/loop-routing';
 import { notifyRuntimeStateChanged } from '../../../../runtime/frame/notifications';
+import { FailureDispositionError, StorageFailureError } from '../../../../protocol/errors/failure-taxonomy';
+import { replayProposedEntityFrame } from '../../../../entity/consensus/proposal/replay';
+import { replayCommitFrame } from '../../../../entity/consensus/commit/catch-up';
+import { createEntityFrameHashFromStateRoot } from '../../../../entity/consensus/frame';
+import { deriveEntityEncryptionPublicKey } from '../../../../entity/auth/crypto';
+import { assertAccountMempoolAdmission } from '../../../../account/input/mempool';
+import { LIMITS } from '../../../../config/constants';
+import { Wallet } from 'ethers';
 import { TsAccountWorkerCoordinator } from '../../../../runtime/workers/account/coordinator';
 import { closeDevices } from '../../../helpers/consensus/board-devices';
 import { openPair, state as pairState } from '../../../helpers/consensus/settlement-race';
@@ -264,8 +272,106 @@ test('TsAccountWorkerCoordinator propagates untyped missing-account fatal errors
     txs: [{ accountId: missingId, txs: [{ type: 'add_delta', data: { tokenId: 1 } } as never] }],
     proposals: [],
   }).then(() => null, (error: unknown) => error);
-  expect(caught).toBeInstanceOf(Error);
+  expect(caught).toBeInstanceOf(FailureDispositionError);
+  expect((caught as FailureDispositionError).disposition).toBe('halt_runtime');
   expect((caught as Error).message).toContain('TS_ACCOUNT_WORKER_COORDINATOR_FATAL');
   expect((caught as Error).message).toContain('TS_ACCOUNT_WORKER_ACCOUNT_MISSING');
   expect((caught as Error).message).not.toContain('ACCOUNT_INPUT_FRAME_STRUCTURE_INVALID');
+});
+
+test('R3: runAccountAuthorityEntityStage preserves identical fatal error instead of wrapping in AggregateError', async () => {
+  const owner = `0x${'11'.repeat(32)}`;
+  for (const fatal of [
+    new StorageFailureError('STORAGE_CORRUPT', 'disk failed'),
+    new FailureDispositionError('halt_runtime', 'TS_ACCOUNT_WORKER_COORDINATOR_FATAL', 'poisoned'),
+  ]) {
+    const host: { accountAuthorityEntityStage?: import('../../../../entity/runtime-context').AccountAuthorityEntityStageCapability } = {};
+    const provider = {
+      executeAccountInboundBatch: async () => { throw fatal; },
+      executeAccountOutboundBatch: async () => { throw fatal; },
+      executeEntityBooksBatch: async () => { throw fatal; },
+      discardEntityFrameAttempt: async () => { throw fatal; },
+    };
+    const caught = await runAccountAuthorityEntityStage(host, {
+      ownerEntityId: owner,
+      ownerSignerId: owner,
+      provider: provider as never,
+      occurrence: { kind: 'runtime-input', inputIndex: 0 },
+      deferProposal: false,
+    }, async () => {
+      throw fatal;
+    }).then(() => null, (error: unknown) => error);
+    expect(caught).toBe(fatal);
+    expect(caught).not.toBeInstanceOf(AggregateError);
+  }
+});
+
+test('R3: replayProposedEntityFrame and replayCommitFrame propagate halt_runtime and StorageFailureError without downgrade', async () => {
+  const wallet = Wallet.createRandom();
+  const signerId = wallet.address.toLowerCase();
+  const entityId = `0x${'77'.repeat(32)}`;
+  const state = makeState(entityId);
+  state.config = { mode: 'proposer-based', threshold: 1n, validators: [signerId], shares: { [signerId]: 1n } };
+  state.entityEncryptionPublicKey = deriveEntityEncryptionPublicKey(wallet.privateKey, entityId);
+  const env = createEmptyEnv();
+  env.entityKeys = new Map([[`${entityId}:${signerId}`, wallet.privateKey]]);
+  env.infrastructure = {
+    ...env.infrastructure,
+    entityEncryptionPrivateKeys: new Map([[entityId, wallet.privateKey]]),
+  } as typeof env.infrastructure;
+  const replica = { entityId, signerId, state, mempool: [], isHub: false } as never;
+  const entityContext = await materializeEntityInfraContext(env, replica, [], { usePersistedReplayContext: true });
+  const frame = {
+    height: 1,
+    timestamp: 1_000,
+    parentFrameHash: 'genesis',
+    txs: [],
+    events: [],
+    stateRoot: `0x${'00'.repeat(32)}`,
+    authorityRoot: `0x${'00'.repeat(32)}`,
+    entityContext,
+    hash: createEntityFrameHashFromStateRoot('genesis', 1, 1_000, [], [], entityId, `0x${'00'.repeat(32)}`, `0x${'00'.repeat(32)}`, entityContext),
+    leader: { view: 0, activeValidatorId: signerId },
+    collectedSigs: new Map(),
+    hashesToSign: [],
+  } as never;
+  for (const fatal of [
+    new FailureDispositionError('halt_runtime', 'TS_ACCOUNT_WORKER_COORDINATOR_FATAL', 'worker dead'),
+    new StorageFailureError('STORAGE_CORRUPT', 'wal corrupt'),
+  ]) {
+    const throwingEnv = {
+      ...env,
+      accountAuthorityEntityStage: {
+        beginEntityAccountFrame: async () => { throw fatal; },
+      } as never,
+    };
+    const propErr = await replayProposedEntityFrame(
+      { env: throwingEnv, workingReplica: replica, entityInput: { entityId, signerId }, entityOutbox: [] } as never,
+      frame,
+    ).then(() => null, (error: unknown) => error);
+    expect(propErr).toBe(fatal);
+
+    const commitErr = await replayCommitFrame(
+      { env: throwingEnv, workingReplica: replica, entityInput: { entityId, signerId }, entityOutbox: [] } as never,
+      frame,
+      { skipJRangeCheck: true },
+    ).then(() => null, (error: unknown) => error);
+    expect(commitErr).toBe(fatal);
+  }
+});
+
+test('R3: HTLC forward followup mempool capacity pre-check rejects with ACCOUNT_MEMPOOL_LIMIT_EXCEEDED', () => {
+  const fullAccount = {
+    mempool: Array.from({ length: LIMITS.ACCOUNT_MEMPOOL_SIZE }, () => ({ type: 'add_delta', data: { tokenId: 1 } })),
+    pendingFrame: undefined,
+  } as unknown as AccountReplica;
+  let caught: unknown;
+  try {
+    assertAccountMempoolAdmission(fullAccount, 1, 'htlc-forward-followup');
+  } catch (error) {
+    caught = error;
+  }
+  expect(caught).toBeInstanceOf(FailureDispositionError);
+  expect((caught as FailureDispositionError).disposition).toBe('reject');
+  expect((caught as FailureDispositionError).code).toBe('ACCOUNT_MEMPOOL_LIMIT_EXCEEDED');
 });

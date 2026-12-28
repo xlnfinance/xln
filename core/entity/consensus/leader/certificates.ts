@@ -8,6 +8,11 @@
  */
 import { verifyAccountSignature } from '../../../account/crypto';
 import { decodeAccountInput } from '../../../account/validation/input-validation';
+import {
+  FailureDispositionError,
+  StorageFailureError,
+  rejectFailure,
+} from '../../../protocol/errors/failure-taxonomy';
 import type { ConsensusConfig, EntityBftQC, EntityCandidate, EntityLeaderCertificate, EntityLeaderTimeoutVote, EntityReplica, EntityState, HashToSign, EntityFrame } from '../../types';
 import type { EntityRuntimeContext } from '../../runtime-context';
 import { entityLog } from '../entity-log';
@@ -214,7 +219,10 @@ const assertPreparedFrameShape = (
 ): void => {
   const participantError = getInboundAccountParticipantError(state.entityId, evidence.txs);
   if (participantError) {
-    throw new Error(`ENTITY_PREPARED_${participantError}:${evidence.hash}`);
+    throw rejectFailure(
+      `ENTITY_PREPARED_${participantError}`,
+      `ENTITY_PREPARED_${participantError}:${evidence.hash}`,
+    );
   }
   const owner = state.entityId.trim().toLowerCase();
   const ctx = evidence.entityContext;
@@ -225,11 +233,29 @@ const assertPreparedFrameShape = (
     || ctx.parentFrameHash !== expectedParent
     || ctx.proposerReplicaId !== `${owner}:${ctx.proposerSignerId}`
   ) {
-    throw new Error(`ENTITY_PREPARED_INFRA_CONTEXT_MISMATCH:${evidence.hash}`);
+    throw rejectFailure(
+      'ENTITY_PREPARED_INFRA_CONTEXT_MISMATCH',
+      `ENTITY_PREPARED_INFRA_CONTEXT_MISMATCH:${evidence.hash}`,
+    );
   }
   for (const tx of evidence.txs) {
     if (tx.type !== 'accountInput') continue;
-    decodeAccountInput(tx.data, 'ENTITY_PREPARED_ACCOUNT_INPUT');
+    try {
+      decodeAccountInput(tx.data, 'ENTITY_PREPARED_ACCOUNT_INPUT');
+    } catch (error) {
+      if (
+        error instanceof StorageFailureError
+        || (error instanceof FailureDispositionError && error.disposition !== 'reject')
+      ) {
+        throw error;
+      }
+      throw new FailureDispositionError(
+        'reject',
+        'ENTITY_PREPARED_ACCOUNT_INPUT_INVALID',
+        error instanceof Error ? error.message : String(error),
+        { cause: error },
+      );
+    }
   }
 };
 
@@ -242,26 +268,44 @@ const validatePreparedFrameEvidence = (
   depth: number,
 ): void => {
   if (evidence.height !== certificate.targetHeight) {
-    throw new Error(`ENTITY_PREPARED_HEIGHT_MISMATCH:${evidence.height}:${certificate.targetHeight}`);
+    throw rejectFailure(
+      'ENTITY_PREPARED_HEIGHT_MISMATCH',
+      `ENTITY_PREPARED_HEIGHT_MISMATCH:${evidence.height}:${certificate.targetHeight}`,
+    );
   }
   const expectedParent = state.height === 0 ? 'genesis' : String(state.prevFrameHash || '');
   if (evidence.parentFrameHash !== expectedParent) {
-    throw new Error(`ENTITY_PREPARED_PARENT_MISMATCH:${evidence.parentFrameHash}:${expectedParent}`);
+    throw rejectFailure(
+      'ENTITY_PREPARED_PARENT_MISMATCH',
+      `ENTITY_PREPARED_PARENT_MISMATCH:${evidence.parentFrameHash}:${expectedParent}`,
+    );
   }
   const recomputedHash = recomputeEntityFrameHash(state.entityId, evidence);
   if (recomputedHash !== evidence.hash) {
-    throw new Error(`ENTITY_PREPARED_FRAME_HASH_MISMATCH:${recomputedHash}:${evidence.hash}`);
+    throw rejectFailure(
+      'ENTITY_PREPARED_FRAME_HASH_MISMATCH',
+      `ENTITY_PREPARED_FRAME_HASH_MISMATCH:${recomputedHash}:${evidence.hash}`,
+    );
   }
   if (evidence.leader.relayCertificate) {
-    throw new Error(`ENTITY_PREPARED_RELAY_CERTIFICATE_NESTED:${evidence.hash}`);
+    throw rejectFailure(
+      'ENTITY_PREPARED_RELAY_CERTIFICATE_NESTED',
+      `ENTITY_PREPARED_RELAY_CERTIFICATE_NESTED:${evidence.hash}`,
+    );
   }
   assertPreparedFrameShape(state, evidence, expectedParent);
   const evidenceView = highQC.view;
   if (evidenceView >= certificate.toView) {
-    throw new Error(`ENTITY_PREPARED_VIEW_NOT_LOWER:${evidence.hash}:${evidenceView}:${certificate.toView}`);
+    throw rejectFailure(
+      'ENTITY_PREPARED_VIEW_NOT_LOWER',
+      `ENTITY_PREPARED_VIEW_NOT_LOWER:${evidence.hash}:${evidenceView}:${certificate.toView}`,
+    );
   }
   if (!verifyEntityLeaderCertificate(env, state, evidence, depth + 1)) {
-    throw new Error(`ENTITY_PREPARED_LEADER_INVALID:${evidence.hash}:${evidence.leader.view}`);
+    throw rejectFailure(
+      'ENTITY_PREPARED_LEADER_INVALID',
+      `ENTITY_PREPARED_LEADER_INVALID:${evidence.hash}:${evidence.leader.view}`,
+    );
   }
   const boardHash = computeAuthorityBoardHash(env, state.config);
   if (
@@ -271,7 +315,10 @@ const validatePreparedFrameEvidence = (
     highQC.frameHash.toLowerCase() !== evidence.hash.toLowerCase() ||
     !verifyEntityBftQC(env, state.config, boardHash, highQC, 'prepare')
   ) {
-    throw new Error(`ENTITY_PREPARED_HIGH_QC_INVALID:${evidence.hash}:${highQC.view}`);
+    throw rejectFailure(
+      'ENTITY_PREPARED_HIGH_QC_INVALID',
+      `ENTITY_PREPARED_HIGH_QC_INVALID:${evidence.hash}:${highQC.view}`,
+    );
   }
 };
 
@@ -282,12 +329,18 @@ export const selectPreparedFrameFromCertificate = (
   depth = 0,
 ): SelectedPreparedEvidence | null => {
   if (depth > MAX_LEADER_CERT_DEPTH) {
-    throw new Error(`ENTITY_PREPARED_DEPTH_EXCEEDED:${depth}:${MAX_LEADER_CERT_DEPTH}`);
+    throw rejectFailure(
+      'ENTITY_PREPARED_DEPTH_EXCEEDED',
+      `ENTITY_PREPARED_DEPTH_EXCEEDED:${depth}:${MAX_LEADER_CERT_DEPTH}`,
+    );
   }
   const candidates: SelectedPreparedEvidence[] = [];
   for (const vote of getCertificateSignedVotes(certificate).values()) {
     if (Boolean(vote.highQC) !== Boolean(vote.preparedFrame)) {
-      throw new Error(`ENTITY_PREPARED_HIGH_QC_EVIDENCE_INCOMPLETE:${certificate.toView}`);
+      throw rejectFailure(
+        'ENTITY_PREPARED_HIGH_QC_EVIDENCE_INCOMPLETE',
+        `ENTITY_PREPARED_HIGH_QC_EVIDENCE_INCOMPLETE:${certificate.toView}`,
+      );
     }
     if (!vote.highQC || !vote.preparedFrame) continue;
     validatePreparedFrameEvidence(env, state, certificate, vote.preparedFrame, vote.highQC, depth);
@@ -300,7 +353,10 @@ export const selectPreparedFrameFromCertificate = (
   if (!firstHighest) return null;
   const selectedHash = firstHighest.frame.hash.toLowerCase();
   if (atHighest.some(entry => entry.frame.hash.toLowerCase() !== selectedHash)) {
-    throw new Error(`ENTITY_PREPARED_CONFLICTING_QUORUMS:view=${highestView}`);
+    throw rejectFailure(
+      'ENTITY_PREPARED_CONFLICTING_QUORUMS',
+      `ENTITY_PREPARED_CONFLICTING_QUORUMS:view=${highestView}`,
+    );
   }
   return firstHighest;
 };
@@ -328,8 +384,11 @@ export const verifyEntityRelayCertificate = (
     const selected = selectPreparedFrameFromCertificate(env, state, relay);
     return selected?.frame.hash === frame.hash && relay.preparedFrameHash === frame.hash;
   } catch (error) {
+    if (!(error instanceof FailureDispositionError && error.disposition === 'reject')) {
+      throw error;
+    }
     entityLog.warn('leader.relay_certificate_rejected', {
-      error: error instanceof Error ? error.message : String(error),
+      error: error.message,
     });
     return false;
   }

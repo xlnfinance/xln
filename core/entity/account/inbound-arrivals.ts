@@ -18,7 +18,6 @@ export type InboundArrival = Readonly<{
   accountId: string;
   input: AccountArrivalInput;
   frameTx: AccountInputEntityTx;
-  txIndex: number;
 }>;
 
 /**
@@ -29,11 +28,11 @@ export type InboundArrival = Readonly<{
  * work and never reaches the Account layer on the way in.
  */
 export const inboundArrivals = (entityTxs: readonly EntityTx[]): InboundArrival[] =>
-  entityTxs.flatMap((entityTx, txIndex) => {
+  entityTxs.flatMap(entityTx => {
     if (entityTx.type !== 'accountInput') return [];
     const input = entityTx.data;
     const accountId = typeof input.fromEntityId === 'string'
       ? input.fromEntityId.trim().toLowerCase()
       : '';
-    return [{ accountId, input, frameTx: entityTx, txIndex }];
+    return [{ accountId, input, frameTx: entityTx }];
   });

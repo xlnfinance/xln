@@ -12,7 +12,7 @@ import {
   type ApplyEntityInputResult,
 } from '../input/types';
 import { entityLog } from '../entity-log';
-import { FailureDispositionError, StorageFailureError } from '../../../protocol/errors/failure-taxonomy';
+import { FailureDispositionError } from '../../../protocol/errors/failure-taxonomy';
 import { MalformedEntityFrameInputError } from '../../tx/processing/invariant-errors';
 import { assertHtlcPreparedInfraContext } from '../../../books/pay/materialize-context';
 import { requireEntityEncryptionPrivateKey } from '../../auth/crypto';
@@ -95,7 +95,7 @@ export const replayProposedEntityFrame = async (
           : 'PROPOSAL_FRAME_INPUT_REJECTED',
       );
     }
-    if (error instanceof FailureDispositionError && !(error instanceof StorageFailureError)) {
+    if (error instanceof FailureDispositionError && error.disposition === 'reject') {
       entityLog.warn('proposal.execution_invariant_rejected', {
         code: error.code,
         disposition: error.disposition,

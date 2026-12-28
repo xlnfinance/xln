@@ -36,7 +36,7 @@ import { safeStringify } from '../../../protocol/serialization';
 import { countOp, OP_COUNTERS_ENABLED } from '../../../support/performance/op-counters';
 import { getPerfMs } from '../../../support/time';
 import type { AccountEnvelopeUpdate } from '../../../account/envelope/entity-update';
-import { RefusedInputs } from '../../tx/processing/invariant-errors';
+import { MalformedEntityFrameInputError, RefusedInputs } from '../../tx/processing/invariant-errors';
 import { refusedAccountInput } from '../../account/refused-input';
 import { FailureDispositionError, StorageFailureError } from '../../../protocol/errors/failure-taxonomy';
 
@@ -472,8 +472,8 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
       try {
         created = request.createInboundAccount(arrival.input);
       } catch (error) {
-        if (error instanceof Error && 'frameTx' in error) {
-          (error as { frameTx?: unknown }).frameTx = arrival.frameTx;
+        if (error instanceof MalformedEntityFrameInputError) {
+          error.frameTx = arrival.frameTx;
         }
         throw error;
       }
@@ -1099,6 +1099,9 @@ export const runAccountAuthorityEntityStage = async <T>(
     delete env.accountAuthorityEntityStage;
   }
   if (!outcome.ok && !cleanup.ok) {
+    // Same poisoned coordinator fatal error thrown from both apply and discard:
+    // keep its typed disposition intact instead of erasing it inside AggregateError.
+    if (outcome.error === cleanup.error) throw outcome.error;
     // Runtime and browser logs retain Error.message, not AggregateError.errors.
     // Keep the failing transition and failed cleanup visible in that evidence;
     // a generic aggregate label hid the actual lending admission rejection.

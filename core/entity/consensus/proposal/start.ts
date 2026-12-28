@@ -225,14 +225,22 @@ const resolvePreparedFrameForRelay = (
   try {
     const recovered = selectPreparedFrameFromCertificate(env, relayAuthorityReplica.state, certificate)?.frame;
     if (recovered && recovered.hash === certificate.preparedFrameHash) {
-      workingReplica.lockedFrame = recovered;
+      if (
+        !workingReplica.lockedQC
+        || recovered.hash.toLowerCase() === workingReplica.lockedQC.frameHash.toLowerCase()
+      ) {
+        workingReplica.lockedFrame = recovered;
+      }
       return recovered;
     }
   } catch (error) {
+    if (!(error instanceof FailureDispositionError && error.disposition === 'reject')) {
+      throw error;
+    }
     entityLog.warn('leader.prepared_frame_relay_select_failed', {
       entity: shortId(workingReplica.state.entityId),
       expected: shortHash(certificate.preparedFrameHash ?? ''),
-      error: error instanceof Error ? error.message : String(error),
+      error: error.message,
     });
   }
   entityLog.warn('leader.prepared_frame_relay_missing', {

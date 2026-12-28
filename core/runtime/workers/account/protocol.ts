@@ -342,8 +342,8 @@ export type TsAccountWorkerRequestEnvelope =
     }>;
 
 export type TsAccountWorkerFatalMeta = Readonly<{
-  kind: 'storage' | 'disposition';
-  disposition: import('../../../protocol/errors/failure-taxonomy').FailureDisposition;
+  kind: 'storage' | 'halt_runtime';
+  disposition: 'halt_runtime';
   code: string;
 }>;
 

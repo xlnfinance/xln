@@ -6,7 +6,6 @@ import type {
 import {
   FailureDispositionError,
   StorageFailureError,
-  type FailureDisposition,
 } from '../../../../protocol/errors/failure-taxonomy';
 import { runtimeIsBrowser } from '../../../../support/process/runtime-process';
 
@@ -36,14 +35,11 @@ type ThreadPending = Readonly<{
 
 type RefWorker = Worker & { ref?(): void; unref?(): void };
 
-const VALID_FATAL_DISPOSITIONS = new Set<FailureDisposition>(['reject', 'retry', 'dispute', 'halt_runtime']);
-
 const isValidFatalMeta = (value: unknown): value is TsAccountWorkerFatalMeta => {
   if (typeof value !== 'object' || value === null) return false;
   const meta = value as Record<string, unknown>;
-  return (meta['kind'] === 'storage' || meta['kind'] === 'disposition')
-    && typeof meta['disposition'] === 'string'
-    && VALID_FATAL_DISPOSITIONS.has(meta['disposition'] as FailureDisposition)
+  return (meta['kind'] === 'storage' || meta['kind'] === 'halt_runtime')
+    && meta['disposition'] === 'halt_runtime'
     && typeof meta['code'] === 'string'
     && meta['code'].length > 0;
 };
@@ -177,9 +173,11 @@ class TsAccountWorkerThread {
         + (response.stack ? `\n${response.stack}` : '');
       const reconstructed = response.failure?.kind === 'storage'
         ? new StorageFailureError(response.failure.code, message)
-        : response.failure?.kind === 'disposition'
-          ? new FailureDispositionError(response.failure.disposition, response.failure.code, message)
-          : new Error(message);
+        : new FailureDispositionError(
+            'halt_runtime',
+            response.failure?.code ?? 'TS_ACCOUNT_WORKER_THREAD_FATAL',
+            message,
+          );
       this.#retire(reconstructed);
       return;
     }

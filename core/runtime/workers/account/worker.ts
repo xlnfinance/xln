@@ -194,7 +194,6 @@ const applyInbound = async (
   const effects: TsAccountWorkerEffect[] = [];
   for (const item of input.inputs) {
     const checkpoint = workspace.capture(item.accountId);
-    const isGenesisAccount = !checkpoint.hadWorking && !worker.accounts.has(item.accountId);
     const account = workspace.forWrite(item.accountId);
     let entityFrameStartAccountHeight = frameStartHeightByAccount.get(item.accountId);
     let entityFrameStartLastAckHeight = frameStartLastAckHeightByAccount.get(item.accountId);
@@ -240,8 +239,7 @@ const applyInbound = async (
       result = rejectAccountInput(code, message, []);
     }
     if (
-      isGenesisAccount
-      && !result.ok
+      !result.ok
       && result.disposition === 'rejected'
       && (result.committedFrames?.length ?? 0) === 0
       && !result.pendingFrameWithdrawn
@@ -531,18 +529,22 @@ const postResult = (resident: Resident, requestId: number, result: unknown): voi
 
 const postFatal = (requestId: number, error: unknown): void => {
   const failure = error instanceof Error ? error : new Error(String(error));
-  const failureMeta: TsAccountWorkerFatalMeta | undefined =
+  // Any error that retires the isolate is fatal to the runtime, never a
+  // recoverable peer reject/retry/dispute.
+  const failureMeta: TsAccountWorkerFatalMeta =
     error instanceof StorageFailureError
-      ? { kind: 'storage', disposition: error.disposition, code: error.code }
-      : error instanceof FailureDispositionError
-        ? { kind: 'disposition', disposition: error.disposition, code: error.code }
-        : undefined;
+      ? { kind: 'storage', disposition: 'halt_runtime', code: error.code }
+      : {
+          kind: 'halt_runtime',
+          disposition: 'halt_runtime',
+          code: error instanceof FailureDispositionError ? error.code : 'TS_ACCOUNT_WORKER_FATAL',
+        };
   const response: TsAccountWorkerResponseEnvelope = {
     requestId,
     kind: 'fatal',
     error: failure.message,
     ...(failure.stack ? { stack: failure.stack } : {}),
-    ...(failureMeta ? { failure: failureMeta } : {}),
+    failure: failureMeta,
   };
   scope.postMessage(response);
   // A fatal response retires this whole thread and every co-resident; this

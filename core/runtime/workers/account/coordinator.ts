@@ -381,9 +381,12 @@ export class TsAccountWorkerCoordinator {
       const message = `TS_ACCOUNT_WORKER_COORDINATOR_FATAL:${cause.message}`;
       this.#fatal = cause instanceof StorageFailureError
         ? new StorageFailureError(cause.code, message, cause)
-        : cause instanceof FailureDispositionError
-          ? new FailureDispositionError(cause.disposition, cause.code, message, { cause })
-          : new Error(message, { cause });
+        : new FailureDispositionError(
+            'halt_runtime',
+            cause instanceof FailureDispositionError ? cause.code : 'TS_ACCOUNT_WORKER_COORDINATOR_FATAL',
+            message,
+            { cause },
+          );
       for (const client of this.#clients) client.close(this.#fatal);
     }
     return this.#fatal;
