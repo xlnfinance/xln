@@ -47,6 +47,17 @@ test('a file that is not a recording is refused', async () => {
 	await expect(readRecording(new TextEncoder().encode('{"schema":"other"}'))).rejects.toThrow('RECORDING_SCHEMA_INVALID');
 });
 
+test('a recording without a usable frame is refused before the table mounts', async () => {
+	const recording = await open('ahb');
+	const { name, trail } = recording.runtimes[0]!;
+	const first = trail.index.frames[0]!;
+	for (const frames of [[], [{ ...first, timestamp: 0 }]]) {
+		const index = { ...trail.index, frames };
+		const empty = { name, trail: { ...trail, index, frames: {} } };
+		expect(() => createPlayback({ ...recording, runtimes: [empty] })).toThrow('RECORDING_NO_FRAMES');
+	}
+});
+
 test('piles hold exactly the money of their members', async () => {
 	const playback = createPlayback(await open('payments-20'));
 	const { graph, replicas } = playback.momentAt(playback.steps.at(-1)!.position);

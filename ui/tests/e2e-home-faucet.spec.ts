@@ -103,6 +103,7 @@ test(
     await flowStep('See this wallet live on the network table.');
     await page.getByTestId('nav-more').or(page.getByTestId('nav-graph3d')).locator('visible=true').first().click();
     if (!new URL(page.url()).pathname.endsWith('/graph3d')) await page.locator('a[href$="/graph3d"]:visible').first().click();
+    await expect(page.getByTestId('network-caption')).toBeVisible({ timeout: 20_000 });
     await page.getByTestId('network-library').click();
     await page.getByTestId('recording-live').click();
     await expect(page.getByTestId('network-inspector')).toContainText('100 USDC', { timeout: 20_000 });
@@ -126,3 +127,33 @@ test(
     await page.screenshot({ path: 'tests/test-results/home-mobile.png', fullPage: true });
   },
 );
+
+test('the recordings menu recovers after losing the network on a phone', { tag: '@functional' }, async ({ page, context }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('./graph3d');
+  await expect(page.getByTestId('network-caption')).toBeVisible({ timeout: 20_000 });
+  await page.getByTestId('network-library').click();
+  await page.getByTestId('drawn-bank-run').click();
+  const back = page.getByTestId('graph3d-back');
+  await expect(back).toBeVisible();
+
+  await flowStep('Return to the recordings while offline.');
+  await context.setOffline(true);
+  try {
+    await back.click();
+    await expect(page.getByText('This recording could not be opened.')).toBeVisible();
+    await page.getByTestId('network-library').click();
+    await expect(page.getByRole('listbox')).toContainText('The public recordings are not available here.');
+  } finally {
+    await context.setOffline(false);
+  }
+
+  await flowStep('Reload the list and choose another recording over the file error.');
+  const retry = page.getByRole('button', { name: 'Retry list' });
+  await expect(retry).toBeVisible();
+  await retry.click();
+  await expect(page.getByRole('listbox').getByRole('alert')).toHaveCount(0);
+  await page.getByTestId('recording-bank-default').click();
+  await expect(page.getByTestId('network-library')).toHaveText('A bank fails');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
