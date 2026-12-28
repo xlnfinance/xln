@@ -157,7 +157,7 @@ async function assertCoreSurface(page: Page): Promise<void> {
   await expect(page.locator('.system-story').nth(0).locator('.ledger-row')).toHaveCount(2);
   await expect(page.locator('.system-story').nth(1).locator('.ledger-row')).toHaveCount(2);
   await expect(page.locator('.fcuan-story .proof-state b')).toHaveText('No shared proof');
-  await expect(page.getByText('Why xln is a different kind of L2')).toBeVisible();
+  await expect(page.getByText('How xln differs from channels, rollups and banks')).toBeVisible();
   await assertNoOverflow(page);
   await assertMicroscopeNodesContained(page);
 }
@@ -287,5 +287,15 @@ test.describe('RCPAN dispute microscope', () => {
     await capture(page, testInfo, 'desktop-dark-four-tokens-court-right', '.microscope-section');
     await assertNoOverflow(page);
     expect(issues, 'playground browser console/network should be clean').toEqual([]);
+  });
+
+  test('reduced motion starts paused and the controls stay readable on a phone', { tag: '@functional' }, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/rcpan', { waitUntil: 'networkidle' });
+    await expect(page.locator('button[aria-label="Play simulation"]')).toBeVisible();
+    const label = page.locator('.control-grid > label').first();
+    expect(await label.evaluate(element => parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(12);
+    await assertNoOverflow(page);
   });
 });

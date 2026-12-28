@@ -43,7 +43,7 @@
     {
       label: 'Credit and collateral', icon: SlidersHorizontal,
       cells: {
-        xln: { lead: 'Choose the mix', detail: 'Combine per-account credit with shared collateral.' },
+        xln: { lead: 'Choose the mix', detail: 'Combine per-account credit with collateral locked for that Account.' },
         channels: { lead: 'Reserve first', detail: 'Capacity comes from funds locked in the channel.' },
         rollups: { lead: 'Application-specific', detail: 'Credit belongs to a separate contract or product.' },
         tradfi: { lead: 'Institution-defined', detail: 'Limits depend on the operator and its balance sheet.' },
@@ -91,7 +91,7 @@
 <section class="system-comparison" aria-labelledby="system-comparison-title">
   <header class="comparison-intro">
     <span>Architecture, in plain English</span>
-    <h2 id="system-comparison-title">Why xln is a different kind of L2</h2>
+    <h2 id="system-comparison-title">How xln differs from channels, rollups and banks</h2>
     <p>Bank-style credit, payment-channel proofs, and programmable settlement in one account.</p>
   </header>
 

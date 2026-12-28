@@ -144,7 +144,7 @@ export const describeRemoteRuntimeImportError = (
   return raw;
 };
 
-const entryFromUnknown = (value: unknown, index: number): RemoteRuntimeImportEntry => {
+const entryFromUnknown = (value: unknown, index: number, allowExpired = false): RemoteRuntimeImportEntry => {
   if (!isRecord(value)) throw new Error(`REMOTE_RUNTIME_IMPORT_ENTRY_INVALID:${index + 1}`);
   const wsUrl = normalizeRemoteRuntimeWsUrl(String(value['wsUrl'] || '').trim());
   const token = String(value['token'] || '').trim();
@@ -155,7 +155,7 @@ const entryFromUnknown = (value: unknown, index: number): RemoteRuntimeImportEnt
   const access = normalizeAccess(value['access']);
   const label = String(value['label'] || new URL(wsUrl).host || `runtime ${index + 1}`).trim();
   const entry = { label, access, wsUrl, token };
-  assertRemoteRuntimeTokenFresh(entry);
+  if (!allowExpired) assertRemoteRuntimeTokenFresh(entry);
   return entry;
 };
 
@@ -348,7 +348,7 @@ export const writeStoredRemoteRuntimeImports = (entries: StoredRemoteRuntimeImpo
 };
 
 export const readStoredRemoteRuntimeImports = (
-  options: { dropExpired?: boolean; dropInvalid?: boolean } = {},
+  options: { allowExpired?: boolean; dropExpired?: boolean; dropInvalid?: boolean } = {},
 ): StoredRemoteRuntimeImportEntry[] => {
   const storage = remoteRuntimeCapabilityStorage();
   clearPersistentRemoteRuntimeCapabilities();
@@ -371,7 +371,7 @@ export const readStoredRemoteRuntimeImports = (
   for (const [index, rawEntry] of rawEntries.entries()) {
     let entry: RemoteRuntimeImportEntry;
     try {
-      entry = entryFromUnknown(rawEntry, index);
+      entry = entryFromUnknown(rawEntry, index, options.allowExpired);
     } catch (error) {
       if (
         options.dropExpired === true
@@ -405,7 +405,8 @@ export const resolveStoredRemoteRuntimeAuthKey = (
 ): string => {
   const normalizedWsUrl = normalizeRemoteRuntimeWsUrl(wsUrl);
   const targetId = remoteRuntimeIdForWsUrl(normalizedWsUrl);
-  const entry = readStoredRemoteRuntimeImports().find(candidate =>
+  // Only the requested token has to be fresh. An expired one of another runtime must not block it.
+  const entry = readStoredRemoteRuntimeImports({ allowExpired: true }).find(candidate =>
     remoteRuntimeIdForWsUrl(candidate.wsUrl) === targetId
   );
   if (!entry) return '';
@@ -432,7 +433,7 @@ export const removeStoredRemoteRuntimeImport = (runtimeIdOrWsUrl: string): Store
   } catch {
     targetEndpointId = '';
   }
-  const next = readStoredRemoteRuntimeImports().filter((entry) => {
+  const next = readStoredRemoteRuntimeImports({ allowExpired: true }).filter((entry) => {
     const entryRuntimeId = String(entry.runtimeId || '').trim().toLowerCase();
     if (entryRuntimeId && entryRuntimeId === raw) return false;
     return !targetEndpointId || remoteRuntimeIdForWsUrl(entry.wsUrl) !== targetEndpointId;

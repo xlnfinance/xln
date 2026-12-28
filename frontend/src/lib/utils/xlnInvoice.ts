@@ -246,20 +246,26 @@ const parseTargetFromSegment = (
   return parseInvoiceParams(params, source, raw);
 };
 
+/** Only the first "?" starts the query. A later one belongs to a value, for example to a note. */
+const splitQuery = (value: string): [head: string, query: string] => {
+  const start = value.indexOf('?');
+  return start < 0 ? [value, ''] : [value.slice(0, start), value.slice(start + 1)];
+};
+
 export function parseXlnInvoice(rawValue: string): ParsedXlnInvoice {
   const raw = String(rawValue || '').trim();
   if (!raw) throw new Error('Invoice is empty');
 
   if (raw.startsWith('0x')) {
-    const [entityIdPart, queryPart = ''] = raw.split('?', 2);
-    const entityId = entityIdPart?.trim() ?? '';
+    const [entityIdPart, queryPart] = splitQuery(raw);
+    const entityId = entityIdPart.trim();
     if (isEntityId(entityId)) {
       return parseInvoiceParams(new URLSearchParams(`target=${entityId}${queryPart ? `&${queryPart}` : ''}`), 'entity-query', raw);
     }
   }
 
   if (raw.startsWith('@') || (!raw.includes('://') && raw.includes('?'))) {
-    const [handlePart = '', queryPart = ''] = raw.split('?', 2);
+    const [handlePart, queryPart] = splitQuery(raw);
     const normalizedHandle = handlePart.includes('#') ? null : normalizeXlnHandle(handlePart);
     if (normalizedHandle) return parseInvoiceParams(new URLSearchParams(queryPart), 'entity-query', raw, normalizedHandle);
   }
@@ -280,7 +286,7 @@ export function parseXlnInvoice(rawValue: string): ParsedXlnInvoice {
   if (isXlnUrl(raw)) {
     const afterScheme = raw.slice('xln://'.length);
     if (afterScheme.startsWith('@')) {
-      const [hostPart = '', queryPart = ''] = afterScheme.split('?', 2);
+      const [hostPart, queryPart] = splitQuery(afterScheme);
       if (hostPart.includes('#') || queryPart.includes('#')) throw new Error('Unsupported invoice format');
       const cleanHost = hostPart.endsWith('/') ? hostPart.slice(0, -1) : hostPart;
       if (cleanHost.includes('/')) throw new Error('Unsupported invoice format');

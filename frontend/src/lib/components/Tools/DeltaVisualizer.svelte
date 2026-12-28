@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { deriveDelta } from '@xln/core/account/utils';
   import { INT512_MAX, INT512_MIN, UINT256_MAX } from '@xln/core/protocol/boundary/integer-ranges';
   import type { Delta } from '@xln/core/types/account';
@@ -8,6 +9,8 @@
   }
 
   let { onClose }: Props = $props();
+  let dialog: HTMLDialogElement;
+  onMount(() => dialog.showModal());
 
   const fields = ['collateral', 'ondelta', 'offdelta', 'leftCreditLimit', 'rightCreditLimit'] as const;
   const scale = 10n ** 18n;
@@ -70,140 +73,132 @@
 
 </script>
 
-<div class="modal-backdrop">
-  <div class="modal">
-    <div class="modal-header">
-      <h2>deriveDelta Visualizer</h2>
-      <button class="close-btn" onclick={onClose}>×</button>
+<dialog class="modal" bind:this={dialog} aria-labelledby="delta-visualizer-title" onclose={onClose}>
+  <div class="modal-header">
+    <h2 id="delta-visualizer-title">deriveDelta Visualizer</h2>
+    <button class="close-btn" aria-label="Close" onclick={() => dialog.close()}>×</button>
+  </div>
+
+  <div class="modal-body">
+    <!-- Perspective Toggle -->
+    <div class="perspective-toggle">
+      <span class="label">Perspective:</span>
+      <button class:active={perspective === 'left'} onclick={() => perspective = 'left'}>
+        LEFT
+      </button>
+      <button class:active={perspective === 'right'} onclick={() => perspective = 'right'}>
+        RIGHT
+      </button>
     </div>
 
-    <div class="modal-body">
-      <!-- Perspective Toggle -->
-      <div class="perspective-toggle">
-        <span class="label">Perspective:</span>
-        <button class:active={perspective === 'left'} onclick={() => perspective = 'left'}>
-          LEFT
-        </button>
-        <button class:active={perspective === 'right'} onclick={() => perspective = 'right'}>
-          RIGHT
-        </button>
+    <!-- Visual Bar -->
+    {#if barSegments}
+    <div class="bar-container">
+      <div class="bar-labels">
+        <span>LEFT Credit</span>
+        <span>Collateral</span>
+        <span>RIGHT Credit</span>
+      </div>
+      <div class="capacity-bar">
+        <div class="segment left-credit" style="width: {barSegments.leftCredit}%"></div>
+        <div class="segment collateral" style="width: {barSegments.collateral}%"></div>
+        <div class="segment right-credit" style="width: {barSegments.rightCredit}%"></div>
+        <div class="position-marker" style="left: {barSegments.position}%"></div>
+      </div>
+      <div class="bar-info">
+        <span class="pos-label">Delta Position: {barSegments.position.toFixed(1)}%</span>
+      </div>
+    </div>
+    {/if}
+
+    <!-- Input Grid -->
+    <div class="input-grid">
+      <div class="input-section">
+        <h3>Raw Delta (Canonical)</h3>
+        {#each fields as field}
+          <label>
+            <span>{field}</span>
+            <input type="text" aria-invalid={parsed.field === field} bind:value={draft[field]} />
+          </label>
+          {#if parsed.field === field}<p role="alert">{parsed.error}</p>{/if}
+        {/each}
       </div>
 
-      <!-- Visual Bar -->
-      {#if barSegments}
-      <div class="bar-container">
-        <div class="bar-labels">
-          <span>LEFT Credit</span>
-          <span>Collateral</span>
-          <span>RIGHT Credit</span>
+      {#if derivedOutput}
+      <div class="output-section">
+        <h3>Derived ({perspective.toUpperCase()} view)</h3>
+        <div class="output-row">
+          <span class="key">totalDelta</span>
+          <span class="val" class:negative={derivedOutput.delta < 0n}>{formatBigInt(derivedOutput.delta)}</span>
         </div>
-        <div class="capacity-bar">
-          <div class="segment left-credit" style="width: {barSegments.leftCredit}%"></div>
-          <div class="segment collateral" style="width: {barSegments.collateral}%"></div>
-          <div class="segment right-credit" style="width: {barSegments.rightCredit}%"></div>
-          <div class="position-marker" style="left: {barSegments.position}%"></div>
+        <div class="output-row">
+          <span class="key">outCapacity</span>
+          <span class="val highlight-out">{formatBigInt(derivedOutput.outCapacity)}</span>
         </div>
-        <div class="bar-info">
-          <span class="pos-label">Delta Position: {barSegments.position.toFixed(1)}%</span>
+        <div class="output-row">
+          <span class="key">inCapacity</span>
+          <span class="val highlight-in">{formatBigInt(derivedOutput.inCapacity)}</span>
+        </div>
+        <div class="output-row">
+          <span class="key">inCollateral</span>
+          <span class="val">{formatBigInt(derivedOutput.inCollateral)}</span>
+        </div>
+        <div class="output-row">
+          <span class="key">outCollateral</span>
+          <span class="val">{formatBigInt(derivedOutput.outCollateral)}</span>
+        </div>
+        <div class="output-row">
+          <span class="key">ownCreditLimit</span>
+          <span class="val">{formatBigInt(derivedOutput.ownCreditLimit)}</span>
+        </div>
+        <div class="output-row">
+          <span class="key">peerCreditLimit</span>
+          <span class="val">{formatBigInt(derivedOutput.peerCreditLimit)}</span>
+        </div>
+        <div class="output-row">
+          <span class="key">inOwnCredit</span>
+          <span class="val">{formatBigInt(derivedOutput.inOwnCredit)}</span>
+        </div>
+        <div class="output-row">
+          <span class="key">outOwnCredit</span>
+          <span class="val">{formatBigInt(derivedOutput.outOwnCredit)}</span>
+        </div>
+        <div class="output-row">
+          <span class="key">inPeerCredit</span>
+          <span class="val">{formatBigInt(derivedOutput.inPeerCredit)}</span>
+        </div>
+        <div class="output-row">
+          <span class="key">outPeerCredit</span>
+          <span class="val">{formatBigInt(derivedOutput.outPeerCredit)}</span>
+        </div>
+        <div class="ascii-bar">
+          <code>{derivedOutput.ascii}</code>
         </div>
       </div>
       {/if}
+    </div>
 
-      <!-- Input Grid -->
-      <div class="input-grid">
-        <div class="input-section">
-          <h3>Raw Delta (Canonical)</h3>
-          {#each fields as field}
-            <label>
-              <span>{field}</span>
-              <input type="text" aria-invalid={parsed.field === field} bind:value={draft[field]} />
-            </label>
-            {#if parsed.field === field}<p role="alert">{parsed.error}</p>{/if}
-          {/each}
-        </div>
-
-        {#if derivedOutput}
-        <div class="output-section">
-          <h3>Derived ({perspective.toUpperCase()} view)</h3>
-          <div class="output-row">
-            <span class="key">totalDelta</span>
-            <span class="val" class:negative={derivedOutput.delta < 0n}>{formatBigInt(derivedOutput.delta)}</span>
-          </div>
-          <div class="output-row">
-            <span class="key">outCapacity</span>
-            <span class="val highlight-out">{formatBigInt(derivedOutput.outCapacity)}</span>
-          </div>
-          <div class="output-row">
-            <span class="key">inCapacity</span>
-            <span class="val highlight-in">{formatBigInt(derivedOutput.inCapacity)}</span>
-          </div>
-          <div class="output-row">
-            <span class="key">inCollateral</span>
-            <span class="val">{formatBigInt(derivedOutput.inCollateral)}</span>
-          </div>
-          <div class="output-row">
-            <span class="key">outCollateral</span>
-            <span class="val">{formatBigInt(derivedOutput.outCollateral)}</span>
-          </div>
-          <div class="output-row">
-            <span class="key">ownCreditLimit</span>
-            <span class="val">{formatBigInt(derivedOutput.ownCreditLimit)}</span>
-          </div>
-          <div class="output-row">
-            <span class="key">peerCreditLimit</span>
-            <span class="val">{formatBigInt(derivedOutput.peerCreditLimit)}</span>
-          </div>
-          <div class="output-row">
-            <span class="key">inOwnCredit</span>
-            <span class="val">{formatBigInt(derivedOutput.inOwnCredit)}</span>
-          </div>
-          <div class="output-row">
-            <span class="key">outOwnCredit</span>
-            <span class="val">{formatBigInt(derivedOutput.outOwnCredit)}</span>
-          </div>
-          <div class="output-row">
-            <span class="key">inPeerCredit</span>
-            <span class="val">{formatBigInt(derivedOutput.inPeerCredit)}</span>
-          </div>
-          <div class="output-row">
-            <span class="key">outPeerCredit</span>
-            <span class="val">{formatBigInt(derivedOutput.outPeerCredit)}</span>
-          </div>
-          <div class="ascii-bar">
-            <code>{derivedOutput.ascii}</code>
-          </div>
-        </div>
-        {/if}
-      </div>
-
-      <!-- Explanation -->
-      <div class="explanation">
-        <h4>Semantics</h4>
-        <ul>
-          <li><b>leftCreditLimit</b>: Credit RIGHT grants LEFT (LEFT can owe RIGHT)</li>
-          <li><b>rightCreditLimit</b>: Credit LEFT grants RIGHT (RIGHT can owe LEFT)</li>
-          <li><b>totalDelta &gt; 0</b>: LEFT has given more → RIGHT owes LEFT</li>
-          <li><b>totalDelta &lt; 0</b>: LEFT owes RIGHT (using leftCreditLimit)</li>
-          <li><b>outCapacity</b>: How much {perspective.toUpperCase()} can SEND</li>
-          <li><b>inCapacity</b>: How much {perspective.toUpperCase()} can RECEIVE</li>
-        </ul>
-      </div>
+    <!-- Explanation -->
+    <div class="explanation">
+      <h4>Semantics</h4>
+      <ul>
+        <li><b>leftCreditLimit</b>: Credit RIGHT grants LEFT (LEFT can owe RIGHT)</li>
+        <li><b>rightCreditLimit</b>: Credit LEFT grants RIGHT (RIGHT can owe LEFT)</li>
+        <li><b>totalDelta &gt; 0</b>: LEFT’s share: secured up to the collateral, above it RIGHT owes LEFT</li>
+        <li><b>totalDelta &lt; 0</b>: LEFT owes RIGHT (using leftCreditLimit)</li>
+        <li><b>outCapacity</b>: How much {perspective.toUpperCase()} can SEND</li>
+        <li><b>inCapacity</b>: How much {perspective.toUpperCase()} can RECEIVE</li>
+      </ul>
     </div>
   </div>
-</div>
+</dialog>
 
 <style>
-  .modal-backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.8);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 1000;
-  }
+  .modal::backdrop { background: rgba(0, 0, 0, 0.8); }
 
   .modal {
+    padding: 0;
+    color: inherit;
     background: #0a0a0f;
     border: 1px solid rgba(255, 255, 255, 0.1);
     border-radius: 12px;

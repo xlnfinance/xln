@@ -45,7 +45,7 @@
       <a href="/docs" class="topbar-link">Docs</a>
       <a href="/tools" class="topbar-link" class:active={inTools} aria-current={inTools ? 'location' : undefined}>Tools</a>
     <div class="topbar-dropdown language-dropdown">
-      <Dropdown bind:open={langDropdownOpen} minWidth={160} maxWidth={220}>
+      <Dropdown bind:open={langDropdownOpen} ariaLabel="Language" minWidth={160} maxWidth={220}>
         <span slot="trigger" class="topbar-trigger">
           <span class="lang-flag">{LOCALES[$locale].flag}</span>
           <span class="topbar-chevron" class:open={langDropdownOpen}>▼</span>

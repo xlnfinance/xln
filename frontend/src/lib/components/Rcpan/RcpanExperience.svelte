@@ -62,6 +62,7 @@
 
   onMount(() => {
     settingsOperations.initialize();
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) controls = { ...controls, playing: false };
     let animationFrame = 0;
     let previous = performance.now();
     const tick = (now: number) => {
