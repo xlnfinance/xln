@@ -332,11 +332,10 @@ export function useMovements(
 		const prev = prevHeadRef.current;
 		prevHeadRef.current = { key: backfillKey, slice: headSlice };
 		if (!prev || prev.key !== backfillKey || !prev.slice.valid) return;
+		const jumped = headSlice.fromHeight > prev.slice.toHeight + 1;
 		const transition = applyEvictedHeadMarks(prev.slice, headSlice, olderRef.current, backfillKey);
-		if (transition.changed) {
-			commitOlder(transition.nextOlder);
-			if (transition.nextOlder === null) setBackfillRestartNonce(n => n + 1);
-		}
+		if (transition.changed) commitOlder(transition.nextOlder);
+		if (jumped) setBackfillRestartNonce(n => n + 1);
 	}, [headSlice, backfillKey, commitOlder]);
 
 	const headReachedGenesis = Boolean(headSlice && headSlice.valid && headSlice.reachedGenesis);
@@ -480,15 +479,20 @@ export function useMovements(
 				if (!cancelled) {
 					const message = cause instanceof Error ? cause.message : String(cause);
 					const currentOlder = olderRef.current && olderRef.current.key === backfillKey ? olderRef.current : stitched;
+					const nextTo = currentOlder ? currentOlder.toHeight : latestHead.fromHeight - 1;
+					const liveHead = headSliceRef.current;
 					commitOlder({
 						key: backfillKey,
 						events: currentOlder ? currentOlder.events : [],
 						fromHeight: currentOlder ? currentOlder.fromHeight : latestHead.fromHeight,
-						toHeight: currentOlder ? currentOlder.toHeight : latestHead.fromHeight - 1,
+						toHeight: nextTo,
 						reachedFloor: currentOlder?.reachedFloor ?? false,
 						exhaustedForMinHeight: null,
 						error: message,
 					});
+					if (liveHead && liveHead.valid && nextTo < liveHead.fromHeight - 1) {
+						setBackfillRestartNonce(n => n + 1);
+					}
 				}
 			} finally {
 				if (inFlightRef.current === backfillKey) inFlightRef.current = null;

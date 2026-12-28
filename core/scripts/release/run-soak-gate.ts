@@ -600,6 +600,7 @@ const runCommand = async (command: SoakCommand, iteration: number, streamOutput:
   let interrupted = false;
   let killGrace: Promise<void> | null = null;
   let killError: unknown = null;
+  let rejectExit: ((err: unknown) => void) | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   const stopActiveGroup = () => {
     if (killGrace) return;
@@ -609,6 +610,7 @@ const runCommand = async (command: SoakCommand, iteration: number, streamOutput:
     }
     killGrace = terminateGateProcessGroup(proc, SOAK_KILL_GRACE_MS).catch((err) => {
       killError = err;
+      rejectExit?.(err);
     });
   };
   const onSignal = () => {
@@ -627,6 +629,11 @@ const runCommand = async (command: SoakCommand, iteration: number, streamOutput:
   let rawCode: number | null;
   try {
     rawCode = await new Promise<number | null>((resolve, reject) => {
+      rejectExit = reject;
+      if (killError) {
+        reject(killError);
+        return;
+      }
       proc.once('error', reject);
       proc.once('exit', resolve);
     });
