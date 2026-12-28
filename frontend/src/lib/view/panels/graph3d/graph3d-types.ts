@@ -10,6 +10,8 @@ export type GraphEntityData = {
   id: string;
   position: THREE.Vector3;
   profile: GraphEntityProfile;
+  /** A hub is a dark piece; a crowd is a pile of them. Left out: a white one. */
+  look?: 'hub' | 'crowd';
   /** A central bank stands on a plinth. */
   isFed: boolean;
   /** Set when a step moves this bank's money, for the activity ring that nothing draws yet. */

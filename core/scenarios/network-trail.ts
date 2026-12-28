@@ -365,6 +365,27 @@ const beatCues = (
   });
 };
 
+/**
+ * One committed frame of a real run. Its clock and hashes stay as committed: several runtimes
+ * share one timeline only by the time each of them signed, and a reader may check a hash.
+ */
+export const committedTrailFrame = (runtimeId: string, snapshot: EnvSnapshot, stateHash: string): {
+  index: NetworkTrailIndexFrame;
+  frame: RuntimeAdapterGraphFrame;
+  activity: RuntimeActivityEvent[];
+} => {
+  const expected = normalizeId(runtimeId);
+  const frame = graphFrameFromSnapshot(expected, snapshot);
+  return {
+    index: {
+      runtimeId: expected, height: frame.height, timestamp: frame.timestamp ?? 0, stateHash,
+      materialized: true, graphChanged: snapshotChangedGraph(snapshot),
+    },
+    frame: { ...frame, stateHash },
+    activity: activityEventsFromSnapshot(expected, snapshot),
+  };
+};
+
 export const networkTrailFromSnapshots = (
   runtimeId: string,
   snapshots: readonly EnvSnapshot[],

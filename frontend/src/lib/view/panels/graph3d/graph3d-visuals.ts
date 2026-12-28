@@ -3,7 +3,7 @@ import type { Delta } from '@xln/core/node/api/public/runtime-module';
 import { toDerivedAccountData, type DerivedAccountData } from '#lib/network3d/derivedAccount.ts';
 import { GRAPH_PALETTE } from '#lib/network3d/model/graphPalette.ts';
 import { roundPiece } from '#lib/network3d/model/modelParts.ts';
-import type { GraphEntityProfile, GraphXLNRuntime } from './graph3d-types';
+import type { GraphEntityData, GraphEntityProfile, GraphXLNRuntime } from './graph3d-types';
 import type { GraphAccountViewLike, GraphReplicaLike } from './graph3d-helpers';
 import { MONEY_SIDE, NODE_RADIUS } from './graph3d-stage';
 
@@ -59,8 +59,15 @@ export function resolveBankPosition(options: {
 }
 
 /** A bank. `rings` lie around it: the reader's selection, the pointer, the runtime a step belongs to. */
-export function createBankPiece(isFed: boolean, rings: readonly number[]): THREE.Mesh {
-  const piece = roundPiece(NODE_RADIUS, MONEY_SIDE, GRAPH_PALETTE.model);
+export function createBankPiece(isFed: boolean, rings: readonly number[], look?: GraphEntityData['look']): THREE.Mesh {
+  const piece = roundPiece(NODE_RADIUS, MONEY_SIDE, look === 'hub' ? GRAPH_PALETTE.ink : GRAPH_PALETTE.model);
+  if (look === 'crowd') {
+    for (const [x, y] of [[0.42, 0.3], [-0.42, 0.36]] as const) {
+      const behind = roundPiece(NODE_RADIUS, MONEY_SIDE * 0.7, GRAPH_PALETTE.model);
+      behind.position.set(x * NODE_RADIUS, y * NODE_RADIUS, -MONEY_SIDE * 0.15);
+      piece.add(behind);
+    }
+  }
   if (isFed) {
     const plinth = roundPiece(NODE_RADIUS * 1.5, MONEY_SIDE * 0.3, GRAPH_PALETTE.model);
     plinth.position.z = -MONEY_SIDE * 0.35;

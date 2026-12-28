@@ -24,12 +24,12 @@ function shared(key: string, make: () => THREE.MeshStandardMaterialParameters, i
 }
 
 export function matte(color: GraphColor, fade: Fade = 0): THREE.MeshStandardMaterial {
-  return shared(`${color}:${fade}`, () => ({ color: shownColor(color, fade) }), (other) => matte(color, other));
+  return shared(`${GRAPH_PALETTE.paper}:${color}:${fade}`, () => ({ color: shownColor(color, fade) }), (other) => matte(color, other));
 }
 
 /** White card with slanted lines: one tile, repeated by the texture coordinates of `hatchedBlock`. */
 function hatched(color: GraphColor, fade: Fade = 0): THREE.MeshStandardMaterial {
-  return shared(`hatched:${color}:${fade}`, () => {
+  return shared(`hatched:${GRAPH_PALETTE.paper}:${color}:${fade}`, () => {
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 64;
     const context = canvas.getContext('2d');

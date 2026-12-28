@@ -254,8 +254,9 @@ export const serializeNetworkTrail = (trail: NetworkTrail): string => {
   return serializeTaggedJson(trail);
 };
 
-export const parseNetworkTrail = (text: string): NetworkTrail => {
-  const parsed = deserializeTaggedJson(String(text || ''));
+export const parseNetworkTrail = (text: string): NetworkTrail => decodeNetworkTrail(deserializeTaggedJson(String(text || '')));
+
+export const decodeNetworkTrail = (parsed: unknown): NetworkTrail => {
   if (!isUnknownRecord(parsed)) throw new Error('NETWORK_TRAIL_PAYLOAD_INVALID');
   rejectExtraKeys(parsed, ['version', 'runtimeId', 'index', 'frames', 'activity', 'cues'], 'NETWORK_TRAIL_EXTRA_FIELD');
   if (parsed['version'] !== 1) throw new Error('NETWORK_TRAIL_VERSION_UNSUPPORTED');

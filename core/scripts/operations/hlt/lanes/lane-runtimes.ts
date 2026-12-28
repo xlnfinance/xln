@@ -924,6 +924,7 @@ const spawnSovereignRuntimeHost = async (options: {
       XLN_RDB_ROOT: dbRoot,
       // Load users are ephemeral traffic generators. Only the Hub under test
       // owns production WAL/state; a failed HLT can never restore a user DB.
+      // A small run made for the viewer may keep the users' journals too, each as safe as a Hub's.
       XLN_DISABLE_RUNTIME_RESTORE: '1',
       XLN_STORAGE_HISTORY_PATH: join(dbRoot, 'storage-health-history.json'),
       XLN_JURISDICTIONS_PATH: jurisdictionsPath,
@@ -934,7 +935,7 @@ const spawnSovereignRuntimeHost = async (options: {
       // other 4,800 users silent avoids turning telemetry into the workload.
       XLN_HLT_TRACE_LANE_PROGRESS:
         process.env['XLN_HLT_TRACE_LANE_PROGRESS'] === '1' && options.laneIndex === 0 ? '1' : '0',
-      XLN_HLT_LANE_PERSISTENCE: '0',
+      XLN_HLT_LANE_PERSISTENCE: process.env['XLN_HLT_LANE_PERSISTENCE'] === '1' ? '1' : '0',
       // The process already shards sovereign Runtime instances across fixed
       // OS workers. A second 8-thread Account pool per Runtime would create up
       // to 8,000 workers at 1,000 users and stalls bootstrap before live load.
@@ -942,7 +943,7 @@ const spawnSovereignRuntimeHost = async (options: {
       // The tested Hub can be native. These sovereign users always run TS.
       XLN_HLT_ENGINE: 'ts',
       XLN_HLT_PER_RUNTIME_CONTROL: options.connectRuntimeAdapters ? '1' : '0',
-      XLN_STORAGE_WAL_SYNC: '0',
+      XLN_STORAGE_WAL_SYNC: process.env['XLN_HLT_LANE_PERSISTENCE'] === '1' ? '1' : '0',
       ...(process.env['XLN_P2P_DELIVERY_TRACE'] === '1' ? { XLN_P2P_DELIVERY_TRACE: '1' } : {}),
       ...(process.env['XLN_HEAVY_LOGS'] ? { XLN_HEAVY_LOGS: '1' } : {}),
       ...(process.env['XLN_RUNTIME_FRAME_LOG'] ? { XLN_RUNTIME_FRAME_LOG: '1' } : {}),

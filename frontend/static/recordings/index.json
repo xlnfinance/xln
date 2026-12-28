@@ -1,0 +1,272 @@
+[
+  {
+    "id": "ahb",
+    "title": "Alice pays Bob through a hub",
+    "see": "Deposits, payments, netting, a settlement and a dispute, explained step by step",
+    "kind": "story",
+    "runtimes": 1,
+    "participants": 4,
+    "frames": 144,
+    "bytes": 23613
+  },
+  {
+    "id": "bank-default",
+    "title": "A bank fails",
+    "see": "Customers leave, collateral pays them first, and the rest becomes a debt queue on-chain",
+    "kind": "story",
+    "runtimes": 1,
+    "participants": 4,
+    "frames": 56,
+    "bytes": 9475
+  },
+  {
+    "id": "dispute-lifecycle",
+    "title": "A dispute from start to end",
+    "see": "One side leaves alone: evidence, a waiting time, a final result",
+    "kind": "story",
+    "runtimes": 1,
+    "participants": 2,
+    "frames": 37,
+    "bytes": 6253
+  },
+  {
+    "id": "dispute-transformer",
+    "title": "A dispute over unfinished business",
+    "see": "The chain settles payments, locks and swaps that were still open",
+    "kind": "scenario",
+    "runtimes": 1,
+    "participants": 4,
+    "frames": 37,
+    "bytes": 6918
+  },
+  {
+    "id": "grid",
+    "title": "Everybody connects to everybody",
+    "see": "Ten participants open accounts with each other",
+    "kind": "scenario",
+    "runtimes": 1,
+    "participants": 10,
+    "frames": 19,
+    "bytes": 4282
+  },
+  {
+    "id": "htlc-4hop",
+    "title": "A payment through four accounts",
+    "see": "Every account on the way sets money aside, then all of them complete",
+    "kind": "scenario",
+    "runtimes": 1,
+    "participants": 6,
+    "frames": 100,
+    "bytes": 15330
+  },
+  {
+    "id": "htlc-ack-recovery",
+    "title": "An answer that came too late",
+    "see": "A partner goes silent, a node restarts, and the chain settles the payment",
+    "kind": "scenario",
+    "runtimes": 1,
+    "participants": 3,
+    "frames": 19,
+    "bytes": 2965
+  },
+  {
+    "id": "htlc-lazy",
+    "title": "A locked payment between new accounts",
+    "see": "The same lock between participants that nobody registered before",
+    "kind": "scenario",
+    "runtimes": 1,
+    "participants": 3,
+    "frames": 28,
+    "bytes": 4361
+  },
+  {
+    "id": "hub-preserved-reserve-refill",
+    "title": "A hub refills after a restart",
+    "see": "A partner is offline, the hub restarts and its reserve is filled again",
+    "kind": "scenario",
+    "runtimes": 1,
+    "participants": 2,
+    "frames": 10,
+    "bytes": 1761
+  },
+  {
+    "id": "hub-quiesce-offline-peer",
+    "title": "A hub shuts down and keeps its word",
+    "see": "What it signed for an offline partner is still there after the restart",
+    "kind": "scenario",
+    "runtimes": 1,
+    "participants": 3,
+    "frames": 16,
+    "bytes": 2279
+  },
+  {
+    "id": "lending-after-deadline",
+    "title": "A loan just after its deadline",
+    "see": "The same loan a thousandth of a second later",
+    "kind": "scenario",
+    "runtimes": 1,
+    "participants": 3,
+    "frames": 151,
+    "bytes": 10121
+  },
+  {
+    "id": "lending-before-deadline",
+    "title": "A loan just before its deadline",
+    "see": "The same loan a thousandth of a second too early for a default",
+    "kind": "scenario",
+    "runtimes": 1,
+    "participants": 3,
+    "frames": 151,
+    "bytes": 10142
+  },
+  {
+    "id": "lending-lifecycle",
+    "title": "A loan from start to end",
+    "see": "Savings, a loan, a part paid back, and a default at its deadline",
+    "kind": "scenario",
+    "runtimes": 1,
+    "participants": 3,
+    "frames": 151,
+    "bytes": 10117
+  },
+  {
+    "id": "live-registration",
+    "title": "New money and a new company",
+    "see": "A currency, a company and a hub join a running network and start to trade",
+    "kind": "scenario",
+    "runtimes": 1,
+    "participants": 4,
+    "frames": 154,
+    "bytes": 12927
+  },
+  {
+    "id": "lock-ahb",
+    "title": "A payment locked until it arrives",
+    "see": "Money is set aside along the way and released by one secret, with the hub’s fee",
+    "kind": "story",
+    "runtimes": 1,
+    "participants": 5,
+    "frames": 97,
+    "bytes": 16802
+  },
+  {
+    "id": "multi-sig",
+    "title": "Two of three must sign",
+    "see": "A participant run by three signers works while one of them is away",
+    "kind": "scenario",
+    "runtimes": 1,
+    "participants": 4,
+    "frames": 361,
+    "bytes": 37391
+  },
+  {
+    "id": "payments-100",
+    "title": "A hundred people pay each other",
+    "see": "A hundred wallets, three hubs, a payment a second from everybody. Recorded from every node of a live run and merged",
+    "kind": "load",
+    "runtimes": 105,
+    "participants": 120,
+    "frames": 3652,
+    "bytes": 2002770
+  },
+  {
+    "id": "payments-20",
+    "title": "Twenty people pay each other",
+    "see": "Twenty wallets, three hubs, a payment a second from everybody. Recorded from every node of a live run and merged",
+    "kind": "load",
+    "runtimes": 25,
+    "participants": 40,
+    "frames": 995,
+    "bytes": 539433
+  },
+  {
+    "id": "processbatch",
+    "title": "Many instructions in one transaction",
+    "see": "A hub gathers its on-chain work and sends it at once",
+    "kind": "scenario",
+    "runtimes": 1,
+    "participants": 5,
+    "frames": 39,
+    "bytes": 6789
+  },
+  {
+    "id": "rapid-fire",
+    "title": "Payments both ways at once",
+    "see": "Two sides pay at the same moment, again and again, and still agree",
+    "kind": "scenario",
+    "runtimes": 1,
+    "participants": 3,
+    "frames": 133,
+    "bytes": 26622
+  },
+  {
+    "id": "rebalance",
+    "title": "A hub moves its reserve",
+    "see": "Collateral goes to where customers are owed the most",
+    "kind": "scenario",
+    "runtimes": 1,
+    "participants": 5,
+    "frames": 75,
+    "bytes": 11006
+  },
+  {
+    "id": "settle",
+    "title": "Two sides agree to settle",
+    "see": "A settlement is proposed, changed, signed or refused",
+    "kind": "story",
+    "runtimes": 1,
+    "participants": 2,
+    "frames": 78,
+    "bytes": 11658
+  },
+  {
+    "id": "settle-rebalance",
+    "title": "A settlement, then fresh collateral",
+    "see": "After settling, the hub moves reserve into accounts that need it",
+    "kind": "story",
+    "runtimes": 1,
+    "participants": 5,
+    "frames": 114,
+    "bytes": 16740
+  },
+  {
+    "id": "swap",
+    "title": "Two currencies change hands",
+    "see": "Orders meet in a hub, one is filled in part, one is cancelled",
+    "kind": "story",
+    "runtimes": 1,
+    "participants": 5,
+    "frames": 76,
+    "bytes": 14926
+  },
+  {
+    "id": "swap-between-networks",
+    "title": "Swap between two networks",
+    "see": "One wallet pays on one network and receives on another. Both halves happen together, or neither does",
+    "kind": "load",
+    "runtimes": 5,
+    "participants": 22,
+    "frames": 331,
+    "bytes": 204590
+  },
+  {
+    "id": "swap-market",
+    "title": "A market with three hubs",
+    "see": "Seven traders place orders with three hubs and swap three currencies",
+    "kind": "scenario",
+    "runtimes": 1,
+    "participants": 10,
+    "frames": 99,
+    "bytes": 16308
+  },
+  {
+    "id": "wallet-away",
+    "title": "A wallet is offline and comes back",
+    "see": "A closed wallet and a lost device return, finish a payment and win a dispute",
+    "kind": "scenario",
+    "runtimes": 1,
+    "participants": 3,
+    "frames": 29,
+    "bytes": 3689
+  }
+]
