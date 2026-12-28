@@ -243,6 +243,35 @@ Report format:
    - PASS requires zero P0/P1, signed-off P2 list and green evidence.
    - FAIL produces the next loop's first blocker and exact repro command.
 
+## Offline evidence inventory
+
+From the clean candidate checkout, inspect a retained full `gate:mainnet` report,
+its adjacent native manifest and the matching stand under `db/`. Supply two
+saved GitHub API responses from `/repos/xlnfinance/xln` as raw JSON.
+
+- `tip.json` comes from `/commits/main`.
+- `runs.json` comes from `/actions/workflows/build-and-test.yml/runs?branch=main&event=push&head_sha=<full SHA>&per_page=100`.
+  Supply the complete response for the checkout SHA.
+
+```sh
+bun --no-env-file scripts/verification/launch-evidence.ts \
+  --report=.logs/mainnet-preflight-2026-12-01T10-00-00-000Z.json \
+  --tip=/path/to/tip.json --runs=/path/to/runs.json
+```
+
+Replace the example paths. Use `--db=DIR` for a retained stand's parent directory.
+Optional `--since=2026-12-01T00:00:00Z` sets an inclusive UTC cutoff for the
+preflight start and the latest run's `updated_at`. There is no default expiry.
+The command reads local files and Git metadata only. Exit 0 means the receipts
+match the candidate and current full plan, including the native file hashes
+and watchtower drill and restore. Exit 1 identifies gaps. Exit 2 indicates
+invalid usage or unavailable checkout metadata.
+
+Saved responses cannot establish authenticity, capture time, current main or live
+health. Check these separately along with ten green main pushes, independent
+XLNC acceptance, real-clock disputes and exits, browser/F12, organization and
+custody recovery, reviews, operations and rollback. The owner retains launch authority.
+
 ## Launch Sign-Off
 
 The launch owner must paste this block into the release issue:

@@ -17,15 +17,20 @@ function readRun(value: unknown, sha: string) {
     value.head_branch !== 'main' || value.head_sha !== sha) {
     throw new Error('DEPLOY_CI_IDENTITY_MISMATCH');
   }
-  return { number: value.run_number, attempt: value.run_attempt, status: value.status, conclusion: value.conclusion };
+  return {
+    number: value.run_number, attempt: value.run_attempt, status: value.status, conclusion: value.conclusion,
+    updatedAt: value.updated_at,
+  };
 }
 
-export function requireGreenPush(
+type PushOptions = { allowAncestor?: boolean; compare?: unknown };
+
+export function latestGreenPush(
   sha: string,
   tip: unknown,
   response: unknown,
-  options?: { allowAncestor?: boolean; compare?: unknown },
-): string {
+  options?: PushOptions,
+) {
   if (!/^[0-9a-f]{40}$/.test(sha) || !record(tip) || typeof tip.sha !== 'string') {
     throw new Error('DEPLOY_CI_NOT_MAIN_TIP');
   }
@@ -47,7 +52,11 @@ export function requireGreenPush(
   if (latest.status !== 'completed' || latest.conclusion !== 'success') {
     throw new Error(`DEPLOY_CI_NOT_GREEN ${label} status=${String(latest.status)} result=${String(latest.conclusion)}`);
   }
-  return `DEPLOY_CI_OK ${label}`;
+  return { label, updatedAt: latest.updatedAt };
+}
+
+export function requireGreenPush(sha: string, tip: unknown, response: unknown, options?: PushOptions): string {
+  return `DEPLOY_CI_OK ${latestGreenPush(sha, tip, response, options).label}`;
 }
 
 async function github(path: string): Promise<unknown> {
