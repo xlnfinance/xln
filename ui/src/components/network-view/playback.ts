@@ -57,19 +57,11 @@ type Account = Entity['accounts']['items'][number];
 const text = (value: unknown): string => JSON.stringify(value, (_, part: unknown) =>
 	typeof part === 'bigint' ? `${part}n` : part instanceof Map ? [...part] : part) ?? '';
 
-/** An account that a frame left alone is the same object as before: its line is written once. */
-const written = new WeakMap<object, string>();
-
 /** The money of an account in one line: two copies that differ here differ in fact. */
-export const moneyOf = ({ deltas }: Pick<Account, 'deltas'>): string => {
-	const known = written.get(deltas);
-	if (known !== undefined) return known;
-	const line = text([...deltas].map(([token, delta]) => [
+export const moneyOf = ({ deltas }: Pick<Account, 'deltas'>): string =>
+	text([...deltas].map(([token, delta]) => [
 		token, delta.collateral, delta.ondelta + delta.offdelta, delta.leftCreditLimit, delta.rightCreditLimit, delta.leftHold, delta.rightHold,
 	]));
-	written.set(deltas, line);
-	return line;
-};
 
 const debtsOf = (entity: Entity): unknown => (entity.core as { debts?: unknown } | null)?.debts;
 const accountId = (account: Account): string => `${account.leftEntity}:${account.rightEntity}`.toLowerCase();
@@ -102,9 +94,9 @@ const createNewsReader = (): ((frame: RuntimeAdapterGraphFrame) => News) => {
 			for (const account of entity.accounts.items) {
 				const known = accounts.get(accountId(account));
 				const height = Number(account.currentHeight);
+				if (account.activeDispute && !known?.disputed) disputed = true;
+				else if (known && height <= known.height) continue; // Left alone: its money is not read again.
 				const now = { height, money: moneyOf(account), balances: balancesOf(account), disputed: Boolean(account.activeDispute) };
-				if (now.disputed && !known?.disputed) disputed = true;
-				else if (known && height <= known.height) continue;
 				accounts.set(accountId(account), now);
 				if (known?.money !== now.money || now.disputed !== known.disputed) changed.push(accountId(account));
 				if (known && known.balances !== now.balances) moved.push(accountId(account));

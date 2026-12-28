@@ -785,9 +785,7 @@ pub(super) fn put_runtime_machine_rows(
     Ok(next)
 }
 
-fn runtime_machine_keys(
-    database: &mut DB,
-) -> Result<RuntimeMachineKeys, NativeStorageError> {
+fn runtime_machine_keys(database: &mut DB) -> Result<RuntimeMachineKeys, NativeStorageError> {
     let mut iterator = database
         .new_iter()
         .map_err(|error| NativeStorageError::Database(error.to_string()))?;

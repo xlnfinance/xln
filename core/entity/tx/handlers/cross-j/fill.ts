@@ -88,7 +88,7 @@ const requestClearWhenOver = (
 };
 
 /** Emit fill notice or clear request in exact positional order for one applied route step. */
-export const emitCrossJurisdictionFillOutput = (
+const emitCrossJurisdictionFillOutput = (
   state: EntityState,
   route: CrossJurisdictionSwapRoute,
   cancelRemainder: boolean,
