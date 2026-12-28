@@ -409,3 +409,33 @@ test('market subscription cleanup survives failure to send the structured socket
     .toEqual(['market socket closed', 'market socket closed']);
   stack.clear();
 });
+
+test('a trade between the fetches of two depths drops no viewer', async () => {
+  const sockets = [10, 20, 10].map((depth, index) => ({ depth, ws: makeSocket(`10.0.1.${index}`) }));
+  let trades = 5;
+  let publishing = false;
+  const stack = createMarketSubscriptionStack<FakeSocket>({
+    maxSubscriptions: 3,
+    maxSubscriptionsPerIp: 1,
+    maxCellsPerSubscription: 20,
+    getClientIp: socket => socket.ip,
+    getConnectedHubEntityIds: () => [HUB_ID],
+    fetchSnapshots: (hubEntityId, pairIds, depth) => {
+      if (publishing && depth === 20) trades += 1;
+      return pairIds.map(pairId => ({
+        ...makeSnapshot(hubEntityId, pairId, depth),
+        entityHeight: trades, tradeCount: trades, lastTradePrice: String(100 + trades),
+      }));
+    },
+  });
+  for (const { depth, ws } of sockets) {
+    await stack.handleMessage(ws, { type: 'market_subscribe', id: 'sub', pairs: ['1/3'], depth });
+  }
+  publishing = true;
+  await wait(1_300);
+  expect(trades).toBeGreaterThan(5);
+  expect(stack.snapshot().total).toBe(3);
+  // The third viewer shares the older snapshot of the first, but not its older trade.
+  expect(sockets[2]?.ws.sent.at(-1)).toMatchObject({ type: 'market_snapshot', payload: { lastTradePrice: '106' } });
+  stack.clear();
+});
