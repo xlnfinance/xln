@@ -360,7 +360,13 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 	const speedUpCost = feeRead.data ? formatFee(BigInt(feeRead.data.ceilingFeeWei), nativeGasAsset(chainId)) : '';
 	const gasNow = gasRead.data;
 	const returnsToDraft = Boolean(sentBatch?.feeOverrides && !hasDisputeSteps(sentBatch.batch));
-	const sentWarning = feeReserveWarning(sentFee, currentReserveIssue(gasNow?.sentFoundationFee, wallet.entityId, height));
+	// A slow price read must not hide a local debt on the batch being signed again.
+	const retryPreview = sentBatch && !returnsToDraft && (replaced || refused || isHeld)
+		? reservePreview(wallet, sentBatch.batch)
+		: null;
+	const sentWarning = retryPreview?.issue
+		? reserveWarning(retryPreview)
+		: feeReserveWarning(sentFee, currentReserveIssue(gasNow?.sentFoundationFee, wallet.entityId, height));
 	const warning = mode === 'draft'
 		? reserveWarning(reservePreview(wallet)) ?? feeReserveWarning(foundation, currentReserveIssue(gasNow?.foundationFee, wallet.entityId, height))
 		: null;

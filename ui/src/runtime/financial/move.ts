@@ -55,12 +55,15 @@ export type MoveIntent = {
 
 export type ExternalTokenRow = { tokenAddress: string; tokenId: number; balance: bigint; allowance: bigint | null };
 
-export function reservePreview(wallet: Pick<WalletView, 'entityId' | 'frame'>) {
+export function reservePreview(
+	wallet: Pick<WalletView, 'entityId' | 'frame'>,
+	batch = wallet.frame?.activeEntity?.core?.jBatchState?.batch,
+) {
 	const core = wallet.frame?.activeEntity?.core;
 	if (!core?.reserves || !core.debtTotals?.outgoing) return null;
 	return projectPendingBatchReserves({
 		entityId: wallet.entityId,
-		batch: core.jBatchState?.batch,
+		batch,
 		onchainReserves: core.reserves,
 		openDebtByToken: new Map(core.debtTotals.outgoing),
 		outDebtsByToken: core.outDebtsByToken,

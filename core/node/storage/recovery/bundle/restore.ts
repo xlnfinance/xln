@@ -6,7 +6,8 @@ import type { PersistedFrameJournal } from '../../types';
 import { holdRestoredSeats } from '../../../../entity/consensus/authority/member-sync';
 import { assertRuntimeRecoveryBundleAuthenticity } from './index';
 import type { RuntimeRecoveryBundleV1 } from './types';
-import { restoreRecoveryCheckpointOutbox } from './checkpoint-frame';
+import { verifyPersistedFrameState } from '../verify';
+import { requireRecoveryCheckpointFrame } from './checkpoint-frame';
 
 export interface RuntimeBundleRestoreOptions extends CheckpointRestoreOptions {
   targetHeight?: number;
@@ -25,6 +26,21 @@ interface RecoveryCandidate {
   tail?: RuntimeRecoveryBundleV1;
   height: number;
 }
+
+const restoreRecoveryCheckpointOutbox = (
+  env: RuntimeReplica,
+  bundle: RuntimeRecoveryBundleV1,
+): void => {
+  const frame = requireRecoveryCheckpointFrame(bundle);
+  if (!frame) return;
+  // The owner's signature binds snapshot and tip together. Recompute the tip's
+  // post-state commitment before admitting its ordered output bytes: a signed
+  // snapshot from another same-height state must not authorize their delivery.
+  if (!verifyPersistedFrameState(env, frame).ok) {
+    throw new Error('RECOVERY_BUNDLE_CHECKPOINT_FRAME_STATE_MISMATCH');
+  }
+  env.pendingNetworkOutputs = structuredClone(frame.runtimeOutputs ?? []);
+};
 
 export const selectRecoveryCandidate = (bundles: RuntimeRecoveryBundleV1[], targetHeight?: number): RecoveryCandidate => {
   const snapshots = bundles.filter(bundle => (bundle.kind ?? 'snapshot') === 'snapshot');

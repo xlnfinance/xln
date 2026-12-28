@@ -99,6 +99,38 @@ test('a stuck sent batch can be re-sent while a new draft waits behind it', asyn
   useApp.setState({ tokenCatalog });
 });
 
+test('retry checks the sent transfer against live debt while the previous fee quote is stale', async () => {
+  installBrowser();
+  const { PendingBatch, currentFoundationFee, currentReserveIssue } = await import('./PendingBatch');
+  const { projectPendingBatchReserves } = await import('@xln/frontend/lib/components/Entity/move/pending-batch');
+  const entityId = '0x' + '11'.repeat(32);
+  const batch = createEmptyBatch();
+  batch.reserveToReserve.push({ receivingEntity: '0x' + '33'.repeat(32), tokenId: 1, amount: 1n });
+  const sentBatch = {
+    batch, batchHash: '0x' + '44'.repeat(32),
+    terminalFailure: { message: 'J_BATCH_NONCE_CONSUMED_BY_DIFFERENT_HASH', failedAt: 1 },
+  };
+  const reserves = new Map([[1, 10n]]);
+  const outgoing = new Map([[2, 1n]]);
+  const sent = projectPendingBatchReserves({ entityId, batch, onchainReserves: reserves, openDebtByToken: outgoing });
+  expect(sent.issue?.blockedByActiveDebt).toBe(true);
+  const stale = { entityId, height: 9, estimate: null, reserveIssue: 'active-debt' as const };
+  expect(currentFoundationFee(stale, entityId, 10)).toBe('pending');
+  expect(currentReserveIssue(stale, entityId, 10)).toBeUndefined();
+
+  // No usable quote. A new, empty draft cannot prove the sent transfer is safe to retry.
+  const render = () => {
+    const core = { height: 10, reserves, debtTotals: { outgoing }, jBatchState: { batch: createEmptyBatch(), sentBatch } };
+    const wallet = { entityId, signerId: '0x22', names: new Map(), accounts: [], frame: { activeEntity: { core } } };
+    return renderToStaticMarkup(<MemoryRouter><PendingBatch wallet={wallet as unknown as WalletView} /></MemoryRouter>);
+  };
+  const waiting = render();
+  expect(waiting).toContain('batch-sign-again');
+  expect(waiting).toContain('unpaid debt');
+  outgoing.clear();
+  expect(render()).not.toContain('unpaid debt');
+});
+
 test('a missing fee names the coin of the network, the amount, the reason and the dispute deadline', async () => {
   installBrowser();
   const { FailedSwapClaimView, GasNoticeView } = await import('./GasNotice');

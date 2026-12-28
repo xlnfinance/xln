@@ -1,9 +1,7 @@
 import { requireBoundaryRecord } from '../../../../protocol/boundary-validation';
 import { decodeRoutedEntityInput } from '../../../../runtime/delivery/topology/routing-validation';
-import type { RuntimeReplica } from '../../../../runtime/types';
 import { computeRuntimeOutputCommitment } from '../../wal/outbox-payload';
 import type { PersistedFrameJournal } from '../../types';
-import { verifyPersistedFrameState } from '../verify';
 import type { RuntimeRecoveryBundleV1 } from './types';
 
 type SnapshotFrameBundle = Pick<RuntimeRecoveryBundleV1,
@@ -36,19 +34,4 @@ export const requireRecoveryCheckpointFrame = (bundle: SnapshotFrameBundle): Per
     throw new Error('RECOVERY_BUNDLE_CHECKPOINT_OUTBOX_DIGEST_MISMATCH');
   }
   return frame;
-};
-
-export const restoreRecoveryCheckpointOutbox = (
-  env: RuntimeReplica,
-  bundle: RuntimeRecoveryBundleV1,
-): void => {
-  const frame = requireRecoveryCheckpointFrame(bundle);
-  if (!frame) return;
-  // The owner's signature binds snapshot and tip together. Recompute the tip's
-  // post-state commitment before admitting its ordered output bytes: a signed
-  // snapshot from another same-height state must not authorize their delivery.
-  if (!verifyPersistedFrameState(env, frame).ok) {
-    throw new Error('RECOVERY_BUNDLE_CHECKPOINT_FRAME_STATE_MISMATCH');
-  }
-  env.pendingNetworkOutputs = structuredClone(frame.runtimeOutputs ?? []);
 };
