@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { discoverUnitTestFiles, nativeProcessSuites, unitRoots } from '../../core/scripts/e2e/runners/unit-test-files';
+import type { UnitGroup } from '../../core/scripts/e2e/runners/unit-test-plan';
 import { SVELTE_SPECS } from '../../core/qa/flow/catalog.ts';
 import { describeGateFailure, gateFailureAnnotation, shardGateUnits } from '../../core/scripts/release/gate-ci.ts';
 import { buildMainnetPreflightSteps } from '../../core/scripts/release/run-mainnet-preflight-gate.ts';
@@ -20,11 +22,6 @@ type Workflow = {
 
 const buildWorkflow = (path = '.github/workflows/build-and-test.yml'): Workflow =>
   Bun.YAML.parse(readFileSync(path, 'utf8')) as Workflow;
-
-const collectTests = (path: string): string[] =>
-  statSync(path).isDirectory()
-    ? readdirSync(path).flatMap(name => collectTests(`${path}/${name}`))
-    : path.endsWith('.test.ts') ? [path] : [];
 
 const plannedSteps = (...args: string[]): string[] => {
   const result = Bun.spawnSync({
@@ -209,46 +206,32 @@ describe('release gate ordering', () => {
     expect(job.strategy!['fail-fast']).toBe(false);
     expect(shards).toHaveLength(step.env.SHARDS);
     expect(buildWorkflow().jobs['unit-tests-result']!.needs).toEqual(['unit-tests']);
-    // Replace the test runner with a recorder; the step's own shell decides what runs.
-    const bin = mkdtempSync(join(tmpdir(), 'xln-unit-shards-'));
-    try {
-      writeFileSync(join(bin, 'bun'), '#!/bin/sh\necho "RUN $*"\n', { mode: 0o755 });
-      const runs = shards.map(shard => {
-        const result = Bun.spawnSync(['bash', '-eo', 'pipefail', '-c', step.run], {
-          cwd: process.cwd(),
-          env: { PATH: `${bin}:/usr/bin:/bin`, SHARD: String(shard), SHARDS: String(step.env.SHARDS) },
-        });
-        expect(result.exitCode).toBe(0);
-        return result.stdout.toString().split('\n').filter(line => line.startsWith('::group::'));
+    // Ask the actual CI runner for its plan. Independently walk the source directories
+    // to catch missed files, duplicated stands and accidental substring matches.
+    expect(step.run).toBe('bun core/scripts/e2e/runners/run-unit-shard.ts');
+    const runs = shards.map(shard => {
+      const result = Bun.spawnSync(['bash', '-eo', 'pipefail', '-c', step.run + ' --plan'], {
+        cwd: process.cwd(),
+        env: { ...process.env, SHARD: String(shard), SHARDS: String(step.env.SHARDS) },
       });
-      const units = runs.flat();
-      expect(new Set(units).size).toBe(units.length);
-      const directories = readdirSync('core/__tests__')
-        .map(name => `core/__tests__/${name}`)
-        .filter(path => statSync(path).isDirectory() && !path.endsWith('/rscore') && collectTests(path).length > 0);
-      expect([...units].sort()).toEqual(
-        [
-          ...directories,
-          'tests/unit/',
-          'tests/frontend/',
-          'brainvault/tests (portable)',
-          'native/__tests__/',
-          'cli/__tests__/',
-          'packages/sdk/',
-          'scripts/deployment/',
-          'tools/agentic-dashboard/',
-          'core/__tests__/*.test.ts',
-          'core/__tests__/development/dev/dev-anvil-shutdown.test.ts',
-          'core/__tests__/operations/hlt/sovereign-runtime-host.test.ts',
-          'core/__tests__/storage/durability/lending-real-crash-recovery.test.ts',
-        ]
-          .map(unit => `::group::${unit}`)
-          .sort(),
-      );
-      for (const run of runs) expect(run.length).toBeGreaterThan(units.length / 2 - 2);
-    } finally {
-      rmSync(bin, { recursive: true, force: true });
-    }
+      expect(result.exitCode).toBe(0);
+      return JSON.parse(result.stdout.toString()) as UnitGroup[];
+    });
+    const units = runs.flat();
+    expect(new Set(units.map(unit => unit.label)).size).toBe(units.length);
+    for (const run of runs) expect(run.length).toBeGreaterThan(units.length / 2 - 2);
+    const assigned = units.flatMap(unit => unit.files);
+    const expected = discoverUnitTestFiles(process.cwd(), unitRoots, [])
+      .filter(file => file !== 'scripts/deployment/web-artifacts.test.ts' && !nativeProcessSuites.includes(file));
+    expected.push('brainvault/tests/historical.test.ts', 'brainvault/tests/progress.test.ts');
+    expect(assigned.sort()).toEqual(expected.sort());
+    expect(new Set(assigned).size).toBe(assigned.length);
+    expect(assigned.some(file => file.startsWith('lab/debates/'))).toBe(false);
+    expect(units.filter(unit => unit.standMs).map(({ files, standMs }) => [files, standMs]).sort()).toEqual([
+      [['core/__tests__/development/dev/dev-anvil-shutdown.test.ts'], 180_000],
+      [['core/__tests__/operations/hlt/sovereign-runtime-host.test.ts'], 180_000],
+      [['core/__tests__/storage/durability/lending-real-crash-recovery.test.ts'], 300_000],
+    ]);
   });
 
   test('CI reports the failing service when Playwright has not started yet', () => {

@@ -7,6 +7,7 @@ import { encodeSingleSignerFoundationBoardPayload } from '../../../core/hanko/on
 import { safeStringify } from '../../../core/protocol/serialization';
 import {
   EntityRegistry__factory,
+  EntityRegistryOps__factory,
   HankoVerifier__factory,
   XLNCGovernance__factory,
 } from '../../../jurisdictions/typechain-types';
@@ -35,7 +36,7 @@ async function solo(besu: string, root: string, profile: 'devnet' | 'smoke') {
   const validator = Wallet.createRandom();
   const operator = Wallet.createRandom();
   const create = (nonce: number) => getCreateAddress({ from: founder.address, nonce });
-  const governance = create(2);
+  const governance = create(3);
   const transition = profile === 'devnet' ? 4 : 15;
   const network = { ...(profile === 'devnet' ? XLNC : XLNC_SMOKE), validators: 1 };
   const base = generatorConfig(founder.address, network).genesis;
@@ -62,13 +63,17 @@ async function solo(besu: string, root: string, profile: 'devnet' | 'smoke') {
   await createFile(join(data, 'static-nodes.json'), '[]');
   await createFile(join(data, 'permissions_config.toml'), 'nodes-allowlist=' + safeStringify([enode]) + '\n');
 
-  const registry = new EntityRegistry__factory({ 'project/solidity/HankoVerifier.sol:HankoVerifier': create(0) });
+  const registry = new EntityRegistry__factory({
+    'project/solidity/HankoVerifier.sol:HankoVerifier': create(0),
+    'project/solidity/EntityRegistryOps.sol:EntityRegistryOps': create(1),
+  });
   const authority = new XLNCGovernance__factory();
   const payload = encodeSingleSignerFoundationBoardPayload(founder.address);
   const init = [
     HankoVerifier__factory.bytecode,
+    EntityRegistryOps__factory.bytecode,
     (await registry.getDeployTransaction(founder.address, payload)).data,
-    (await authority.getDeployTransaction(create(1), operator.address, validator.address)).data,
+    (await authority.getDeployTransaction(create(2), operator.address, validator.address)).data,
   ];
   const nodes = localNodes(root, besu, network);
   try {
@@ -86,7 +91,7 @@ async function solo(besu: string, root: string, profile: 'devnet' | 'smoke') {
         type: 2,
         nonce,
         data,
-        gasLimit: nonce === 1 ? 7_000_000 : 2_800_000,
+        gasLimit: nonce === 1 || nonce === 2 ? 7_000_000 : 2_800_000,
         maxPriorityFeePerGas: MIN_PRIORITY_FEE,
         maxFeePerGas: MIN_PRIORITY_FEE * 4,
       });

@@ -5,7 +5,7 @@ import { createVM } from '@ethereumjs/vm';
 import { getBytes, hexlify, id, toBeHex, Wallet } from 'ethers';
 import { buildSingleSignerHanko } from '../../../core/hanko/batch';
 import { encodeSingleSignerFoundationBoardPayload } from '../../../core/hanko/onchain-domain';
-import { EntityRegistry__factory, HankoVerifier__factory } from '../../../jurisdictions/typechain-types';
+import { EntityRegistry__factory, EntityRegistryOps__factory, HankoVerifier__factory } from '../../../jurisdictions/typechain-types';
 import { CHAIN_ID, GAS_LIMIT } from '../network';
 import { boardBindings } from './operator-set';
 
@@ -29,7 +29,10 @@ async function registryFor(owners: string[]) {
   }
   const verifier = (await call(HankoVerifier__factory.bytecode)).createdAddress;
   if (!verifier) throw new Error('VERIFIER_MISSING');
+  const ops = (await call(EntityRegistryOps__factory.bytecode)).createdAddress;
+  if (!ops) throw new Error('REGISTRY_OPS_MISSING');
   const factory = new EntityRegistry__factory({
+    'project/solidity/EntityRegistryOps.sol:EntityRegistryOps': ops.toString(),
     'project/solidity/HankoVerifier.sol:HankoVerifier': verifier.toString(),
   });
   const init = await factory.getDeployTransaction(founder, encodeSingleSignerFoundationBoardPayload(founder));

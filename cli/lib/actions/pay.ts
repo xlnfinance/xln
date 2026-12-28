@@ -2,7 +2,7 @@ import { readChainBeforePaying } from '../../../core/jurisdiction/adapter/operat
 import { buildPaymentRuntimeInput, paymentMode } from '../../../core/node/api/payments/command';
 import type { CliSession } from '../session';
 import { submitQueued } from '../session';
-import { findAccount } from '../accounts';
+import { entityReplicaFor } from '../accounts';
 import { ensureCliProfiles } from '../profile-barrier';
 import { quoteHtlcPaymentRoute } from '../../../core/runtime.ts';
 
@@ -16,34 +16,24 @@ export const parseDeliveryMode = (value?: string): DeliveryMode => {
   return mode;
 };
 
-/** Resolve a simple route: direct bilateral, else via a single known hub counterparty. */
+type PaymentDestination = { to: string; mode: DeliveryMode; hub?: string | undefined };
+
+/** Direct requires a bilateral Account. Trusted requires one gateway, even for a known payee. */
 export const resolveSimpleRoute = (
-  session: CliSession,
-  targetEntityId: string,
-  hubEntityId?: string,
+  entityId: string,
+  counterparties: Iterable<string>,
+  { to, mode, hub }: PaymentDestination,
 ): string[] => {
-  const self = session.entityId.toLowerCase();
-  const target = targetEntityId.toLowerCase();
-  if (findAccount(session.env, self, target)) return [self, target];
-  if (hubEntityId) {
-    const hub = hubEntityId.toLowerCase();
-    if (!findAccount(session.env, self, hub)) {
-      throw new Error(`No account with hub ${hub}. Run: xln open ${hub}`);
-    }
-    return [self, hub, target];
-  }
-  // Prefer first connected account as gateway when paying a non-direct peer.
-  const replica = [...session.env.state.eReplicas.values()].find(
-    r => String(r.state?.entityId || '').toLowerCase() === self,
-  );
-  const accounts = replica?.state?.accounts;
-  if (accounts && typeof accounts.keys === 'function') {
-    for (const counterparty of accounts.keys()) {
-      const hub = String(counterparty).toLowerCase();
-      if (hub && hub !== target) return [self, hub, target];
-    }
-  }
-  throw new Error(`No route to ${target}. Open a hub account or pass --hub.`);
+  const self = entityId.toLowerCase();
+  const target = to.toLowerCase();
+  const accounts = Array.from(counterparties, id => id.toLowerCase());
+  if (mode !== 'trusted' && accounts.includes(target)) return [self, target];
+  if (mode === 'direct') throw new Error(`Direct delivery requires an account with ${target}.`);
+  const gateway = hub?.toLowerCase() ?? accounts.find(id => id !== self && id !== target);
+  if (!gateway) throw new Error(`No route to ${target}. Open a hub account or pass --hub.`);
+  if (gateway === self || gateway === target) throw new Error('The gateway must differ from the payer and the recipient.');
+  if (!accounts.includes(gateway)) throw new Error(`No account with hub ${gateway}. Run: xln open ${gateway}`);
+  return [self, gateway, target];
 };
 
 export const ensureCliPaymentProfiles = async (
@@ -53,17 +43,15 @@ export const ensureCliPaymentProfiles = async (
 
 export const sendPayment = async (
   session: CliSession,
-  args: {
-    to: string;
+  args: PaymentDestination & {
     amount: bigint;
     tokenId: number;
-    mode: DeliveryMode;
-    hub?: string | undefined;
     description?: string | undefined;
   },
 ): Promise<number> => {
   if (args.mode === 'instant' || args.mode === 'async') await readChainBeforePaying(session.env, session.jurisdictionName);
-  const route = resolveSimpleRoute(session, args.to, args.hub);
+  const accounts = entityReplicaFor(session.env, session.entityId)?.state.accounts;
+  const route = resolveSimpleRoute(session.entityId, accounts?.keys() ?? [], args);
   const paysHubs = args.mode !== 'direct';
   if (paysHubs) await ensureCliPaymentProfiles(session, route);
   const senderDebit = paysHubs

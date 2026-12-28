@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { parseXlnInvoice } from '../../frontend/src/lib/utils/xlnInvoice';
 import { ORDERBOOK_PRICE_SCALE } from '../../core/books/swap/types';
 import { formatDecimalMicro, parseDecimalMicro } from './agent';
@@ -21,6 +22,23 @@ import {
 const ALICE = `0x${'11'.repeat(32)}`;
 
 describe('@xln/sdk', () => {
+  test('both Quickstart payloads produce links the wallet can read offline', () => {
+    const readme = readFileSync(new URL('./README.md', import.meta.url), 'utf8');
+    const client = createXlnClient({ apiBaseUrl: 'https://xln.finance' });
+    // Read the JSON arguments only. Run the SDK methods directly.
+    const examples = [...readme.matchAll(/xln\.(createInvoiceLink|createDesktopPayLink)\((\{[^}]*\})\);/g)];
+    expect(examples.map(match => match[1])).toEqual(['createInvoiceLink', 'createDesktopPayLink']);
+    const links = examples.map(([, method, payload]) => {
+      if (!payload) throw new Error('Missing SDK example payload');
+      const params = JSON.parse(payload);
+      return method === 'createInvoiceLink' ? client.createInvoiceLink(params) : client.createDesktopPayLink(params);
+    });
+    expect(links[0]).toStartWith('https://xln.finance/ui/#pay/');
+    expect(links[1]).toStartWith('xln://pay/');
+    expect(parseXlnInvoice(links[0]!)).toMatchObject({ targetEntityId: ALICE, tokenId: 1, amount: '25.00', description: 'API credits · 1000 calls' });
+    expect(parseXlnInvoice(links[1]!)).toMatchObject({ targetEntityId: ALICE, tokenId: 3, amount: '500.00' });
+  });
+
   test('round-trips canonical payment invoice links and matches wallet xlnInvoice parser', () => {
     const link = createInvoiceLink({
       recipientEntityId: ALICE,

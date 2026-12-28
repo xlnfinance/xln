@@ -7,8 +7,11 @@ import { localTestLoadPercent, localUnitTestWorkerCount } from '../../../scripts
 import {
   assertEveryUnitTestFileRanOnce,
   discoverUnitTestFiles,
+  nativeProcessSuites,
+  unitRoots,
   slowestUnitTestFiles,
 } from '../../../scripts/e2e/runners/unit-test-files';
+import { assignedUnitFiles, planUnitShard, unitTestManifest, workerDirectory } from '../../../scripts/e2e/runners/unit-test-plan';
 
 const suite = (file: string, tests: number, seconds?: number): string =>
   `<testsuite name="${file}" file="${file}" tests="${tests}" assertions="1" failures="0"` +
@@ -75,4 +78,44 @@ test('slowest file summary ranks JUnit and beside-runner durations descending', 
     { file: 'real-clock.test.ts', tests: 1, seconds: 42.1 },
     { file: 'slow.test.ts', tests: 7, seconds: 12.5 },
   ]);
+});
+
+test('shared test roots include verification and XLNC, TS-first defers only native binary suites', () => {
+  const root = join(import.meta.dir, '../../../..');
+  const tools = discoverUnitTestFiles(root, unitRoots, []);
+  expect(tools).toContain('scripts/verification/verification.test.ts');
+  expect(tools).toContain('tools/xlnc/reserve-payments/fund.test.ts');
+  const path = ['core/__tests__/rscore/process'];
+  const full = discoverUnitTestFiles(root, path, []);
+  const ts = discoverUnitTestFiles(root, path, nativeProcessSuites.map(file => '**/' + file));
+  expect(ts).toContain('core/__tests__/rscore/process/response-frame-queue.test.ts');
+  expect(full.filter(file => !ts.includes(file))).toEqual(nativeProcessSuites);
+});
+
+test('a new unit root requires an assignment even outside the configured test directories', () => {
+  const tests = [
+    'scripts/verification/verification.test.ts',
+    'tools/xlnc/reserve-payments/fund.test.ts',
+    'lab/debates/tests/unit/aggregate-verdicts.test.ts',
+    'scripts/deployment/web-artifacts.test.ts',
+    'tests/e2e/recovery/e2e-watchtower-recovery.spec.ts',
+  ];
+  expect(assignedUnitFiles(tests, true)).toEqual(tests.slice(0, 2));
+  for (const file of ['tools/new-package/tests/unit/new.test.ts', 'elsewhere/deep/new.spec.tsx', 'new_test.mjs']) {
+    expect(() => assignedUnitFiles([...tests, file], true)).toThrow('UNIT_TEST_ROOT_UNASSIGNED:' + file);
+  }
+});
+
+test('the full and TS plans differ only by native binaries and CI covers the TS plan once', () => {
+  const root = join(import.meta.dir, '../../../..');
+  const full = unitTestManifest(root, false);
+  const ts = unitTestManifest(root, true);
+  expect(full).toEqual([...ts, ...nativeProcessSuites].sort());
+  const groups = [1, 2].flatMap(shard => planUnitShard(root, shard, 2));
+  const ci = groups.flatMap(group => group.files).sort();
+  expect(ci).toEqual([...ts, 'brainvault/tests/historical.test.ts', 'brainvault/tests/progress.test.ts'].sort());
+  expect(new Set(ci).size).toBe(ci.length);
+  expect(groups.find(group => group.label === workerDirectory)?.files)
+    .toEqual(ts.filter(file => file.startsWith(workerDirectory + '/')));
+  expect(() => planUnitShard(root, 0, 2)).toThrow('UNIT_TEST_SHARD_INVALID');
 });

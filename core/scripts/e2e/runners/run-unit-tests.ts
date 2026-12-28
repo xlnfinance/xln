@@ -7,16 +7,12 @@ import { fileURLToPath } from 'node:url';
 
 import { localUnitTestWorkerCount, readUsableCores } from '../harness/local-test-port-lease';
 import { cleanupTestArtifactsBeforeRun, TEST_ARTIFACT_CLEANUP_DONE_ENV } from '../harness/test-artifact-cleanup';
-import { assertEveryUnitTestFileRanOnce, discoverUnitTestFiles, slowestUnitTestFiles, type UnitTestFileReport } from './unit-test-files';
+import { assertEveryUnitTestFileRanOnce, nativeProcessSuites, slowestUnitTestFiles, type UnitTestFileReport } from './unit-test-files';
+import { storageStress, unitTestManifest, workerDirectory } from './unit-test-plan';
 import { sanitizeChildProcessEnv } from '../../../node/api/server/child-process-env';
 import { assertCheckEnvironment } from '../../../../tools/checks/check-environment';
 
 assertCheckEnvironment();
-
-const DEFAULT_UNIT_TEST_TARGETS = [
-  'core/__tests__', 'tests/unit', 'tests/frontend', 'native/__tests__',
-  'cli/__tests__', 'packages/sdk', 'scripts/deployment', 'tools/agentic-dashboard',
-];
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 const REQUIRED_CONTRACT_ARTIFACTS = [
@@ -43,6 +39,8 @@ const SUBPROCESS_STDIO_TEST_FILES = [
 // Run these, Git subprocesses and Playwright discovery before the parallel pool saturates
 // the host. Keep each original deadline and resolve package paths at ROOT.
 const ROOT_SUBPROCESS_TEST_FILES = [
+  // On a cold checkout the launcher can regenerate Hardhat artifacts. Finish before any other chain reads them.
+  'development/dev/dev-anvil-shutdown.test.ts',
   'dev-startup-hardening.test.ts',
   'operations/production/rollout-safety.test.ts',
   'operations/qa/changed.test.ts',
@@ -57,8 +55,6 @@ const ROOT_SUBPROCESS_TEST_FILES = [
 // It builds and moves real Git checkouts, so it runs beside the Git suites above.
 const CHECKOUT_TEST_FILE = 'scripts/deployment/prepare-remote-main.test.ts';
 
-const STRESS_TEST_FILES = ['storage-hub-10k-checkpoint-rollover.test.ts'];
-
 // These suites wait on a real clock (mined blocks, dispute windows, RPC back-off). Launching them
 // beside the root --parallel pool guarantees none of them starts late and dominates the tail.
 const REAL_CLOCK_TEST_FILES = [
@@ -69,36 +65,35 @@ const REAL_CLOCK_TEST_FILES = [
   'stand/evil-hub/evil-hub.test.ts',
 ];
 
-// These pools deliberately live until process exit. As in the owning Rust
-// parity runner, isolate them so later financial/recovery tests retain their
-// normal timeout budgets instead of competing with resident test workers.
-const WORKER_TEST_DIRECTORY = 'core/__tests__/rscore/ts-worker';
-
 const CLEANUP_ONLY_FLAGS = new Set(['--keep-test-artifacts', '--no-cleanup']);
 
 const rawArgs = process.argv.slice(2);
-const passthrough = rawArgs.filter(arg => !CLEANUP_ONLY_FLAGS.has(arg));
+const tsFirst = rawArgs.includes('--ts-first');
+const passthrough = rawArgs.filter(arg => arg !== '--ts-first' && !CLEANUP_ONLY_FLAGS.has(arg));
 const looksLikeExplicitTarget = (arg: string): boolean =>
   !arg.startsWith('-') && (existsSync(arg) || arg.includes('*') || /\.(test|spec)\.[cm]?[tj]sx?$/.test(arg));
 const explicitTargets = passthrough.some(looksLikeExplicitTarget);
+if (tsFirst && explicitTargets) throw new Error('TS_FIRST_REQUIRES_UNIT_PLAN');
+const manifest = explicitTargets ? [] : unitTestManifest(ROOT, tsFirst);
+// Worker pools live until process exit and would keep competing with later suites.
+const workerFiles = manifest.filter(file => file.startsWith(workerDirectory + '/'));
+const separate = [
+  ...[...SUBPROCESS_STDIO_TEST_FILES, ...ROOT_SUBPROCESS_TEST_FILES, ...REAL_CLOCK_TEST_FILES]
+    .map(file => 'core/__tests__/' + file),
+  ...workerFiles,
+  CHECKOUT_TEST_FILE,
+  storageStress, // test:stress:storage
+];
+const reserved = new Set(separate);
+const rootFiles = manifest.filter(file => !reserved.has(file));
 if (!explicitTargets) {
-  for (const file of [...SUBPROCESS_STDIO_TEST_FILES, ...ROOT_SUBPROCESS_TEST_FILES, ...REAL_CLOCK_TEST_FILES]) {
-    if (!existsSync(resolve(ROOT, 'core/__tests__', file))) {
-      throw new Error(`UNIT_SUBPROCESS_TEST_MISSING:${file}`);
-    }
+  if (!workerFiles.length || !rootFiles.length) throw new Error('UNIT_TEST_GROUP_EMPTY');
+  if (reserved.size !== separate.length) throw new Error('UNIT_TEST_GROUP_OVERLAP');
+  for (const file of reserved) {
+    if (!manifest.includes(file)) throw new Error('UNIT_SUBPROCESS_TEST_MISSING:' + file);
   }
 }
-const ROOT_IGNORE_PATTERNS = [
-  ...[...SUBPROCESS_STDIO_TEST_FILES, ...ROOT_SUBPROCESS_TEST_FILES, ...STRESS_TEST_FILES, ...REAL_CLOCK_TEST_FILES].map(
-    file => `**/${file}`,
-  ),
-  '**/rscore/ts-worker/**',
-  // Installs finished web builds, so the release gate runs it right after it has made them.
-  '**/scripts/deployment/web-artifacts.test.ts',
-  `**/${CHECKOUT_TEST_FILE}`,
-  // Bun's directory filter matches `tests/unit` as a path substring; exclude the unrelated lab package.
-  '**/lab/debates/**',
-];
+const ROOT_IGNORE_PATTERNS = ['**/lab/debates/**'];
 // Bun hands the files of the root run to one worker process per core of the host's load
 // share. A worker keeps one module registry across its files, as the single process did.
 const ROOT_JUNIT_REPORT = resolve(ROOT, '.logs/unit-tests/root.junit.xml');
@@ -108,7 +103,7 @@ const rootTestArgs = [
   ...(explicitTargets
     ? passthrough
     : [
-        ...DEFAULT_UNIT_TEST_TARGETS,
+        ...rootFiles.map(file => './' + file),
         ...passthrough,
         ...ROOT_IGNORE_PATTERNS.map(pattern => `--path-ignore-patterns=${pattern}`),
         `--parallel=${localUnitTestWorkerCount(readUsableCores())}`,
@@ -152,7 +147,7 @@ const runTestsBeside = (
   args: string[],
 ): Promise<{ file: string; exitCode: number; output: string; seconds: number }> => {
   const startedAt = performance.now();
-  const child = spawnCommand('bun', ['test', `core/__tests__/${file}`, ...args], ROOT, 'pipe');
+  const child = spawnCommand('bun', ['test', `./core/__tests__/${file}`, ...args], ROOT, 'pipe');
   const chunks: Buffer[] = [];
   child.stdout?.on('data', (chunk: Buffer) => chunks.push(chunk));
   child.stderr?.on('data', (chunk: Buffer) => chunks.push(chunk));
@@ -202,22 +197,26 @@ const runTests = async (args: string[], cwd: string): Promise<number> => await r
 await ensureContractArtifacts();
 
 if (!explicitTargets) {
-  // The full unit roots include native IPC and offline-import contracts. Build
-  // their actual binary from this candidate instead of skipping an absent one
-  // or accidentally testing a binary left by a different source revision.
-  const rustExitCode = await runCommand(
-    'cargo',
-    ['build', '--release', '--manifest-path', 'rscore/Cargo.toml', '--workspace'],
-    ROOT,
-  );
-  if (rustExitCode !== 0) process.exit(rustExitCode);
-  process.env['XLN_RSCORE_REQUIRE_BINARY'] = '1';
+  if (tsFirst) {
+    console.log('[unit-tests] TS-first defers the Rust build and binary suites', nativeProcessSuites);
+  } else {
+    // The full unit roots include native IPC and offline-import contracts. Build
+    // their actual binary from this candidate instead of skipping an absent one
+    // or accidentally testing a binary left by a different source revision.
+    const rustExitCode = await runCommand(
+      'cargo',
+      ['build', '--release', '--manifest-path', 'rscore/Cargo.toml', '--workspace'],
+      ROOT,
+    );
+    if (rustExitCode !== 0) process.exit(rustExitCode);
+    process.env['XLN_RSCORE_REQUIRE_BINARY'] = '1';
+  }
   const discoveryExitCode = await runTests(
-    ['test', ...ROOT_SUBPROCESS_TEST_FILES.map(file => `core/__tests__/${file}`), CHECKOUT_TEST_FILE, ...passthrough],
+    ['test', ...ROOT_SUBPROCESS_TEST_FILES.map(file => `./core/__tests__/${file}`), './' + CHECKOUT_TEST_FILE, ...passthrough],
     ROOT,
   );
   if (discoveryExitCode !== 0) process.exit(discoveryExitCode);
-  const workerExitCode = await runTests(['test', WORKER_TEST_DIRECTORY, ...passthrough], ROOT);
+  const workerExitCode = await runTests(['test', ...workerFiles.map(file => './' + file), ...passthrough], ROOT);
   if (workerExitCode !== 0) process.exit(workerExitCode);
 }
 
@@ -250,17 +249,14 @@ if (rootExitCode !== 0) process.exit(rootExitCode);
 if (realClockFailure) process.exit(realClockFailure.exitCode);
 // A name filter or other pass-through flag narrows the run on purpose; the unfiltered run owes every file.
 if (passthrough.length === 0) {
-  const ran = assertEveryUnitTestFileRanOnce(
-    discoverUnitTestFiles(ROOT, DEFAULT_UNIT_TEST_TARGETS, ROOT_IGNORE_PATTERNS),
-    rootJunitXml,
-  );
+  const ran = assertEveryUnitTestFileRanOnce(rootFiles, rootJunitXml);
   console.log(
     `[unit-tests] root run: ${ran.tests} tests in ${ran.files} files (plus ${realClockResults.length} real-clock suites), each file run exactly once`,
   );
 }
 
 const subprocessExitCode = await runTests(
-  ['test', ...SUBPROCESS_STDIO_TEST_FILES.map(file => `__tests__/${file}`), ...passthrough],
+  ['test', ...SUBPROCESS_STDIO_TEST_FILES.map(file => `./__tests__/${file}`), ...passthrough],
   resolve(ROOT, 'core'),
 );
 

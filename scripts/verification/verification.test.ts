@@ -14,6 +14,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { TEST_ARTIFACT_CLEANUP_DONE_ENV } from '../../core/scripts/e2e/harness/test-artifact-cleanup';
 import { git } from './git';
 import { install } from './install';
 import { validateUpdates } from './pre-push';
@@ -241,7 +242,13 @@ describe('host-independent verification', () => {
       '-e',
       'console.log("owned-child="+process.pid); setInterval(()=>{},1000);',
     ];
-    const command = `const p=Bun.spawn([process.execPath,...${JSON.stringify(args)}],{env:{...process.env,XLN_FOUNDRY_HOME:${JSON.stringify(join(root, 'foundry'))}},stdout:"inherit",stderr:"inherit"}); setInterval(()=>{},1000);`;
+    // The wrapper runs in its own repository. Its lease cannot belong to the parent test run.
+    const command = `
+      const env = { ...process.env, XLN_FOUNDRY_HOME: ${JSON.stringify(join(root, 'foundry'))} };
+      delete env[${JSON.stringify(TEST_ARTIFACT_CLEANUP_DONE_ENV)}];
+      Bun.spawn([process.execPath, ...${JSON.stringify(args)}], { env, stdout: 'inherit', stderr: 'inherit' });
+      setInterval(() => {}, 1000);
+    `;
     try {
       const result = await runBoundedCommand([process.execPath, '-e', command], root, log, 800);
       const childPid = Number(readFileSync(logPath, 'utf8').match(/owned-child=(\d+)/u)?.[1]);

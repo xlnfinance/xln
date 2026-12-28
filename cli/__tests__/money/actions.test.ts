@@ -1,13 +1,34 @@
 import { describe, expect, test } from 'bun:test';
-import { ensureCliPaymentProfiles } from '../../lib/actions/pay';
+import { buildReceiveInvoice, ensureCliPaymentProfiles, resolveSimpleRoute } from '../../lib/actions/pay';
 import { buildPaymentRuntimeInput } from '../../../core/node/api/payments/command';
 import { buildMoveInput } from '../../lib/actions/move';
-import { buildReceiveInvoice } from '../../lib/actions/pay';
 import { normalizeNativeDeepLinkPath } from '../../../frontend/src/lib/native/deeplink';
 import { parseXlnInvoice } from '../../../frontend/src/lib/utils/xlnInvoice';
 import { buildOpenHubAccountInput, requireCliHub } from '../../lib/hub-account';
 
 describe('cli action builders', () => {
+  test('the same two Accounts support both Direct and Trusted payments', () => {
+    const entityId = '0x' + '11'.repeat(32);
+    const to = '0x' + '22'.repeat(32);
+    const hub = '0x' + 'ab'.repeat(32);
+    const accounts = [to, hub];
+    for (const mode of ['direct', 'trusted', 'instant', 'async'] as const) {
+      const path = resolveSimpleRoute(entityId, accounts, { to, mode, hub: hub.toUpperCase() });
+      expect(path).toEqual(mode === 'trusted' ? [entityId, hub, to] : [entityId, to]);
+      const input = buildPaymentRuntimeInput({
+        entityId, signerId: 'signer', targetEntityId: to, tokenId: 1, deliveryMode: mode,
+        route: { path, recipientAmount: 5n, senderAmount: 5n, totalFee: 0n }, description: '',
+      });
+      expect(input.entityInputs[0]?.entityTxs?.[0]?.data).toMatchObject({
+        deliveryMode: mode, route: path, ...(mode === 'trusted' ? { trustedGatewayEntityId: hub } : {}),
+      });
+    }
+    expect(resolveSimpleRoute(entityId, accounts, { to, mode: 'trusted' })).toEqual([entityId, hub, to]);
+    expect(() => resolveSimpleRoute(entityId, [hub], { to, mode: 'direct' })).toThrow('Direct delivery');
+    expect(() => resolveSimpleRoute(entityId, [to], { to, mode: 'trusted', hub })).toThrow('No account with hub');
+    expect(() => resolveSimpleRoute(entityId, accounts, { to, mode: 'trusted', hub: to })).toThrow('must differ');
+  });
+
   test('a hub is a committed one, a verified gossip one or an authorized public one', () => {
     const hubEntityId = `0x${'22'.repeat(32)}`;
     const check = (options: { committed?: boolean | undefined; gossip?: boolean | undefined; public?: 'operator-config' | 'verified-gossip-profile' | 'none' | undefined }) => () =>

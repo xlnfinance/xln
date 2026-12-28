@@ -1,8 +1,22 @@
 import { Glob } from 'bun';
 import { resolve } from 'node:path';
 
+// All unit roots are shared. CI divides core into one process per first-level directory.
+export const unitRoots = [
+  'core/__tests__', 'tests/unit', 'tests/frontend', 'native/__tests__', 'cli/__tests__', 'packages/sdk',
+  'scripts/deployment', 'scripts/verification', 'tools/agentic-dashboard', 'tools/xlnc', 'tools/checks',
+  'brainvault/site', 'frontend/src/lib/wallet-shells', 'ui/tools',
+];
+
+// Wire and queue tests in this directory still run in the TypeScript pass.
+export const nativeProcessSuites = [
+  'ack-proposal-nonce-differential', 'offline-account-import', 'process-client',
+  'refused-frame', 'resident-entity', 'trusted-hold',
+].map(name => 'core/__tests__/rscore/process/' + name + '.test.ts');
+
 /** The file names Bun's test runner treats as tests when it scans a directory. */
 const TEST_FILE_GLOB = new Glob('**/*{.test,_test,.spec,_spec}.{ts,tsx,js,jsx,mjs,cjs,mts,cts}');
+export const isTestFile = (file: string): boolean => TEST_FILE_GLOB.match(file);
 
 /** Test files under the targets, as root-relative paths, minus the ignore patterns the run passes to Bun. */
 export const discoverUnitTestFiles = (
@@ -33,7 +47,7 @@ export const reportedUnitTestFiles = (junitXml: string): UnitTestFileReport[] =>
     const tests = attrs.match(/\btests="(\d+)"/)?.[1];
     if (!name || !file || name !== file || tests === undefined) return null;
     const time = Number(attrs.match(/\btime="([0-9.eE+-]+)"/)?.[1] ?? '0');
-    return { file, tests: Number(tests), seconds: Number.isFinite(time) ? time : 0 };
+    return { file: file.replace(/^\.\//, ''), tests: Number(tests), seconds: Number.isFinite(time) ? time : 0 };
   }).filter((entry): entry is UnitTestFileReport => entry !== null);
 
 /** Top N slowest files combining JUnit file entries with optional beside-runner wall timings. */

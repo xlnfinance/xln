@@ -99,12 +99,13 @@ test('predeploy runs every path except live health and cannot certify a release'
   expect(() => completedMainnetPreflightVerdict(false, { gitHead, layer: null }, results)).toThrow();
 });
 
-test('ts-first flag skips only rscore parity and emits its own verdict, never MAINNET_PREFLIGHT_PASS', () => {
+test('ts-first defers Rust unit binaries and parity and emits its own verdict, never MAINNET_PREFLIGHT_PASS', () => {
   const args = parseMainnetPreflightArgs(['--ts-first']);
   expect(args.tsFirst).toBe(true);
   const options = { gitHead, layer: args.layer, tsFirst: args.tsFirst };
   const plan = buildMainnetPreflightSteps(options);
   expect(plan).toHaveLength(10);
+  expect(plan.find(step => step.category === 'unit')?.command).toBe('bun run test:unit --ts-first');
   expect(plan.some(step => step.category === 'parity')).toBe(false);
   expect(plan.some(step => step.command === 'bun run rscore:check')).toBe(false);
   expect(plan.some(step => step.command === 'bun run check')).toBe(true);

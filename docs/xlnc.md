@@ -313,7 +313,7 @@ bun run xlnc:solo "$lab/client/bin/besu" "$lab/one" devnet
 ```
 
 [solo.ts](../tools/xlnc/governance/solo.ts) generates disposable identities, pins the Besu module,
-checks its own node and test allocation, creates HankoVerifier, EntityRegistry and XLNCGovernance in
+checks its own node and test allocation, creates HankoVerifier, EntityRegistryOps, EntityRegistry and XLNCGovernance in
 that order, and switches to contract membership at block 4. It checks the transition headers and block
 5, then shuts down. It never starts an enduring public validator. The alternative `smoke` profile uses
 one-second blocks and switches at 15. The keys are lab-only. Do not fund or reuse them.

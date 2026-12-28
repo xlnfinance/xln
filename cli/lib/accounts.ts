@@ -23,7 +23,7 @@ export type AccountView = {
   tokens: AccountTokenRow[];
 };
 
-const entityReplicaFor = (env: RuntimeReplica, entityId: string): EntityReplica | null => {
+export const entityReplicaFor = (env: RuntimeReplica, entityId: string): EntityReplica | null => {
   const needle = entityId.toLowerCase();
   for (const [key, replica] of env.state.eReplicas.entries()) {
     const [id] = String(key).split(':');

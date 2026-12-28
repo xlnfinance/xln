@@ -1,34 +1,39 @@
-# `@xln/sdk` — 5-Line Instant Clearing SDK
+# `@xln/sdk` — Instant Clearing SDK
 
 Zero-dependency TypeScript/Bun/Node SDK for integrating XLN instant zero-gas clearing (`USDT` / `USDC` / `WETH` across Ethereum & TRON) into OTC desks, Telegram bots, merchants, and AI agents.
 
 ## Quickstart
+
+Both links can be built offline. Replace the sample recipient and token IDs with values from the target network's Depository catalog. The same symbol can have different IDs on different networks.
 
 ```ts
 import { createXlnClient } from '@xln/sdk';
 
 const xln = createXlnClient({ apiBaseUrl: 'https://xln.finance' });
 
-// 1. Inspect live hub mesh, jurisdictions (EVM + TRON), and Watchtower health
-const [health, hubs, tower] = await Promise.all([
-  xln.health(),
-  xln.hubs(),
-  xln.watchtowerHealth(),
-]);
-
-// 2. Generate a zero-gas invoice link (Web /ui/, QR code, Telegram bot, or Desktop xln://)
 const payUrl = xln.createInvoiceLink({
-  recipientEntityId: '0x1111111111111111111111111111111111111111111111111111111111111111',
-  tokenSymbol: 'USDC',
-  amount: '25.00',
-  memo: 'API credits · 1000 calls',
+  "recipientEntityId": "0x1111111111111111111111111111111111111111111111111111111111111111",
+  "tokenId": 1,
+  "amount": "25.00",
+  "description": "API credits · 1000 calls"
 });
 
 const desktopUrl = xln.createDesktopPayLink({
-  recipientEntityId: '0x1111111111111111111111111111111111111111111111111111111111111111',
-  tokenSymbol: 'USDT',
-  amount: '500.00',
+  "recipientEntityId": "0x1111111111111111111111111111111111111111111111111111111111111111",
+  "tokenId": 3,
+  "amount": "500.00"
 });
+```
+
+To inspect the connected stack, use the same client online.
+
+```ts
+const [health, hubs, jurisdictions, tower] = await Promise.all([
+  xln.health(),
+  xln.hubs(),
+  xln.jurisdictions(),
+  xln.watchtowerHealth(),
+]);
 ```
 
 ## Use Cases

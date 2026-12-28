@@ -3,9 +3,23 @@ import { parseArgs, flagNumber, flagString } from '../../lib/args';
 import { parseAmount } from '../../lib/presentation/tokens';
 import { createEmptyEnv } from '../../../core/runtime';
 import { createJReplica } from '../../../core/scenarios/harness/boot';
-import { assertNoSecretArgv } from '../../commands/index';
+import { assertNoSecretArgv, lendingOperation } from '../../commands/index';
 
 describe('cli args', () => {
+  test('lending examples parse before opening a session', () => {
+    const lend = (...args: string[]) => lendingOperation(parseArgs(['bun', 'xln', 'lend', ...args]));
+    for (const op of ['offer', 'borrow']) {
+      const options = ['--term', '1h', '--rate', '2', '--token', '3'];
+      const named = lend(op, '--hub', 'bank', '--amount', '5', ...options);
+      expect(named).toMatchObject({ op: 'lend', lendOp: op, hubEntityId: 'bank', amountText: '5', term: '1h', rate: '2', tokenId: 3 });
+      expect(lend(op, 'bank', '5', ...options)).toEqual(named);
+      expect(() => lend(op, ...options)).toThrow('requires --hub');
+      expect(() => lend(op, '--hub', 'bank', ...options)).toThrow('requires --amount');
+    }
+    for (const op of ['close', 'repay']) expect(lend(op, '--hub', 'bank')).toMatchObject({ lendOp: op, hubEntityId: 'bank' });
+    expect(lend('state', '--hub', 'bank')).toEqual({ op: 'lend-state', hubEntityId: 'bank', tokenId: 1 });
+  });
+
   test('parses command positionals and flags', () => {
     const parsed = parseArgs(['bun', 'xln', 'pay', '0xabc', '1.5', '--token', '2', '--mode', 'instant']);
     expect(parsed.command).toBe('pay');

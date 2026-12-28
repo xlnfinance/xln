@@ -32,7 +32,7 @@ export type MainnetPreflightArgs = {
   allowDirty: boolean;
   /** One layer to run; null runs all three. */
   layer: GateLayer | 'predeploy' | null;
-  /** Owner ruling (2026-12-25): TS-first pass skips only `rscore:check` and emits `TS_FIRST_PREFLIGHT_PASS`. */
+  /** Owner ruling (2026-12-25): TS-first pass defers Rust binaries and parity and emits `TS_FIRST_PREFLIGHT_PASS`. */
   tsFirst: boolean;
   keepTestArtifacts: boolean;
   outPath: string;
@@ -132,7 +132,7 @@ export const buildMainnetPreflightSteps = (
   const steps: MainnetPreflightStep[] = [
     { name: 'source and frontend checks', layer: 'core', category: 'source', command: 'bun run check', timeoutMs: 1_200_000 },
     // Measured ~19 min under load (AGENTS.md, Budgets).
-    { name: 'unit tests', layer: 'core', category: 'unit', command: 'bun run test:unit', timeoutMs: 1_800_000 },
+    { name: 'unit tests', layer: 'core', category: 'unit', command: options.tsFirst ? 'bun run test:unit --ts-first' : 'bun run test:unit', timeoutMs: 1_800_000 },
     // A cold checkout compiles the workspace three times: lints, tests and the release binary.
     { name: 'Rust engine parity', layer: 'core', category: 'parity', command: 'bun run rscore:check', timeoutMs: 1_200_000 },
     {

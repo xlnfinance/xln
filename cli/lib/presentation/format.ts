@@ -23,7 +23,7 @@ export const helpText = (): string =>
     '  xln status              show entity + accounts',
     '  xln hubs                list discovered hubs',
     '  xln open <hubEntityId> [--credit <amt>] [--token <id>]',
-    '  xln pay <to> <amount> [--token <id>] [--mode instant|async|trusted|direct]   default instant',
+    '  xln pay <to> <amount> [--token <id>] [--mode instant|async|trusted|direct] [--hub <id>]   default instant',
     '  xln receive             print receive invoice / entity id',
     '  xln swap --give <id> --want <id> --amount <give> --want-amount <want> --hub <id>',
     '  xln orders              your open orders',

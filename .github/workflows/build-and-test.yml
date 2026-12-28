@@ -321,58 +321,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
           SHARDS: 2
-        run: |
-          runtime_stands=(
-            core/__tests__/development/dev/dev-anvil-shutdown.test.ts
-            core/__tests__/operations/hlt/sovereign-runtime-host.test.ts
-            core/__tests__/storage/durability/lending-real-crash-recovery.test.ts
-          )
-          # It installs finished web builds, which only the release gate makes.
-          ignore=("--path-ignore-patterns=**/scripts/deployment/web-artifacts.test.ts")
-          for file in "${runtime_stands[@]}"; do ignore+=("--path-ignore-patterns=**/$file"); done
-          failed=()
-          unit=0
-          mine() {
-            unit=$((unit + 1))
-            [ $((unit % SHARDS)) -eq $((SHARD % SHARDS)) ]
-          }
-          run_shard() {
-            local label=$1
-            shift
-            echo "::group::$label"
-            if ! bun test "$@" "${ignore[@]}"; then failed+=("$label"); fi
-            echo "::endgroup::"
-          }
-          core_dirs=$(find core/__tests__ -mindepth 1 -maxdepth 1 -type d ! -name rscore | sort)
-          for dir in $core_dirs tests/unit/ tests/frontend/ native/__tests__/ \
-            cli/__tests__/ packages/sdk/ scripts/deployment/ tools/agentic-dashboard/; do
-            if [ -n "$(find "$dir" -name '*.test.ts' -print -quit)" ] && mine; then run_shard "$dir" "$dir"; fi
-          done
-          if mine; then run_shard 'core/__tests__/*.test.ts' core/__tests__/*.test.ts; fi
-          if mine; then
-            # Run only Linux-portable brainvault tests; core/release-matrix/sandbox require darwin-arm64 engines or high-RAM hosts.
-            run_shard 'brainvault/tests (portable)' \
-              brainvault/tests/historical.test.ts \
-              brainvault/tests/progress.test.ts
-          fi
-          for file in "${runtime_stands[@]}"; do
-            mine || continue
-            echo "::group::$file"
-            bun run stand:status
-            runtime_wall_budget=180000
-            # Five crash cases retain their individual 60-second test deadlines.
-            if [ "$file" = core/__tests__/storage/durability/lending-real-crash-recovery.test.ts ]; then
-              runtime_wall_budget=300000
-            fi
-            if ! bun run stand:run --reason ci-unit-runtime --timeout-ms "$runtime_wall_budget" -- bun test "$file"; then
-              failed+=("$file")
-            fi
-            echo "::endgroup::"
-          done
-          if [ "${#failed[@]}" -ne 0 ]; then
-            echo "::error::failed unit shards: ${failed[*]}"
-            exit 1
-          fi
+        run: bun core/scripts/e2e/runners/run-unit-shard.ts
 
   # One check name for all shards, for branch protection.
   unit-tests-result:

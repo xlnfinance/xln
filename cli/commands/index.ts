@@ -1,4 +1,4 @@
-import { parseArgs, flagString, flagBool, flagNumber } from '../lib/args';
+import { parseArgs, flagString, flagBool, flagNumber, type ParsedArgs } from '../lib/args';
 import { helpText } from '../lib/presentation/format';
 import { loadSettings, saveSettings, type BarStyle } from '../lib/settings';
 import {
@@ -88,6 +88,25 @@ const runWallet = async (flags: Record<string, string | boolean>, op: WalletOper
   });
 };
 
+export const lendingOperation = ({ positionals, flags }: ParsedArgs): Extract<WalletOperation, { op: 'lend' | 'lend-state' }> => {
+  const [command, hub, amount] = positionals;
+  const lendOp = command === 'state' ? command : parseLendingOp(command ?? '');
+  const hubEntityId = flagString(flags, 'hub') || hub;
+  if (!hubEntityId) throw new Error('lend requires --hub');
+  const tokenId = flagNumber(flags, 'token', 1);
+  if (lendOp === 'state') return { op: 'lend-state', hubEntityId, tokenId };
+  const amountText = flagString(flags, 'amount') || amount;
+  if (!amountText && (lendOp === 'offer' || lendOp === 'borrow')) throw new Error(`lend ${lendOp} requires --amount`);
+  return {
+    op: 'lend', lendOp, hubEntityId, tokenId, amountText,
+    term: flagString(flags, 'term'),
+    rate: flagString(flags, 'rate'),
+    loanId: flagString(flags, 'loan'),
+    savingsId: flagString(flags, 'savings'),
+    confirmed: flagBool(flags, 'yes'),
+  };
+};
+
 export const runCli = async (argv: string[]): Promise<number> => {
   assertNoSecretArgv(argv);
   const { command, positionals, flags } = parseArgs(argv);
@@ -131,7 +150,7 @@ export const runCli = async (argv: string[]): Promise<number> => {
     case 'pay': {
       const to = positionals[0] || flagString(flags, 'to');
       const amountText = positionals[1] || flagString(flags, 'amount');
-      if (!to || !amountText) throw new Error('Usage: xln pay <to> <amount> [--token 1] [--mode instant]');
+      if (!to || !amountText || flags['hub'] === true) throw new Error('Usage: xln pay <to> <amount> [--token 1] [--mode instant] [--hub <id>]');
       await runWallet(flags, {
         op: 'pay',
         to,
@@ -186,30 +205,9 @@ export const runCli = async (argv: string[]): Promise<number> => {
       await runWallet(flags, { op: 'batch', batchOp: parseBatchOp(positionals[0] || 'show') });
       return 0;
     case 'lend':
-    case 'lending': {
-      const lendCommand = positionals[0] || '';
-      const lendOp = lendCommand === 'state' ? lendCommand : parseLendingOp(lendCommand);
-      const hubEntityId = flagString(flags, 'hub') || positionals[1];
-      if (!hubEntityId) throw new Error('lend requires --hub');
-      const tokenId = flagNumber(flags, 'token', 1);
-      if (lendOp === 'state') {
-        await runWallet(flags, { op: 'lend-state', hubEntityId, tokenId });
-        return 0;
-      }
-      await runWallet(flags, {
-        op: 'lend',
-        lendOp,
-        hubEntityId,
-        tokenId,
-        amountText: flagString(flags, 'amount') || positionals[2],
-        term: flagString(flags, 'term'),
-        rate: flagString(flags, 'rate'),
-        loanId: flagString(flags, 'loan'),
-        savingsId: flagString(flags, 'savings'),
-        confirmed: flagBool(flags, 'yes'),
-      });
+    case 'lending':
+      await runWallet(flags, lendingOperation({ command, positionals, flags }));
       return 0;
-    }
     case 'settings': {
       const settings = await loadSettings();
       const bars = flagString(flags, 'bars') as BarStyle | undefined;
