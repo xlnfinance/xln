@@ -465,24 +465,7 @@
   });
 </script>
 
-{#snippet docHeader(doc: DocEntry)}
-  <header class="doc-header">
-    <div class="doc-meta-row">
-      {#if doc.id === 'glossary'}
-        <span class="glossary-mark">Glossary</span>
-      {:else if currentSection}
-        <span class="doc-section">{currentSection.title}</span>
-      {/if}
-      <a href={`/docs-catalog/${doc.path}`} target="_blank" rel="noreferrer" class="raw-link">
-        <ExternalLink size={12} />
-        <span>Markdown</span>
-      </a>
-    </div>
-    <h1 class="doc-title">{doc.title}</h1>
-  </header>
-{/snippet}
-
-<div class="docs-shell" class:glossary-doc={requestedDocId === 'glossary'} data-testid="docs-shell">
+<div class="docs-shell" data-testid="docs-shell">
   <button
     type="button"
     class:open={isNavOpen}
@@ -547,15 +530,24 @@
       <div class="state-box loading" data-testid="docs-loading">Loading docs...</div>
     {:else}
       <div class="docs-layout">
-        {#if terms.length}
-          <div class="glossary-intro">
-            {@render docHeader(currentDoc)}
-            <Glossary {terms} introHtml={glossaryIntro} referenceId={headings[0]?.id ?? 'terms'} />
-          </div>
-        {/if}
         <article class="docs-article-wrap">
-          {#if !terms.length}
-            {@render docHeader(currentDoc)}
+          <header class="doc-header">
+            <div class="doc-meta-row">
+              {#if currentSection}
+                <span class="doc-section">{currentSection.title}</span>
+              {/if}
+              <a href={`/docs-catalog/${currentDoc.path}`} target="_blank" rel="noreferrer" class="raw-link">
+                <ExternalLink size={12} />
+                <span>Markdown</span>
+              </a>
+            </div>
+            <h1 class="doc-title">{currentDoc.title}</h1>
+          </header>
+
+          {#if terms.length}
+            <div class="markdown-body">
+              <Glossary {terms} introHtml={glossaryIntro} referenceId={headings[0]?.id ?? 'terms'} />
+            </div>
           {/if}
 
           <div
@@ -565,6 +557,12 @@
           >
             {@html renderedHtml}
           </div>
+
+          {#if terms.length}
+            <div class="glossary-trail">
+              <DocsFloatingGraph docId={currentDoc.id} />
+            </div>
+          {/if}
 
           {#if prevNav || nextNav}
             <nav class="docs-chapter-pager" aria-label="Chapter pagination">
@@ -607,6 +605,9 @@
             <div class="toc-card">
               <div class="toc-heading">On this page</div>
               <nav class="toc-list">
+                {#if terms.length}
+                  <a class="toc-link level-2" href="#terms">Terms</a>
+                {/if}
                 {#each headings as heading}
                   <a class={`toc-link level-${heading.level}`} href={`#${heading.id}`}>
                     {heading.title}
@@ -943,6 +944,18 @@
     color: #000000;
   }
 
+  /* Keep the interactive trail available without covering definitions on a narrow screen. */
+  .glossary-trail :global(.docs-floating-stage:not(.is-studio)) {
+    position: static;
+    max-width: 100%;
+    margin: 2rem 0;
+    box-shadow: none;
+  }
+
+  .markdown-body :global(:is(h2, h3, h4)[id]) {
+    scroll-margin-top: 86px;
+  }
+
   .markdown-body :global(h2) {
     font-size: 1.5rem;
     font-weight: 600;
@@ -1214,75 +1227,5 @@
     .doc-title {
       font-size: 1.75rem;
     }
-  }
-
-  .glossary-intro {
-    grid-column: 1 / -1;
-    min-width: 0;
-  }
-
-  .glossary-intro .doc-header {
-    border: none;
-    padding-bottom: 0;
-    margin-bottom: 28px;
-  }
-
-  .glossary-intro .doc-meta-row { margin-bottom: 32px; }
-  .glossary-intro .doc-title {
-    font-size: clamp(2.35rem, 4vw, 3.15rem);
-    font-weight: 500;
-    letter-spacing: -.045em;
-  }
-
-  .glossary-mark {
-    background: linear-gradient(135deg, #791bfc 6px, #2f0c59 6px calc(100% - 6px), #791bfc calc(100% - 6px));
-    color: #fff;
-    border-radius: 3px;
-    padding: 10px 15px;
-    text-transform: uppercase;
-    font: 500 .875rem/1.1 ui-monospace, SFMono-Regular, Menlo, monospace;
-  }
-
-  .glossary-doc .markdown-body :global(:is(h2, h3, h4)) { scroll-margin-top: 86px; }
-
-  @media (prefers-color-scheme: dark) {
-    .glossary-doc {
-      color-scheme: dark;
-      background: #08070d;
-      color: #f9f9fb;
-    }
-    .glossary-doc :is(.docs-sidebar, .state-box, .margin-note-card) {
-      background: #0f0e16;
-      border-color: #282631;
-    }
-    .glossary-doc .margin-note-card { border-left-color: #bd96ff; }
-    .glossary-doc :is(.margin-note-tag, .margin-note-close) { color: #b4b2bf; }
-    .glossary-doc .margin-note-title { color: #f9f9fb; }
-    .glossary-doc .margin-note-body { color: #c1bfcb; }
-    .glossary-doc :is(.search-field, .catalog-button, .mobile-close) {
-      background: #15141d;
-      border-color: #34323d;
-      color: #ecebf2;
-    }
-    .glossary-doc :is(.mobile-current-doc, .state-box, .raw-link, .toc-link, .doc-link, .docs-pager-dir) {
-      color: #b4b2bf;
-    }
-    .glossary-doc :is(.section-label, .doc-title, .toc-heading, .docs-pager-label, .search-field input, .raw-link:hover, .toc-link:hover) {
-      color: #f9f9fb;
-    }
-    .glossary-doc :is(.doc-link.active, .doc-link:hover) {
-      background: #24212f;
-      color: #fff;
-    }
-    .glossary-doc :is(.toc-card, .docs-chapter-pager),
-    .glossary-doc .markdown-body :global(:is(h2, td, th)) { border-color: #34323d; }
-    .glossary-doc .markdown-body,
-    .glossary-doc .markdown-body :global(:is(p, li, td)) { color: #c1bfcb; }
-    .glossary-doc .markdown-body :global(:is(h2, h3, h4, th, strong, td:first-child)) { color: #f9f9fb; }
-    .glossary-doc .markdown-body :global(a) { color: #caa8ff; }
-    .glossary-doc .markdown-body :global(a:hover) { text-decoration-color: currentColor; }
-    .glossary-doc .markdown-body :global(code) { color: #e8e4ef; background: #211e2c; }
-    .glossary-doc .markdown-body :global(.docs-math-inline-rendered),
-    .glossary-doc .markdown-body :global(.docs-math-inline-rendered *) { color: #e8e4ef; }
   }
 </style>
