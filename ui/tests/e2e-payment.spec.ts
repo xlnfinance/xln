@@ -20,7 +20,7 @@ import { safeStringify } from '../../core/protocol/serialization';
 import { HDNodeWallet } from 'ethers';
 import { hubProcess } from './hub-outage';
 import { enterStack, importStackPhraseUi, readWalletCheckpoint, reopenStack } from './stack';
-import { completeWalletSetup, openSection, pressTestWallet } from './wallet-ui';
+import { choose, completeWalletSetup, openSection, pressTestWallet } from './wallet-ui';
 import { readCommittedPayment, readUsdcAccount } from './payment-evidence';
 
 const PAYMENT_AMOUNT = '25';
@@ -308,6 +308,50 @@ test.describe('wallet UI payment', () => {
       expect(pageErrors, 'no uncaught browser errors during the flow').toEqual([]);
     },
   );
+});
+
+test('Receive restores the original receipt when paid while another Entity is open', { tag: '@functional' }, async ({ page, browser, baseURL }) => {
+  const other = await browser.newContext({ baseURL });
+  try {
+    const payer = await other.newPage();
+    const { entityId: owner } = await enterStack(page);
+    const { entityId: sender } = await enterStack(payer);
+    await payer.getByTestId('home-faucet').click();
+    await expect(payer.getByTestId('test-money-status')).toHaveText('100 USDC received', { timeout: 20_000 });
+    await flowStep('Request 7 USDC and switch to another Entity of the same wallet.');
+    await page.getByTestId('home-receive').click();
+    await page.getByTestId('receive-amount').fill('7');
+    await page.getByTestId('receive-note').fill('tea');
+    const copy = page.getByTestId('receive-copy-link');
+    await expect(copy).toBeEnabled();
+    const link = (await copy.getAttribute('data-href'))!;
+    const switcher = page.getByTestId('entity-switcher-trigger').locator('visible=true').first();
+    await switcher.click();
+    await page.locator('[data-testid="entity-switcher-entity"][aria-selected="false"]').first().click();
+    await page.getByTestId('home-receive').click();
+    await page.getByTestId('receive-amount').fill('7');
+    await expect(page.getByTestId('receive-note')).toHaveValue('');
+
+    await flowStep('Pay the original link while the second Entity is active.');
+    await payer.getByTestId('home-pay').click();
+    await payer.getByTestId('pay-to').fill(link);
+    await expect(payer.getByTestId('pay-amount')).toHaveValue('7');
+    const from = (await readWalletCheckpoint(payer)).frame.height;
+    await payer.getByTestId('pay-submit').click();
+    await openCommittedReceipt(payer);
+    const payment = await readCommittedPayment(payer, sender, from);
+    expect(payment.amount).toBe('7000000');
+    await expect.poll(async () => (await readUsdcAccount(page, owner)).owned, { timeout: CONSENSUS_TIMEOUT }).toBe('7000000');
+    await expect(page.getByTestId('receive-paid')).toHaveCount(0);
+
+    await flowStep('Return to the original request and verify its committed payment ID.');
+    await choose(switcher, owner);
+    await expect(copy).toHaveAttribute('data-href', link, { timeout: CONSENSUS_TIMEOUT });
+    await expect(page.getByTestId('receive-paid')).toHaveText(/Paid 7.00 USDC/, { timeout: CONSENSUS_TIMEOUT });
+    await page.getByTestId('receive-receipt').click();
+    await expect(page.getByTestId('payment-receipt').getByTitle(payment.hashlock)).toBeVisible();
+    await expect(page.getByTestId('receipt-kicker')).toHaveText('Received');
+  } finally { await other.close(); }
 });
 
 test('a stranger pays from the shared link and the payee screen says Paid', { tag: '@functional' }, async ({ page, browser, baseURL }) => {
