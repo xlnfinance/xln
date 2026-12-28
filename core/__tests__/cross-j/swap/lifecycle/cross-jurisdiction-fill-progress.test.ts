@@ -28,7 +28,9 @@ import {
 } from '../../../../extensions/cross-j/orderbook';
 import { applyCommittedCrossJurisdictionAccountTxFollowup } from '../../../../entity/tx/handlers/account-cross-j-followups';
 import { applyCrossJurisdictionOrderbookFill, applyCrossJurisdictionOrderbookFills } from '../../../../entity/tx/handlers/cross-j/fill';
-import { updateBookOrderForProgress } from '../../../../entity/tx/handlers/cross-j/book-order';
+import {
+  materializePendingBookOrderRemainder, updateBookOrderRemovalsAndReductions,
+} from '../../../../entity/tx/handlers/cross-j/book-order';
 import { buildCrossMarketOfferFromBookOrder } from '../../../../entity/tx/handlers/account/orderbook/helpers';
 import {
   createBook,
@@ -135,6 +137,11 @@ const fillInstruction = (
 const bookRow = (state: EntityState, pairId: string, namespacedOrderId: string) => {
   const book = state.orderbookExt?.books.get(pairId);
   return book ? getBookOrder(book, namespacedOrderId) : undefined;
+};
+
+/** The two passes of a fill batch, for one order. */
+const followProgress = (state: EntityState, route: CrossJurisdictionSwapRoute): void => {
+  if (updateBookOrderRemovalsAndReductions(state, route, [])) materializePendingBookOrderRemainder(state, route, []);
 };
 
 describe('cross-j ratio-only fill progress', () => {
@@ -435,12 +442,12 @@ describe('cross-j ratio-only fill progress', () => {
       executionSourceAmount: (afterFirstFill.executionSourceAmount ?? 0n) + 1n,
       executionTargetAmount: (afterFirstFill.executionTargetAmount ?? 0n) + 1n,
     };
-    expect(() => updateBookOrderForProgress(state, subStepRoute, [])).not.toThrow();
+    followProgress(state, subStepRoute);
     expect(bookRow(state, meta.pairId, namespacedOrderId)?.qtyLots).toBe(rowAfterFirstFill.qtyLots);
     expect(resizeCrossJurisdictionBookOrder(state, subStepRoute, rowAfterFirstFill.qtyLots, [])).toBe(true);
   });
 
-  test('updateBookOrderForProgress removes the resting row when remaining executable qtyLots hits zero', () => {
+  test('one step of progress removes the resting row when remaining executable qtyLots hits zero', () => {
     const route = prepareRoute('fill-zero-lots', sourceHub);
     const { state, namespacedOrderId } = bookOwnerState(route, sourceHub, sourceHubSigner);
     const instruction = fillInstruction(state, route, namespacedOrderId, lots => lots / 4n);
@@ -465,7 +472,7 @@ describe('cross-j ratio-only fill progress', () => {
       dustDims.baseTokenDecimals, dustDims.quoteTokenDecimals,
       dustMeta.baseAmount, dustMeta.quoteAmount, dustMeta.priceTicks,
     )).toBe(0n);
-    expect(() => updateBookOrderForProgress(state, dustRoute, [])).not.toThrow();
+    followProgress(state, dustRoute);
     expect(bookRow(state, meta.pairId, namespacedOrderId)).toBeNull();
   });
 

@@ -132,10 +132,12 @@ for (const [path, markers] of [
   ['core/entity/tx/handlers/cross-j/fill.ts', [
     'applyCrossJurisdictionFillProgress',
     'recordCrossJurisdictionProgress',
-    'updateBookOrderForProgress',
+    'updateBookOrderRemovalsAndReductions',
+    'materializePendingBookOrderRemainder',
   ]],
   ['core/entity/tx/handlers/cross-j/book-order.ts', [
-    'updateBookOrderForProgress',
+    'updateBookOrderRemovalsAndReductions',
+    'materializePendingBookOrderRemainder',
     'materializeCrossJurisdictionBookRemainder',
   ]],
 ] as const) {

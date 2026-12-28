@@ -82,17 +82,6 @@ export const materializePendingBookOrderRemainder = (
   if (!materialized) throw haltRuntimeFailure("CROSS_J_BOOK_PROGRESS_ORDER_MISSING", `CROSS_J_BOOK_PROGRESS_ORDER_MISSING: order=${route.orderId}`);
 };
 
-/** The book row rests at the route's own remainder, or leaves with the order. */
-export const updateBookOrderForProgress = (
-  state: EntityState,
-  route: CrossJurisdictionSwapRoute,
-  storageChanges: RuntimeOverlayRecord[],
-): void => {
-  if (updateBookOrderRemovalsAndReductions(state, route, storageChanges)) {
-    materializePendingBookOrderRemainder(state, route, storageChanges);
-  }
-};
-
 /** The source Hub proved both answers to the opening, so the order this Hub registered may trade. */
 export const handleAdmitCrossJurisdictionBookOrderEntityTx = (
   entityState: EntityState,
