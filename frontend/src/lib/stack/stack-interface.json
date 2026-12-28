@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "repository": "xlnfinance/xln",
- "sourceCommit": "d326d101c6a7a04e8b4cda8cd1e34dc84aa4c9e8",
+ "sourceCommit": "4a65490498bf2adbf9e05c0502a0b4247df731a7",
  "compiler": {
   "solc": "0.8.37",
   "evmVersion": "cancun",
@@ -44,7 +44,7 @@
    "capKind": "block",
    "gasCap": 10000000,
    "ethereumSchedule": true,
-   "sourceUrl": "https://github.com/xlnfinance/xln/blob/d326d101c6a7a04e8b4cda8cd1e34dc84aa4c9e8/core/jurisdiction/adapter/chain-ids.ts"
+   "sourceUrl": "https://github.com/xlnfinance/xln/blob/4a65490498bf2adbf9e05c0502a0b4247df731a7/core/jurisdiction/adapter/chain-ids.ts"
   },
   {
    "key": "tempo",
