@@ -1,4 +1,4 @@
-import { foundationDraft, readFoundationFee } from './foundation-fee';
+import { foundationDraft, readFoundationQuote, type FoundationPrice } from './foundation-fee';
 import { ethers } from 'ethers';
 import { JURISDICTION } from '../../../config/constants';
 import { isEntityActiveLeader } from '../../../entity/consensus/leader';
@@ -22,10 +22,9 @@ import { getLiveJAdapter } from '../live-jadapters';
  */
 type GasPrice = { units: bigint; later: bigint[]; perUnit: bigint; tip: bigint | null; highest: bigint | null };
 
-type FoundationQuote = {
+type FoundationQuote = FoundationPrice & {
   entityId: string;
   height: number;
-  estimate: Awaited<ReturnType<typeof readFoundationFee>>;
   /** A local failure is conclusive even when the network cannot quote its fee. */
   reserveIssue?: 'active-debt' | 'reserve';
 };
@@ -209,9 +208,9 @@ export const readGasCheck = async (
     if (projection.exempt) return { ...local, estimate: null };
     if (adapter) {
       // A zero charge is a valid answer. A late or failed RPC leaves the charge unknown.
-      const answer = await withinAnswerTime(readFoundationFee(adapter, projection).then(estimate => ({ estimate })))
+      const answer = await withinAnswerTime(readFoundationQuote(adapter, projection))
         .catch(() => null);
-      if (answer) return { ...local, estimate: answer.estimate };
+      if (answer) return { ...local, ...answer };
     }
     return { ...local, estimate: 'unavailable' };
   };

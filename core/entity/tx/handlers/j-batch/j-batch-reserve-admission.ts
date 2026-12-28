@@ -1,3 +1,4 @@
+import { appendCandidate, type Deposit, type ReserveCandidate } from '../../../../jurisdiction/machine/batch/reserve-candidate';
 import { ordinaryCalls } from '../../../../jurisdiction/machine/batch/partition';
 import { UINT256_MAX } from '../../../../protocol/boundary/integer-ranges';
 import type { EntityState } from '../../../types';
@@ -14,39 +15,11 @@ import {
 
 const jBatchActionLog = createStructuredLogger('entity.jbatch');
 
-type Deposit = { receivingEntity: string; counterparty: string; tokenId: number; amount: bigint };
-
-type ReserveCandidate =
-  | { type: 'reserveToReserve' | 'reserveToExternalToken'; receivingEntity: string; tokenId: number; amount: bigint }
-  | ({ type: 'reserveToCollateral' } & Deposit);
-
 /** One pair is one uint256 on chain, so the sum of its deposits has the bound of each. */
 export const depositFitsPair = (batch: JBatch | undefined, deposit: Deposit): boolean => {
   const pairs = batch?.reserveToCollateral.find(op =>
     op.receivingEntity === deposit.receivingEntity && op.tokenId === deposit.tokenId)?.pairs;
   return (pairs?.find(pair => pair.entity === deposit.counterparty)?.amount ?? 0n) + deposit.amount <= UINT256_MAX;
-};
-
-/** Put the candidate where the batch builder would, and return the affected row. */
-const appendCandidate = (batch: JBatch, candidate: ReserveCandidate) => {
-  const { tokenId, amount, receivingEntity } = candidate;
-  if (candidate.type !== 'reserveToCollateral') {
-    const row = { receivingEntity, tokenId, amount };
-    batch[candidate.type].push(row);
-    return row;
-  }
-  const deposits = batch.reserveToCollateral;
-  const entity = candidate.counterparty;
-  const existing = deposits.find(op => op.receivingEntity === receivingEntity && op.tokenId === tokenId);
-  if (!existing) {
-    const row = { tokenId, receivingEntity, pairs: [{ entity, amount }] };
-    deposits.push(row);
-    return row;
-  }
-  const pair = existing.pairs.find(item => item.entity === entity);
-  if (pair) pair.amount += amount;
-  else existing.pairs.push({ entity, amount });
-  return existing;
 };
 
 // A new transfer can invalidate a different operation later in the batch.

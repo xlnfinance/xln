@@ -1,9 +1,12 @@
 import { useApp } from '../store';
+import { appendCandidate } from '@xln/core/jurisdiction/machine/batch/reserve-candidate';
+import { ordinaryCalls } from '@xln/core/jurisdiction/machine/batch/partition';
+import { chargeable, mayChargeMove } from '@xln/core/jurisdiction/machine/batch/fee';
 import { countBatchOps, projectPendingBatchReserves } from '@xln/frontend/lib/components/Entity/move/pending-batch';
 import { reserveMoveMax } from '@xln/frontend/lib/components/Entity/move/move-balance';
 import { concat, dataSlice, encodeBase58, isAddress, MaxUint256, sha256 } from 'ethers';
 import { asTokenDecimals, type TokenDecimals } from '@xln/core/account/tx/units';
-import { isTronChainId, type EntityTx, type RuntimeAdapterViewFrame } from '@xln/core/node/api/public/runtime-module';
+import { isTronChainId, type EntityTx, type JBatch, type JGasCheck, type RuntimeAdapterViewFrame } from '@xln/core/node/api/public/runtime-module';
 import {
 	buildExternalToReserveTx,
 	buildMoveSettlementContinuation,
@@ -55,19 +58,46 @@ export type MoveIntent = {
 
 export type ExternalTokenRow = { tokenAddress: string; tokenId: number; balance: bigint; allowance: bigint | null };
 
+type MoveFeeInput = Pick<MoveIntent, 'to' | 'tokenId' | 'targetEntityId' | 'targetHubId'> & {
+	quote: JGasCheck['foundationFee'];
+};
+
+/** The amount occupies one ABI word. Only a new top-level row can cross the threshold. */
+function moveFee(wallet: Pick<WalletView, 'entityId' | 'frame'>, batch: JBatch, move: MoveFeeInput) {
+	const core = wallet.frame?.activeEntity?.core;
+	if (core?.jBatchState?.sentBatch || core?.jBatchState?.recoveryBatches?.length) return 'unavailable' as const;
+	if (!mayChargeMove(wallet.entityId, batch)) return null;
+	const { to, tokenId, quote } = move;
+	const candidate = structuredClone(batch);
+	const row = { tokenId, amount: 1n, receivingEntity: normalizeId(move.targetEntityId) || wallet.entityId };
+	appendCandidate(candidate, to === 'account'
+		? { ...row, type: 'reserveToCollateral', counterparty: normalizeId(move.targetHubId) }
+		: { ...row, type: to === 'reserve' ? 'reserveToReserve' : 'reserveToExternalToken' });
+	const calls = ordinaryCalls(candidate);
+	if (calls.length !== 1) return 'unavailable' as const;
+	if (!calls.some(chargeable)) return null;
+	if (!quote || quote.entityId !== wallet.entityId || quote.height !== core?.height || quote.estimate === 'unavailable') {
+		return 'unavailable' as const;
+	}
+	return quote.unit ?? null;
+}
+
 export function reservePreview(
 	wallet: Pick<WalletView, 'entityId' | 'frame'>,
 	batch = wallet.frame?.activeEntity?.core?.jBatchState?.batch,
+	move?: MoveFeeInput,
 ) {
 	const core = wallet.frame?.activeEntity?.core;
 	if (!core?.reserves || !core.debtTotals?.outgoing) return null;
-	return projectPendingBatchReserves({
+	const preview = projectPendingBatchReserves({
 		entityId: wallet.entityId,
 		batch,
 		onchainReserves: core.reserves,
 		openDebtByToken: new Map(core.debtTotals.outgoing),
 		outDebtsByToken: core.outDebtsByToken,
 	});
+	const fee = move && batch ? moveFee(wallet, batch, move) : null;
+	return { ...preview, fee, feeForToken: move?.tokenId };
 }
 
 export function reserveWarning(preview: ReturnType<typeof reservePreview>): string | null {
@@ -95,7 +125,9 @@ export function availableAt(
 			return external.find(row => row.tokenId === tokenId)?.balance ?? 0n;
 		case 'reserve': {
 			if (!core || !preview) return 0n;
-			return reserveMoveMax({ to, reservePreview: preview, reserveBalance: id => core.reserves.get(id) ?? 0n }, tokenId);
+			const { fee, feeForToken } = preview;
+			const hold = fee && fee !== 'unavailable' && feeForToken === tokenId && fee.tokenId === tokenId ? fee.amount : 0n;
+			return reserveMoveMax({ to, reservePreview: preview, reserveBalance: id => (core.reserves.get(id) ?? 0n) - hold }, tokenId);
 		}
 		case 'account': {
 			const account = wallet.accounts.find(entry => entry.counterpartyId === normalizeId(sourceAccountId));

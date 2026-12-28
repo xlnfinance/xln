@@ -13,7 +13,9 @@ import { accountChoices, entityChoice, tokenChoices } from '../components/choice
 import { Picker } from '../components/Picker';
 import { useAnswer, useSending } from '../runtime/open-forms';
 import { useApp } from '../runtime/store';
-import { useSubmission } from '../runtime/hooks';
+import { useChainRead, useSubmission } from '../runtime/hooks';
+import type { JGasCheck } from '@xln/core/node/api/public/runtime-module';
+import { mayChargeMove } from '@xln/core/jurisdiction/machine/batch/fee';
 import { sendEntityTxs } from '../runtime/tx';
 import { buildAddTokenTx } from '../runtime/financial/manage';
 import { getEmbeddedEnv } from '../runtime/adapter';
@@ -209,7 +211,10 @@ export function Move() {
 	const ownShares = ownControl && ownership?.entityId === wallet.entityId ? ownership : null;
 	const controlStays = Boolean(ownShares?.passport && ownControlStays(ownShares.passport, wallet.entityId, intent));
 	const controlIssue = controlStays ? 'These shares cannot leave the reserve.' : ownControl && !ownShares ? 'Checking who holds the shares of your organization…' : null;
-	const preview = reservePreview(wallet);
+	const needsRate = from === 'reserve' && batches && mayChargeMove(wallet.entityId, batches.batch);
+	const quote = useChainRead<JGasCheck>('j-gas', needsRate ? wallet.entityId : null).data?.foundationFee;
+	const preview = reservePreview(wallet, batches?.batch, from === 'reserve' ? { ...intent, quote } : undefined);
+	const fee = preview?.fee;
 	const available = availableAt(from, wallet, tokenId, sourceAccountId, external, to, preview);
 	const credit = accounts
 		.filter(account => from !== 'account' || account.counterpartyId === sourceAccountId)
@@ -406,13 +411,21 @@ export function Move() {
 					<div className="field">
 						<div className="field-head">
 							<span>{t('move.amount')}</span>
-							<button type="button" className="more" disabled={Boolean(funding)} onClick={() => setAmountText(amountInputText(available, meta.decimals))}>
-								up to {formatLimit(available, meta.decimals)} {meta.symbol}
+							<button type="button" className="more" disabled={Boolean(funding) || fee === 'unavailable'} onClick={() => setAmountText(amountInputText(available, meta.decimals))}>
+								{fee === 'unavailable' ? 'Before fees' : 'up to'} {formatExactMoney(available, meta.decimals)} {meta.symbol}
 							</button>
 						</div>
 						<input className="input big" placeholder="0.00" inputMode="decimal" readOnly={Boolean(funding)} value={amountText} onChange={event => setAmountText(event.target.value)} data-testid="move-amount" />
 					</div>
 
+					{fee === 'unavailable' ? (
+						<p className="note" role="status">The maximum after fees is unconfirmed. Review the J-batch before signing.</p>
+					) : fee ? (
+						<p className="note">Estimated Foundation fee from your Reserve · {fee.tokenId === tokenId && meta.verified
+							? `${formatExactMoney(fee.amount, meta.decimals)} ${meta.symbol}`
+							: `${fee.amount} base units of token #${fee.tokenId}`}. {fee.tokenId === tokenId
+							? 'The maximum includes this deduction.' : 'Keep this amount in the fee token.'}</p>
+					) : null}
 					{credit && (available === 0n || amount > available) ? (
 						<p className="note" data-testid="move-credit-note">
 							{credit.label} owes you {formatMoney(credit.owed, meta.decimals)} {meta.symbol} without collateral.{' '}
