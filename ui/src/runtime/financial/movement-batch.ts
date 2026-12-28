@@ -24,6 +24,17 @@ export const batchMarks = (events: readonly RuntimeActivityEvent[]): BatchMarks 
 	// A frame applies chain events before it sends a new batch.
 	.sort((left, right) => left.height - right.height || Number(processed(right)) - Number(processed(left)));
 
+const markIdentity = (event: RuntimeActivityEvent): string =>
+	event.id || `${event.height}:${event.rawType}:${event.txHash ?? ''}:${event.subtitle ?? ''}`;
+
+/** Merge two batch-mark sets without duplicating identical records. */
+export function mergeBatchMarks(primary: BatchMarks, secondary: BatchMarks): BatchMarks {
+	const seen = new Map<string, RuntimeActivityEvent>();
+	for (const event of primary) seen.set(markIdentity(event), event);
+	for (const event of secondary) seen.set(markIdentity(event), event);
+	return batchMarks([...seen.values()]);
+}
+
 /** Transactions of the own batches. What they moved already has a row, the command that the person signed. */
 export const ownTransactions = (marks: BatchMarks): Set<string | undefined> =>
 	new Set(marks.filter(processed).map(mark => mark.txHash));
@@ -79,7 +90,7 @@ export function reserveMove(movement: Movement, marks: BatchMarks | null): Movem
 	if (!fromAccount && !MOVE_TYPES.has(rawType)) return null;
 	const address = externalAddress(movement.counterpartyId);
 	const resolved: Outcome = marks === null
-		? { tone: 'pending', state: 'checking status', txHash: null }
+		? { tone: 'neutral', state: 'state not known here', txHash: null }
 		: ((fromAccount ? refusal(movement, marks) : null) ?? outcome(movement.height, marks.filter(mark => !refused(mark))));
 	return {
 		...movement,

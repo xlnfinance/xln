@@ -186,3 +186,57 @@ test('per-IP whenWritable waiter wakes when sibling socket releases buffer (node
   expect(woke).toBe(1);
   b.release();
 });
+
+test('relay stall timer counts cumulative drain progress within the same window', () => {
+  const store = createRelayStore('test-relay-stall-window');
+  const slot = reserveRelayUpgrade(store, request, '203.0.113.52', 1_000) as RelaySlot;
+  let closed = false;
+  let liveBuffered = 64 * 1024;
+  let scheduled: (() => void) | null = null;
+  const origSetTimeout = globalThis.setTimeout;
+  const origClearTimeout = globalThis.clearTimeout;
+  globalThis.setTimeout = ((fn: () => void) => {
+    scheduled = fn;
+    return { unref() {} } as unknown as ReturnType<typeof setTimeout>;
+  }) as typeof setTimeout;
+  globalThis.clearTimeout = (() => {
+    scheduled = null;
+  }) as typeof clearTimeout;
+  try {
+    slot.bindSocket({
+      getBufferedAmount: () => liveBuffered,
+      close: () => { closed = true; },
+    });
+    slot.noteBuffered(64 * 1024, 1_000);
+    // 10 KiB drains before timer expiry (below 16 KiB threshold on its own).
+    liveBuffered = 54 * 1024;
+    slot.noteBuffered(54 * 1024, 2_000);
+    // Another 10 KiB drains before expiry -> 20 KiB total in window must keep socket open.
+    liveBuffered = 44 * 1024;
+    expect(scheduled).not.toBeNull();
+    scheduled!();
+    expect(closed).toBe(false);
+    expect(scheduled).not.toBeNull();
+    expect(store.admission!.buffered).toBe(44 * 1024);
+  } finally {
+    globalThis.setTimeout = origSetTimeout;
+    globalThis.clearTimeout = origClearTimeout;
+    slot.release();
+  }
+});
+
+test('release isolates throwing pool waiters before flushing ipWaiters', () => {
+  const store = createRelayStore('test-relay-release-isolate');
+  const a = reserveRelayUpgrade(store, request, '203.0.113.53', 1_000) as RelaySlot;
+  const b = reserveRelayUpgrade(store, request, '203.0.113.53', 1_000) as RelaySlot;
+  const c = reserveRelayUpgrade(store, request, '203.0.113.54', 1_000) as RelaySlot;
+  a.noteBuffered(12 * MiB);
+  let ipWoke = 0;
+  b.whenWritable(() => { ipWoke += 1; });
+  store.admission!.waiters.set(c, () => { throw new Error('pool-waiter-boom'); });
+  expect(() => a.release()).toThrow('pool-waiter-boom');
+  expect(ipWoke).toBe(1);
+  expect(store.admission!.ipWaiters.has('203.0.113.53')).toBe(false);
+  b.release();
+  c.release();
+});

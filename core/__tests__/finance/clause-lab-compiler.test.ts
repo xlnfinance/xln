@@ -58,7 +58,12 @@ describe('wallet-authored Solidity compilation and Int768 execution', () => {
     const dir = mkdtempSync(join(tmpdir(), 'xln-clause-timeout-'));
     const hangWorker = join(dir, 'hang.ts');
     writeFileSync(hangWorker, 'self.onmessage = () => { const end = Date.now() + 5000; while (Date.now() < end) {} };');
+    const silentExitWorker = join(dir, 'exit.ts');
+    writeFileSync(silentExitWorker, 'self.onmessage = () => { process.exit(0); };');
     try {
+      await expect(
+        compileClauseInWorker('contract X {}', 'X', { compileTimeoutMs: 5_000, workerUrl: silentExitWorker }),
+      ).rejects.toThrow('CLAUSE_COMPILE_WORKER_CLOSED');
       await expect(
         compileClauseInWorker('contract X {}', 'X', { compileTimeoutMs: 120, workerUrl: hangWorker }),
       ).rejects.toThrow('CLAUSE_COMPILE_TIMEOUT:120');

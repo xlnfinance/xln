@@ -83,10 +83,11 @@ export class RelaySlot {
       const liveBuffered = this.wsRef?.getBufferedAmount?.();
       if (typeof liveBuffered === 'number' && liveBuffered < this.buffered) {
         const drained = this.buffered - liveBuffered;
+        const totalWindowDrained = this.drainedInWindow + drained;
         // Flush pool/IP waiters whenever partial progress relieves congestion.
         this.drain(liveBuffered);
         if (liveBuffered === 0) return;
-        if (drained >= MIN_DRAIN_PROGRESS_BYTES) {
+        if (totalWindowDrained >= MIN_DRAIN_PROGRESS_BYTES) {
           this.armStallTimer();
           return;
         }
@@ -216,15 +217,7 @@ export class RelaySlot {
     return undefined;
   }
 
-  drain(bytes: number): void {
-    if (this.closed) return;
-    const congested = this.pool.buffered > this.pool.maxPayload || this.pool.waiters.size > 0;
-    const ipCongested = !this.isLocal && this.pool.ipWaiters.has(this.clientIp);
-    this.noteBuffered(bytes);
-    if (!bytes && this.onDrain) {
-      this.pool.waiters.set(this, this.onDrain);
-      this.onDrain = undefined;
-    } else if (!congested && !ipCongested) return;
+  private flushCongestedWaiters(): void {
     let hasError = false;
     let firstError: unknown;
     if (this.pool.buffered <= this.pool.maxPayload) {
@@ -252,6 +245,18 @@ export class RelaySlot {
     if (hasError) throw firstError;
   }
 
+  drain(bytes: number): void {
+    if (this.closed) return;
+    const congested = this.pool.buffered > this.pool.maxPayload || this.pool.waiters.size > 0;
+    const ipCongested = !this.isLocal && this.pool.ipWaiters.has(this.clientIp);
+    this.noteBuffered(bytes);
+    if (!bytes && this.onDrain) {
+      this.pool.waiters.set(this, this.onDrain);
+      this.onDrain = undefined;
+    } else if (!congested && !ipCongested) return;
+    this.flushCongestedWaiters();
+  }
+
   release(): void {
     if (this.closed) return;
     // Zero buffer counters before marking closed so late drain callbacks cannot re-add bytes.
@@ -267,16 +272,7 @@ export class RelaySlot {
       ipWaiters.delete(this);
       if (ipWaiters.size === 0) this.pool.ipWaiters.delete(this.clientIp);
     }
-    if (this.pool.buffered <= this.pool.maxPayload) {
-      this.flushWaiters(this.pool.waiters, () => this.pool.buffered <= this.pool.maxPayload);
-    }
-    if (!this.isLocal && (this.pool.bufferedByIp.get(this.clientIp) ?? 0) <= 8 * MiB) {
-      const remaining = this.pool.ipWaiters.get(this.clientIp);
-      if (remaining) {
-        this.flushWaiters(remaining, () => (this.pool.bufferedByIp.get(this.clientIp) ?? 0) <= 8 * MiB);
-        if (remaining.size === 0) this.pool.ipWaiters.delete(this.clientIp);
-      }
-    }
+    this.flushCongestedWaiters();
   }
 }
 

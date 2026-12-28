@@ -456,7 +456,9 @@ test('an order across networks is a swap only after its close, with the amounts 
   expect(rowsOf(me, [signed, { logs: [['CrossSwapClosed', { ...nothing, sourceAmount: 40n }]] }])).toMatchObject([{ amount: 40n, quoteAmount: 0n }]);
 });
 
-test('filtered or older activity pages resolve withdrawal fate from external batch marks (ui-2-001)', () => {
+test('filtered or older activity pages resolve withdrawal fate from external batch marks (ui-2-001)', async () => {
+  const { buildMarksQuery } = await import('./movements');
+  const { mergeBatchMarks } = await import('./movement-batch');
   const r2e: RuntimeActivityEvent = {
     ...swap('swap'), id: 'r2e-7', height: 7, kind: 'onchain', type: 'j_batch',
     rawType: 'r2e', status: 'queued', title: 'Withdrew', entityId: 'self', amount: '5000000',
@@ -467,10 +469,26 @@ test('filtered or older activity pages resolve withdrawal fate from external bat
   const processed: RuntimeActivityEvent = {
     ...r2e, id: 'p-9', height: 9, rawType: 'HankoBatchProcessed', status: 'confirmed', title: 'Batch mined', txHash: '0xabc',
   };
-  // While external marks are still loading (null), show neutral checking status instead of "not sent yet".
+  // Query omits q/time cuts, caps limit at backend max 500, scans 1000 frames, and offsets older beforeHeight.
+  expect(buildMarksQuery('self', { q: 'withdrew', fromTimestamp: 1, toTimestamp: 2, beforeHeight: 7 })).toEqual({
+    entityId: 'self',
+    types: ['j_event', 'j_batch', 'settlement'],
+    limit: 500,
+    scanLimit: 1000,
+    beforeHeight: 507,
+  });
+  // While external marks are loading or errored (null), show neutral unknown state (never pending "not sent yet").
   const pendingMarks = walletMovements([r2e], 'self', [], null);
-  expect(pendingMarks[0]?.state).toBe('checking status');
-  // Once unfiltered marks arrive, height-7 withdrawal resolves cleanly to "done".
-  const resolved = walletMovements([r2e], 'self', [], [queued, processed]);
-  expect(resolved[0]).toMatchObject({ tone: 'settled', state: 'done', txHash: '0xabc' });
+  expect(pendingMarks[0]).toMatchObject({ tone: 'neutral', state: 'state not known here', txHash: null });
+  // When external marks window covers height 7..9, withdrawal resolves cleanly to "done".
+  const covered = walletMovements([r2e], 'self', [], { marks: [queued, processed], fromHeight: 1, toHeight: 20 });
+  expect(covered[0]).toMatchObject({ tone: 'settled', state: 'done', txHash: '0xabc' });
+  // When withdrawal falls outside the external marks window, never attach a later batch txHash or say "not sent yet".
+  const uncovered = walletMovements([r2e], 'self', [], { marks: [queued, processed], fromHeight: 50, toHeight: 100 });
+  expect(uncovered[0]).toMatchObject({ tone: 'neutral', state: 'state not known here', txHash: null });
+  // Own-page marks still resolve a withdrawal even when external marks are unavailable.
+  const ownResolved = walletMovements([r2e, queued, processed], 'self', [], null);
+  expect(ownResolved.find(row => row.id === 'r2e-7')).toMatchObject({ tone: 'settled', state: 'done', txHash: '0xabc' });
+  // Merging duplicate marks keeps one copy sorted by height.
+  expect(mergeBatchMarks([queued], [queued, processed])).toHaveLength(2);
 });

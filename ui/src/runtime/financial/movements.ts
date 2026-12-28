@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import type { RuntimeAdapterReadQuery, RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
 import type { RuntimeAdapterActivityPage } from '@xln/core/node/api/runtime-adapter/types';
 import { useAdapterRead } from '../hooks';
@@ -8,12 +8,27 @@ export const USER_ACTIVITY_TYPES = ['payment', 'htlc', 'swap', 'cross_swap', 'le
 
 export { walletMovements } from './movement-projection';
 export type { Movement } from './movement-projection';
-import { walletMovements, type Movement } from './movement-projection';
+import { walletMovements, type ExternalBatchMarks, type Movement } from './movement-projection';
 import { batchMarks } from './movement-batch';
 import { useDirectTransfers, withDirectTransfers } from './direct-transfers';
 
 type ActivityPage = RuntimeAdapterActivityPage & { availability: 'complete' | 'partial'; unavailableThroughHeight: number };
 type Cursored = { events: RuntimeActivityEvent[]; limit: number; nextBeforeHeight: number | null };
+
+/** Build the unfiltered batch/settlement marks query covering the target page height and frames after it (ui-2-001). */
+export function buildMarksQuery(
+	entityId: string | null,
+	filters: RuntimeAdapterReadQuery,
+): RuntimeAdapterReadQuery {
+	const scanLimit = Math.max(1000, Math.floor(Number(filters.scanLimit ?? 1000)));
+	return {
+		...(entityId ? { entityId } : {}),
+		types: ['j_event', 'j_batch', 'settlement'],
+		limit: 500,
+		scanLimit,
+		...(filters.beforeHeight !== undefined ? { beforeHeight: filters.beforeHeight + 500 } : {}),
+	};
+}
 
 /**
  * A full page can end in the middle of a frame, and the next page starts below that frame, so the rest of it would be
@@ -55,18 +70,26 @@ export function useMovements(
 		|| filters.fromHeight !== undefined,
 	);
 	const needsExternalMarks = Boolean(entityId && isFiltered && (types.includes('j_batch') || types.includes('settlement')));
-	// Fetch batch/settlement marks without search or upper height/time cut so finished withdrawals never read "not sent yet" (ui-2-001).
+	// Fetch batch/settlement marks without search or time cuts and wide enough to cover older pages (ui-2-001).
 	const marksQuery = useMemo<RuntimeAdapterReadQuery>(
-		() => ({ ...(entityId ? { entityId } : {}), types: ['j_event', 'j_batch', 'settlement'], limit: 1000 }),
-		[entityId],
+		() => buildMarksQuery(entityId, filters),
+		[entityId, filters],
 	);
 	const marksPage = useAdapterRead<ActivityPage>(needsExternalMarks ? 'activity' : null, marksQuery);
-	const externalMarks = useMemo(() => {
+	const externalMarks = useMemo<ExternalBatchMarks | null | undefined>(() => {
 		if (!needsExternalMarks) return undefined;
-		if (!marksPage.data) return null;
+		if (marksPage.error || !marksPage.data) return null;
 		const self = entityId?.toLowerCase();
-		return batchMarks(marksPage.data.events.filter(event => !self || (event.entityId?.toLowerCase() ?? '') === self));
-	}, [needsExternalMarks, marksPage.data, entityId]);
+		return {
+			marks: batchMarks(marksPage.data.events.filter(event => !self || (event.entityId?.toLowerCase() ?? '') === self)),
+			fromHeight: marksPage.data.fromHeight,
+			toHeight: marksPage.data.toHeight,
+		};
+	}, [needsExternalMarks, marksPage.data, marksPage.error, entityId]);
+	const refresh = useCallback(() => {
+		page.refresh();
+		if (needsExternalMarks) marksPage.refresh();
+	}, [page.refresh, needsExternalMarks, marksPage.refresh]);
 	const data = useMemo(() => page.data && wholeFrames(page.data), [page.data]);
 	const accountsKey = accountIds.join(',');
 	const recorded = useMemo(
@@ -81,8 +104,8 @@ export function useMovements(
 	return {
 		movements,
 		loading: page.loading,
-		error: page.error,
-		refresh: page.refresh,
+		error: page.error ?? (needsExternalMarks ? marksPage.error : null),
+		refresh,
 		nextBeforeHeight: data?.nextBeforeHeight ?? null,
 		unavailableThroughHeight: data?.unavailableThroughHeight ?? 0,
 		partial: data?.availability === 'partial',

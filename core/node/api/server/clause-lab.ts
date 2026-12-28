@@ -7,7 +7,7 @@ import { readBoundedBodyText } from '../../../support/net/http-body-limit';
 import type { RuntimeReplica } from '../../../runtime/types';
 import type { ClauseSimulationInput, CompiledClause } from '../../../runtime/clause-lab/types';
 
-export const CLAUSE_COMPILE_TIMEOUT_MS = 30_000;
+const CLAUSE_COMPILE_TIMEOUT_MS = 30_000;
 const DEFAULT_CLAUSE_WORKER_URL = new URL('./clause-lab-worker.ts', import.meta.url).href;
 
 export type ClauseContractsApiOptions = Readonly<{
@@ -39,7 +39,14 @@ export const compileClauseInWorker = (
       clearTimeout(timer);
       worker.onmessage = null;
       worker.onerror = null;
+      worker.removeEventListener('close', onClose);
       worker.terminate();
+    };
+    const onClose = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error('CLAUSE_COMPILE_WORKER_CLOSED'));
     };
     const timer = setTimeout(() => {
       if (settled) return;
@@ -48,6 +55,7 @@ export const compileClauseInWorker = (
       reject(new Error(`CLAUSE_COMPILE_TIMEOUT:${timeoutMs}`));
     }, timeoutMs);
     timer.unref?.();
+    worker.addEventListener('close', onClose);
     worker.onmessage = (event: MessageEvent<WorkerReply>) => {
       if (settled) return;
       settled = true;
