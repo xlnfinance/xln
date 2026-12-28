@@ -49,8 +49,34 @@ export type CopilotThread = Readonly<{
 const MODE_KEY = 'xln-ui-copilot-mode';
 const WIDTH_KEY = 'xln-ui-copilot-width';
 const THREADS_KEY = 'xln-ui-copilot-threads';
+const THREADS_KEY_PREFIX = 'xln-ui-copilot-threads:';
+const SHARE_CONTEXT_KEY = 'xln-ui-copilot-share-context';
 const PROVIDER_KEY = 'xln-ui-copilot-provider';
 const API_KEY_SESSION_PREFIX = 'xln-ui-copilot-key:';
+
+const threadStorageKey = (vaultId: string | null | undefined): string =>
+  vaultId && vaultId.trim() ? `${THREADS_KEY_PREFIX}${vaultId.trim().toLowerCase()}` : THREADS_KEY;
+
+const readActiveVaultId = (): string | null => {
+  if (typeof window === 'undefined') return null;
+  try {
+    const id = window.localStorage.getItem('xln-ui-active-vault')?.trim();
+    return id ? id.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+};
+
+const readShareContext = (): boolean => {
+  if (typeof window === 'undefined') return true;
+  try {
+    const raw = window.localStorage.getItem(SHARE_CONTEXT_KEY);
+    if (raw === '0' || raw === 'false') return false;
+    return true;
+  } catch {
+    return true;
+  }
+};
 
 export const DEFAULT_DOCK_WIDTH = 380;
 export const MIN_DOCK_WIDTH = 300;
@@ -199,14 +225,30 @@ export const sanitizeStoredThreads = (raw: unknown): { threads: CopilotThread[];
   return { threads: normalized, migrated };
 };
 
-const initialThreads = (): CopilotThread[] => {
-  const { threads, migrated } = sanitizeStoredThreads(readJsonUnknown(THREADS_KEY));
-  if (migrated) persistThreads(threads);
+const initialThreads = (vaultId: string | null = readActiveVaultId()): CopilotThread[] => {
+  const { threads, migrated } = sanitizeStoredThreads(readJsonUnknown(threadStorageKey(vaultId)));
+  if (migrated) persistThreads(threads, vaultId);
   return threads;
 };
 
-const persistThreads = (threads: readonly CopilotThread[]): void => {
-  writeStorage(THREADS_KEY, JSON.stringify(threads.slice(0, 30).map(stripStoredThread)));
+const persistThreads = (threads: readonly CopilotThread[], vaultId: string | null = useCopilotStore?.getState?.().activeVaultId ?? readActiveVaultId()): void => {
+  writeStorage(threadStorageKey(vaultId), JSON.stringify(threads.slice(0, 30).map(stripStoredThread)));
+};
+
+export const clearCopilotVaultThreads = (vaultId: string | null | undefined): void => {
+  const key = threadStorageKey(vaultId);
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.removeItem(key);
+    } catch {
+      // Ignore storage errors.
+    }
+  }
+  const current = useCopilotStore.getState();
+  if ((vaultId?.trim().toLowerCase() ?? null) === current.activeVaultId) {
+    const fresh = makeThread();
+    useCopilotStore.setState({ threads: [fresh], activeThreadId: fresh.id });
+  }
 };
 
 export const buildCopilotHistory = (
@@ -243,6 +285,7 @@ export type CopilotStore = {
   dockWidth: number;
   returnTo: string;
   shareContext: boolean;
+  activeVaultId: string | null;
   provider: CopilotProviderConfig;
   model: string;
   threads: readonly CopilotThread[];
@@ -255,6 +298,7 @@ export type CopilotStore = {
   setDockWidth: (width: number) => void;
   setReturnTo: (path: string) => void;
   setShareContext: (share: boolean) => void;
+  syncActiveVault: (vaultId: string | null) => void;
   setProvider: (provider: CopilotProviderConfig) => void;
   setModel: (model: string) => void;
   setStreaming: (streaming: boolean) => void;
@@ -270,7 +314,8 @@ export type CopilotStore = {
   updateMessage: (threadId: string, messageId: string, patch: Partial<Pick<CopilotMessage, 'content' | 'error'>>) => void;
 };
 
-const rawBootThreads = initialThreads();
+const bootVaultId = readActiveVaultId();
+const rawBootThreads = initialThreads(bootVaultId);
 const initialBootThread = rawBootThreads[0] ?? makeThread();
 const bootThreads = rawBootThreads.length > 0 ? rawBootThreads : [initialBootThread];
 
@@ -278,7 +323,8 @@ export const useCopilotStore = create<CopilotStore>((set, get) => ({
   mode: readMode(),
   dockWidth: readWidth(),
   returnTo: '/',
-  shareContext: true,
+  shareContext: readShareContext(),
+  activeVaultId: bootVaultId,
   provider: readProvider(),
   model: '',
   threads: bootThreads,
@@ -299,7 +345,21 @@ export const useCopilotStore = create<CopilotStore>((set, get) => ({
   setReturnTo: returnTo => {
     if (returnTo && !returnTo.startsWith('/copilot')) set({ returnTo });
   },
-  setShareContext: shareContext => set({ shareContext }),
+  setShareContext: shareContext => {
+    writeStorage(SHARE_CONTEXT_KEY, shareContext ? '1' : '0');
+    set({ shareContext });
+  },
+  syncActiveVault: vaultId => {
+    const normalized = vaultId?.trim().toLowerCase() || null;
+    if (normalized === get().activeVaultId) return;
+    const loaded = initialThreads(normalized);
+    const first = loaded[0] ?? makeThread();
+    set({
+      activeVaultId: normalized,
+      threads: loaded.length > 0 ? loaded : [first],
+      activeThreadId: first.id,
+    });
+  },
   setProvider: provider => {
     writeStorage(PROVIDER_KEY, JSON.stringify(provider));
     set({ provider, model: provider.kind === 'xln-default' ? '' : provider.defaultModel });

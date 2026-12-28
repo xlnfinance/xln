@@ -1,5 +1,6 @@
 import { siteOrigin } from '@xln/core/support/site-origin';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import type { CompiledClause } from '@xln/core/runtime/clause-lab/types';
 import { readJson } from '../runtime/http';
 import { loadClauseTemplates, compileClause, generateClauseSource, type ClauseTemplate } from '../runtime/financial/clause-lab';
@@ -12,6 +13,8 @@ const words = (error: unknown): string => error instanceof Error ? error.message
 
 /** Ephemeral source laboratory. No Account proposal, durable program or J deployment path. */
 export function ClauseLab() {
+  const location = useLocation();
+  const appliedDraftKeyRef = useRef<string | null>(null);
   const [templates, setTemplates] = useState<ClauseTemplate[]>([]);
   const [templateId, setTemplateId] = useState('');
   const [source, setSource] = useState('');
@@ -35,8 +38,22 @@ export function ClauseLab() {
     setTemplateId(id); setSource(template.source); setContractName(template.contractName); setArtifact(null); setEncoded('');
   };
   useEffect(() => {
+    const state = location.state as { draftSource?: unknown; contractName?: unknown } | null;
+    if (!state || typeof state.draftSource !== 'string' || !state.draftSource.trim()) return;
+    if (appliedDraftKeyRef.current === location.key) return;
+    appliedDraftKeyRef.current = location.key;
+    setSource(state.draftSource.slice(0, 64_000));
+    if (typeof state.contractName === 'string' && state.contractName.trim()) {
+      setContractName(state.contractName.trim().slice(0, 80));
+    }
+    setArtifact(null);
+    setEncoded('');
+  }, [location.key, location.state]);
+
+  useEffect(() => {
     void loadClauseTemplates().then(items => {
-      setTemplates(items); if (items[0]) selectTemplate(items[0].id, items);
+      setTemplates(items);
+      if (items[0] && !appliedDraftKeyRef.current) selectTemplate(items[0].id, items);
     }).catch(error => setError(words(error)));
     void fetch(`${siteOrigin()}/api/assistant/models`).then(readJson).then(result => {
       const rows = result['models']; if (!Array.isArray(rows)) throw new Error('It sent no list of models.');

@@ -656,3 +656,40 @@ export class DaemonRpcClient {
     };
   }
 }
+
+export const MAX_RESERVE_PAGE_BLOCKS = 64;
+
+const isReservePageTooLargeError = (error: unknown): boolean =>
+  /response too large/i.test(error instanceof Error ? error.message : String(error));
+
+/**
+ * Adaptive reserve-page reader mirroring JournalGate: halves the block limit on
+ * `runtime adapter response too large` down to 1 block, then doubles back up on success.
+ */
+export function createAdaptiveReservePageFetcher<Page>(
+  fetchPage: (fromHeight: number, limit: number) => Promise<Page>,
+  options: { maxBlocks?: number; onShrink?: (fromHeight: number, nextLimit: number) => void } = {},
+) {
+  const maxBlocks = options.maxBlocks ?? MAX_RESERVE_PAGE_BLOCKS;
+  let currentLimit = maxBlocks;
+  return {
+    getCurrentLimit: () => currentLimit,
+    async fetch(fromHeight: number): Promise<Page> {
+      let limit = Math.max(1, Math.min(maxBlocks, currentLimit));
+      while (true) {
+        try {
+          const page = await fetchPage(fromHeight, limit);
+          if (limit < maxBlocks) {
+            currentLimit = Math.min(maxBlocks, limit * 2);
+          }
+          return page;
+        } catch (error) {
+          if (!isReservePageTooLargeError(error) || limit <= 1) throw error;
+          limit = Math.max(1, Math.floor(limit / 2));
+          currentLimit = limit;
+          options.onShrink?.(fromHeight, limit);
+        }
+      }
+    },
+  };
+}

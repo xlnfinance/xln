@@ -60,10 +60,11 @@ export const buildAggregatedHubHealth = (
     const relayOnline = normalizedRuntimeId
       ? relayClientIds.has(normalizedRuntimeId)
       : false;
+    const staleHealth = (child.consecutiveHealthFailures ?? 0) >= 3;
     const runtimeHealth = deriveHubRuntimeHealth({
       processExitCode:
         child.exitSignal !== null ? 1 : child.proc?.exitCode,
-      hasHealth: Boolean(child.lastHealth),
+      hasHealth: Boolean(child.lastHealth) && !staleHealth,
       hasSelfRelayPresence: relayOnline,
       runtimeHalted: child.lastHealth?.runtime?.halted === true,
     });

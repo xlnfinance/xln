@@ -78,6 +78,7 @@ test('custody daemon and service receive every secret through the stdin pipe, ne
   }
   expect(service.env['CUSTODY_JURISDICTION_NAME']).toBe('Ethereum Sepolia');
   expect(service.env['XLN_JURISDICTIONS_PATH']).toBe('/tmp/custody/jurisdictions.json');
+  expect(service.env['CUSTODY_TRUST_PROXY']).toBe('1');
   expect(daemon.secrets['runtimeSeed']).toBe(`${options.seed}:runtime`);
   expect(daemon.secrets['radapterAuthSeed']).toBe(auth.seed);
   expect(daemon.secrets['startupSignersJson']).toContain(options.seed);
@@ -366,5 +367,46 @@ describe('the hubs that the exchange opens its Accounts with', () => {
     } finally {
       server.stop(true);
     }
+  });
+
+  test('marks hubs offline after 3 consecutive health failures or SIGKILL while tolerating 1 transient miss (node-2-2)', () => {
+    const relayStore = createRelayStore('health-staleness');
+    const makeHub = (digit: string, overrides: Partial<HubChild> & { signalCode?: NodeJS.Signals | null } = {}): HubChild => {
+      const id = hubId(digit);
+      const rt = `0x${digit.repeat(40)}`;
+      relayStore.clients.set(rt, {} as never);
+      return {
+        name: `H${digit}`,
+        proc: { exitCode: null, signalCode: overrides.signalCode ?? null },
+        lastHealth: { entityId: id, runtimeId: rt, directWsUrl: 'wss://hub.example/ws' },
+        lastInfo: {
+          entityId: id,
+          runtimeId: rt,
+          hubEntities: [{
+            entityId: id,
+            name: `H${digit}`,
+            jurisdictionName: testnet.name,
+            chainId: testnet.chainId,
+            depositoryAddress: testnet.depositoryAddress,
+          }],
+        },
+        consecutiveHealthFailures: overrides.consecutiveHealthFailures ?? 0,
+      } as unknown as HubChild;
+    };
+
+    const payload = buildPublicHubDiscoveryPayload({
+      hubChildren: [
+        makeHub('1', { consecutiveHealthFailures: 1 }),
+        makeHub('2', { consecutiveHealthFailures: 3 }),
+        makeHub('3', { signalCode: 'SIGKILL' }),
+      ],
+      relayStore,
+      defaultJurisdiction: null,
+      includeOffline: true,
+    });
+    const byName = new Map(payload.hubs.map(h => [h.name, h.online]));
+    expect(byName.get('H1')).toBe(true);
+    expect(byName.get('H2')).toBe(false);
+    expect(byName.get('H3')).toBe(false);
   });
 });

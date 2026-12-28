@@ -124,7 +124,7 @@ import { entityFrameProfileEnabled, entityFrameSlowMs } from './profile';
 import { entityLog } from '../entity-log';
 import { isSingleSignerBoard } from '../config-validation';
 import { admitOrderbookOfferForMatching } from '../account/orderbook-admission';
-import { applyCrossJurisdictionOrderbookFill } from '../../tx/handlers/cross-j/fill';
+import { applyCrossJurisdictionOrderbookFill, applyCrossJurisdictionOrderbookFills } from '../../tx/handlers/cross-j/fill';
 import {
   findCounterpartyBoardActivationConflict,
   findCounterpartyCreditPolicyConflict,
@@ -1223,9 +1223,9 @@ const commitOrderbookMatchResult = (context: ApplyOrderbookMatchingContext, resu
     // quantized remainder floor(total·r/65535) (Rust re-materializes the same),
     // not at the executed lots. The source Hub gets the same progress locally
     // or as a sibling output; the Account offers only learn the outcome at close.
-    for (const fill of result.crossJurisdictionFills) {
-      applyCrossJurisdictionOrderbookFill(state, fill, context.allOutputs, storageChanges);
-    }
+    // Apply removals and reductions before materializing remainders so a full book
+    // frees completed maker slots before resting the taker, while keeping output order intact.
+    applyCrossJurisdictionOrderbookFills(state, result.crossJurisdictionFills, context.allOutputs, storageChanges);
   }
   if (matchedSwaps > 0) {
     candidateEffects.push({

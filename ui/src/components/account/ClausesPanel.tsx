@@ -79,6 +79,9 @@ export function ClausesPanel({ account }: { account: AccountView }) {
 				A clause is a small contract that both of you sign. It costs nothing while you cooperate and reaches the network
 				only in a dispute. It can never move more than the limits that you both signed.
 			</p>
+			<p className="note" role="note" data-testid="clauses-sample-notice">
+				Preview only: these templates are read-only samples with no compiled artifact attached. Nothing here deploys or sends a transaction.
+			</p>
 
 			{committedClauses.length > 0 ? (
 				<div className="card tight" style={{ marginBottom: 12 }} data-testid="clauses-active">
@@ -169,10 +172,8 @@ export function ClausesPanel({ account }: { account: AccountView }) {
 
 			{preview.value ? <div className="card tight" style={{ marginBottom: 12 }} data-testid="clause-preview">
 				<div className="kv">
-					<span className="k">Address of the contract</span>
-					<span className="v mono" data-testid="clause-create2-address">
-						{shortId(preview.value.address, 10, 8)}
-					</span>
+					<span className="k">Contract address</span>
+					<span className="v" data-testid="clause-create2-address">Unavailable (no compiled artifact)</span>
 				</div>
 				<div className="kv">
 					<span className="k">The most it can move (left / right)</span>

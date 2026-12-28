@@ -17,7 +17,7 @@ Open [the test exchange](http://127.0.0.1:8097/) after the wallet is ready. This
 3. Sell 0.001 BTC as a post-only limit at 125,000 USDC. Check **Open orders**, cancel, then verify that the reserved BTC returned to **Balances**.
 4. Simulate a withdrawal to `test:alice`. Log out, authenticate with the same wallet and check orders, fills, transfers and balances. Simulated addresses and prices are test data only.
 
-The local XLN custody instance at port 8087 is separate. It uses the daemon and settled XLN receipts. Without a configured gateway the native markets there are offline.
+The local XLN custody instance at port 8087 is separate. It uses the daemon and settled XLN receipts. Without a configured gateway the native markets there are offline. Behind nginx on loopback, `buildCustodyServiceLaunch` sets `CUSTODY_TRUST_PROXY=1` so per-client rate limits use `X-Real-IP` instead of sharing `127.0.0.1`.
 
 ## Markets and accounting
 

@@ -140,8 +140,19 @@ const originatedPaymentOwner = (
   const txHashes = new Set(context.htlc.originated
     .filter(originated => originated.route.includes(entityId))
     .map(originated => originated.txHash));
-  return frameTxs.find(tx => getEffectiveHtlcFrameTxs(state, [tx]).some(child =>
-    child.type === 'htlcPayment' && txHashes.has(hashRawHtlcPaymentTx(child))));
+  const seen = new Set<string>();
+  for (let i = 0; i < frameTxs.length; i += 1) {
+    const children = getEffectiveHtlcFrameTxs(state, frameTxs.slice(0, i + 1));
+    for (const child of children) {
+      if (child.type !== 'htlcPayment') continue;
+      const hash = hashRawHtlcPaymentTx(child);
+      if (txHashes.has(hash) && !seen.has(hash)) {
+        return frameTxs[i];
+      }
+      seen.add(hash);
+    }
+  }
+  return undefined;
 };
 
 /**

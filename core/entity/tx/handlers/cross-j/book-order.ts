@@ -21,15 +21,15 @@ import type { ApplyEntityTxOptions } from '../../apply';
 import type { SwapOfferEvent } from '../account';
 import { buildCrossJurisdictionFillNoticeOutput } from '../../j-events-htlc/cross-j-outputs';
 
-/** The book row rests at the route's own remainder, or leaves with the order. */
-export const updateBookOrderForProgress = (
+/** Update a book row for removals or reductions without inserting a new remainder yet. Returns `true` when materialization is needed after removals free slots. */
+export const updateBookOrderRemovalsAndReductions = (
   state: EntityState,
   route: CrossJurisdictionSwapRoute,
   storageChanges: RuntimeOverlayRecord[],
-): void => {
+): boolean => {
   if (route.status !== 'partially_filled') {
     removeCrossJurisdictionBookOrder(state, route, storageChanges);
-    return;
+    return false;
   }
   const market = buildCrossJurisdictionMarketOffer(
     normalizeSwapOfferForOrderbook(crossJurisdictionRouteOffer(route), route.source.entityId),
@@ -46,9 +46,32 @@ export const updateBookOrderForProgress = (
   );
   if (qtyLots <= 0n) {
     removeCrossJurisdictionBookOrder(state, route, storageChanges);
-    return;
+    return false;
   }
-  if (resizeCrossJurisdictionBookOrder(state, route, qtyLots, storageChanges)) return;
+  if (resizeCrossJurisdictionBookOrder(state, route, qtyLots, storageChanges)) return false;
+  return true;
+};
+
+/** Materialize a resting remainder after all removals and reductions in the pass have freed capacity. */
+export const materializePendingBookOrderRemainder = (
+  state: EntityState,
+  route: CrossJurisdictionSwapRoute,
+  storageChanges: RuntimeOverlayRecord[],
+): void => {
+  const market = buildCrossJurisdictionMarketOffer(
+    normalizeSwapOfferForOrderbook(crossJurisdictionRouteOffer(route), route.source.entityId),
+    state.entityId,
+  );
+  if (!market) throw haltRuntimeFailure("CROSS_J_BOOK_PROGRESS_MARKET_INVALID", `CROSS_J_BOOK_PROGRESS_MARKET_INVALID: order=${route.orderId}`);
+  const { baseTokenDecimals, quoteTokenDecimals } = getSwapPairDimensions(market.side, market.offer);
+  const qtyLots = crossJurisdictionExecutableQtyLotsForDimensions(
+    baseTokenDecimals,
+    quoteTokenDecimals,
+    market.baseAmount,
+    market.quoteAmount,
+    market.priceTicks,
+  );
+  if (qtyLots <= 0n) return;
   const materialized = materializeCrossJurisdictionBookRemainder(state, route, {
     pairId: market.pairId,
     ownerId: market.makerId,
@@ -57,6 +80,17 @@ export const updateBookOrderForProgress = (
     qtyLots,
   }, storageChanges);
   if (!materialized) throw haltRuntimeFailure("CROSS_J_BOOK_PROGRESS_ORDER_MISSING", `CROSS_J_BOOK_PROGRESS_ORDER_MISSING: order=${route.orderId}`);
+};
+
+/** The book row rests at the route's own remainder, or leaves with the order. */
+export const updateBookOrderForProgress = (
+  state: EntityState,
+  route: CrossJurisdictionSwapRoute,
+  storageChanges: RuntimeOverlayRecord[],
+): void => {
+  if (updateBookOrderRemovalsAndReductions(state, route, storageChanges)) {
+    materializePendingBookOrderRemainder(state, route, storageChanges);
+  }
 };
 
 /** The source Hub proved both answers to the opening, so the order this Hub registered may trade. */
