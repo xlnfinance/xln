@@ -2,7 +2,7 @@ import { timePerfPhase } from '../../../support/performance/profile';
 import { parseProfile, type DecodedProfile } from '../../profile';
 import { canonicalConsensusValuesEqual } from '../../../protocol/serialization/binary-codec';
 import { validateHtlcPreparedInfraContext } from '../../../books/pay/prepared-context-validation';
-import { getEffectiveHtlcFrameTxs } from '../../../books/pay/materialize-context';
+import { expandEffectiveHtlcFrameTxsWithOwners } from '../../../books/pay/materialize-context';
 import { hashRawHtlcPaymentTx } from '../../../books/pay/payment-admission';
 import type { EntityInfraContext } from '../../../types/entity/infra-context';
 import type { EntityTx } from '../../../types/entity-tx';
@@ -130,7 +130,7 @@ export const validateEntityInfraContext = (value: unknown): DecodedEntityInfraCo
   };
 };
 
-/** The top-level frame tx whose originated payment routes through `entityId`. */
+/** The top-level frame tx whose originated payment routes through `entityId` (single O(N) pass). */
 const originatedPaymentOwner = (
   state: EntityState,
   frameTxs: readonly EntityTx[],
@@ -140,17 +140,10 @@ const originatedPaymentOwner = (
   const txHashes = new Set(context.htlc.originated
     .filter(originated => originated.route.includes(entityId))
     .map(originated => originated.txHash));
-  const seen = new Set<string>();
-  for (let i = 0; i < frameTxs.length; i += 1) {
-    const children = getEffectiveHtlcFrameTxs(state, frameTxs.slice(0, i + 1));
-    for (const child of children) {
-      if (child.type !== 'htlcPayment') continue;
-      const hash = hashRawHtlcPaymentTx(child);
-      if (txHashes.has(hash) && !seen.has(hash)) {
-        return frameTxs[i];
-      }
-      seen.add(hash);
-    }
+  if (txHashes.size === 0) return undefined;
+  for (const { tx, owner } of expandEffectiveHtlcFrameTxsWithOwners(state, frameTxs)) {
+    if (tx.type !== 'htlcPayment') continue;
+    if (txHashes.has(hashRawHtlcPaymentTx(tx))) return owner;
   }
   return undefined;
 };

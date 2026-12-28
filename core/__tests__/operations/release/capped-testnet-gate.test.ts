@@ -127,6 +127,8 @@ test('binds capped topology health check to candidate git head and verifies sour
   expect(health?.command).toContain('prod:health:capped-testnet');
   const source = readFileSync('core/scripts/release/run-capped-testnet-gate.ts', 'utf8');
   expect(source).toContain('CAPPED_TESTNET_SOURCE_DRIFT');
+  expect(source).toContain('readGateSource(generatedOutputs)');
+  expect(source).toContain('finalSource.dirty !== source.dirty');
 });
 
 test('capped testnet timeout terminates the entire spawned process group', () => {

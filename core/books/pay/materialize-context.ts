@@ -67,52 +67,93 @@ export type AssertHtlcPreparedInfraContextInput = Readonly<{
   entityEncryptionPrivateKey: string;
 }>;
 
-/** Reducer-visible txs whose HTLC facts must be committed by the frame context. */
-export const getEffectiveHtlcFrameTxs = (
+export type ExpandedHtlcFrameTx = Readonly<{
+  tx: EntityTx;
+  owner: EntityTx;
+}>;
+
+/**
+ * Single O(N) ordered expansion of frame transactions matching reducer vote semantics:
+ * - skips refused proposals (`proposal.refused !== undefined`)
+ * - tracks committed + in-frame yes/no/abstain votes per proposal
+ * - closes proposal when remaining voters cannot reach threshold
+ * - expands each approved `entity_transaction` exactly once on the vote crossing threshold
+ * - attributes every emitted child tx to its top-level `owner` command in `proposalTxs`
+ */
+export const expandEffectiveHtlcFrameTxsWithOwners = (
   state: EntityState,
   proposalTxs: readonly EntityTx[],
-): EntityTx[] => {
+): ExpandedHtlcFrameTx[] => {
   const shares = resolveCanonicalEntityBoardShares(state.config);
-  const stagedYesByProposal = new Map<string, Set<string>>();
-  const expand = (tx: EntityTx): EntityTx[] => {
-    if (tx.type === 'entityCommand') return tx.data.txs.flatMap(expand);
+  const totalShares = [...shares.bySigner.values()].reduce((sum, power) => sum + power, 0n);
+  const stagedVotesByProposal = new Map<string, Map<string, 'yes' | 'no' | 'abstain'>>();
+  const closedInFrame = new Set<string>();
+
+  const expand = (tx: EntityTx, owner: EntityTx): ExpandedHtlcFrameTx[] => {
+    if (tx.type === 'entityCommand') return tx.data.txs.flatMap(child => expand(child, owner));
     if (tx.type === 'propose' && tx.data.action.type === 'entity_transaction') {
       const proposerShare = shares.bySigner.get(tx.data.proposer.trim().toLowerCase()) ?? 0n;
-      return proposerShare >= state.config.threshold ? tx.data.action.data.txs.flatMap(expand) : [];
+      return proposerShare >= state.config.threshold
+        ? tx.data.action.data.txs.flatMap(child => expand(child, owner))
+        : [];
     }
     if (tx.type === 'vote') {
       const proposalId = tx.data.proposalId;
       const proposal = state.proposals.get(proposalId);
-      if (!proposal || tx.data.choice !== 'yes') return [];
+      if (!proposal || proposal.refused !== undefined || closedInFrame.has(proposalId)) return [];
       const voterId = tx.data.voter.trim().toLowerCase();
-      let stagedYes = stagedYesByProposal.get(proposalId);
-      if (!stagedYes) {
-        stagedYes = new Set<string>();
-        stagedYesByProposal.set(proposalId, stagedYes);
+      let stagedVotes = stagedVotesByProposal.get(proposalId);
+      if (!stagedVotes) {
+        stagedVotes = new Map<string, 'yes' | 'no' | 'abstain'>();
+        stagedVotesByProposal.set(proposalId, stagedVotes);
       }
-      const committedYes = [...proposal.votes.entries()].reduce((total, [signerId, rawVote]) => {
+      // Duplicate vote inside the same proposal or frame cannot add power or re-trigger execution.
+      if (proposal.votes.has(voterId) || stagedVotes.has(voterId)) return [];
+
+      let yesBefore = 0n;
+      let nonYesBefore = 0n;
+      for (const [signerId, rawVote] of proposal.votes.entries()) {
+        const power = shares.bySigner.get(signerId) ?? 0n;
         const choice = typeof rawVote === 'object' ? rawVote.choice : rawVote;
-        return choice === 'yes' ? total + (shares.bySigner.get(signerId) ?? 0n) : total;
-      }, 0n);
-      const priorStagedYes = [...stagedYes].reduce(
-        (total, signerId) => total + (proposal.votes.has(signerId) ? 0n : (shares.bySigner.get(signerId) ?? 0n)),
-        0n,
-      );
-      const currentYes = committedYes + priorStagedYes;
-      const alreadyCounted = proposal.votes.has(voterId) || stagedYes.has(voterId);
-      const voterShare = alreadyCounted ? 0n : (shares.bySigner.get(voterId) ?? 0n);
-      if (!alreadyCounted) stagedYes.add(voterId);
-      // Expand exactly once on the vote that crosses threshold across the ordered frame.
-      return currentYes < state.config.threshold
-        && currentYes + voterShare >= state.config.threshold
-        && proposal.action.type === 'entity_transaction'
-        ? proposal.action.data.txs.flatMap(expand)
-        : [];
+        if (choice === 'yes') yesBefore += power;
+        else nonYesBefore += power;
+      }
+      for (const [signerId, choice] of stagedVotes.entries()) {
+        const power = shares.bySigner.get(signerId) ?? 0n;
+        if (choice === 'yes') yesBefore += power;
+        else nonYesBefore += power;
+      }
+
+      const choice = tx.data.choice;
+      const voterShare = shares.bySigner.get(voterId) ?? 0n;
+      stagedVotes.set(voterId, choice);
+      if (choice !== 'yes') {
+        const nonYesAfter = nonYesBefore + voterShare;
+        if (totalShares > 0n && nonYesAfter >= totalShares - state.config.threshold + 1n) {
+          closedInFrame.add(proposalId);
+        }
+        return [];
+      }
+      const yesAfter = yesBefore + voterShare;
+      if (yesBefore < state.config.threshold && yesAfter >= state.config.threshold) {
+        closedInFrame.add(proposalId);
+        if (proposal.action.type === 'entity_transaction') {
+          return proposal.action.data.txs.flatMap(child => expand(child, owner));
+        }
+      }
+      return [];
     }
-    return [tx];
+    return [{ tx, owner }];
   };
-  return getEffectiveEntityInputTxs({ entityTxs: [...proposalTxs] }).flatMap(expand);
+
+  return getEffectiveEntityInputTxs({ entityTxs: [...proposalTxs] }).flatMap(tx => expand(tx, tx));
 };
+
+/** Reducer-visible txs whose HTLC facts must be committed by the frame context. */
+export const getEffectiveHtlcFrameTxs = (
+  state: EntityState,
+  proposalTxs: readonly EntityTx[],
+): EntityTx[] => expandEffectiveHtlcFrameTxsWithOwners(state, proposalTxs).map(entry => entry.tx);
 
 const reject = (
   binding: PreparedHtlcEntry['binding'],
@@ -650,12 +691,11 @@ export const materializeHtlcPreparedInfraContext = async (
       canonicalizeInboundEntries(collectInboundEntries(effectiveInput, originated)));
   } catch (error) {
     // Materialization expands signed commands before frame application. Match
-    // application's recursive unwind: evict the atomic admitted command, never
-    // mutate its signed child list or consume a rejected command's nonce.
+    // application's recursive unwind using one ordered expansion so cumulative
+    // multi-vote approvals rebind to the vote that crossed threshold.
     if (error instanceof MalformedEntityFrameInputError && error.frameTx !== undefined) {
-      const owner = input.proposalTxs.find(tx =>
-        getEffectiveHtlcFrameTxs(input.state, [tx]).includes(error.frameTx as EntityTx),
-      );
+      const expanded = expandEffectiveHtlcFrameTxsWithOwners(input.state, input.proposalTxs);
+      const owner = expanded.find(entry => entry.tx === error.frameTx)?.owner;
       if (owner) error.frameTx = owner;
     }
     throw error;
