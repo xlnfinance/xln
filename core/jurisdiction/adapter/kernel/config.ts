@@ -15,6 +15,8 @@ import { createStructuredLogger } from '../../../support/logger';
 import { parseRebalancePolicyUsd } from '../../../extensions/rebalance/usd';
 import { isBrowser } from '../../../support/platform-crypto';
 import { siteOrigin } from '../../../support/site-origin';
+import { XLNC_MAINNET_CHAIN_ID } from '../chain-ids';
+import { xlncCatalogRpc, xlncWalletRpc } from './xlnc-rpc';
 
 const jurisdictionConfigLog = createStructuredLogger('runtime.jurisdiction_config');
 
@@ -71,7 +73,11 @@ async function loadJurisdictionConfigs(): Promise<Map<string, JurisdictionConfig
     let rpcUrl = jData['rpc'];
 
     // Handle relative URLs in browser
-    if (isBrowser && rpcUrl?.startsWith('/')) {
+    if (jData['chainId'] === XLNC_MAINNET_CHAIN_ID) {
+      const endpoint = xlncCatalogRpc(rpcUrl, xlncWalletRpc());
+      if (!endpoint) continue;
+      rpcUrl = endpoint;
+    } else if (isBrowser && rpcUrl?.startsWith('/')) {
       rpcUrl = `${siteOrigin()}${rpcUrl}`;
     } else if (isBrowser && rpcUrl?.startsWith(':')) {
       const port = parseInt(rpcUrl.slice(1));

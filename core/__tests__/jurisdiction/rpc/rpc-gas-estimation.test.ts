@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { JsonRpcProvider, Wallet } from 'ethers';
 
-import { TRANSACTION_GAS_CAPS, XLNC_CHAIN_ID, XLNC_GAS_LIMIT, transactionGasCap } from '../../../jurisdiction/adapter/chain-ids';
+import { TRANSACTION_GAS_CAPS, XLNC_CHAIN_ID, XLNC_MAINNET_CHAIN_ID, XLNC_GAS_LIMIT, transactionGasCap } from '../../../jurisdiction/adapter/chain-ids';
 import { createRpcChainIo } from '../../../jurisdiction/adapter/rpc/rpc-chain-io';
 import { checkDeployGas, preflightDeployGas } from '../../../jurisdiction/adapter/stack-manager/artifacts';
 
@@ -20,6 +20,12 @@ test('every listed chain has one positive per-transaction gas cap', () => {
     42431: 30_000_000n,
     [XLNC_CHAIN_ID]: 10_000_000n,
   });
+});
+
+test('a voted block increase applies to 2050 while the local rehearsal stays capped', () => {
+  expect(transactionGasCap(XLNC_MAINNET_CHAIN_ID, 10_000_000n)).toBe(10_000_000n);
+  expect(transactionGasCap(XLNC_MAINNET_CHAIN_ID, 10_500_000n)).toBe(10_500_000n);
+  expect(transactionGasCap(XLNC_CHAIN_ID, 10_500_000n)).toBe(10_000_000n);
 });
 
 test('deploy preflight reports each unit as a share of the chain cap', () => {
@@ -77,6 +83,12 @@ test('deploy preflight estimates every unit before any is sent and propagates a 
   await expect(preflightDeployGas(TEMPO, units, async () => {
     throw new Error('estimation reverted');
   })).rejects.toThrow('estimation reverted');
+});
+
+test('a voted block increase applies to 2050 while the local rehearsal stays capped', () => {
+  expect(transactionGasCap(XLNC_MAINNET_CHAIN_ID, 10_000_000n)).toBe(10_000_000n);
+  expect(transactionGasCap(XLNC_MAINNET_CHAIN_ID, 10_500_000n)).toBe(10_500_000n);
+  expect(transactionGasCap(XLNC_CHAIN_ID, 10_500_000n)).toBe(10_000_000n);
 });
 
 test('deploy preflight reports an over-cap unit even when a later estimate fails', async () => {

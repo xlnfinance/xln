@@ -1,0 +1,24 @@
+diff --git a/SavePreMergeHeadersStep.java b/SavePreMergeHeadersStep.java
+--- a/SavePreMergeHeadersStep.java
++++ b/SavePreMergeHeadersStep.java
+@@ -18,5 +18,7 @@ package org.hyperledger.besu.ethereum.eth.sync;
+ import static org.hyperledger.besu.util.log.LogUtil.throttledLog;
+-
++
++import org.hyperledger.besu.consensus.common.bft.BftContext;
++import org.hyperledger.besu.consensus.qbft.validator.ForkingValidatorProvider;
+ import org.hyperledger.besu.ethereum.ConsensusContext;
+ import org.hyperledger.besu.ethereum.chain.MutableBlockchain;
+ import org.hyperledger.besu.ethereum.core.BlockHeader;
+@@ -74,6 +76,11 @@ public class SavePreMergeHeadersStep implements Function<BlockHeader, Stream<BlockHeader>> {
+     Difficulty difficulty = blockchain.calculateTotalDifficulty(blockHeader);
+     blockchain.unsafeStoreHeader(blockHeader, difficulty);
+     if (isPoS && blockHeader.getNumber() == lastPoWBlockNumber && consensusContext.isPresent()) {
++      // QBFT can use a post-Merge EVM schedule. Its SNAP checkpoint is not a Merge transition.
++      if (consensusContext.get() instanceof BftContext bft
++          && bft.getValidatorProvider() instanceof ForkingValidatorProvider) {
++        return;
++      }
+       blockchain
+           .getTotalDifficultyByHash(blockHeader.getHash())
+           .ifPresent(consensusContext.get()::setIsPostMerge);

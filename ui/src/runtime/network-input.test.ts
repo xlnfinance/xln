@@ -25,6 +25,12 @@ test('network import never deploys contracts and rejects embedded RPC credential
   expect(() => networkInput({ ...draft, rpc: 'file:///tmp/rpc' })).toThrow();
 });
 
+test('an invitation cannot choose a different XLNC endpoint or send the testnet through the public service', () => {
+  expect(() => networkInput({ ...draft, chainId: '2050' })).toThrow('XLNC_RPC_PROFILE_MISMATCH');
+  expect(() => networkInput({ ...draft, chainId: '391337', rpc: 'https://xln.finance/rpc3' }))
+    .toThrow('XLNC_LOCAL_FULL_NODE_REQUIRED');
+});
+
 test('network proposals keep the React basename and all form values in the fragment except the private RPC', () => {
   for (const base of ['/', '/ui/', '/nested/wallet']) {
     const proposal = { ...draft, name: 'ethereum-testnet', chainId: '31337', rpc: 'http://127.0.0.1:20740/provider-key' };

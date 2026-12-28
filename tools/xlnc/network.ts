@@ -39,6 +39,8 @@ export type Network = Readonly<{
   blockPeriodSeconds: number;
   /** Validator 1. The next nodes follow; their peer ports are P2P_OFFSET higher. */
   rpcPort: number;
+  /** Only a fresh native devnet can use BONSAI and serve snapshots. */
+  nativeDevnet?: true;
 }>;
 export const XLNC: Network = {
   name: 'xlnc-local-devnet',
@@ -49,6 +51,23 @@ export const XLNC: Network = {
 };
 /** The same network with one-second blocks, for short tests. */
 export const XLNC_SMOKE: Network = { ...XLNC, name: 'xlnc-local-smoke', blockPeriodSeconds: 1 };
+
+export const nativeNetwork = (smoke = false): Network => ({
+  ...(smoke ? XLNC_SMOKE : XLNC),
+  nativeDevnet: true,
+});
+
+export function assertNativeNetwork(network: Network): void {
+  const profile = network.blockPeriodSeconds === 1 ? XLNC_SMOKE : XLNC;
+  if (
+    network.nativeDevnet !== true ||
+    network.name !== profile.name ||
+    network.chainId !== profile.chainId ||
+    network.validators !== profile.validators ||
+    network.blockPeriodSeconds !== profile.blockPeriodSeconds ||
+    network.rpcPort !== profile.rpcPort
+  ) throw new Error('XLNC_NATIVE_DEVNET_REQUIRED');
+}
 
 /** The observer owns the slot after the genesis authorities, so an authority that joins later skips it. */
 export const rpcPort = (network: Network, node: Node): number =>
@@ -131,18 +150,21 @@ export function validateGenesis(value: unknown, network: Network) {
   return { validators, deployer, extraData };
 }
 
-const networkIdentity = (genesis: string) =>
-  [QBFT_MODULE_SHA256, createHash('sha256').update(genesis).digest('hex')].join(' ');
+// The storage profile belongs to the original installation. Never infer it from the chain ID or period.
+const networkIdentity = (genesis: string, nativeDevnet: boolean) =>
+  [QBFT_MODULE_SHA256, createHash('sha256').update(genesis).digest('hex')].join(' ') +
+  (nativeDevnet ? ' native-devnet' : '');
 
-async function readIdentifiedGenesis(root: string): Promise<unknown> {
+async function readIdentifiedGenesis(root: string) {
   const raw = await Bun.file(join(root, 'network/genesis.json')).text();
   const expected = await Bun.file(join(root, 'network/identity')).text();
-  if (expected !== networkIdentity(raw)) throw new Error('XLNC_NETWORK_IDENTITY_MISMATCH');
-  return safeParse(raw);
+  const nativeDevnet = expected.endsWith(' native-devnet');
+  if (expected !== networkIdentity(raw, nativeDevnet)) throw new Error('XLNC_NETWORK_IDENTITY_MISMATCH');
+  return { genesis: safeParse(raw), nativeDevnet };
 }
 
 export async function readGenesis(root: string, network: Network = XLNC) {
-  return validateGenesis(await readIdentifiedGenesis(root), network);
+  return validateGenesis((await readIdentifiedGenesis(root)).genesis, network);
 }
 
 /**
@@ -150,7 +172,7 @@ export async function readGenesis(root: string, network: Network = XLNC) {
  * validator 1 already hold all of them, so a second settings file could only disagree with them.
  */
 export async function readNetwork(root: string): Promise<Network> {
-  const genesis = await readIdentifiedGenesis(root);
+  const { genesis, nativeDevnet } = await readIdentifiedGenesis(root);
   const config = isRecord(genesis) && isRecord(genesis['config']) ? genesis['config'] : {};
   const { chainId, qbft } = config;
   const period = isRecord(qbft) ? qbft['blockperiodseconds'] : undefined;
@@ -168,6 +190,11 @@ export async function readNetwork(root: string): Promise<Network> {
     rpcPort: port - P2P_OFFSET,
   };
   validateGenesis(genesis, network);
+  if (nativeDevnet) {
+    const native: Network = { ...network, rpcPort: port - P2P_OFFSET, nativeDevnet: true };
+    assertNativeNetwork(native);
+    return native;
+  }
   return network;
 }
 
@@ -219,6 +246,11 @@ export const nodeDir = (root: string, node: Node) =>
   join(root, node === OBSERVER ? 'observer' : `validator-${node + 1}`);
 
 export function fullNodeArgs(network: Network, root: string, node: Node): string[] {
+  if (network.nativeDevnet) {
+    assertNativeNetwork(network);
+    if (node !== OBSERVER && (!Number.isInteger(node) || node < 0 || node >= network.validators))
+      throw new Error('XLNC_NATIVE_VALIDATOR_INDEX');
+  }
   const data = nodeDir(root, node);
   return [
     `--data-path=${data}`,
@@ -228,10 +260,12 @@ export function fullNodeArgs(network: Network, root: string, node: Node): string
     '--sync-mode=FULL',
     // The only authority of a network has nobody to wait for.
     `--sync-min-peers=${network.validators === 1 ? 0 : 1}`,
-    '--data-storage-format=FOREST',
+    network.nativeDevnet ? '--data-storage-format=BONSAI' : '--data-storage-format=FOREST',
+    ...(network.nativeDevnet && node !== OBSERVER ? ['--snapsync-server-enabled=true'] : []),
     '--discovery-enabled=false',
     '--permissions-nodes-config-file-enabled',
     '--p2p-host=127.0.0.1',
+    ...(network.nativeDevnet ? ['--p2p-interface=127.0.0.1', '--nat-method=NONE'] : []),
     `--p2p-port=${p2pPort(network, node)}`,
     '--rpc-http-enabled',
     '--rpc-http-host=127.0.0.1',
@@ -334,8 +368,8 @@ async function configurePeers(root: string, network: Network) {
   if (addresses.length !== network.validators) throw new Error('XLNC_VALIDATOR_KEY_COUNT');
   const enodes: string[] = [];
   for (const [i, address] of addresses.entries()) enodes.push(await installValidator(network, root, address, i));
-  // Only XLNC itself measures how a sleeping device catches up (sync/catch-up.ts).
-  const observer = network === XLNC ? [await createNode(network, root, OBSERVER)] : [];
+  // A native devnet always admits its own observer, including at smoke timing.
+  const observer = network === XLNC || network.nativeDevnet ? [await createNode(network, root, OBSERVER)] : [];
   const allowed = [...enodes, ...observer];
   for (const [i, enode] of enodes.entries())
     await writePeers(root, i, enode, enodes.filter(peer => peer !== enode), allowed);
@@ -344,6 +378,7 @@ async function configurePeers(root: string, network: Network) {
 }
 
 export async function initializeNetwork(root: string, besu: string, network: Network) {
+  if (network.nativeDevnet) assertNativeNetwork(network);
   await mkdir(root, { recursive: true, mode: 0o700 });
   if (!(await lstat(root)).isDirectory() || (await readdir(root)).length) {
     throw new Error('XLNC_REQUIRES_FRESH_OUTPUT_DIRECTORY');
@@ -363,7 +398,7 @@ export async function initializeNetwork(root: string, besu: string, network: Net
   ]);
   const raw = await Bun.file(join(root, 'network/genesis.json')).text();
   const genesis = validateGenesis(safeParse(raw), network);
-  await writeNew(join(root, 'network/identity'), networkIdentity(raw));
+  await writeNew(join(root, 'network/identity'), networkIdentity(raw, network.nativeDevnet === true));
   const validators = await configurePeers(root, network);
   if (
     wallet.address !== genesis.deployer ||

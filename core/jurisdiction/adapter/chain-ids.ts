@@ -2,6 +2,8 @@ import type { JAdapterConfig } from './types';
 
 /** XLNC QBFT test network uses the production contract stack and explicit signing. */
 export const XLNC_CHAIN_ID = 391337;
+/** Reserved for the separate mainnet deployment. This id never grants test privileges. */
+export const XLNC_MAINNET_CHAIN_ID = 2050;
 /**
  * Chain ids of the networks that anybody starts with the same scripts (`bun run jurisdiction:new`).
  * The id is the one fact about a chain that every wallet, hub and signed record already holds, so it
@@ -9,7 +11,8 @@ export const XLNC_CHAIN_ID = 391337;
  */
 export const XLNC_NETWORK_IDS = { first: 3_913_370_000, last: 3_913_379_999 } as const;
 export const isXlncKindChainId = (chainId: number): boolean =>
-  chainId === XLNC_CHAIN_ID || (chainId >= XLNC_NETWORK_IDS.first && chainId <= XLNC_NETWORK_IDS.last);
+  chainId === XLNC_CHAIN_ID || chainId === XLNC_MAINNET_CHAIN_ID ||
+  (chainId >= XLNC_NETWORK_IDS.first && chainId <= XLNC_NETWORK_IDS.last);
 /**
  * Constitutional block gas limit. The XLNC client rejects every header that carries another value
  * (ops/xlnc/client/consensus.patch); the growth rule is in docs/xlnc-soft-mainnet.md.
@@ -41,7 +44,7 @@ export const TRANSACTION_GAS_CAPS: ReadonlyMap<number, bigint> = new Map([
   // Tempo mainnet and Moderato (TIP-1010): https://tips.sh/1010
   [4217, TEMPO_GAS_CAP],
   [42431, TEMPO_GAS_CAP],
-  // XLNC has no separate rule: one transaction may fill the genesis block limit (tools/xlnc/network.ts).
+  // The isolated fixed-limit client is pinned. Mainnet follows the latest block after each gas vote.
   [XLNC_CHAIN_ID, BigInt(XLNC_GAS_LIMIT)],
 ]);
 
@@ -126,7 +129,7 @@ export const gasLimitWithinCap = (
 /** Local EVM chains where development-only contract methods are allowed. */
 export const DEV_CHAIN_IDS = new Set<number>([31337, 31338]);
 
-/** Chains whose assets carry no value: local development, XLNC and public testnets (Sepolia, Base Sepolia, TRON Nile, Tempo Moderato). */
+/** Chains whose assets carry no value: local development, XLNC testnet and public testnets (Sepolia, Base Sepolia, TRON Nile, Tempo Moderato). */
 export const VALUELESS_CHAIN_IDS = new Set<number>([...DEV_CHAIN_IDS, XLNC_CHAIN_ID, 11155111, 84532, 3448148188, 42431]);
 
 const LOOPBACK_RPC_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);

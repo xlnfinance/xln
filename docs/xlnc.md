@@ -9,52 +9,105 @@ settlement proofs and risks. Buying one class never silently buys a basket.
 network, production update channel or authority to use real funds. The [four-process lab](xlnc-soft-mainnet.md)
 still uses its original fixed-limit binary. Never mix the two builds or genesis files.
 
-## Opening XLN in the wallet
+## Become a full node
 
-The list of networks names XLN and says "Not open yet". On 24 December 2026 the running test network answered with
-chain 391337, a 30-second block and an older build of our contracts. To open it:
+There are two separate profiles. A public release still requires acceptance, a new signed deployment and a
+published installation. Do not use the test genesis, RPC endpoints, contracts or balances for chain 2050.
+No mainnet validator set, supply, wallet or deposit address is distributed here.
 
-1. Deploy the contracts of the release being served. They need a new genesis or a new deployer nonce, because
-   `tools/xlnc/deploy.ts` runs once per network.
-2. Register the tokens and fund the hubs and the market maker. Test minting exists only on chains 31337 and 31338.
-3. Put the contracts, `entityRegistryDeploymentBlock`, `tokens` and `tokenRegistry` into the `xln` entry of
-   `jurisdictions/jurisdictions.json`.
-4. Give the server the address of a node: `ANVIL_RPC3=http://127.0.0.1:19451`. A start that resets the testnet checks
-   the chain number and the contract code, then marks the entry active. It never resets or deploys to this chain.
-   A start that keeps its state does not open XLN: with the address and a pending entry it stops with `JURISDICTIONS_STALLED`.
-5. Decide how browser wallets reach it, as described next. Until then only a wallet beside its own node can join.
+| Profile | Chain | Client | Source of the starting point |
+| --- | --- | --- | --- |
+| XLNC preparation | 2050 | Contract-governed QBFT | The public site's daily root plus the separately installed genesis and contract pins |
+| Isolated rehearsal | 391337 | Fixed QBFT | Three of four private loopback authorities |
 
-### What a browser wallet needs
+**Full desktop.** A configured installation starts an observer with the app and stops its own child at exit.
+This is a non-voting full node. Neither the observer nor the app creates a chain or a validator.
+Web and extension access to an active deployment uses only the site's RPC at
+`https://xln.finance/rpc3`. They trust the site for RPC availability. A full desktop uses only
+`http://127.0.0.1:19455` and waits for readiness. The native mobile shell has no bundled Besu process.
+It requires a separate native integration before supporting this profile. No switch to a remote node
+is permitted in a full app. A restored wallet keeps its payment and history checks.
 
-`createJAdapter` accepts chain 391337 only at `http://127.0.0.1:19451` to `19455` and refuses everything else with
-`XLNC_LOCAL_FULL_NODE_REQUIRED`. The [lab document](xlnc-soft-mainnet.md#full-node-at-the-user) gives the reason: the wallet
-must not take the word of a remote server for the state of the chain. A page on the site gets `/rpc3`, so it is refused.
+**Manual start.** Install JDK 21.0.11 and the specific XLNC build from the corresponding client profile.
+Set `JAVA_HOME` and `XLNC_BESU_BIN`. The launcher checks the QBFT and patched SNAP module digests. After receiving an
+approved installation, run this in the XLN source directory with the desktop wallet closed.
 
-The address is not the only obstacle. `jurisdictionHeaderHash` checks that enough validators signed a block, but it takes
-the list of validators from that same block, and no caller passes a list of its own. A local full node enforces the
-membership. A remote server could sign a false chain with four keys of its own, and the check would pass.
+```sh
+bun run xlnc:node "$HOME/.xln/xlnc"
+```
 
-| Way | What a person trusts | Work |
-| --- | --- | --- |
-| Known validators through `/rpc3` (recommended) | Three of the four named validators | Items 1 to 5 below |
-| A node on the person's computer | Their own computer | An installer for the node and a permitted link from the page to it. Phones stay out |
-| The site's word, as on the other simulated networks | The operator of the site | Remove the refusal. Fit for test money only |
+The argument defaults to `$XLNC_HOME`, then `~/.xln/xlnc`. The installed directory must include
+`network/genesis.json` and `network/observer.json`. The latter pins the numeric chain ID, SHA-256 of the
+exact genesis file (`genesisFileSha256`, lowercase hex), block zero (`genesisHash`), `entityRegistry`,
+`depository`, `entityRegistryDeploymentBlock` and an allowed `peers` array of enode addresses.
+Peers must serve SNAP data and admit this node. Never copy the operator's directory or a signer key.
+The process creates only its own peer identity and data. Wait for `XLNC_OBSERVER_READY`. Use Ctrl-C
+for a clean shutdown. Keep the observer database for the next start. Leave a mismatched directory
+untouched and resolve the conflicting pins before proceeding.
 
-For the recommended way:
+**Trust and data.** The source is exactly `https://xln.finance/.well-known/xln/jurisdictions.json`.
+The site attests a single root over the ordered deployments, their block commitments, UTC time and
+previous root. A digest alone does not authenticate the site. TLS and separately installed release pins
+are required. A consumer rejects tampering, future times, roots older than 36 hours and wrong deployment
+identities. The observer records its last accepted root after sync. Adjacent days must link, a longer gap
+requires a fresh observation from the trusted site. [Service installation](deployment/ops-runbook.md#daily-jurisdiction-root-on-xlnfinance).
+Native TRON entries identify an RPC-confirmed block, with no EVM state root claim.
 
-1. Name the validators of the chain in its entry, and pass that list to every header check in place of the list in the block.
-   This adds a field to the file that wallets read. A wrong or missing list must refuse the network.
-2. Decide how the list changes. The running network has four fixed validators. The contract-governed build changes them
-   by vote and leaves the list out of its blocks, so a wallet must follow each change from a block it already trusts.
-3. List every read of the wallet on this chain. Reserves, debts, nonces and boards have proofs against a block.
-   A plain `eth_call` has none: prove it or show it as unverified.
-4. Show the age of the last verified block. Signatures prove a block, not that the server has shown the newest one. Decide
-   from which age new operations wait. The block period is 30 seconds.
-5. Accept `/rpc3` for this chain only when 1 to 4 hold, in the wallet and in both engines where they check the same thing.
-   Test a false validator list, too few signatures, a withheld head and a proof for another block.
+**What downloads.** The observer uses Besu SNAP sync, BONSAI storage and a bounded history.
+The daily file identifies a checkpoint whose hash and state root must match before readiness.
+SNAP retains pre-checkpoint headers for QBFT and skips historical bodies during snapshot sync. The actual world state comes from peers. Contract code and
+storage alone are insufficient to execute new blocks. The EVM also needs accounts, balances, nonces
+and authenticated state. Besu requires its recent QBFT header window and at least one epoch (30,000 blocks)
+as a pruning horizon. This is a retention limit for ongoing operation, not a request to download that
+many historical blocks. A very short network can catch up directly via block propagation.
+A new wallet may need the original registry creation receipt. For 2050, an explicitly missing local
+deployment block can be checked against the trusted site and its receipt proof. Missing wallet history,
+unverified committee changes and conflicting headers must keep operations waiting.
 
-The owner decides which way is allowed. The first changes the rule "the device's own full node" to "blocks signed by known
-validators". It does not re-execute transactions, so three dishonest validators could show a false state.
+### Mainnet parameters for review
+
+Run `bun run xlnc:genesis path/to/genesis.json` for offline review. This does not sign, deploy or approve
+a release. Chain 2050 starts at 10,000,000 gas per block with a target of 5,000,000 and a 30-second minimum
+period. Keep the existing vote every 525,600 blocks with at most 5% per vote and 5,760 blocks of notice.
+Recommend zero increase in year one, then at most 5% a year subject to device measurements. Two maximum
+votes would compound to 10.25% per nominal year. Annual guidance does not alter consensus.
+
+The proposed genesis format follows the one-authority ceremony in `governance/solo.ts`. Its governance
+transition is a review assumption. The supply, roles, exact genesis, deployment sequence, signed artifacts,
+peer admission, contract-mode validator history and independent replay require separate acceptance.
+No instruction here replaces those decisions. The following rehearsal uses a different chain.
+
+**Unsigned deployment plan.** Supply the public operator address and the proposed ABI-encoded
+Foundation board as a 0x-prefixed hex file. The board design and deployment account require their
+own approval. The planner checks the encoding length. Only a rehearsal can check the board rules.
+
+```sh
+bun run xlnc:plan genesis.json "$OPERATOR_ADDRESS" board.hex > proposed-plan.json
+```
+
+The output contains nine linked CREATE payloads and one registry binding. The first four creations
+must be confirmed before block 4. Stop unless all receipts, code, active committee and gas rules
+match before proceeding to the rest of the stack. This file contains no usable signatures or gas
+estimates. It cannot authorize launch. The ordinary lab deployer uses a different creation order.
+
+### Isolated deployment rehearsal
+
+Build the pinned fixed-limit lab client, then use an empty private directory and free ports
+19451–19455 and 29451–29455. Do not point these commands at an operating network.
+
+```sh
+lab=$(mktemp -d)
+bun run jurisdiction native "$lab" --smoke
+bun run jurisdiction native-show "$lab"
+bun run xlnc:node "$lab"
+# After stopping the observer
+bun run jurisdiction native-stop "$lab"
+bun run jurisdiction native-start "$lab"
+```
+
+Omit `--smoke` to use 30-second blocks. The rehearsal creates four local authorities, deploys the
+eight-contract stack, checks the binding and writes the deployment evidence. These test keys and
+test balances have no role in a public installation.
 
 ## Two markets and one committee
 

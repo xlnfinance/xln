@@ -36,6 +36,24 @@ function walletEntryPath(loginLaunch) {
 	return loginLaunch ? null : '/ui/';
 }
 
+// Only data comes from XLNC_HOME. Never run code from a network directory.
+function fullNodePlan({ root, packaged, home, directory }) {
+	const data = directory || path.join(home, '.xln', 'xlnc');
+	const isFile = file => fs.lstatSync(file, { throwIfNoEntry: false })?.isFile();
+	if (!path.isAbsolute(data) || !['observer.json', 'identity'].some(file => isFile(path.join(data, 'network', file)))) {
+		return { status: directory ? 'invalid-directory' : 'unconfigured' };
+	}
+	const daemon = path.join(root, 'daemon');
+	const entry = packaged ? path.join(daemon, 'full-node.js') : path.join(root, 'tools/xlnc/full-node.ts');
+	const bun = packaged ? path.join(daemon, process.platform === 'win32' ? 'bun.exe' : 'bun') : 'bun';
+	if (!isFile(entry) || (packaged && !isFile(bun))) return { status: 'missing-runtime' };
+	return { status: 'starting', bun, args: ['--no-env-file', entry, data], data };
+}
+
+function isObserverReady(line) {
+	return /^XLNC_OBSERVER_READY:[0-9]+$/.test(line);
+}
+
 // Cmd-Q, the Dock and the tray can all request quit while the dialog is up.
 // A late "Keep running" must never block an OS shutdown.
 class QuitGuard {
@@ -54,4 +72,4 @@ class QuitGuard {
 	}
 }
 
-module.exports = { readDesktopPrefs, writeDesktopPrefs, listenForWallet, walletEntryPath, QuitGuard };
+module.exports = { readDesktopPrefs, writeDesktopPrefs, listenForWallet, walletEntryPath, fullNodePlan, isObserverReady, QuitGuard };

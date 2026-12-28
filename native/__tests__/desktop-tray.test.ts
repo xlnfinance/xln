@@ -1,16 +1,21 @@
 import { expect, test } from 'bun:test';
 import { createRequire } from 'node:module';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { browserRelayTransport } from '../../core/node/network/p2p/p2p-endpoints';
 
-const { listenForWallet, readDesktopPrefs, walletEntryPath, QuitGuard } = createRequire(import.meta.url)('../desktop/profile.cjs') as {
+const {
+	listenForWallet, readDesktopPrefs, walletEntryPath, fullNodePlan, isObserverReady, QuitGuard,
+} = createRequire(import.meta.url)('../desktop/profile.cjs') as {
 	QuitGuard: new () => { quitting: boolean; request(): boolean; respond(response: number): boolean };
 	listenForWallet: (server: Server, file: string) => Promise<string>;
 	readDesktopPrefs: (file: string) => Record<string, unknown>;
 	walletEntryPath: (loginLaunch: boolean) => string | null;
+	fullNodePlan: (options: { root: string; packaged: boolean; home: string; directory?: string }) =>
+		{ status: string; bun?: string; args?: string[]; data?: string };
+	isObserverReady: (line: string) => boolean;
 };
 
 const { trayStatus, unreadUpdate } = createRequire(import.meta.url)('../desktop/tray.cjs') as {
@@ -60,6 +65,47 @@ test('quit needs one explicit confirmation, cancel preserves the wallet, OS shut
 test('login creates no renderer, and opening the wallet requires the manual gate', () => {
 	expect(walletEntryPath(true)).toBeNull();
 	expect(walletEntryPath(false)).toBe('/ui/');
+});
+
+test('desktop launches only the app entrypoint with a configured XLNC profile', () => {
+	const home = mkdtempSync(join(tmpdir(), 'xln-node-'));
+	try {
+		const root = join(home, 'Wallet app');
+		const dev = { root, home, packaged: false };
+		const installed = { ...dev, packaged: true };
+		const data = join(home, '.xln', 'xlnc');
+		const custom = join(home, 'Observer profile');
+		const source = join(root, 'tools', 'xlnc', 'full-node.ts');
+		const bun = join(root, 'daemon', process.platform === 'win32' ? 'bun.exe' : 'bun');
+		const entry = join(root, 'daemon', 'full-node.js');
+		for (const dir of [join(root, 'tools', 'xlnc'), join(root, 'daemon'), join(data, 'network'), join(custom, 'network')]) {
+			mkdirSync(dir, { recursive: true });
+		}
+		writeFileSync(source, '');
+		expect(fullNodePlan(dev)).toEqual({ status: 'unconfigured' });
+		writeFileSync(join(data, 'network', 'identity'), 'test');
+		expect(fullNodePlan(dev)).toEqual({ status: 'starting', bun: 'bun', args: ['--no-env-file', source, data], data });
+		expect(fullNodePlan({ ...dev, directory: custom }).status).toBe('invalid-directory');
+		expect(fullNodePlan({ ...dev, directory: 'relative' }).status).toBe('invalid-directory');
+		writeFileSync(join(custom, 'network', 'observer.json'), '{}');
+		writeFileSync(join(custom, 'full-node.js'), '');
+		expect(fullNodePlan({ ...installed, directory: custom })).toEqual({ status: 'missing-runtime' });
+		writeFileSync(entry, '');
+		expect(fullNodePlan(installed)).toEqual({ status: 'missing-runtime' });
+		writeFileSync(bun, '');
+		expect(fullNodePlan({ ...installed, directory: custom })).toEqual({
+			status: 'starting', bun, args: ['--no-env-file', entry, custom], data: custom,
+		});
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test('a spawned process alone does not signal observer readiness', () => {
+	expect(isObserverReady('XLNC_OBSERVER_READY:42')).toBe(true);
+	for (const line of ['XLNC_OBSERVER_READY:', 'XLNC_OBSERVER_READY:-1', 'log XLNC_OBSERVER_READY:42', 'XLNC_OBSERVER_READY:42?']) {
+		expect(isObserverReady(line)).toBe(false);
+	}
 });
 
 test('the wallet keeps its storage origin across launches and never changes it on contention', async () => {

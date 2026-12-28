@@ -4,6 +4,14 @@ import { buildJAdapterConfigFromJurisdiction } from '../../../jurisdiction/adapt
 import { BrowserVMEthersProvider } from '../../../jurisdiction/adapter/browservm/browservm-ethers-provider';
 import { requireJurisdictionChainId } from '../../../jurisdiction/machine/jurisdiction-stack';
 import type { JurisdictionConfig } from '../../../entity/types';
+import { XLN_EXTENSION_ORIGIN, XLN_MOBILE_ORIGIN } from '../../../support/site-origin';
+import {
+  DEV_CHAIN_IDS, VALUELESS_CHAIN_IDS, XLNC_CHAIN_ID, XLNC_MAINNET_CHAIN_ID, isXlncKindChainId,
+} from '../../../jurisdiction/adapter/chain-ids';
+import {
+  XLNC_OBSERVER_RPC, XLNC_PUBLIC_RPC, requireXlncRpc, xlncCatalogRpc, xlncRpcForPage,
+} from '../../../jurisdiction/adapter/kernel/xlnc-rpc';
+import { assertRpcChainIdRaw } from '../../../jurisdiction/adapter/rpc/rpc-network';
 
 const jurisdiction = (chainId: number | undefined): JurisdictionConfig => ({
   name: 'Chain identity test',
@@ -14,6 +22,44 @@ const jurisdiction = (chainId: number | undefined): JurisdictionConfig => ({
 });
 
 describe('jurisdiction chain identity', () => {
+  test('XLNC mainnet has its own chain identity and no test privileges', () => {
+    expect(XLNC_MAINNET_CHAIN_ID).toBe(2050);
+    expect(XLNC_CHAIN_ID).toBe(391337);
+    expect(isXlncKindChainId(XLNC_MAINNET_CHAIN_ID)).toBe(true);
+    expect(DEV_CHAIN_IDS.has(XLNC_MAINNET_CHAIN_ID)).toBe(false);
+    expect(VALUELESS_CHAIN_IDS.has(XLNC_MAINNET_CHAIN_ID)).toBe(false);
+    expect(VALUELESS_CHAIN_IDS.has(XLNC_CHAIN_ID)).toBe(true);
+    expect(assertRpcChainIdRaw('0x802', XLNC_MAINNET_CHAIN_ID)).toBe(2050);
+    expect(() => assertRpcChainIdRaw('0x' + XLNC_CHAIN_ID.toString(16), XLNC_MAINNET_CHAIN_ID)).toThrow('chainId mismatch');
+    expect(() => assertRpcChainIdRaw('0x802', XLNC_CHAIN_ID)).toThrow('chainId mismatch');
+  });
+
+  test('only the published web origin and extension use the public XLNC endpoint', () => {
+    const site = 'https://xln.finance';
+    const web = { origin: site, site, extension: false, desktop: false, native: false };
+    const extension = { ...web, origin: XLN_EXTENSION_ORIGIN, extension: true };
+    expect(xlncRpcForPage(web)).toBe('https://xln.finance/rpc3');
+    expect(xlncRpcForPage(extension)).toBe(XLNC_PUBLIC_RPC);
+    expect(xlncRpcForPage({ ...web, origin: 'https://other.example' })).toBeUndefined();
+    expect(xlncRpcForPage({ ...extension, site: 'https://other.example' })).toBeUndefined();
+    expect(xlncRpcForPage({ ...extension, extension: false })).toBeUndefined();
+    expect(xlncRpcForPage({ ...web, extension: true })).toBeUndefined();
+    for (const page of [null, { ...web, desktop: true }, { ...web, native: true }, { ...web, origin: XLN_MOBILE_ORIGIN }]) {
+      expect(xlncRpcForPage(page)).toBe('http://127.0.0.1:19455');
+      expect(xlncCatalogRpc('/rpc3', xlncRpcForPage(page))).toBe(XLNC_OBSERVER_RPC);
+    }
+    for (const endpoint of [XLNC_PUBLIC_RPC, XLNC_OBSERVER_RPC] as const) {
+      expect(requireXlncRpc(endpoint, endpoint)).toBe(endpoint);
+      expect(requireXlncRpc(endpoint + '/', endpoint)).toBe(endpoint);
+      for (const suffix of ['//', '?query', '#fragment', '/other']) {
+        expect(() => requireXlncRpc(endpoint + suffix, endpoint)).toThrow('XLNC_RPC_PROFILE_MISMATCH');
+      }
+    }
+    expect(() => requireXlncRpc(XLNC_PUBLIC_RPC, XLNC_OBSERVER_RPC)).toThrow('XLNC_RPC_PROFILE_MISMATCH');
+    expect(() => requireXlncRpc(XLNC_OBSERVER_RPC, XLNC_PUBLIC_RPC)).toThrow('XLNC_RPC_PROFILE_MISMATCH');
+    expect(() => requireXlncRpc('http://127.0.0.1:19451', XLNC_OBSERVER_RPC)).toThrow('XLNC_RPC_PROFILE_MISMATCH');
+  });
+
   test('accepts only exact positive safe integers', () => {
     expect(requireJurisdictionChainId(31337)).toBe(31337);
     expect(() => requireJurisdictionChainId(undefined)).toThrow(

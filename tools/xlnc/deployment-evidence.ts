@@ -89,9 +89,10 @@ async function readReceipts(providers: Providers, first: number, height: number,
       receipts.push({ hash, blockNumber: number, gasUsed: receipt.gasUsed.toString(), address, codeHash });
     }
   }
-  // Seven CREATEs, then EntityRegistry.bindShareDepository (verified against chain state).
-  if (receipts.length !== 8 || receipts.slice(0, 7).some(r => r.address === null) || receipts[7]?.address !== null)
-    throw new Error('XLNC_DEPLOYMENT_EXPECTS_SEVEN_CONTRACTS_AND_BINDING');
+  // Every deployment must be present, followed by exactly one registry binding.
+  const count = creationOrder.length;
+  if (receipts.length !== count + 1 || receipts.slice(0, count).some(r => !r.address) || receipts[count]?.address !== null)
+    throw new Error('XLNC_DEPLOYMENT_SEQUENCE_INVALID');
   return receipts;
 }
 
@@ -99,6 +100,7 @@ async function readReceipts(providers: Providers, first: number, height: number,
 const creationOrder = [
   'account',
   'hankoVerifier',
+  'entityRegistryOps',
   'entityRegistry',
   'clauseEvaluator',
   'depositoryOps',
@@ -119,7 +121,7 @@ export async function readDeploymentEvidence(
     chainId,
     deployer,
     foundationRecipient: deployer,
-    entityRegistryDeploymentBlock: deploymentReceipts[2]?.blockNumber,
+    entityRegistryDeploymentBlock: deploymentReceipts[creationOrder.indexOf('entityRegistry')]?.blockNumber,
     contracts: Object.fromEntries(creationOrder.map((name, i) => [name, deploymentReceipts[i]?.address])),
     evmContracts: Object.fromEntries(
       creationOrder.map((name, i) => {
@@ -128,7 +130,7 @@ export async function readDeploymentEvidence(
       }),
     ),
   });
-  const binding = deploymentReceipts[7];
+  const binding = deploymentReceipts[creationOrder.length];
   const call = binding && (await providers[0].getTransaction(binding.hash));
   const expected = EntityRegistry__factory.createInterface().encodeFunctionData('bindShareDepository', [
     stack.contracts.depository,
@@ -137,7 +139,7 @@ export async function readDeploymentEvidence(
     !call ||
     call.from !== deployer ||
     call.to !== stack.contracts.entityRegistry ||
-    call.nonce !== 7 ||
+    call.nonce !== creationOrder.length ||
     call.data !== expected ||
     call.value !== 0n ||
     call.chainId !== BigInt(chainId)

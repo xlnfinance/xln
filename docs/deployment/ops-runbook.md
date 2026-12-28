@@ -116,6 +116,35 @@ returning to the current artifact. Preserve process owners and stores throughout
 records the exact candidate, first failed comparison and its complete explanation.
 This is not a backend rollback procedure or authorization for mainnet activation.
 
+## Daily jurisdiction root on xln.finance
+
+Clients fetch [one manifest](https://xln.finance/.well-known/xln/jurisdictions.json) over HTTPS.
+Use the exact URL, refuse redirects and validate the manifest, freshness and local network pins before use.
+A missing or stale observation cannot authorize a checkpoint. The catalog remains private on disk.
+
+The publisher reads the orchestrator's enriched `/var/lib/xln/rdb/core/prod-mesh/jurisdictions.json`.
+Relative RPC paths use `http://127.0.0.1:8080`. Keep the single public file in
+`/var/lib/xln-daily-root/jurisdictions.json` across releases. Each successful run carries its root forward.
+The [nginx wallet include](../../scripts/deployment/nginx-wallet.conf) serves that exact file on xln.finance.
+The directory and unfinished outputs are unavailable over HTTP.
+
+On an authorized release with the wallet include in place, install as root on the testnet host.
+
+```sh
+cd /root/xln
+systemctl link /root/xln/scripts/operations/xln-daily-root.service
+systemctl enable --now /root/xln/scripts/operations/xln-daily-root.timer
+systemctl start xln-daily-root.service
+nginx -t && systemctl reload nginx
+curl -fsS https://xln.finance/.well-known/xln/jurisdictions.json | cmp - /var/lib/xln-daily-root/jurisdictions.json
+```
+
+The timer checks at startup and at 00:05 UTC daily, catching up missed runs. Today's valid file skips RPC collection.
+A failed refresh keeps the previous file and retries after 15 minutes. Inspect `journalctl -u xln-daily-root`.
+After unit changes run `systemctl daemon-reload` and restart the timer.
+To pause publication use `systemctl disable --now xln-daily-root.timer` followed by
+`systemctl stop xln-daily-root.service`. Keep the last manifest for the next run.
+
 ## Hourly walk through the hosted wallet
 
 Every hour the testnet server opens the hosted wallet as a new person does: registration, test money, a

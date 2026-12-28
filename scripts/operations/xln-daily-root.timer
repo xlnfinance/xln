@@ -1,0 +1,11 @@
+[Unit]
+Description=Check the jurisdiction root on startup and publish once per UTC day
+
+[Timer]
+OnActiveSec=90s
+OnCalendar=*-*-* 00:05:00 UTC
+Persistent=true
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

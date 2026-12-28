@@ -20,11 +20,14 @@ import type { Providers } from './deployment-evidence';
 import { deployOnce, genesisProviders, jurisdictionsFile, rpcUrl } from './deploy';
 import {
   addValidatorNode,
+  assertNativeNetwork,
   CHAIN_ID,
   enodeSigner,
   initializeNetwork,
   localRpc,
+  nativeNetwork,
   nodeDir,
+  OBSERVER,
   p2pPort,
   readEnode,
   readLocalSigner,
@@ -40,6 +43,8 @@ import { fields, quantity, requireFact } from './sync/catch-up-proof';
 import { rpcReady } from './sync/local-nodes';
 
 const USAGE = `bun run jurisdiction:new <name> --chain-id N [--validators 4] [--block-seconds 30] [--currency XLN] [--port N]
+bun run jurisdiction native <fresh-dir> [--smoke]
+bun run jurisdiction <native-start|native-stop|native-show> <dir>
 bun run jurisdiction <start|stop|show|add-authority|test-tokens> <name>
 bun run jurisdiction fund <name> <entityId> <USDC> [--account <hubId>]
 bun run jurisdiction fund <name> <address> <coins>
@@ -240,8 +245,11 @@ async function create(name: string, flags: Record<string, string | undefined>): 
   const taken = await takenNetworks();
   assertFree(name, chainId, taken);
   const network: Network = { ...draft, rpcPort: await choosePort(draft, asked, taken) };
-  const root = rootOf(name);
+  return createNetwork(rootOf(name), besu, network, currency);
+}
 
+async function createNetwork(root: string, besu: string, network: Network, currency: string): Promise<void> {
+  const { name, chainId } = network;
   await initializeNetwork(root, besu, network);
   say(`${name}: keys of ${network.validators} authorities and the genesis are in ${root}`);
   const providers = genesisProviders(network);
@@ -265,6 +273,26 @@ async function create(name: string, flags: Record<string, string | undefined>): 
     providers.forEach(provider => provider.destroy());
   }
   await show(network, root);
+}
+
+/** A native installation owns a fresh directory and the fixed loopback ports, never a configured network. */
+async function nativeCommand(action: string, root: string, smoke: boolean): Promise<void> {
+  const create = action === 'native';
+  if (create && existsSync(root)) requireFact(!(await readdir(root)).length, 'REQUIRES_FRESH_OUTPUT_DIRECTORY');
+  const network = create ? nativeNetwork(smoke) : await readNetwork(root);
+  assertNativeNetwork(network);
+  if (!create) {
+    requireFact((await validatorNodes(root)).length === network.validators, 'NATIVE_VALIDATOR_COUNT');
+    if (action === 'native-show') return show(network, root);
+    if (action === 'native-stop') return stop(network, root);
+  }
+  const besu = process.env['XLNC_BESU_BIN'];
+  requireFact(besu && process.env['JAVA_HOME'], TOOLS);
+  requireFact(await portsFree(network), 'NATIVE_VALIDATOR_PORT_TAKEN');
+  if (!create) return start(network, root);
+  for (const port of [rpcPort(network, OBSERVER), p2pPort(network, OBSERVER)])
+    requireFact(await portFree(port), `NATIVE_OBSERVER_PORT_TAKEN: ${port}`);
+  return createNetwork(root, besu, network, 'XLN');
 }
 
 /** One more authority: its key is made here, the present ones admit its node and then vote for it. */
@@ -343,10 +371,19 @@ async function main(): Promise<void> {
   const text = { type: 'string' } as const;
   const { values, positionals } = parseArgs({
     allowPositionals: true,
-    options: { account: text, 'chain-id': text, validators: text, 'block-seconds': text, currency: text, port: text },
+    options: {
+      account: text, 'chain-id': text, validators: text, 'block-seconds': text, currency: text, port: text,
+      smoke: { type: 'boolean' },
+    },
   });
   const [action, name, extra, amount, rest] = positionals;
-  const { account, ...creation } = values;
+  const { account, smoke, ...creation } = values;
+  if (smoke !== undefined && action !== 'native') throw new Error(USAGE);
+  if (action === 'native' || action === 'native-start' || action === 'native-stop' || action === 'native-show') {
+    if (!name?.trim() || extra !== undefined || account !== undefined || Object.keys(creation).length)
+      throw new Error(USAGE);
+    return nativeCommand(action, resolve(name), smoke === true);
+  }
   if (action === 'new' && extra === undefined && account === undefined) return create(networkName(name), creation);
   const fund = action === 'fund';
   const run = fund

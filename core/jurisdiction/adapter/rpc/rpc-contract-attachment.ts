@@ -14,6 +14,7 @@ import { parseReceiptQuantity } from '../../machine/receipt-codec';
 import { EVEN_HEX_RE, getJsonRpcBatchSender, type RpcBatchRequest, type RpcBatchResponse } from '../rpc-utils';
 import { RpcAnswerError, RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
 import { assertRpcChainIdRaw } from './rpc-network';
+import { deploymentReceipts } from './xlnc-deployment-receipt';
 
 export const readRpcReplicaAddresses = (config: JAdapterConfig): JAdapterAddresses => {
   const replica = config.fromReplica;
@@ -56,6 +57,7 @@ const verifyEntityRegistryDeploymentReceipts = (
 };
 
 const assertEntityRegistryDeploymentOrigin = async (
+  config: JAdapterConfig,
   provider: ethers.JsonRpcProvider,
   address: string,
   deploymentBlock: number,
@@ -76,7 +78,8 @@ const assertEntityRegistryDeploymentOrigin = async (
       { cause: error },
     );
   }
-  verifyEntityRegistryDeploymentReceipts(receipts, address, deploymentBlock);
+  const origin = await deploymentReceipts(config, receipts, address, deploymentBlock);
+  verifyEntityRegistryDeploymentReceipts(origin, address, deploymentBlock);
 };
 
 type AttachmentOptions = Readonly<{
@@ -157,7 +160,8 @@ const attachRpcReplicaContractsBatched = async (
   if (!receiptsItem || !Object.hasOwn(receiptsItem, 'result')) {
     throw new RpcTransportUnavailableError(`RPC_ENTITY_REGISTRY_DEPLOYMENT_ORIGIN_UNAVAILABLE:${deploymentBlock}`);
   }
-  verifyEntityRegistryDeploymentReceipts(receiptsItem.result, addresses.entityRegistry, deploymentBlock);
+  const origin = await deploymentReceipts(config, receiptsItem.result, addresses.entityRegistry, deploymentBlock);
+  verifyEntityRegistryDeploymentReceipts(origin, addresses.entityRegistry, deploymentBlock);
   const linkedRaw = requireBatchResult(responses, 7, 'depository.entityRegistry');
   const reverseRaw = requireBatchResult(responses, 8, 'entityRegistry.shareDepository');
   if (
@@ -221,6 +225,7 @@ export const attachRpcReplicaContracts = async (
         settleOutcome(provider.getCode(addresses.clauseEvaluator)),
       ]),
       settleOutcome(assertEntityRegistryDeploymentOrigin(
+        config,
         provider,
         addresses.entityRegistry,
         state.entityRegistryDeploymentBlock,

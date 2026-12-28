@@ -1,4 +1,6 @@
 import { siteOrigin } from '@xln/core/support/site-origin';
+import { XLNC_MAINNET_CHAIN_ID } from '@xln/core/jurisdiction/adapter/chain-ids';
+import { requireXlncObserverReady, xlncWalletRpc } from '@xln/core/jurisdiction/adapter/kernel/xlnc-rpc';
 import { isRecord } from '@xln/core/support/boundary-guards';
 import { isAddress } from 'ethers';
 import type { RuntimeReplica, TowerReceiptV1, XLNModule } from '@xln/core/node/api/public/runtime-module';
@@ -83,7 +85,7 @@ function watchedEntities(env: RuntimeReplica, seed: string): LastResortEntityCon
     if (!jurisdiction) throw new Error(`PROTECTION_JURISDICTION_MISSING:${name}`);
     const chainId = jurisdiction.chainId;
     const depositoryAddress = jurisdiction.contracts?.depository;
-    const rpc = jurisdiction.rpcs?.[0];
+    const rpc = chainId === XLNC_MAINNET_CHAIN_ID ? xlncWalletRpc() : jurisdiction.rpcs?.[0];
     if (!chainId || !Number.isSafeInteger(chainId) || !depositoryAddress || !isAddress(depositoryAddress) || !rpc) {
       throw new Error(`PROTECTION_JURISDICTION_INVALID:${name}`);
     }
@@ -309,6 +311,12 @@ export async function appointProtection(
   await Promise.all(base.map(async entity => {
     try {
       const resolved = await withTowerDeadline(signal, async nodeSignal => {
+        if (entity.chainId === XLNC_MAINNET_CHAIN_ID) {
+          await requireXlncObserverReady();
+          const name = entity.entityState.config.jurisdiction?.name;
+          if (!name || env.infrastructure?.liveJAdapters?.get(name)?.chainId !== entity.chainId)
+            throw new Error('XLNC_OBSERVER_NOT_READY');
+        }
         const response = await fetch(entity.rpcUrl, {
           method: 'POST', signal: nodeSignal, headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ jsonrpc: '2.0', method: 'eth_chainId', params: [], id: 1 }),

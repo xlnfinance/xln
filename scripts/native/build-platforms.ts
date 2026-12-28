@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildIosRuntime } from './build-ios-runtime';
-import { copyDesktopDaemon } from './desktop-daemon';
+import { copyDesktopDaemon, copyDesktopFullNode } from './desktop-daemon';
 import { packExtension, packForStore, PUBLIC_SITE, zipExtension } from './extension';
 import { assertCheckEnvironment } from '../../tools/checks/check-environment';
 import { runtimeDigest } from '../../ui/tools/offline-copy';
@@ -749,6 +749,7 @@ function copyDesktopResources(resourcesApp: string, local: boolean): void {
 	});
 	cpSync(UI_DIST, path.join(resourcesApp, 'ui/dist'), { recursive: true });
 	if (local) copyDesktopDaemon(resourcesApp);
+	copyDesktopFullNode(resourcesApp);
 }
 
 // Host builds only. These archives never receive a signed distribution receipt.

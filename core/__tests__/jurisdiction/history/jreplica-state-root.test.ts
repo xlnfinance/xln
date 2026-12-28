@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 
 import type { JReplica } from '../../../types/jurisdiction-runtime';
+import { XLNC_CHAIN_ID, XLNC_MAINNET_CHAIN_ID } from '../../../jurisdiction/adapter/chain-ids';
+import { XLNC_OBSERVER_RPC, XLNC_PUBLIC_RPC } from '../../../jurisdiction/adapter/kernel/xlnc-rpc';
 import {
   buildCanonicalJReplicaSnapshot,
   buildReplayVerifiableRuntimePostStateView,
@@ -146,6 +148,21 @@ describe('JReplica stateRoot semantics', () => {
       .toBe('http://127.0.0.1:19800');
     expect(env.infrastructure.trustedJurisdictionRpcUrls?.has(getJurisdictionIdentityRef(otherStack).toLowerCase()))
       .toBe(false);
+  });
+
+  test('a full host restores XLNC through its observer without modifying the web backup or rebinding testnet', () => {
+    const env = createEmptyEnv('restore-xlnc-observer');
+    const contracts = { depository: '0x' + '11'.repeat(20) };
+    const web = makeJReplica({ name: 'XLNC', chainId: XLNC_MAINNET_CHAIN_ID, contracts, rpcs: [XLNC_PUBLIC_RPC] });
+    const lab = makeJReplica({ name: 'Lab', chainId: XLNC_CHAIN_ID, contracts, rpcs: ['http://127.0.0.1:19451'] });
+    env.state.jReplicas = new Map([[web.name, web], [lab.name, lab]]);
+    const before = computeRuntimePostStateComponentDigests(buildReplayVerifiableRuntimePostStateView(env));
+    applyTrustedJurisdictionRpcBindings(env, []);
+    const live = env.infrastructure?.trustedJurisdictionRpcUrls;
+    expect(live?.get(getJurisdictionIdentityRef(web).toLowerCase())).toBe(XLNC_OBSERVER_RPC);
+    expect(live?.has(getJurisdictionIdentityRef(lab).toLowerCase())).toBe(false);
+    expect(web.rpcs).toEqual([XLNC_PUBLIC_RPC]);
+    expect(computeRuntimePostStateComponentDigests(buildReplayVerifiableRuntimePostStateView(env))).toEqual(before);
   });
 
   test('conflicting trusted RPC bindings for one stack fail loud', () => {

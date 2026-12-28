@@ -1,10 +1,26 @@
 import { expect, test } from 'bun:test';
 import published from '../../../jurisdictions/jurisdictions.json';
-import { decodeNetworkCatalog } from './network-catalog';
+import { decodeNetworkCatalog, publishedRpc } from './network-catalog';
 import { networkChoices } from './network-choice';
 
 const logo = { back: '#0b0b0d', shapes: [{ d: 'M9.4 11h13.2', stroke: '#ffffff', width: 2.7 }] };
 const entry = (index: number) => ({ name: `Network ${index}`, chainId: 1_000 + index, currency: 'COIN', logo });
+
+test('a pending XLNC or an unrelated endpoint stays closed in the menu', () => {
+  for (const [chainId, rpc, status] of [
+    [2050, '/rpc3', 'pending'], [2050, '/rpc3', undefined], [2050, '/rpc2', 'active'],
+    [2050, 'https://other.example/rpc3', 'active'], [391337, '/rpc3', 'active'],
+  ] as const) {
+    const endpoint = publishedRpc(chainId, rpc, status);
+    expect(endpoint).toBeUndefined();
+    const catalog = decodeNetworkCatalog({ xln: { ...entry(1), chainId, name: 'XLNC' } }, new Set(endpoint ? ['xln'] : []));
+    const rows = networkChoices({
+      connected: [], published: catalog.values(), entities: [], activeEntityId: null, isCompany: () => false,
+    });
+    expect(rows).toEqual([{ name: 'XLNC', state: 'closed' }]);
+  }
+  expect(publishedRpc(31338, '/rpc2', 'active')).toBe('/rpc2');
+});
 
 test('the name, the coin, the state and the sign of a network come from its entry', () => {
   const networks = decodeNetworkCatalog({ one: entry(1), two: { ...entry(2), logo: undefined } }, new Set(['one']));

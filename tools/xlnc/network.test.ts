@@ -1,8 +1,13 @@
 import { expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { encodeRlp, toBeHex, ZeroHash } from 'ethers';
 import { DEV_CHAIN_IDS, VALUELESS_CHAIN_IDS } from '../../core/jurisdiction/adapter/chain-ids';
 import { executionBlock } from './deployment-evidence';
 import {
+  assertNativeNetwork,
   BLOCK_PERIOD_SECONDS,
   CHAIN_ID,
   fullNodeArgs,
@@ -10,10 +15,13 @@ import {
   GAS_TARGET,
   generatorConfig,
   MIN_PRIORITY_FEE,
+  nativeNetwork,
   nextBaseFee,
   OBSERVER,
   p2pPort,
+  QBFT_MODULE_SHA256,
   QUORUM,
+  readNetwork,
   REQUEST_TIMEOUT_SECONDS,
   rpcPort,
   validateGenesis,
@@ -133,6 +141,56 @@ test('all five nodes have isolated local state, explicit peer permissioning and 
         `--rpc-http-port=${rpcPort(XLNC, i)}`,
       ]),
     );
+  }
+});
+
+test('fresh native validators serve snapshots on loopback, the observer stays outside consensus', () => {
+  for (const smoke of [false, true]) {
+    const network = nativeNetwork(smoke);
+    expect(network).toEqual({ ...(smoke ? XLNC_SMOKE : XLNC), nativeDevnet: true });
+    for (const node of [...VALIDATOR_INDEXES, OBSERVER] as const) {
+      const args = fullNodeArgs(network, '/native', node);
+      expect(args).toEqual(expect.arrayContaining([
+        '--sync-mode=FULL', '--data-storage-format=BONSAI', '--nat-method=NONE',
+        '--rpc-http-host=127.0.0.1', '--p2p-host=127.0.0.1', '--p2p-interface=127.0.0.1',
+        '--discovery-enabled=false', '--permissions-nodes-config-file-enabled',
+      ]));
+      expect(args.includes('--snapsync-server-enabled=true')).toBe(node !== OBSERVER);
+      expect(args).not.toContain('--data-storage-format=FOREST');
+    }
+    expect(() => fullNodeArgs(network, '/native', 4)).toThrow('XLNC_NATIVE_VALIDATOR_INDEX');
+  }
+  expect(() => assertNativeNetwork(XLNC)).toThrow('XLNC_NATIVE_DEVNET_REQUIRED');
+  for (const change of [{ name: 'other' }, { chainId: 1 }, { validators: 5 }, { blockPeriodSeconds: 5 }, { rpcPort: 12345 }])
+    expect(() => fullNodeArgs({ ...nativeNetwork(), ...change }, '/native', 0)).toThrow('XLNC_NATIVE_DEVNET_REQUIRED');
+});
+
+test('a restart uses the installed profile even for one-second native blocks', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'xlnc-profile-'));
+  try {
+    await mkdir(join(root, 'network'));
+    await mkdir(join(root, 'validator-1'));
+    const enode = join(root, 'validator-1/enode.txt');
+    const identity = join(root, 'network/identity');
+    const validators = [1, 2, 3, 4].map(i => toBeHex(i, 20));
+    const extraData = encodeRlp([ZeroHash, validators, [], '0x', []]);
+    const peer = (port: number) => `enode://${'a'.repeat(128)}@127.0.0.1:${port}`;
+    for (const profile of [XLNC, XLNC_SMOKE]) {
+      const raw = JSON.stringify({ ...generatorConfig(toBeHex(5, 20), profile).genesis, extraData });
+      const digest = QBFT_MODULE_SHA256 + ' ' + createHash('sha256').update(raw).digest('hex');
+      await writeFile(join(root, 'network/genesis.json'), raw);
+      await writeFile(enode, peer(p2pPort(profile, 0)));
+      await writeFile(identity, digest);
+      expect(fullNodeArgs(await readNetwork(root), root, 0)).toContain('--data-storage-format=FOREST');
+      await writeFile(identity, digest + ' native-devnet');
+      expect(await readNetwork(root)).toEqual(nativeNetwork(profile === XLNC_SMOKE));
+      await writeFile(enode, peer(p2pPort(profile, 1)));
+      await expect(readNetwork(root)).rejects.toThrow('XLNC_NATIVE_DEVNET_REQUIRED');
+      await writeFile(identity, digest + ' unknown');
+      await expect(readNetwork(root)).rejects.toThrow('XLNC_NETWORK_IDENTITY_MISMATCH');
+    }
+  } finally {
+    await rm(root, { recursive: true });
   }
 });
 

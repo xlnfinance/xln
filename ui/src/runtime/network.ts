@@ -1,5 +1,7 @@
 import { sendRuntimeInput } from './commands';
 import { JsonRpcProvider } from 'ethers';
+import { XLNC_MAINNET_CHAIN_ID } from '@xln/core/jurisdiction/adapter/chain-ids';
+import { requireXlncObserverReady } from '@xln/core/jurisdiction/adapter/kernel/xlnc-rpc';
 import { getEmbeddedEnv, requireAdapter } from './adapter';
 import { getXLN } from './xln-loader';
 import { loadStackJurisdictions, resumeWalletChainCatchup } from './hosted';
@@ -30,6 +32,7 @@ async function importName(draft: NetworkDraft): Promise<string> {
     }
   }
   if (reserved) throw new Error('This name belongs to another network in the catalog. Choose a different name.');
+  if (chainId === XLNC_MAINNET_CHAIN_ID) throw new Error('XLNC must match an active deployment in the catalog.');
   return name;
 }
 
@@ -47,6 +50,7 @@ export async function connectNetwork(draft: NetworkDraft, signal: AbortSignal): 
   const tx = input.runtimeTxs[0];
   if (tx?.type !== 'importJ') throw new Error('Expected a network import');
   const name = await importName(draft);
+  if (tx.data.chainId === XLNC_MAINNET_CHAIN_ID) await requireXlncObserverReady();
   assertSession();
   tx.data.name = name;
   // One chain + Depository is one watcher identity; a second import of it is refused here, before

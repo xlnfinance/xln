@@ -1,4 +1,6 @@
 const { app, BrowserWindow, Menu, dialog, ipcMain, powerMonitor, safeStorage, shell } = require('electron');
+const { spawn } = require('node:child_process');
+const { createInterface } = require('node:readline');
 const fs = require('node:fs');
 const cli = require('./cli.cjs');
 const http = require('node:http');
@@ -6,7 +8,9 @@ const path = require('node:path');
 const { proxyHttpRequest, proxyWebSocketUpgrade, dropIdleConnections } = require('./proxy.cjs');
 const { isAllowedExternalUrl, setDesktopSecurityHeaders } = require('./security.cjs');
 const { installWalletTray } = require('./tray.cjs');
-const { walletEntryPath, listenForWallet, readDesktopPrefs, writeDesktopPrefs, QuitGuard } = require('./profile.cjs');
+const {
+	walletEntryPath, listenForWallet, readDesktopPrefs, writeDesktopPrefs, fullNodePlan, isObserverReady, QuitGuard,
+} = require('./profile.cjs');
 
 const ROOT = path.resolve(__dirname, '../..');
 const WEB_DIR = path.resolve(process.env.XLN_DESKTOP_WEB_DIR || path.join(ROOT, 'frontend/build'));
@@ -30,6 +34,62 @@ let serverBaseUrl = '';
 const quit = new QuitGuard();
 let pendingDeepLink = null;
 let smokeTimer = null;
+let fullNode = null;
+let nodeStatus = 'unconfigured';
+let stoppingNode = false;
+
+function startFullNode() {
+	try {
+		const plan = fullNodePlan({
+			root: ROOT, packaged: app.isPackaged, home: app.getPath('home'), directory: process.env.XLNC_HOME,
+		});
+		nodeStatus = plan.status;
+		if (plan.status !== 'starting') return;
+		const child = spawn(plan.bun, plan.args, {
+			cwd: ROOT, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'],
+			env: { ...process.env, XLNC_DESKTOP: '1', XLNC_HOME: plan.data },
+		});
+		fullNode = child;
+		const output = createInterface({ input: child.stdout });
+		output.on('line', line => {
+			if (nodeStatus === 'starting' && isObserverReady(line)) nodeStatus = 'running';
+		});
+		child.on('error', error => {
+			nodeStatus = 'failed';
+			console.warn('XLNC full node:', error.message);
+		});
+		child.once('close', code => {
+			fullNode = null;
+			nodeStatus = code === 0 ? 'stopped' : 'failed';
+		});
+	} catch (error) {
+		nodeStatus = 'failed';
+		console.warn('XLNC full node:', error.message);
+	}
+}
+
+// Closing our private pipe asks the foreground launcher to stop its own observer.
+// A tray hide, cancelled quit, renderer reload or remote node never enters this path.
+function stopFullNode() {
+	if (!fullNode || stoppingNode) return;
+	stoppingNode = true;
+	const child = fullNode;
+	const finish = () => {
+		if (!stoppingNode) return;
+		stoppingNode = false;
+		fullNode = null;
+		if (quit.quitting) app.quit();
+	};
+	const timeout = setTimeout(() => {
+		child.kill('SIGTERM');
+		finish();
+	}, 30_000);
+	child.once('close', () => {
+		clearTimeout(timeout);
+		finish();
+	});
+	if (!child.stdin.destroyed) child.stdin.end();
+}
 
 function isSmokeMode() {
 	return process.env.XLN_ELECTRON_SMOKE === '1';
@@ -461,7 +521,7 @@ if (!gotLock) {
 		if (!isSmokeMode() && !testnet) installProtocolHandler();
 		createMenu();
 		powerMonitor.on('resume', () => dropIdleConnections());
-		powerMonitor.on('shutdown', () => { quit.quitting = true; });
+		powerMonitor.on('shutdown', () => { quit.quitting = true; stopFullNode(); });
 		await startStaticServer();
 		walletTray = installWalletTray({
 			iconPath: process.platform === 'darwin'
@@ -472,8 +532,10 @@ if (!gotLock) {
 		});
 		const loginLaunch = process.platform === 'darwin' && app.isPackaged && app.getLoginItemSettings().wasOpenedAtLogin;
 		const entry = walletEntryPath(loginLaunch && !pendingDeepLink && !isSmokeMode());
+		if (!isSmokeMode() && !quit.quitting) startFullNode();
 		if (entry) createWindow(serverBaseUrl, entry);
 	}).catch(error => {
+		stopFullNode();
 		if (isSmokeMode()) return finishSmoke(1, `XLN_DESKTOP_START_FAILED ${error.message}`);
 		dialog.showErrorBox('Xln Wallet could not open your wallet', error.message);
 		app.exit(1);
@@ -481,7 +543,13 @@ if (!gotLock) {
 
 	app.on('activate', showMainWindow);
 
-	app.on('will-quit', () => {
+	app.on('will-quit', event => {
+		if (fullNode) {
+			event.preventDefault();
+			quit.quitting = true;
+			stopFullNode();
+			return;
+		}
 		if (staticServer) staticServer.close();
 	});
 }
@@ -520,6 +588,11 @@ ipcMain.on('xln-desktop-stack-origin', event => {
 ipcMain.handle('xln-desktop-version', event => {
 	assertWalletSender(event);
 	return app.getVersion();
+});
+
+ipcMain.handle('xln-desktop-full-node-status', event => {
+	assertWalletSender(event);
+	return nodeStatus;
 });
 
 ipcMain.handle('xln-desktop-stack-info', event => {

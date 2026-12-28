@@ -136,3 +136,16 @@ test('adds expires -1 to xln.finance static pages once without touching nested i
   expect(publicEdgeOfRelease2(configurePublicEdge(configured))).toBe(configurePublicEdge(configured));
   expect(() => configurePageCacheHeaders(staticSite + staticSite)).toThrow('NGINX_WALLET_CANONICAL_SITE_REQUIRED');
 });
+
+test('the daily root exposes one exact file outside the runtime stores and excludes sibling paths', () => {
+  const routes = readFileSync(join(import.meta.dir, 'nginx-wallet.conf'), 'utf8');
+  const path = '/.well-known/xln/jurisdictions.json';
+  const body = routes.split(`location = ${path} {`)[1]?.split('\n}')[0];
+  expect(body).toContain('if ($host != xln.finance) { return 404; }');
+  expect(body).toContain('alias /var/lib/xln-daily-root/jurisdictions.json;');
+  expect(body).toContain('default_type application/json;');
+  expect(body).toContain('expires -1;');
+  expect(routes).toContain('location = /.well-known/xln { return 404; }');
+  expect(routes).toContain('location ^~ /.well-known/xln/ { return 404; }');
+  expect(routes).not.toContain('/var/lib/xln/');
+});

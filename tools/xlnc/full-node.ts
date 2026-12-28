@@ -1,0 +1,187 @@
+import { createHash } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { readFile, readdir, realpath, writeFile, rename } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { createServer } from 'node:net';
+import { dirname, join, resolve } from 'node:path';
+import { toQuantity } from 'ethers';
+import { isRecord } from '../../core/support/boundary-guards';
+import { safeParse, safeStringify } from '../../core/protocol/serialization';
+import {
+  assertBesuVersion, assertContractBesu, assertNativeNetwork, fullNodeArgs, localRpc, nodeDir, OBSERVER, readNetwork, rpcPort,
+  type Network,
+} from './network';
+import { latestCheckpoint, verifyLocalCheckpoint, type Checkpoint } from './sync/checkpoint';
+import { fields, quantity, requireFact } from './sync/catch-up-proof';
+import { MAINNET_OBSERVER, prepareMainnetObserver } from './sync/mainnet-observer';
+
+// Upstream 25.9.0 treats a QBFT snapshot boundary as a Merge transition and aborts the download.
+async function requireSnapModule(besu: string) {
+  const lib = join(dirname(await realpath(besu)), '../lib');
+  const name = 'besu-ethereum-eth-25.9.0.jar';
+  const matches = (await readdir(lib)).filter(file => /^besu-ethereum-eth-[0-9].*\.jar$/.test(file));
+  const expected = '1c2b73b880235ac47cd33dfa246ffb5dcde0788c6f56d507af6010558d36f3c7';
+  requireFact(matches.length === 1 && matches[0] === name &&
+    createHash('sha256').update(await readFile(join(lib, name))).digest('hex') === expected, 'SNAP_BUILD_REQUIRED');
+}
+
+function requireFreePort(port: number) {
+  return new Promise<void>((resolve, reject) => {
+    const probe = createServer();
+    probe.once('error', reject);
+    probe.listen(port, '127.0.0.1', () => probe.close(() => resolve()));
+  });
+}
+
+export function observerArgs(network: Network, root: string, file: string): string[] {
+  return [
+    ...fullNodeArgs(network, root, OBSERVER).filter(arg =>
+      !arg.startsWith('--data-storage-format=') && !arg.startsWith('--sync-min-peers=') &&
+      !arg.startsWith('--sync-mode=') && !arg.startsWith('--genesis-file=') && !arg.startsWith('--rpc-http-api=')),
+    '--rpc-http-api=ETH,NET,WEB3,QBFT',
+    '--sync-mode=SNAP',
+    '--snapsync-synchronizer-pre-checkpoint-headers-only-enabled=true',
+    '--sync-min-peers=1',
+    '--data-storage-format=BONSAI',
+    '--Xsynchronizer-fast-sync-pivot-distance=1',
+    '--snapsync-server-enabled=false',
+    '--Xchain-pruning-enabled=true',
+    // The configured QBFT epoch is Besu's minimum safe retention, not the initial download size.
+    '--Xchain-pruning-blocks-retained=30000',
+    '--genesis-file=' + file,
+  ];
+}
+
+async function observerGenesis(root: string, pin: Checkpoint): Promise<string> {
+  const file = join(nodeDir(root, OBSERVER), 'checkpoint-genesis.json');
+  const genesis = fields(safeParse(await readFile(join(root, 'network/genesis.json'), 'utf8')));
+  const { number, hash, totalDifficulty } = pin;
+  const config = { ...fields(genesis['config']), checkpoint: { number, hash, totalDifficulty } };
+  const value = safeStringify({ ...genesis, config });
+  if (existsSync(file) && existsSync(join(nodeDir(root, OBSERVER), 'database'))) {
+    const existing = fields(safeParse(await readFile(file, 'utf8')));
+    const previous = fields(existing['config']);
+    const { checkpoint, ...original } = previous;
+    requireFact(isRecord(checkpoint) && safeStringify({ ...existing, config: original }) === safeStringify(genesis),
+      'OBSERVER_GENESIS_MISMATCH');
+  } else {
+    await writeFile(file + '.next', value, { mode: 0o600, flag: 'wx' });
+    await rename(file + '.next', file);
+  }
+  return file;
+}
+
+async function waitForNode(network: Network, pin: Checkpoint, signal: AbortSignal) {
+  const port = rpcPort(network, OBSERVER);
+  const deadline = Date.now() + 600_000;
+  while (!signal.aborted && Date.now() < deadline) {
+    await Bun.sleep(500);
+    let head;
+    try {
+      if (await localRpc(port, 'eth_syncing') !== false) continue;
+      head = fields(await localRpc(port, 'eth_getBlockByNumber', ['latest', false]));
+    } catch {
+      continue;
+    }
+    const height = quantity(head['number']);
+    const age = Date.now() - quantity(head['timestamp']) * 1000;
+    if (height <= pin.number || age < -5000 || age > 4_000 * network.blockPeriodSeconds) continue;
+    if (network.nativeDevnet) await verifyLocalCheckpoint(network, pin);
+    else {
+      // The contract-governed client checks the active committee. Compare the exact site anchor independently.
+      const genesis = fields(await localRpc(port, 'eth_getBlockByNumber', ['0x0', false]));
+      const block = fields(await localRpc(port, 'eth_getBlockByNumber', [toQuantity(pin.number), false]));
+      requireFact(await localRpc(port, 'eth_chainId') === toQuantity(network.chainId) &&
+        genesis['hash'] === pin.genesisHash && block['hash'] === pin.hash && block['stateRoot'] === pin.stateRoot &&
+        quantity(block['number']) === pin.number, 'OBSERVER_ANCHOR');
+    }
+    return height;
+  }
+  throw new Error('XLNC_OBSERVER_SYNC_TIMEOUT');
+}
+
+async function rehearsalPoint(root: string, network: Network, signal: AbortSignal) {
+  const deadline = Date.now() + 600_000;
+  for (;;) {
+    signal.throwIfAborted();
+    try {
+      return await latestCheckpoint(root, network, 12);
+    } catch (error) {
+      if (!(error instanceof Error) || error.message !== 'XLNC_CHECKPOINT_TOO_EARLY' || Date.now() > deadline) throw error;
+      await Bun.sleep(1000);
+    }
+  }
+}
+
+export async function runObserver(root: string, signal: AbortSignal) {
+  const besu = process.env['XLNC_BESU_BIN'];
+  if (!besu || !process.env['JAVA_HOME']) throw new Error('XLNC_REQUIRES_XLNC_BESU_BIN_AND_JAVA_HOME');
+  const installed = existsSync(join(root, 'network/observer.json'));
+  const network = installed ? MAINNET_OBSERVER : await readNetwork(root);
+  await requireFreePort(rpcPort(network, OBSERVER));
+  if (installed) await assertContractBesu(besu);
+  else {
+    assertNativeNetwork(network);
+    await assertBesuVersion(besu);
+  }
+  await requireSnapModule(besu);
+  const site = installed ? await prepareMainnetObserver(root, signal) : undefined;
+  // Besu validates peers only if their announced height exceeds the checkpoint by at least ten blocks.
+  const pin = site?.pin ?? await rehearsalPoint(root, network, signal);
+  const config = await observerGenesis(root, pin);
+  signal.throwIfAborted();
+  console.log('XLNC_OBSERVER_CHECKPOINT:' + pin.number);
+  const child = spawn(besu, observerArgs(network, root, config), { stdio: ['ignore', 'inherit', 'inherit'] });
+  const pending = new AbortController();
+  let escalation: ReturnType<typeof setTimeout> | undefined;
+  const stop = () => {
+    pending.abort();
+    if (child.exitCode !== null || child.signalCode !== null || escalation) return;
+    child.kill('SIGTERM');
+    escalation = setTimeout(() => child.kill('SIGKILL'), 20_000);
+  };
+  const closed = new Promise<void>((done, fail) => {
+    child.once('error', fail);
+    child.once('exit', (code, reason) => {
+      pending.abort();
+      if (signal.aborted || escalation) done();
+      else fail(new Error('XLNC_OBSERVER_EXIT:' + (reason ?? code)));
+    });
+  });
+  signal.addEventListener('abort', stop, { once: true });
+  try {
+    await Promise.race([
+      closed,
+      waitForNode(network, pin, pending.signal).then(async height => {
+        if (signal.aborted || pending.signal.aborted) return;
+        if (site) await site.accept();
+        if (!signal.aborted) console.log('XLNC_OBSERVER_READY:' + height);
+      }),
+    ]);
+    await closed;
+  } finally {
+    signal.removeEventListener('abort', stop);
+    stop();
+    try { await closed; } finally { clearTimeout(escalation); }
+  }
+}
+
+if (import.meta.main) {
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  process.once('SIGTERM', stop);
+  process.once('SIGINT', stop);
+  if (process.env['XLNC_DESKTOP'] === '1') {
+    process.stdin.once('end', stop);
+    process.stdin.resume();
+  }
+  const root = resolve(Bun.argv[2] ?? process.env['XLNC_HOME'] ?? join(homedir(), '.xln/xlnc'));
+  try {
+    await runObserver(root, controller.signal);
+  } catch (error) {
+    if (!controller.signal.aborted) throw error;
+  } finally {
+    process.stdin.pause();
+  }
+}

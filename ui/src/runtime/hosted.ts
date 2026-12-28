@@ -24,7 +24,7 @@ import { wholeUsdToAnchoredAmount, type AnchoredToken } from '@xln/core/jurisdic
 import { moneyAsset } from './money-asset';
 import { collateralPolicyAmounts } from './financial/collateral-policy';
 import { openingCreditUsd, startsEmpty, suggestedNetworks, type WalletSetup } from './wallet-setup';
-import { decodeNetworkCatalog } from './network-catalog';
+import { decodeNetworkCatalog, publishedRpc } from './network-catalog';
 import { sendRuntimeInput } from './commands';
 import { getXLN, peekXLN } from './xln-loader';
 import { forgetBackups } from './backup-records';
@@ -174,6 +174,8 @@ function pickJurisdictions(payload: Record<string, unknown>, apiBase: string): S
     const currency = config['currency'];
     if (!Number.isSafeInteger(deploymentBlock) || deploymentBlock < 1) return [];
     if (typeof currency !== 'string' || !currency) throw new Error(`JURISDICTION_CURRENCY_MISSING:${key}`);
+    const endpoint = publishedRpc(chainId, rpc, config['status']);
+    if (!endpoint) return [];
     return [
       {
         key,
@@ -183,7 +185,7 @@ function pickJurisdictions(payload: Record<string, unknown>, apiBase: string): S
           name: String(config['name'] || key),
           chainId,
           currency,
-          rpcUrl: resolveRpcUrl(rpc, apiBase),
+          rpcUrl: resolveRpcUrl(endpoint, apiBase),
           blockTimeMs: Math.floor(Number(config['blockTimeMs'] || 10_000)),
           entityRegistryDeploymentBlock: deploymentBlock,
           contracts: {

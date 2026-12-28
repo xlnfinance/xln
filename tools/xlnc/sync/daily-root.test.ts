@@ -1,0 +1,133 @@
+import { requireSuccessor } from './mainnet-observer';
+import { xlncEntry } from '../../../core/jurisdiction/adapter/kernel/xlnc-manifest';
+import { expect, test } from 'bun:test';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { id, toBeHex, ZeroHash } from 'ethers';
+import { safeStringify } from '../../../core/protocol/serialization';
+import evidence from '../../../docs/evidence/xlnc-20261219/gas-lab.json';
+import { buildDailyManifest, readVerifiedManifest, type DailyEntry } from '../../../core/jurisdiction/adapter/kernel/jurisdiction-root';
+import { storeDailyRoot } from './daily-root';
+import { dailySources } from './daily-rpc';
+
+const header = evidence.fullBlockHeader;
+const now = Number(header.timestamp) * 1000 + 90_000;
+const day = 86_400_000;
+const native: DailyEntry = {
+  chainId: 391337, depository: toBeHex(1, 20), entityRegistry: toBeHex(2, 20), entityRegistryDeploymentBlock: 3,
+  genesisHash: id('genesis'), number: Number(header.number), timestamp: Number(header.timestamp),
+  hash: header.hash, stateRoot: header.stateRoot, totalDifficulty: header.totalDifficulty, finality: 'qbft',
+};
+const publicChain: DailyEntry = {
+  ...native, chainId: 1, finality: 'finalized', genesisHash: id('public genesis'), totalDifficulty: null,
+};
+const tron: DailyEntry = {
+  ...native, chainId: 3448148188, finality: 'tron-confirmed-rpc', genesisHash: id('tron genesis'),
+  hash: toBeHex(native.number, 8) + '11'.repeat(24), stateRoot: null, totalDifficulty: null,
+};
+
+test('daily roots use canonical JSON, one order and no transport or operator fields', () => {
+  const entries = [native, tron, publicChain];
+  const manifest = buildDailyManifest(entries, now, null);
+  const body = { entries: [publicChain, native, tron], generatedAt: new Date(now).toISOString(), previousRoot: null };
+  expect(manifest).toEqual({ ...body, root: id(safeStringify(body)) });
+  expect(buildDailyManifest([...entries].reverse(), now, null)).toEqual(manifest);
+  expect(readVerifiedManifest(JSON.stringify(manifest), now)).toEqual(manifest);
+  expect(readVerifiedManifest(safeStringify(manifest), now + day)).toEqual(manifest);
+  expect(entries[0]).toBe(native);
+  const raw = JSON.stringify(manifest);
+  expect(() => readVerifiedManifest(raw, now - 1)).toThrow('DAILY_FUTURE');
+  expect(() => readVerifiedManifest(raw, now + 2 * day)).toThrow('DAILY_STALE');
+  expect(() => readVerifiedManifest(raw.replace(header.stateRoot, id('different')), now)).toThrow('DAILY_ROOT_MISMATCH');
+  expect(() => readVerifiedManifest('{"root":null,' + raw.slice(1), now)).toThrow();
+  expect(() => readVerifiedManifest(JSON.stringify({ ...manifest, rpc: 'private' }), now)).toThrow();
+});
+
+test('invalid evidence is refused even when its digest matches', () => {
+  for (const entries of [
+    [], [native, native], [native, publicChain],
+    [{ ...native, stateRoot: ZeroHash }], [{ ...native, hash: native.genesisHash }],
+    [{ ...native, genesisHash: null }], [{ ...native, depository: native.entityRegistry }],
+    [{ ...native, entityRegistryDeploymentBlock: native.number + 1 }],
+    [{ ...native, timestamp: native.timestamp - 3601 }], [{ ...native, timestamp: now / 1000 + 1 }],
+    [{ ...native, totalDifficulty: '0x0' }], [{ ...native, totalDifficulty: null }],
+    [{ ...native, finality: 'finalized' }], [{ ...publicChain, finality: 'latest' }],
+    [{ ...tron, stateRoot: native.stateRoot }], [{ ...tron, txTrieRoot: id('transactions') }],
+    [{ ...tron, hash: id('wrong height') }], [{ ...native, rpc: 'private' }],
+    [native, { ...native, depository: toBeHex(4, 20), hash: id('other block') }],
+  ]) {
+    const body = { generatedAt: new Date(now).toISOString(), entries, previousRoot: null };
+    expect(() => readVerifiedManifest(JSON.stringify({ ...body, root: id(safeStringify(body)) }), now)).toThrow();
+  }
+});
+
+test('discovery covers each active deployment and never silently drops an incomplete one', () => {
+  const active = {
+    status: 'active', chainId: 31337, entityRegistryDeploymentBlock: 1, rpc: '/rpc',
+    contracts: { depository: native.depository, entityRegistry: native.entityRegistry },
+  };
+  const inactive = { status: 'pending' };
+  const config = (jurisdictions: unknown) => JSON.stringify({ jurisdictions });
+  const base = 'http://127.0.0.1:8080';
+  const [one, two] = dailySources(config({
+    one: active, inactive, off: { status: 'disabled' }, two: { ...active, chainId: 31338, rpc: '/rpc2' },
+  }), base);
+  expect(one?.rpc).toBe(base + '/rpc');
+  expect(two?.rpc).toBe(base + '/rpc2');
+  expect(one?.deployment).toEqual({ ...active.contracts, chainId: 31337, entityRegistryDeploymentBlock: 1 });
+  expect(() => dailySources(config({ inactive }), base)).toThrow('DAILY_EMPTY');
+  expect(() => dailySources(config({ one: active, two: active }), base)).toThrow('DAILY_DUPLICATE_NETWORK');
+  for (const invalid of [
+    { contracts: {} }, { entityRegistryDeploymentBlock: undefined }, { genesisHash: ZeroHash },
+    { mode: 'tron' }, { status: 'unrecognized' }, { chainId: 0 }, { rpc: '' },
+  ]) expect(() => dailySources(config({ active, bad: { ...active, ...invalid } }), base)).toThrow();
+});
+
+test('a daily update keeps the last complete file, chains across a skipped day and respects another writer', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'xlnc-daily-'));
+  try {
+    const path = join(root, 'daily.json');
+    const first = await storeDailyRoot(path, [native], now);
+    const text = await readFile(path, 'utf8');
+    expect(readVerifiedManifest(text, now)).toEqual(first);
+    expect(await storeDailyRoot(path, [publicChain], now)).toEqual(first);
+    const later = now + 2 * day;
+    const next: DailyEntry = {
+      ...native, timestamp: native.timestamp + 172800, hash: id('next'), number: native.number + 1,
+      totalDifficulty: '0x' + (native.number + 2).toString(16),
+    };
+    await expect(storeDailyRoot(path, [], later)).rejects.toThrow('DAILY_EMPTY');
+    await expect(storeDailyRoot(path, [{ ...next, genesisHash: id('other') }], later)).rejects.toThrow('DAILY_CHAIN_REGRESSION');
+    await expect(storeDailyRoot(path, [{ ...next, entityRegistryDeploymentBlock: 4 }], later))
+      .rejects.toThrow('DAILY_DEPLOYMENT_CHANGED');
+    await writeFile(path + '.pending', 'reserved');
+    await expect(storeDailyRoot(path, [next], later)).rejects.toThrow();
+    expect(await readFile(path + '.pending', 'utf8')).toBe('reserved');
+    await rm(path + '.pending');
+    expect(await readFile(path, 'utf8')).toBe(text);
+    const second = await storeDailyRoot(path, [next], later);
+    expect(second.previousRoot).toBe(first.root);
+    expect(readVerifiedManifest(await readFile(path, 'utf8'), later)).toEqual(second);
+    await writeFile(path, 'broken');
+    await expect(storeDailyRoot(path, [next], later)).rejects.toThrow();
+    expect(await readFile(path, 'utf8')).toBe('broken');
+  } finally {
+    await rm(root, { recursive: true });
+  }
+});
+
+test('the observer rejects forks between adjacent days and binds checkpoint and deployment', () => {
+  const entry = { ...native, chainId: 2050 };
+  const start = buildDailyManifest([entry], now, null);
+  const next = buildDailyManifest([{ ...entry, number: entry.number + 1, timestamp: entry.timestamp + 86_400,
+    hash: id('block two'), totalDifficulty: '0x' + (entry.number + 2).toString(16) }], now + day, start);
+  expect(xlncEntry(start, entry).stateRoot).toBe(entry.stateRoot);
+  expect(() => xlncEntry(start, { ...entry, entityRegistry: toBeHex(98, 20) })).toThrow('NOT_IN_ROOT');
+  expect(() => xlncEntry(start, { ...entry, depository: toBeHex(55, 20) })).toThrow('NOT_IN_ROOT');
+  expect(() => xlncEntry(start, native)).toThrow('NOT_IN_ROOT');
+  requireSuccessor(start, start);
+  requireSuccessor(start, next);
+  expect(() => requireSuccessor(next, start)).toThrow('CONTINUITY');
+  expect(() => requireSuccessor(start, { ...next, previousRoot: id('different') })).toThrow('CONTINUITY');
+});

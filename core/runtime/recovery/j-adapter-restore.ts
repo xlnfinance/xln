@@ -3,6 +3,8 @@ import { ensureRuntimeInfrastructure } from '../envelope/replica-envelope';
 import type { JReplica } from '../../types/jurisdiction-runtime';
 import type { BrowserVMProvider, JAdapter, JAdapterConfig } from '../../jurisdiction/adapter/types';
 import { createJAdapterWithRetry, isTransientJAdapterStartupError } from '../../jurisdiction/adapter/kernel/retry';
+import { XLNC_MAINNET_CHAIN_ID } from '../../jurisdiction/adapter/chain-ids';
+import { xlncWalletRpc } from '../../jurisdiction/adapter/kernel/xlnc-rpc';
 import { errorMessage } from '../../support/boundary-guards';
 import { createStructuredLogger } from '../../support/logger';
 import { getJurisdictionIdentityRef } from '../../jurisdiction/machine/jurisdiction-runtime';
@@ -37,6 +39,13 @@ export const applyTrustedJurisdictionRpcBindings = (
     rpcByJurisdictionRef.set(jurisdictionRef, rpcUrl);
   }
 
+  // Backups may move between the website and a native host. Rebind only the live transport.
+  for (const replica of env.state.jReplicas.values()) {
+    if (replica.chainId !== XLNC_MAINNET_CHAIN_ID) continue;
+    const ref = getJurisdictionIdentityRef(replica).toLowerCase();
+    const endpoint = xlncWalletRpc();
+    if (endpoint && !rpcByJurisdictionRef.has(ref)) rpcByJurisdictionRef.set(ref, endpoint);
+  }
   // RPC selection is a live capability. Changing JReplica.rpcs after replay
   // would commit an unlogged state change in the next frame and break restart.
   ensureRuntimeInfrastructure(env).trustedJurisdictionRpcUrls = rpcByJurisdictionRef;

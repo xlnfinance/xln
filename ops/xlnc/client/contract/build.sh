@@ -38,6 +38,7 @@ find "$work/org" -name '*.java' -print0 | xargs -0 "$jdk/javac" -proc:none -g:no
 # Reference distribution built on JDK 21.0.11. Verify bytes before running Java checks.
 expected=2af077750e775d98a32fe6a5e0b830b5212c1f9b1344de5e31a5a56022af464f
 (cd "$out/lib" && printf '%s  %s\n' "$expected" "$module" | shasum -a 256 -c -)
+bash "$here/../build-snap.sh" "$2" "$out/lib" "$work/snap"
 "$jdk/javac" -proc:none -cp "$out/lib/*" -d "$work/check" "$here/../CheckHeaders.java" "$here/CheckGasVotes.java"
 "$jdk/java" -cp "$work/check:$out/lib/*" CheckHeaders
 "$jdk/java" -cp "$work/check:$out/lib/*" org.hyperledger.besu.consensus.qbft.blockcreation.CheckGasVotes

@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { formatUnits } from 'ethers';
 import type { JReplica } from '@xln/core/types/jurisdiction-runtime';
 import { getJurisdictionIdentityRef } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
+import { getDesktopBridge, type FullNodeStatus } from '../runtime/desktop';
 import { useI18n } from '../i18n/useI18n';
 import { getEmbeddedEnv } from '../runtime/adapter';
 import { useServedEntities } from '../runtime/entities';
@@ -273,6 +274,69 @@ function LocalJurisdictions() {
   );
 }
 
+const nodeMessages = {
+  checking: 'Checking the local XLNC node…',
+  unknown: 'Local XLNC status is unavailable.',
+  unconfigured: 'Set up an XLNC observer on this computer to start it with the wallet.',
+  'invalid-directory': 'Check the absolute path in XLNC_HOME and the network profile inside it.',
+  'missing-runtime': 'This installation is missing the XLNC launcher. Reinstall the full desktop app.',
+  starting: 'Starting the local XLNC observer…',
+  running: 'The local XLNC observer is running. Check sync progress in the network details.',
+  stopped: 'The local XLNC observer stopped. Quit and reopen the app to restart it.',
+  failed: 'The local XLNC observer failed. Check the profile, Java and Besu, then quit and reopen the app.',
+} satisfies Record<FullNodeStatus | 'checking' | 'unknown', string>;
+
+function FullNode() {
+  const desktop = getDesktopBridge();
+  const [status, setStatus] = useState<keyof typeof nodeMessages>('checking');
+  useEffect(() => {
+    if (!desktop) return;
+    const read = desktop.getFullNodeStatus;
+    if (!read) { setStatus('unknown'); return; }
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      const state = await read().catch(() => 'unknown' as const);
+      if (!active) return;
+      setStatus(state);
+      if (state === 'starting' || state === 'running' || state === 'unknown') timer = setTimeout(refresh, 5000);
+    };
+    void refresh();
+    return () => { active = false; clearTimeout(timer); };
+  }, [desktop]);
+  return (
+    <NetworkSection title="Become a full node">
+      <p role="status" className="note">
+        {desktop ? nodeMessages[status] : 'Browsers and extensions use RPC. Run a full node on your computer to verify XLNC blocks locally.'}
+      </p>
+      <details className="jurisdiction-disclosure">
+        <summary>Set up a local XLNC node</summary>
+        <div className="network-section-body">
+          {!desktop && (
+            <a className="btn" href="https://xln.finance/install" target="_blank" rel="noopener noreferrer">Get the desktop app</a>
+          )}
+          <p className="note">
+            Install Java 21 and the XLNC build of Besu. Set <code>JAVA_HOME</code> and <code>XLNC_BESU_BIN</code> for the app.
+            Use a trusted observer profile without validator keys. Syncing uses disk space, memory and bandwidth.
+          </p>
+          <p className="note">
+            Put the profile in <code>~/.xln/xlnc</code> or set <code>XLNC_HOME</code> to its absolute directory.
+            The desktop app starts the node when it opens. Quit the app to stop it.
+          </p>
+          <p className="note">
+            For a manual start, install Bun and run this from the XLN source directory with the app closed.
+            Replace <code>&lt;dir&gt;</code> with your profile directory.
+          </p>
+          <code>bun run xlnc:node &lt;dir&gt;</code>
+          <div className="network-proposal">
+            <a href="https://github.com/xlnfinance/xln/blob/main/docs/xlnc.md" target="_blank" rel="noopener noreferrer">XLNC setup guide</a>
+          </div>
+        </div>
+      </details>
+    </NetworkSection>
+  );
+}
+
 export function Jurisdictions() {
   const { t } = useI18n();
   const vault = useApp(state => state.activeVaultId);
@@ -280,6 +344,7 @@ export function Jurisdictions() {
     <div className="screen jurisdictions" data-testid="jurisdictions-page">
       <PageHead title={t('nav.jurisdictions')} parent={MORE} />
       {getEmbeddedEnv() ? <LocalJurisdictions key={vault} /> : <RemoteJurisdictions />}
+      <FullNode />
     </div>
   );
 }

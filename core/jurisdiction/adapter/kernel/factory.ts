@@ -6,6 +6,7 @@ import {
   DEV_CHAIN_IDS,
   TRON_CHAIN_IDS,
   XLNC_CHAIN_ID,
+  XLNC_MAINNET_CHAIN_ID,
   assertGasLimitWithinCap,
   blockGasLimitOf,
   isXlncLocalRpc,
@@ -16,6 +17,8 @@ import { rpcLog } from '../rpc-public';
 import { sendRpcBatch, type RpcBatchRequest, type RpcBatchResponse } from '../rpc-utils';
 import { RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
 import type { JAdapter, JAdapterConfig } from '../types';
+import { assertXlncManifest } from './xlnc-manifest';
+import { requireXlncObserverReady, requireXlncRpc, xlncWalletRpc } from './xlnc-rpc';
 
 const DEFAULT_RPC_POLLING_INTERVAL_MS = 1_000;
 const DEV_RPC_POLLING_INTERVAL_MS = 100;
@@ -261,7 +264,8 @@ const createNetworkAdapter = async (config: JAdapterConfig, privateKey: string |
 
   // Native authority attests the configured endpoint identity. Rewriting its
   // host here disconnects the observed receipt source from the committed J RPC.
-  const rpcUrl = config.mode === 'tron' || config.chainId === XLNC_CHAIN_ID ? config.rpcUrl : normalizeLoopbackUrl(config.rpcUrl);
+  const pinned = config.mode === 'tron' || config.chainId === XLNC_CHAIN_ID || config.chainId === XLNC_MAINNET_CHAIN_ID;
+  const rpcUrl = pinned ? config.rpcUrl : normalizeLoopbackUrl(config.rpcUrl);
   const provider = createXlnJsonRpcProvider(rpcUrl, config.chainId);
   configureRpcPolling(provider, config.chainId);
   const envTronKey = typeof process !== 'undefined' ? (process.env['TRONGRID_API_KEY'] || process.env['TRON_PRO_API_KEY']) : undefined;
@@ -298,6 +302,14 @@ const createNetworkAdapter = async (config: JAdapterConfig, privateKey: string |
 export const createJAdapter = async (config: JAdapterConfig): Promise<JAdapter> => {
   if (config.chainId === XLNC_CHAIN_ID && (config.mode !== 'rpc' || !isXlncLocalRpc(config.rpcUrl ?? '')))
     throw new Error('XLNC_LOCAL_FULL_NODE_REQUIRED');
+  if (config.chainId === XLNC_MAINNET_CHAIN_ID) {
+    if (config.mode !== 'rpc' || !config.fromReplica || (config.fromReplica.rpcs?.length ?? 0) > 1)
+      throw new Error('XLNC_MAINNET_PROFILE_REQUIRED');
+    const rpcUrl = requireXlncRpc(config.rpcUrl ?? '', xlncWalletRpc());
+    config = { ...config, rpcUrl };
+    await requireXlncObserverReady();
+    await assertXlncManifest(config);
+  }
   const effectiveConfig: JAdapterConfig =
     config.mode === 'rpc' && TRON_CHAIN_IDS.has(config.chainId) ? { ...config, mode: 'tron' } : config;
   const privateKey = resolveJAdapterPrivateKey(effectiveConfig);

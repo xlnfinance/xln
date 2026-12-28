@@ -28,6 +28,9 @@ contextBridge.exposeInMainWorld('xlnDesktop', {
 	getVersion() {
 		return ipcRenderer.invoke('xln-desktop-version');
 	},
+	getFullNodeStatus() {
+		return ipcRenderer.invoke('xln-desktop-full-node-status');
+	},
 	getStackInfo() {
 		return ipcRenderer.invoke('xln-desktop-stack-info');
 	},

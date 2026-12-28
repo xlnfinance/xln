@@ -2,6 +2,8 @@ import { getAddress } from 'ethers';
 import type { RuntimeInput } from '@xln/core/node/api/public/runtime-module';
 import { siteOrigin, XLN_MOBILE_ORIGIN } from '@xln/core/support/site-origin';
 import { getDesktopBridge } from './desktop';
+import { XLNC_CHAIN_ID, XLNC_MAINNET_CHAIN_ID, isXlncLocalRpc } from '@xln/core/jurisdiction/adapter/chain-ids';
+import { requireXlncRpc, xlncWalletRpc } from '@xln/core/jurisdiction/adapter/kernel/xlnc-rpc';
 
 export const CONTRACT_FIELDS = ['depository', 'entityRegistry', 'account', 'clauseEvaluator'] as const;
 export type NetworkDraft = {
@@ -41,8 +43,11 @@ function networkFields(draft: NetworkDraft) {
 export function networkInput(draft: NetworkDraft): RuntimeInput {
   const rpc = new URL(draft.rpc.trim());
   if (!['http:', 'https:'].includes(rpc.protocol) || rpc.username || rpc.password) throw new Error('Use an HTTP(S) RPC URL without embedded credentials');
+  const fields = networkFields(draft);
+  if (fields.chainId === XLNC_CHAIN_ID && !isXlncLocalRpc(draft.rpc.trim())) throw new Error('XLNC_LOCAL_FULL_NODE_REQUIRED');
+  if (fields.chainId === XLNC_MAINNET_CHAIN_ID) requireXlncRpc(draft.rpc.trim(), xlncWalletRpc());
   return {
-    runtimeTxs: [{ type: 'importJ', data: { ...networkFields(draft), rpcs: [rpc.href] } }],
+    runtimeTxs: [{ type: 'importJ', data: { ...fields, rpcs: [rpc.href] } }],
     entityInputs: [],
   };
 }

@@ -12,12 +12,15 @@ export type DesktopRecoveryStatus = {
 	latestHeight: number;
 };
 
+export type FullNodeStatus = 'unconfigured' | 'invalid-directory' | 'missing-runtime' | 'starting' | 'running' | 'stopped' | 'failed';
+
 export type XlnDesktopApi = {
 	platform: 'desktop';
 	stackOrigin: string;
 	shell?: 'electron';
 	onWalletAction?: (listener: (action: string) => void) => () => void;
 	getVersion?: () => Promise<string>;
+	getFullNodeStatus?: () => Promise<FullNodeStatus>;
 	getRecoveryStatus?: () => Promise<DesktopRecoveryStatus>;
 	saveRecoveryBundle?: (payload: {
 		lookupKey: string;

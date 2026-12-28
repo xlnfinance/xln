@@ -1,10 +1,21 @@
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dir, '../..');
 const launcher = join(root, 'packages/npm/xlnfinance');
+
+// The full node is part of the desktop bundle, independent of the optional CLI.
+export function copyDesktopFullNode(resources: string): void {
+	const dest = join(resources, 'daemon');
+	mkdirSync(dest, { recursive: true });
+	copyFileSync(process.execPath, join(dest, process.platform === 'win32' ? 'bun.exe' : 'bun'));
+	execFileSync(process.execPath, [
+		'build', 'tools/xlnc/full-node.ts', '--target=bun', '--packages=bundle',
+		'--outfile', join(dest, 'full-node.js'),
+	], { cwd: root, stdio: 'inherit' });
+}
 
 // Build the existing launcher in isolation so the installed node never resolves
 // dependencies from the developer's workspace or downloads them on first run.
@@ -36,7 +47,6 @@ export function copyDesktopDaemon(resources: string): void {
 			recursive: true,
 			filter: file => file !== join(dist, 'ui') && file !== join(dist, 'bundle-manifest.json'),
 		});
-		copyFileSync(process.execPath, join(dest, process.platform === 'win32' ? 'bun.exe' : 'bun'));
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

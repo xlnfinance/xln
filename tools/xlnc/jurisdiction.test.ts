@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { encodeRlp, toBeHex, ZeroHash } from 'ethers';
@@ -48,20 +48,13 @@ test('an id or a name that is taken is refused by the name of its owner', () => 
   assertFree('other', OWN.chainId + 1, taken);
 });
 
-test('the command refuses an id of the configuration before it writes one file', async () => {
-  const home = await mkdtemp(join(tmpdir(), 'xln-own-network-'));
-  await mkdir(join(home, 'config'));
-  const configuration = join(home, 'config', 'jurisdictions.json');
-  await writeFile(
-    configuration,
-    JSON.stringify({ jurisdictions: { theirs: { name: 'theirs', chainId: OWN.chainId } } }),
-  );
-  const run = async (...args: string[]) => {
+function command(home: string) {
+  return async (...args: string[]) => {
     const child = Bun.spawn([process.execPath, '--no-env-file', HOME_COMMAND, ...args], {
       env: {
         PATH: process.env['PATH'],
         XLN_HOME: home,
-        XLN_JURISDICTIONS_PATH: configuration,
+        XLN_JURISDICTIONS_PATH: join(home, 'config', 'jurisdictions.json'),
         JAVA_HOME: '/none',
         XLNC_BESU_BIN: '/none',
       },
@@ -70,6 +63,41 @@ test('the command refuses an id of the configuration before it writes one file',
     });
     return { text: await new Response(child.stderr).text(), code: await child.exited };
   };
+}
+
+test('native deployment refuses existing data and unsupported overrides without opening a node', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'xln-native-network-'));
+  try {
+    const run = command(home);
+    const marker = join(home, 'keep');
+    await writeFile(marker, 'unchanged');
+    for (const flags of [[], ['--smoke']]) {
+      expect(await run('native', home, ...flags)).toEqual({
+        code: 1, text: 'XLNC_REQUIRES_FRESH_OUTPUT_DIRECTORY\n',
+      });
+    }
+    for (const args of [['native', home, '--port', '19500'], ['native', home, '--validators', '1'],
+      ['native', home, '--chain-id', '1'], ['native-start', home, '--smoke'], ['new', 'custom', '--smoke']]) {
+      const result = await run(...args);
+      expect(result.code).toBe(1);
+      expect(result.text).toContain('native <fresh-dir>');
+    }
+    expect(await readdir(home)).toEqual(['keep']);
+    expect(await Bun.file(marker).text()).toBe('unchanged');
+  } finally {
+    await rm(home, { recursive: true });
+  }
+});
+
+test('the command refuses an id of the configuration before it writes one file', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'xln-own-network-'));
+  await mkdir(join(home, 'config'));
+  const configuration = join(home, 'config', 'jurisdictions.json');
+  await writeFile(
+    configuration,
+    JSON.stringify({ jurisdictions: { theirs: { name: 'theirs', chainId: OWN.chainId } } }),
+  );
+  const run = command(home);
   const refused = await run('new', 'mine', '--chain-id', String(OWN.chainId));
   expect(refused).toEqual({ text: `XLNC_CHAIN_ID_TAKEN: ${OWN.chainId} is the id of theirs\n`, code: 1 });
   expect((await run('new', 'mine', '--chain-id', '1')).text).toContain(String(XLNC_NETWORK_IDS.first));
