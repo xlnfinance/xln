@@ -492,7 +492,27 @@ test('filtered or older activity pages resolve withdrawal fate from external bat
     toHeight: 12,
     nextBeforeHeight: 10,
     valid: true,
+    reachedGenesis: false,
   });
+  // Restore boundary (availability: 'partial' with nextBeforeHeight: null) must NEVER set reachedGenesis=true.
+  expect(safeMarksSlice({
+    events: [queued, processed],
+    limit: 500,
+    fromHeight: 1,
+    toHeight: 20,
+    nextBeforeHeight: null,
+    availability: 'partial',
+    unavailableThroughHeight: 50,
+  }).reachedGenesis).toBe(false);
+  expect(safeMarksSlice({
+    events: [queued, processed],
+    limit: 500,
+    fromHeight: 1,
+    toHeight: 20,
+    nextBeforeHeight: null,
+    availability: 'complete',
+    unavailableThroughHeight: 0,
+  }).reachedGenesis).toBe(true);
   // Zero-frame / fromHeight=0 response is rejected as invalid (never claims coverage over [0..toHeight]).
   expect(safeMarksSlice({
     events: [],
@@ -536,11 +556,91 @@ test('filtered or older activity pages resolve withdrawal fate from external bat
     marks: [priorProcessed, queued, processed], fromHeight: 6, toHeight: 20, reachedFloor: false, allowOwnFallback: false,
   });
   expect(isolatedWindow.find(row => row.id === 'r2e-7')).toMatchObject({ tone: 'settled', state: 'done', txHash: '0xabc' });
-  // Unfiltered own-page marks resolve a withdrawal when allowOwnFallback is explicitly true.
-  const ownResolved = walletMovements([r2e, queued, processed], 'self', [], {
-    marks: [], fromHeight: 50, toHeight: 100, allowOwnFallback: true,
+  // allowOwnFallback MUST enforce the same prior-context check (no fee-bump misattribution without prior mark or genesis).
+  const ownNoPrior = walletMovements([r2e, queued, processed], 'self', [], {
+    marks: [], fromHeight: 50, toHeight: 100, allowOwnFallback: true, ownPageReachedGenesis: false,
   });
-  expect(ownResolved.find(row => row.id === 'r2e-7')).toMatchObject({ tone: 'settled', state: 'done', txHash: '0xabc' });
+  expect(ownNoPrior.find(row => row.id === 'r2e-7')).toMatchObject({ tone: 'neutral', state: UNKNOWN_MOVE_STATE, txHash: null });
+  // Unfiltered own-page marks resolve a withdrawal when allowOwnFallback is true AND prior context is proven (prior mark or genesis).
+  const ownResolvedPrior = walletMovements([priorProcessed, r2e, queued, processed], 'self', [], {
+    marks: [], fromHeight: 50, toHeight: 100, allowOwnFallback: true, ownPageReachedGenesis: false,
+  });
+  expect(ownResolvedPrior.find(row => row.id === 'r2e-7')).toMatchObject({ tone: 'settled', state: 'done', txHash: '0xabc' });
+  const ownResolvedGenesis = walletMovements([r2e, queued, processed], 'self', [], {
+    marks: [], fromHeight: 50, toHeight: 100, allowOwnFallback: true, ownPageReachedGenesis: true,
+  });
+  expect(ownResolvedGenesis.find(row => row.id === 'r2e-7')).toMatchObject({ tone: 'settled', state: 'done', txHash: '0xabc' });
   // Merging duplicate marks keeps one copy sorted by height.
   expect(mergeBatchMarks([queued], [queued, processed])).toHaveLength(2);
+});
+
+test('applyEvictedHeadMarks and mergeCompletedBackfill prevent gap-hiding and overwrite races (ui-2-001)', async () => {
+  const { applyEvictedHeadMarks, mergeCompletedBackfill } = await import('./movements');
+  const mark = (id: string, height: number, rawType = 'HankoBatchProcessed'): RuntimeActivityEvent => ({
+    ...swap('swap'), id, height, kind: 'onchain', type: 'j_event', rawType, status: 'confirmed', title: rawType, entityId: 'self',
+  });
+  const key = 'self:v1:connected:1:0';
+  const prev = { events: [mark('m10', 10), mark('m15', 15)], fromHeight: 10, toHeight: 20, nextBeforeHeight: 9, valid: true, reachedGenesis: false };
+  const slideContig = { events: [mark('m15', 15)], fromHeight: 12, toHeight: 25, nextBeforeHeight: 11, valid: true, reachedGenesis: false };
+  const slid = applyEvictedHeadMarks(prev, slideContig, null, key);
+  expect(slid.changed).toBe(true);
+  expect(slid.nextOlder).toMatchObject({ key, fromHeight: 10, toHeight: 11, reachedFloor: false, exhaustedForMinHeight: null });
+  expect(slid.nextOlder?.events.map(e => e.id)).toEqual(['m10']);
+
+  // Non-contiguous head jump (next.fromHeight > prev.toHeight + 1) MUST drop older instead of hiding a gap.
+  const jumped = { events: [mark('m40', 40)], fromHeight: 35, toHeight: 50, nextBeforeHeight: 34, valid: true, reachedGenesis: false };
+  const dropped = applyEvictedHeadMarks(prev, jumped, slid.nextOlder, key);
+  expect(dropped).toEqual({ changed: true, nextOlder: null });
+
+  // Backfill finishing after head slid upward preserves newly evicted marks instead of overwriting them.
+  const evictedDuringFetch = {
+    key,
+    events: [mark('m12', 12), mark('m13', 13)],
+    fromHeight: 10,
+    toHeight: 14,
+    reachedFloor: false,
+    exhaustedForMinHeight: null,
+    error: null,
+  };
+  const liveHead = { events: [mark('m20', 20)], fromHeight: 15, toHeight: 30, nextBeforeHeight: 14, valid: true, reachedGenesis: false };
+  const merged = mergeCompletedBackfill({
+    backfillKey: key,
+    merged: [mark('m6', 6)],
+    coveredFrom: 5,
+    topHeight: 11,
+    reachedFloor: false,
+    hitDiscontinuity: false,
+    cursor: 4,
+    pagesFetched: 1,
+    maxPages: 6,
+    minMoveHeight: 8,
+    self: 'self',
+    liveHead,
+    fallbackHeadEvents: [],
+    currentOlder: evictedDuringFetch,
+  });
+  expect(merged.fromHeight).toBe(5);
+  expect(merged.toHeight).toBe(14);
+  expect(merged.events.map(e => e.id)).toEqual(['m6', 'm12', 'm13']);
+  expect(merged.exhaustedForMinHeight).toBeNull();
+
+  // Discontinuity or disconnected head never marks reachedFloor=true and scopes exhaustion to minMoveHeight.
+  const disconn = mergeCompletedBackfill({
+    backfillKey: key,
+    merged: [mark('m6', 6)],
+    coveredFrom: 5,
+    topHeight: 10,
+    reachedFloor: true,
+    hitDiscontinuity: true,
+    cursor: null,
+    pagesFetched: 1,
+    maxPages: 6,
+    minMoveHeight: 8,
+    self: 'self',
+    liveHead, // starts at 15, so topHeight 10 is disconnected!
+    fallbackHeadEvents: [],
+    currentOlder: null,
+  });
+  expect(disconn.reachedFloor).toBe(false);
+  expect(disconn.exhaustedForMinHeight).toBe(8);
 });

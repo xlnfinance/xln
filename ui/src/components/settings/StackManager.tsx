@@ -57,13 +57,15 @@ export function StackManager() {
   const [stablecoinEdited, setStablecoinEdited] = useState(false);
   const [error, setError] = useState('');
 
-  const lastRuntimeIdRef = useRef<string | null | undefined>(null);
+  const loadedRuntimeIdRef = useRef<string | null | undefined>(null);
+  const hydratedRuntimeIdRef = useRef<string | null | undefined>(null);
   useEffect(() => {
     let active = true;
-    const runtimeChanged = lastRuntimeIdRef.current !== runtimeId;
-    if (lastRuntimeIdRef.current !== null && runtimeChanged) {
-      // Clear lastRuntimeIdRef too so disconnecting and reconnecting to the same runtime re-hydrates draft.
-      lastRuntimeIdRef.current = null;
+    const loadedChanged = loadedRuntimeIdRef.current !== null && loadedRuntimeIdRef.current !== runtimeId;
+    const hydratedChanged = hydratedRuntimeIdRef.current !== null && hydratedRuntimeIdRef.current !== runtimeId;
+    if (loadedChanged || hydratedChanged) {
+      loadedRuntimeIdRef.current = null;
+      hydratedRuntimeIdRef.current = null;
       setDraft(INITIAL);
       setStatus(null);
       setStablecoinEdited(false);
@@ -73,18 +75,20 @@ export function StackManager() {
       setSigners([]);
     }
     if (!authorized) return;
+    const needsHydrate = hydratedRuntimeIdRef.current !== runtimeId;
     setBusy(true);
     setError('');
     void readRemoteStackManager()
       .then(response => {
         if (!active) return;
+        loadedRuntimeIdRef.current = runtimeId;
         setStatus(response.status);
         setSigners(response.signerIds);
         const signerId = response.signerIds[0];
         if (!signerId) throw new Error('No signer is unlocked there that could pay for this.');
-        // Record the runtime only after its draft initializes so StrictMode/reconnect retries still hydrate cleanly.
-        if (runtimeChanged) {
-          lastRuntimeIdRef.current = runtimeId;
+        // Record draft hydration separately from loaded state so a failed initial load still resets on runtime switch.
+        if (needsHydrate) {
+          hydratedRuntimeIdRef.current = runtimeId;
           setDraft({ ...INITIAL, signerId, foundationRecipient: signerId });
         }
       })

@@ -5,10 +5,12 @@ export type ExternalBatchMarks = Readonly<{
 	marks: BatchMarks;
 	fromHeight: number;
 	toHeight: number;
-	/** True when the contiguous marks window reached history floor / genesis (no earlier unseen batch marks exist). */
+	/** True when the contiguous marks window reached genesis (complete availability from height 1). */
 	reachedFloor?: boolean;
 	/** True only when the page itself has no search/time filter, includes all mark types, and is not single-frame truncated. */
 	allowOwnFallback?: boolean;
+	/** True only when the own page itself reached genesis (complete availability from height 1). */
+	ownPageReachedGenesis?: boolean;
 }>;
 import { cancelledByOwner, closeReasonText, recordedReason, refusedTitle } from './outcomes';
 import type { RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
@@ -398,8 +400,11 @@ export function walletMovements(
 			}
 		}
 		if (marksWindow?.allowOwnFallback === true) {
-			const ownOnly = reserveMove(single, ownMarks);
-			if (ownOnly && (ownOnly.tone === 'settled' || ownOnly.tone === 'failed')) return ownOnly;
+			const ownHasPriorContext = marksWindow.ownPageReachedGenesis === true || hasPreMoveBatchMark(ownMarks, single.height);
+			if (ownHasPriorContext) {
+				const ownOnly = reserveMove(single, ownMarks);
+				if (ownOnly && (ownOnly.tone === 'settled' || ownOnly.tone === 'failed')) return ownOnly;
+			}
 		}
 		return reserveMove(single, null);
 	};
