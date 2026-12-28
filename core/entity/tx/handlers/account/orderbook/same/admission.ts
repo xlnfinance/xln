@@ -125,6 +125,10 @@ export const openSweptSameBook = (
 
 export const prepareSameOffer = (pass: SameOrderbookPass, offer: MaterializedSameOffer): PreparedSameOffer | null => {
   const opened = openSweptSameBook(pass, offer);
+  // Sweeping an older out-of-band order of the same Account may have consumed its last headroom slot.
+  if (pass.hubState.accounts.has(offer.accountId) && remainingSameAccountHeadroom(pass, offer.accountId) <= 0) {
+    return null;
+  }
   const band = evaluateSameOrderbookPriceBand({
     priceTicks: offer.priceTicks,
     side: offer.side,

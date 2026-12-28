@@ -129,7 +129,9 @@ export function processOrderbookCancels(
       && account
       && accountMempoolHeadroom(account) - stagedAccountTxs(accountId).length - (queuedCountByAccount.get(accountId) ?? 0) <= 0
     ) {
-      orderbookLog.debug('cancel.deferred_mempool_full', { offer: shortOrder(offerId, 8), account: shortId(accountId, 8) });
+      // Order stays resting until headroom frees and the user retries cancel;
+      // never remove the book row without queueing its paired swap_resolve.
+      orderbookLog.debug('cancel.skipped_mempool_full', { offer: shortOrder(offerId, 8), account: shortId(accountId, 8) });
       continue;
     }
 

@@ -48,8 +48,9 @@ export const applySameOfferCommand = (
   const pendingResolves: CommandPendingResolves = {
     dryRun: new Map(),
     committed: new Map(),
+    committedStarted: false,
   };
-  const activePending = () => pendingResolves.committed.size > 0 ? pendingResolves.committed : pendingResolves.dryRun;
+  const activePending = () => pendingResolves.committedStarted ? pendingResolves.committed : pendingResolves.dryRun;
   try {
     const result = applyCommand(
       // applyCommand returns a dirty-branch child overlay. The caller keeps it
@@ -101,8 +102,9 @@ export const resumeCrossedSameBook = (
   const pendingResolves: CommandPendingResolves = {
     dryRun: new Map(),
     committed: new Map(),
+    committedStarted: false,
   };
-  const activePending = () => pendingResolves.committed.size > 0 ? pendingResolves.committed : pendingResolves.dryRun;
+  const activePending = () => pendingResolves.committedStarted ? pendingResolves.committed : pendingResolves.dryRun;
   try {
     return resumeCrossedBook(offer.book, {
       suspendedOrderIds: pass.suspendedSameOrderIds,

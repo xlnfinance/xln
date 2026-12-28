@@ -228,8 +228,16 @@ export const verifyEntityLeaderCertificate = (
     const signerId = rawSignerId.toLowerCase();
     if (!state.config.validators.some(validator => validator.toLowerCase() === signerId)) return false;
     if (vote.voterId.toLowerCase() !== signerId) return false;
-    if (leaderVoteCollectionKey(vote) !== leaderVoteCollectionKey(certificate)) return false;
-    if (!verifyAccountSignature(env, signerId, hashEntityLeaderVoteBody(vote), vote.signature)) return false;
+    let validVote: boolean;
+    try {
+      validVote = leaderVoteCollectionKey(vote) === leaderVoteCollectionKey(certificate)
+        && verifyAccountSignature(env, signerId, hashEntityLeaderVoteBody(vote), vote.signature);
+    } catch (error) {
+      rethrowNonRejectFailure(error);
+      entityLog.warn('leader.certificate_vote_rejected', { error: error instanceof Error ? error.message : String(error) });
+      return false;
+    }
+    if (!validVote) return false;
     validSigners.push(signerId);
   }
   try {

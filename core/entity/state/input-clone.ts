@@ -41,20 +41,42 @@ const cloneJPrefixCertificate = (certificate: JPrefixCertificate): JPrefixCertif
 const cloneLeaderVote = (
   vote: EntityLeaderTimeoutVote,
   activeFrames: Set<object>,
-): EntityLeaderTimeoutVote => ({
-  ...vote,
-  ...(vote.preparedFrame
-    ? { preparedFrame: cloneProposedEntityFrame(vote.preparedFrame, activeFrames) }
-    : {}),
-  ...(vote.highQC ? { highQC: cloneEntityBftQC(vote.highQC) } : {}),
-});
+): EntityLeaderTimeoutVote => {
+  const cloned: EntityLeaderTimeoutVote = {
+    entityId: vote.entityId,
+    previousFrameHash: vote.previousFrameHash,
+    previousLeaderId: vote.previousLeaderId,
+    nextLeaderId: vote.nextLeaderId,
+    targetHeight: vote.targetHeight,
+    fromView: vote.fromView,
+    toView: vote.toView,
+    voterId: vote.voterId,
+    signature: vote.signature,
+    ...(vote.preparedFrame
+      ? { preparedFrame: cloneProposedEntityFrame(vote.preparedFrame, activeFrames) }
+      : {}),
+    ...(vote.highQC ? { highQC: cloneEntityBftQC(vote.highQC) } : {}),
+  };
+  for (const sym of Object.getOwnPropertySymbols(vote)) {
+    const descriptor = Object.getOwnPropertyDescriptor(vote, sym);
+    if (descriptor) Object.defineProperty(cloned, sym, descriptor);
+  }
+  return cloned;
+};
 
 const cloneLeaderCertificate = (
   certificate: EntityLeaderCertificate,
   activeFrames: Set<object>,
 ): EntityLeaderCertificate => ({
-  ...certificate,
+  entityId: certificate.entityId,
+  previousFrameHash: certificate.previousFrameHash,
+  previousLeaderId: certificate.previousLeaderId,
+  nextLeaderId: certificate.nextLeaderId,
+  targetHeight: certificate.targetHeight,
+  fromView: certificate.fromView,
+  toView: certificate.toView,
   votes: new Map(certificate.votes),
+  ...(certificate.preparedFrameHash !== undefined ? { preparedFrameHash: certificate.preparedFrameHash } : {}),
   ...(certificate.preparedVotes
     ? {
         preparedVotes: new Map(Array.from(certificate.preparedVotes, ([signerId, vote]) => [

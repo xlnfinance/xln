@@ -1,5 +1,5 @@
 import { canonicalConsensusValuesEqual } from '../../../protocol/serialization/binary-codec';
-import { FailureDispositionError } from '../../../protocol/errors/failure-taxonomy';
+import { FailureDispositionError, StorageFailureError } from '../../../protocol/errors/failure-taxonomy';
 import { signAccountFrame, verifyAccountSignature } from '../../../account/crypto';
 import { shortId } from '../../../support/logger';
 import {
@@ -208,7 +208,16 @@ export const handleLeaderTimeoutVote = async (
   if (!authorityState.config.validators.some(validator => validator.toLowerCase() === voterId)) {
     return rejectEntityConsensusInput(context);
   }
-  const voteHash = hashEntityLeaderVoteBody(incoming);
+  let voteHash: string;
+  try {
+    voteHash = hashEntityLeaderVoteBody(incoming);
+  } catch (error) {
+    if (error instanceof StorageFailureError || (error instanceof FailureDispositionError && error.disposition !== 'reject')) {
+      throw error;
+    }
+    entityLog.warn('leader.vote.rejected', { error: error instanceof Error ? error.message : String(error) });
+    return rejectEntityConsensusInput(context);
+  }
   const vote = isLocalEntityLeaderTimeoutVote(incoming)
     ? await signLocalTimeoutVote(context, incoming, voteHash)
     : verifyAccountSignature(env, voterId, voteHash, incoming.signature)
@@ -225,7 +234,22 @@ export const handleLeaderTimeoutVote = async (
   const votes = workingReplica.leaderVotes ??= new Map();
   const previousVote = votes.get(voterId);
   if (previousVote?.targetHeight === vote.targetHeight && vote.toView <= previousVote.toView) {
-    if (vote.toView < previousVote.toView || canonicalConsensusValuesEqual(previousVote, vote)) return null;
+    let sameVote = false;
+    if (vote.toView === previousVote.toView) {
+      try {
+        sameVote = canonicalConsensusValuesEqual(previousVote, vote);
+      } catch (error) {
+        if (error instanceof StorageFailureError || (error instanceof FailureDispositionError && error.disposition !== 'reject')) {
+          throw error;
+        }
+        entityLog.warn('leader.vote_evidence_rejected', {
+          voter: shortId(voterId),
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return rejectEntityConsensusInput(context, 'LEADER_TIMEOUT_EVIDENCE_INVALID');
+      }
+    }
+    if (vote.toView < previousVote.toView || sameVote) return null;
     entityLog.error('leader.vote_equivocation', { voter: shortId(voterId) });
     return rejectEntityConsensusInput(context, 'ENTITY_LEADER_VOTE_EQUIVOCATION');
   }

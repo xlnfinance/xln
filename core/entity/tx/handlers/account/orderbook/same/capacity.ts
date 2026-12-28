@@ -215,6 +215,7 @@ const commitLeg = (scratch: CapacityScratch, entry: LegCheck): void => {
 export type CommandPendingResolves = {
   dryRun: Map<string, Set<string>>;
   committed: Map<string, Set<string>>;
+  committedStarted: boolean;
 };
 
 const addPendingResolve = (map: Map<string, Set<string>>, accountId: string, orderId: string): void => {
@@ -274,6 +275,7 @@ export const sameMatchCapacity = (
 
   return (maker, takerOrderId, price, qty, reserve = true) => {
     syncPassQueuedDebits(pass, ensureBaseQueued, ensureSubObligations);
+    if (pendingResolves && reserve) pendingResolves.committedStarted = true;
     const makerAccountId = parseNamespacedOrderId(maker.orderId, 'ORDERBOOK_MALFORMED_BOOK_ORDER').accountId;
     const targetMap = pendingResolves ? (reserve ? pendingResolves.committed : pendingResolves.dryRun) : undefined;
     const makerLeg = evaluateLegCapacity(pass, scratch, ensureBaseQueued, ensureSubObligations, maker.orderId, price, qty, reserve);

@@ -1,5 +1,6 @@
-import type { AccountReplica } from '../../../../../../types/account';
+import type { AccountReplica, AccountTx } from '../../../../../../types/account';
 import { accountMempoolHeadroom } from '../../../../../../account/input/mempool';
+import { normalizeEntityRef } from '../../../../../../support/boundary-guards';
 import type { EntityState } from '../../../../../types';
 import { getBestAsk, getBestBid, type OrderbookExtState } from '../../../../../../books/swap';
 import { swapKey } from '../../../../../../books/swap/swap-execution';
@@ -47,6 +48,22 @@ const collectCrossedOrder = (
   }
 };
 
+const collectResolvingOfferIds = (
+  account: AccountReplica,
+  staged: readonly AccountTx[],
+): Set<string> => {
+  const resolving = new Set<string>();
+  const record = (tx: AccountTx): void => {
+    if (tx.type === 'swap_resolve' || tx.type === 'swap_cancel_request') {
+      resolving.add(tx.data.offerId);
+    }
+  };
+  for (const tx of account.mempool) record(tx);
+  for (const tx of account.pendingFrame?.accountTxs ?? []) record(tx);
+  for (const tx of staged) record(tx);
+  return resolving;
+};
+
 /**
  * Only an ACK for our suspended proposal can release these resting rows.
  * Newly admitted offers have their own path. Matching still owns both legs'
@@ -57,6 +74,7 @@ export const releasedSamePairs = (
   after: EntityState,
   acknowledged: ReadonlyMap<string, string>,
   scheduled: readonly string[] = [],
+  stagedAccountTxs: (accountId: string) => readonly AccountTx[] = () => [],
 ): readonly string[] => {
   const ext = after.orderbookExt;
   if (!ext || !acknowledged.size) return scheduled;
@@ -66,15 +84,16 @@ export const releasedSamePairs = (
     const previous = before.accounts.get(id);
     const current = after.accounts.get(id);
     if (!current) continue;
+    const staged = stagedAccountTxs(id);
+    const effectiveHeadroom = accountMempoolHeadroom(current) - staged.length;
     const ackClearedPending = Boolean(previous?.pendingFrame && previous.pendingFrame.stateHash === hash);
-    const headroomFreed = Boolean(previous && accountMempoolHeadroom(previous) <= 0 && accountMempoolHeadroom(current) > 0);
+    const headroomFreed = Boolean(previous && accountMempoolHeadroom(previous) <= 0 && effectiveHeadroom > 0);
     if (!ackClearedPending && !headroomFreed) continue;
     if (current.status !== undefined && current.status !== 'active') continue;
     const released = previous ? pendingDebits(previous) : new Set<number | 'all'>();
     if (!headroomFreed && !released.size) continue;
     const blocked = current.pendingFrame ? pendingDebits(current) : undefined;
-    const resolving = new Set<string>();
-    for (const tx of current.mempool) if (tx.type === 'swap_resolve') resolving.add(tx.data.offerId);
+    const resolving = collectResolvingOfferIds(current, staged);
     for (const [offerId, offer] of current.state.swapOffers) {
       if (!previous?.state.swapOffers.has(offerId) || resolving.has(offerId)) continue;
       if (!headroomFreed && !released.has('all') && !released.has(offer.wantTokenId)) continue;
@@ -86,29 +105,34 @@ export const releasedSamePairs = (
 };
 
 /**
- * Re-emit committed same-j offers that were deferred while an Account had 0
- * mempool headroom once an ACK frees space on that Account.
+ * Re-emit committed same-j offers that are absent from the canonical orderbook
+ * (e.g. deferred while headroom was 0, or freed by local proposal drops without
+ * an ACK) once the Account has effective headroom and no queued cancel/resolve.
  */
 export const releasedDeferredSameOffers = (
   before: EntityState,
   after: EntityState,
   acknowledged: ReadonlyMap<string, string>,
+  stagedAccountTxs: (accountId: string) => readonly AccountTx[] = () => [],
 ): SwapOfferEvent[] => {
   const ext = after.orderbookExt;
   if (!ext || !acknowledged.size) return [];
+  const hubEntity = normalizeEntityRef(after.entityId);
   const released: SwapOfferEvent[] = [];
   for (const id of acknowledged.keys()) {
     const previous = before.accounts.get(id);
     const current = after.accounts.get(id);
     if (!previous || !current) continue;
-    if (accountMempoolHeadroom(previous) > 0 || accountMempoolHeadroom(current) <= 0) continue;
+    const staged = stagedAccountTxs(id);
+    const effectiveHeadroom = accountMempoolHeadroom(current) - staged.length;
+    if (effectiveHeadroom <= 0) continue;
     if (current.status !== undefined && current.status !== 'active') continue;
-    const resolving = new Set<string>();
-    for (const tx of current.mempool) if (tx.type === 'swap_resolve') resolving.add(tx.data.offerId);
-    for (const tx of current.pendingFrame?.accountTxs ?? []) if (tx.type === 'swap_resolve') resolving.add(tx.data.offerId);
+    const resolving = collectResolvingOfferIds(current, staged);
     const refs = resolveStoredOfferEntityRefs(current.state);
     for (const [offerId, offer] of current.state.swapOffers) {
       if (!previous.state.swapOffers.has(offerId) || resolving.has(offerId)) continue;
+      const makerEntityId = offer.makerIsLeft ? refs.fromEntity : refs.toEntity;
+      if (normalizeEntityRef(makerEntityId) === hubEntity) continue;
       if (ext.orderPairs.has(swapKey(id, offerId))) continue;
       released.push({
         offerId,

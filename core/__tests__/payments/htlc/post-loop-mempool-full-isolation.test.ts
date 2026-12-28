@@ -149,7 +149,7 @@ test('R5 orderbook match never emits swap_resolve for a maker whose mempool is f
   const matched = processOrderbookSwaps(hubState, [markWorkingOrderbookOffer(takerBid)], matchOpts);
   expect(matched.accountTxs.filter(row => row.accountId === maker)).toHaveLength(0);
   for (const { pairId: p, book } of matched.bookUpdates) replaceOrderbookPair(ext, p, book);
-  expect(getBookOrder(ext.books.get(pairId)!, `${maker}:${makerAsk.offerId}`)).toBeDefined();
+  expect(getBookOrder(ext.books.get(pairId)!, `${maker}:${makerAsk.offerId}`)).not.toBeNull();
 
   // Verify ack-resume wakes the suspended pair when headroom moves 0 -> 1.
   const afterState = { ...hubState };
@@ -158,7 +158,136 @@ test('R5 orderbook match never emits swap_resolve for a maker whose mempool is f
   afterState.accounts = afterAccounts.sealCandidate();
   const resumedPairs = releasedSamePairs(hubState, afterState, new Map([[maker, 'ack-hash']]));
   expect(resumedPairs).toContain(pairId);
-  expect(releasedDeferredSameOffers(hubState, afterState, new Map([[maker, 'ack-hash']]))).toBeInstanceOf(Array);
+  expect(releasedSamePairs(hubState, afterState, new Map([[maker, 'ack-hash']]), [], id => id === maker ? [fillerTx] : [])).not.toContain(pairId);
+});
+
+test('R6 single 2-ETH taker bid against two 1-ETH maker asks at maker headroom=1 fills exactly one order (CommandPendingResolves)', () => {
+  const { hubState, ext } = setupHub();
+  const makerAsk1 = makeOrder('maker-ask-1', maker, 'ask', 1);
+  const makerAsk2 = makeOrder('maker-ask-2', maker, 'ask', 2);
+  const takerBid2 = normalizeSwapOfferForOrderbook(
+    {
+      offerId: 'taker-bid-2x',
+      fromEntity: hub,
+      toEntity: taker,
+      makerIsLeft: false,
+      createdHeight: 3,
+      giveTokenId: 1,
+      wantTokenId: 2,
+      ...getStaticSwapTokenDimensions(1, 2),
+      giveAmount: quote * 2n,
+      wantAmount: base * 2n,
+      minNetReceive: base * 2n,
+      maxFee: 0n,
+      timeInForce: 0,
+    },
+    taker,
+  );
+  const writable = new EntityAccountCandidateMap(hubState.accounts);
+  seedOffer(getEntityAccountForWrite(writable, maker)!, makerAsk1);
+  seedOffer(getEntityAccountForWrite(writable, maker)!, makerAsk2);
+  seedOffer(getEntityAccountForWrite(writable, taker)!, takerBid2);
+  hubState.accounts = writable.sealCandidate();
+
+  const seeded = processOrderbookSwaps(
+    hubState,
+    [markWorkingOrderbookOffer(makerAsk1), markWorkingOrderbookOffer(makerAsk2)],
+    matchOpts,
+  );
+  for (const { pairId, book } of seeded.bookUpdates) replaceOrderbookPair(ext, pairId, book);
+  const pairId = seeded.bookUpdates[0]!.pairId;
+
+  const almostFull = new EntityAccountCandidateMap(hubState.accounts);
+  const almostFullMaker = getEntityAccountForWrite(almostFull, maker)!;
+  almostFullMaker.mempool = Array.from({ length: LIMITS.ACCOUNT_MEMPOOL_SIZE - 1 }, () => fillerTx);
+  expect(accountMempoolHeadroom(almostFullMaker)).toBe(1);
+  hubState.accounts = almostFull.sealCandidate();
+
+  const matched = processOrderbookSwaps(hubState, [markWorkingOrderbookOffer(takerBid2)], matchOpts);
+  expect(matched.accountTxs.filter(row => row.accountId === maker)).toHaveLength(1);
+  for (const { pairId: p, book } of matched.bookUpdates) replaceOrderbookPair(ext, p, book);
+  const remainingAsk1 = getBookOrder(ext.books.get(pairId)!, `${maker}:${makerAsk1.offerId}`);
+  const remainingAsk2 = getBookOrder(ext.books.get(pairId)!, `${maker}:${makerAsk2.offerId}`);
+  expect(remainingAsk1 === null || remainingAsk2 === null).toBe(true);
+  expect(remainingAsk1 !== null || remainingAsk2 !== null).toBe(true);
+});
+
+test('R6 taker headroom=1 with own out-of-band resting order never emits a 2nd swap_resolve after sweep', () => {
+  const { hubState, ext } = setupHub();
+  const makerAsk = makeOrder('maker-ask-ref', maker, 'ask', 1);
+  const staleBid = normalizeSwapOfferForOrderbook(
+    {
+      offerId: 'taker-stale-bid',
+      fromEntity: hub,
+      toEntity: taker,
+      makerIsLeft: false,
+      createdHeight: 2,
+      giveTokenId: 1,
+      wantTokenId: 2,
+      ...getStaticSwapTokenDimensions(1, 2),
+      giveAmount: quote / 10n,
+      wantAmount: base,
+      minNetReceive: base,
+      maxFee: 0n,
+      timeInForce: 0,
+    },
+    taker,
+  );
+  const newBid = makeOrder('taker-new-bid', taker, 'bid', 3);
+  const writable = new EntityAccountCandidateMap(hubState.accounts);
+  seedOffer(getEntityAccountForWrite(writable, maker)!, makerAsk);
+  seedOffer(getEntityAccountForWrite(writable, taker)!, staleBid);
+  seedOffer(getEntityAccountForWrite(writable, taker)!, newBid);
+  hubState.accounts = writable.sealCandidate();
+
+  const seeded = processOrderbookSwaps(
+    hubState,
+    [markWorkingOrderbookOffer(makerAsk), markWorkingOrderbookOffer(staleBid)],
+    matchOpts,
+  );
+  for (const { pairId, book } of seeded.bookUpdates) replaceOrderbookPair(ext, pairId, book);
+
+  const almostFull = new EntityAccountCandidateMap(hubState.accounts);
+  getEntityAccountForWrite(almostFull, taker)!.mempool = Array.from({ length: LIMITS.ACCOUNT_MEMPOOL_SIZE - 1 }, () => fillerTx);
+  expect(accountMempoolHeadroom(almostFull.get(taker)!)).toBe(1);
+  hubState.accounts = almostFull.sealCandidate();
+
+  const matched = processOrderbookSwaps(hubState, [markWorkingOrderbookOffer(newBid)], matchOpts);
+  expect(matched.accountTxs.filter(row => row.accountId === taker).length).toBeLessThanOrEqual(1);
+});
+
+test('R6 releasedDeferredSameOffers skips queued swap_cancel_request and stagedAccountTxs and wakes without 0->positive transition', () => {
+  const { hubState, ext } = setupHub();
+  const offer1 = makeOrder('deferred-1', maker, 'ask', 1);
+  const offer2 = makeOrder('deferred-cancel-2', maker, 'ask', 2);
+  const writable = new EntityAccountCandidateMap(hubState.accounts);
+  const makerAcc = getEntityAccountForWrite(writable, maker)!;
+  seedOffer(makerAcc, offer1);
+  seedOffer(makerAcc, offer2);
+  hubState.accounts = writable.sealCandidate();
+
+  const released = releasedDeferredSameOffers(hubState, hubState, new Map([[maker, 'ack-hash']]));
+  expect(released.map(o => o.offerId).sort()).toEqual(['deferred-1', 'deferred-cancel-2']);
+
+  const filteredStaged = releasedDeferredSameOffers(
+    hubState,
+    hubState,
+    new Map([[maker, 'ack-hash']]),
+    id => id === maker ? [{ type: 'swap_cancel_request', data: { offerId: 'deferred-cancel-2' } }] : [],
+  );
+  expect(filteredStaged.map(o => o.offerId)).toEqual(['deferred-1']);
+
+  const fullState = { ...hubState };
+  const fullCand = new EntityAccountCandidateMap(fullState.accounts);
+  getEntityAccountForWrite(fullCand, maker)!.mempool = Array.from({ length: LIMITS.ACCOUNT_MEMPOOL_SIZE - 1 }, () => fillerTx);
+  fullState.accounts = fullCand.sealCandidate();
+  expect(releasedDeferredSameOffers(
+    hubState,
+    fullState,
+    new Map([[maker, 'ack-hash']]),
+    id => id === maker ? [fillerTx] : [],
+  )).toHaveLength(0);
+  expect(ext.books.size).toBe(0);
 });
 
 test('R5 orderbook match with maker headroom=1 fills at most one resting order in a single taker command', () => {
@@ -212,7 +341,7 @@ test('R5 orderbook cancel with full mempool defers cleanly without removing rest
   const cancelled = processOrderbookCancels(hubState, [{ accountId: maker, offerId: makerAsk.offerId }]);
   expect(cancelled.accountTxs).toHaveLength(0);
   expect(cancelled.bookUpdates).toHaveLength(0);
-  expect(getBookOrder(ext.books.get(pairId)!, `${maker}:${makerAsk.offerId}`)).toBeDefined();
+  expect(getBookOrder(ext.books.get(pairId)!, `${maker}:${makerAsk.offerId}`)).not.toBeNull();
 });
 
 test('R5 hasAccountWorkNow subtracts stagedAccountTxs on upstream Account A (Neon P1-1b / Astra P1-2)', () => {

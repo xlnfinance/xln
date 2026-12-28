@@ -70,12 +70,26 @@ const validateLeaderVoteBody = (
 
 const MAX_LEADER_CERT_DEPTH = 8;
 
+const rejectUndefinedValues = (obj: Record<string, unknown>, context: string): void => {
+  for (const [key, value] of Object.entries(obj)) {
+    if (value === undefined) {
+      throw new FinancialDataCorruptionError(`${context}.${key} cannot be undefined`);
+    }
+  }
+};
+
 export const validateEntityLeaderVote = (
   value: unknown,
   context: string,
   depth = 0,
 ): void => {
   const vote = validateLeaderVoteBody(value, context);
+  rejectUnexpectedKeys(
+    vote,
+    ['entityId', 'previousFrameHash', 'previousLeaderId', 'nextLeaderId', 'targetHeight', 'fromView', 'toView', 'voterId', 'signature', 'preparedFrame', 'highQC'],
+    context,
+  );
+  rejectUndefinedValues(vote, context);
   validateString(vote['voterId'], `${context}.voterId`);
   // The local scheduler intent is signed only inside the Entity transition. Its
   // marker is an in-process Symbol, so no wire or WAL value can carry it.
@@ -113,6 +127,12 @@ export const validateEntityLeaderCertificate = (
   depth = 0,
 ): void => {
   const certificate = validateLeaderVoteBody(value, context);
+  rejectUnexpectedKeys(
+    certificate,
+    ['entityId', 'previousFrameHash', 'previousLeaderId', 'nextLeaderId', 'targetHeight', 'fromView', 'toView', 'votes', 'preparedVotes', 'preparedFrameHash', 'highQC'],
+    context,
+  );
+  rejectUndefinedValues(certificate, context);
   const votes = validateMapInstance(certificate['votes'], `${context}.votes`);
   if (votes.size === 0) {
     throw new FinancialDataCorruptionError(`${context}.votes cannot be empty`);
@@ -258,6 +278,7 @@ const validateFrameLeader = (
     ['proposerSignerId', 'view', 'prepareSignature', 'certificate', 'relayCertificate'],
     `${context}.leader`,
   );
+  rejectUndefinedValues(leader, `${context}.leader`);
   validateString(leader['proposerSignerId'], `${context}.leader.proposerSignerId`);
   if (leader['prepareSignature'] !== undefined) {
     validateString(leader['prepareSignature'], `${context}.leader.prepareSignature`);
@@ -373,6 +394,8 @@ const validateHashManifest = (value: unknown, context: string): void => {
   hashes.forEach((rawEntry, index) => {
     const item = `${context}.hashesToSign[${index}]`;
     const entry = validateObject(rawEntry, item);
+    rejectUnexpectedKeys(entry, ['hash', 'type', 'context'], item);
+    rejectUndefinedValues(entry, item);
     validateString(entry['hash'], `${item}.hash`);
     validateString(entry['type'], `${item}.type`);
     validateString(entry['context'], `${item}.context`);

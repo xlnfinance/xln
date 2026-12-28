@@ -12,6 +12,7 @@ import {
 
 import { accountInputAck, accountInputProposal, accountInputReferenceHeight } from '../../../account/consensus/flush';
 import { accountMempoolHeadroom } from '../../../account/input/mempool';
+import { heldForwardWaits } from '../../../account/consensus/held-forward';
 import { proposeAccountFrame } from '../../../account/consensus/proposal/propose';
 import { isProposedAccountFrame } from '../../../account/consensus/result';
 import {
@@ -767,12 +768,20 @@ async function materializeDeferredSettlementApprovals(
     // Request-only staged txs (e.g. swap_cancel_request without swap_resolve)
     // do not alter ProofBody and must not block a due settlement.
     if (!peerHankoPinsAccountState) {
-      const mempoolBlocks =
-        visible.mempool.length > 0 &&
-        ((visible.status ?? 'active') !== 'active'
-          || hasAccountWorkNow(env, state, visible, state.timestamp, staged, stagedAccountTxs)
-          || visible.mempool.some(tx => mutatesAccountProofBody(visible, tx)));
-      if (mempoolBlocks || staged.some(tx => mutatesAccountProofBody(visible, tx))) continue;
+      const logicalQueue = staged.length > 0 ? [...visible.mempool, ...staged] : visible.mempool;
+      const proofWork = logicalQueue.filter(tx => !heldForwardWaits(visible, tx) && mutatesAccountProofBody(visible, tx));
+      if ((visible.status ?? 'active') !== 'active' && logicalQueue.length > 0) continue;
+      if (proofWork.length > 0) {
+        const hasBackpressuredForwardedHtlc = proofWork.some(tx =>
+          tx.type === 'htlc_lock' && Boolean(state.paybook.entries.get(tx.data.hashlock)?.inboundEntity),
+        );
+        if (
+          hasBackpressuredForwardedHtlc
+          || hasAccountWorkNow(env, state, { ...visible, mempool: proofWork }, state.timestamp, [], stagedAccountTxs)
+        ) {
+          continue;
+        }
+      }
     }
     if (accountMempoolHeadroom(visible) - staged.length <= 0) continue;
     const account = getEntityAccountForWrite(state.accounts, accountId);
@@ -1736,8 +1745,21 @@ const applyPostEntityTxPhases = async (
   });
   markFrameProfile('cancels');
   markRuntimeEntityFramePhase(context.env, 'apply.entity.frame.orderbook');
-  resumeSamePairIds = releasedSamePairs(initialState, currentEntityState, context.acknowledgedBookFrames, resumeSamePairIds);
-  const deferredOffers = releasedDeferredSameOffers(initialState, currentEntityState, context.acknowledgedBookFrames);
+  const stagedAccountTxs = (accountId: string) =>
+    context.env.accountAuthorityEntityStage?.stagedAccountTxs(accountId) ?? [];
+  resumeSamePairIds = releasedSamePairs(
+    initialState,
+    currentEntityState,
+    context.acknowledgedBookFrames,
+    resumeSamePairIds,
+    stagedAccountTxs,
+  );
+  const deferredOffers = releasedDeferredSameOffers(
+    initialState,
+    currentEntityState,
+    context.acknowledgedBookFrames,
+    stagedAccountTxs,
+  );
   const orderbookStats = await applyOrderbookMatching({
     env: context.env,
     accountConsensusContext: context.accountConsensusContext,
@@ -1754,8 +1776,6 @@ const applyPostEntityTxPhases = async (
   markFrameProfile('orderbook');
   markRuntimeEntityFramePhase(context.env, 'apply.entity.frame.post-orderbook');
   await drainPostOrderbookAccountWork(context, currentEntityState);
-  const stagedAccountTxs = (accountId: string) =>
-    context.env.accountAuthorityEntityStage?.stagedAccountTxs(accountId) ?? [];
   await applyLocalAccountEffects(context, currentEntityState, collectLendingWithdrawals(currentEntityState, stagedAccountTxs));
   await applyLocalAccountEffects(
     context,
