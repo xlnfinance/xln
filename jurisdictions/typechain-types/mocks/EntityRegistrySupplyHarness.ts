@@ -161,6 +161,8 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
       | "BoardActivated"
       | "BoardProposed"
       | "ControlReserveTokenSynced"
+      | "ControlShareReleaseCancelled"
+      | "ControlShareReleaseQueued"
       | "ControlSharesReleased"
       | "ControlSharesReleasedByControl"
       | "EntityRegistered"
@@ -1003,6 +1005,65 @@ export namespace ControlReserveTokenSyncedEvent {
     entityId: string;
     depository: string;
     internalTokenId: bigint;
+  }
+  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
+  export type Filter = TypedDeferredTopicFilter<Event>;
+  export type Log = TypedEventLog<Event>;
+  export type LogDescription = TypedLogDescription<Event>;
+}
+
+export namespace ControlShareReleaseCancelledEvent {
+  export type InputTuple = [
+    entityId: BytesLike,
+    actionNonce: BigNumberish,
+    digest: BytesLike
+  ];
+  export type OutputTuple = [
+    entityId: string,
+    actionNonce: bigint,
+    digest: string
+  ];
+  export interface OutputObject {
+    entityId: string;
+    actionNonce: bigint;
+    digest: string;
+  }
+  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
+  export type Filter = TypedDeferredTopicFilter<Event>;
+  export type Log = TypedEventLog<Event>;
+  export type LogDescription = TypedLogDescription<Event>;
+}
+
+export namespace ControlShareReleaseQueuedEvent {
+  export type InputTuple = [
+    entityId: BytesLike,
+    recipient: AddressLike,
+    beneficiaryEntity: BytesLike,
+    actionNonce: BigNumberish,
+    activateAt: BigNumberish,
+    controlAmount: BigNumberish,
+    dividendAmount: BigNumberish,
+    purpose: string
+  ];
+  export type OutputTuple = [
+    entityId: string,
+    recipient: string,
+    beneficiaryEntity: string,
+    actionNonce: bigint,
+    activateAt: bigint,
+    controlAmount: bigint,
+    dividendAmount: bigint,
+    purpose: string
+  ];
+  export interface OutputObject {
+    entityId: string;
+    recipient: string;
+    beneficiaryEntity: string;
+    actionNonce: bigint;
+    activateAt: bigint;
+    controlAmount: bigint;
+    dividendAmount: bigint;
+    purpose: string;
   }
   export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
   export type Filter = TypedDeferredTopicFilter<Event>;
@@ -2695,6 +2756,20 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
     ControlReserveTokenSyncedEvent.OutputObject
   >;
   getEvent(
+    key: "ControlShareReleaseCancelled"
+  ): TypedContractEvent<
+    ControlShareReleaseCancelledEvent.InputTuple,
+    ControlShareReleaseCancelledEvent.OutputTuple,
+    ControlShareReleaseCancelledEvent.OutputObject
+  >;
+  getEvent(
+    key: "ControlShareReleaseQueued"
+  ): TypedContractEvent<
+    ControlShareReleaseQueuedEvent.InputTuple,
+    ControlShareReleaseQueuedEvent.OutputTuple,
+    ControlShareReleaseQueuedEvent.OutputObject
+  >;
+  getEvent(
     key: "ControlSharesReleased"
   ): TypedContractEvent<
     ControlSharesReleasedEvent.InputTuple,
@@ -2843,6 +2918,28 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
       ControlReserveTokenSyncedEvent.InputTuple,
       ControlReserveTokenSyncedEvent.OutputTuple,
       ControlReserveTokenSyncedEvent.OutputObject
+    >;
+
+    "ControlShareReleaseCancelled(bytes32,uint256,bytes32)": TypedContractEvent<
+      ControlShareReleaseCancelledEvent.InputTuple,
+      ControlShareReleaseCancelledEvent.OutputTuple,
+      ControlShareReleaseCancelledEvent.OutputObject
+    >;
+    ControlShareReleaseCancelled: TypedContractEvent<
+      ControlShareReleaseCancelledEvent.InputTuple,
+      ControlShareReleaseCancelledEvent.OutputTuple,
+      ControlShareReleaseCancelledEvent.OutputObject
+    >;
+
+    "ControlShareReleaseQueued(bytes32,address,bytes32,uint256,uint256,uint256,uint256,string)": TypedContractEvent<
+      ControlShareReleaseQueuedEvent.InputTuple,
+      ControlShareReleaseQueuedEvent.OutputTuple,
+      ControlShareReleaseQueuedEvent.OutputObject
+    >;
+    ControlShareReleaseQueued: TypedContractEvent<
+      ControlShareReleaseQueuedEvent.InputTuple,
+      ControlShareReleaseQueuedEvent.OutputTuple,
+      ControlShareReleaseQueuedEvent.OutputObject
     >;
 
     "ControlSharesReleased(bytes32,address,uint256,uint256,string)": TypedContractEvent<

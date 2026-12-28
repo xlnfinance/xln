@@ -272,6 +272,7 @@ export interface DepositoryDebtHarnessInterface extends Interface {
   getFunction(
     nameOrSignature:
       | "DOMAIN_SEPARATOR"
+      | "MIN_BATCH_FEE_OPS"
       | "WATCHTOWER_COUNTER_DISPUTE_DOMAIN_SEPARATOR"
       | "_accounts"
       | "_collaterals"
@@ -336,6 +337,10 @@ export interface DepositoryDebtHarnessInterface extends Interface {
 
   encodeFunctionData(
     functionFragment: "DOMAIN_SEPARATOR",
+    values?: undefined
+  ): string;
+  encodeFunctionData(
+    functionFragment: "MIN_BATCH_FEE_OPS",
     values?: undefined
   ): string;
   encodeFunctionData(
@@ -505,6 +510,10 @@ export interface DepositoryDebtHarnessInterface extends Interface {
 
   decodeFunctionResult(
     functionFragment: "DOMAIN_SEPARATOR",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "MIN_BATCH_FEE_OPS",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -1146,6 +1155,8 @@ export interface DepositoryDebtHarness extends BaseContract {
 
   DOMAIN_SEPARATOR: TypedContractMethod<[], [string], "view">;
 
+  MIN_BATCH_FEE_OPS: TypedContractMethod<[], [bigint], "view">;
+
   WATCHTOWER_COUNTER_DISPUTE_DOMAIN_SEPARATOR: TypedContractMethod<
     [],
     [string],
@@ -1449,6 +1460,9 @@ export interface DepositoryDebtHarness extends BaseContract {
   getFunction(
     nameOrSignature: "DOMAIN_SEPARATOR"
   ): TypedContractMethod<[], [string], "view">;
+  getFunction(
+    nameOrSignature: "MIN_BATCH_FEE_OPS"
+  ): TypedContractMethod<[], [bigint], "view">;
   getFunction(
     nameOrSignature: "WATCHTOWER_COUNTER_DISPUTE_DOMAIN_SEPARATOR"
   ): TypedContractMethod<[], [string], "view">;

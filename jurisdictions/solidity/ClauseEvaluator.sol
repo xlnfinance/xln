@@ -127,9 +127,10 @@ contract ClauseEvaluator {
   /// @dev Both read evidence that may arrive after disputeStart. A Hub pays a forwarded Payment
   /// downstream until that deadline: were its payer, as the non-starter, able to close at once, the
   /// unrevealed Payment would return to the payer and the Hub would pay it alone. Returning
-  /// the maximum deadline (clamped >= 1) lets Account enforce
-  /// both the fast path (`== 0`) and the non-starter grace
-  /// window (`max(T, D + 1) + nonStarterGrace`) in one single STATICCALL.
+  /// the maximum deadline D (clamped >= 1) lets Court._starterMinFinalizeTime
+  /// require max(T, D) + 1 + nonStarterGrace for the starter, where T is the dispute timeout.
+  /// For D == 0 the starter waits until T on the initial proof, or T + nonStarterGrace
+  /// on a registered counter-proof. Court also checks block height independently.
   /// Decoding is deliberately strict: malformed signed executable state must
   /// fail the dispute, never be reclassified as reveal-free.
   function maxRevealDeadline(bytes calldata encodedBatch, uint256 disputeStartTimestamp)

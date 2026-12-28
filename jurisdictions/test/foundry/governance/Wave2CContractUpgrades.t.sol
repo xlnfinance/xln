@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import {XlnFixture} from "../helpers/XlnFixture.sol";
 import {XlnHanko} from "../helpers/XlnHanko.sol";
+import {Vm} from "forge-std/Vm.sol";
 import "../../../solidity/EntityRegistry.sol";
 import "../../../solidity/EntityTypes.sol";
 import "../../../solidity/Types.sol";
@@ -388,20 +389,66 @@ contract Wave2CContractUpgradesTest is XlnFixture {
     vm.expectRevert(EntityRegistry.ControlAuthorityRequired.selector);
     ep.entityTransferTokens(entityNum, signer[2], divExtId, 1, _hanko(entityId, OLD_BOARD_PK, txHash));
 
-    // CONTROL-approved release queues behind 1-day delay and executes after maturity.
-    uint256 cNonce = ep.controlActionNonces(entityId) + 1;
-    bytes32 cDigest = keccak256(abi.encode(
+    // A queued release may be cancelled or executed. Both receipts refer to the nonce of their own queue entry.
+    _cancelDividendRelease(entityNum);
+    assertEq(dep._reserves(entity[1], divIntId), 0);
+    (uint256 cNonce, bytes32 cDigest) = _queueDividendRelease(entityNum);
+    vm.expectRevert(EntityRegistryOps.ControlShareReleaseDelayNotMet.selector);
+    ep.executeControlShareRelease(entityNum);
+    vm.warp(block.timestamp + 1 days);
+    vm.recordLogs();
+    ep.executeControlShareRelease(entityNum);
+    _assertReleaseLog(EntityRegistry.ControlSharesReleasedByControl.selector, entityId,
+      abi.encode(cNonce, cDigest, uint256(0), uint256(500), "approved-d"));
+    assertEq(dep._reserves(entity[1], divIntId), 500);
+  }
+
+  function _queueDividendRelease(uint256 entityNum) private returns (uint256 cNonce, bytes32 cDigest) {
+    bytes32 entityId = bytes32(entityNum);
+    cNonce = ep.controlActionNonces(entityId) + 1;
+    cDigest = keccak256(abi.encode(
       ep.CONTROL_RELEASE_SHARES_DOMAIN(), block.chainid, address(ep), entityNum, ep.boardEpochs(entityId),
       address(dep), entity[1], uint256(0), uint256(500), keccak256(bytes("approved-d")), cNonce
     ));
     bytes[] memory auths = new bytes[](1);
     auths[0] = _hanko(entity[0], pk[0], cDigest);
+    vm.recordLogs();
     ep.releaseControlSharesByControl(entityNum, address(dep), entity[1], 0, 500, "approved-d", auths);
-    vm.expectRevert(EntityRegistryOps.ControlShareReleaseDelayNotMet.selector);
-    ep.executeControlShareRelease(entityNum);
-    vm.warp(block.timestamp + 1 days);
-    ep.executeControlShareRelease(entityNum);
-    assertEq(dep._reserves(entity[1], divIntId), 500);
+    _assertReleaseLog(EntityRegistry.ControlShareReleaseQueued.selector, entityId,
+      abi.encode(cNonce, block.timestamp + 1 days, uint256(0), uint256(500), "approved-d"));
+  }
+
+  function _cancelDividendRelease(uint256 entityNum) private {
+    (uint256 nonce, bytes32 digest) = _queueDividendRelease(entityNum);
+    bytes32 cancel = keccak256(abi.encode(
+      ep.CONTROL_RELEASE_SHARES_DOMAIN(), "CANCEL", block.chainid, address(ep), bytes32(entityNum), nonce, digest
+    ));
+    bytes[] memory auths = new bytes[](1);
+    auths[0] = _hanko(entity[0], pk[0], cancel);
+    vm.recordLogs();
+    ep.cancelControlShareRelease(entityNum, auths);
+    _assertReleaseLog(EntityRegistry.ControlShareReleaseCancelled.selector, bytes32(entityNum), abi.encode(nonce, cancel));
+  }
+
+  function _assertReleaseLog(bytes32 selector, bytes32 entityId, bytes memory expected) private {
+    Vm.Log[] memory logs = vm.getRecordedLogs();
+    uint256 matches;
+    for (uint256 i = 0; i < logs.length; i++) {
+      Vm.Log memory entry = logs[i];
+      if (entry.topics.length == 0 || entry.topics[0] != selector) continue;
+      assertEq(entry.emitter, address(ep));
+      assertEq(entry.topics[1], entityId);
+      if (selector == EntityRegistry.ControlShareReleaseCancelled.selector) {
+        assertEq(entry.topics.length, 2);
+      } else {
+        assertEq(entry.topics.length, 4);
+        assertEq(entry.topics[2], bytes32(uint256(uint160(address(dep)))));
+        assertEq(entry.topics[3], entity[1]);
+      }
+      assertEq(entry.data, expected);
+      matches++;
+    }
+    assertEq(matches, 1);
   }
 
   function test_dividendLazyVotersRejectNonAdjacentAndEoaDuplicates() public {

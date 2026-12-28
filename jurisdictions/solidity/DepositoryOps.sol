@@ -81,12 +81,12 @@ library DepositoryOps {
   }
 
   /// @dev The TypeScript batch codec also reads this tuple from the public ABI.
-  function assertBatch(Batch calldata batch) external view {
+  /// @return feeOps Top-level voluntary operations. Pairs and settlement diffs are bounded separately.
+  function assertBatch(Batch calldata batch) external view returns (uint256 feeOps) {
+    feeOps = batch.reserveToReserve.length + batch.reserveToCollateral.length +
+      batch.collateralToReserve.length + batch.settlements.length;
     if (
-      batch.reserveToReserve.length +
-      batch.reserveToCollateral.length +
-      batch.collateralToReserve.length +
-      batch.settlements.length +
+      feeOps +
       batch.disputeStarts.length +
       batch.counterDisputes.length +
       batch.disputeFinalizations.length +
@@ -635,7 +635,7 @@ library DepositoryOps {
   }
 
   /// @notice Charge the Foundation processBatch fee after flash-check settlement.
-  /// @dev Strictly skips Entity #1 and non-chargeable batches (disputes, reveals, E2R, R2E).
+  /// @dev Depository calls this once when the payer and the number of voluntary operations qualify.
   function chargeBatchFee(
     BatchFeeConfig storage cfg,
     mapping(bytes32 => mapping(uint256 => uint256)) storage reserves,

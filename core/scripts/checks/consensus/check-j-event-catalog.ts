@@ -2,6 +2,7 @@ import {
   Court__factory,
   Depository__factory,
   EntityRegistry__factory,
+  EntityRegistryOps__factory,
 } from '../../../../jurisdictions/typechain-types';
 import {
   DEPOSITORY_J_EVENTS,
@@ -50,6 +51,14 @@ assertExactPolicy(
   abiEventNames(EntityRegistry__factory),
   ENTITY_REGISTRY_J_EVENTS,
 );
+// The library emits at the registry address. Match parameter names and indexed flags as well as topic signatures.
+const registry = EntityRegistry__factory.createInterface();
+const registryOps = EntityRegistryOps__factory.createInterface();
+for (const name of ['ControlShareReleaseQueued', 'ControlSharesReleasedByControl', 'ControlShareReleaseCancelled'] as const) {
+  if (registry.getEvent(name).format('full') !== registryOps.getEvent(name).format('full')) {
+    throw new Error(`J_CONTROL_RELEASE_EVENT_ABI_MISMATCH:${name}`);
+  }
+}
 const depository = Depository__factory.createInterface();
 const account = Court__factory.createInterface();
 for (const name of ['DisputeStarted', 'CounterDisputeRegistered', 'DisputeFinalized'] as const) {

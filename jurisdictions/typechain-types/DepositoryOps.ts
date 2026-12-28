@@ -828,7 +828,7 @@ export interface DepositoryOps extends BaseContract {
 
   TESTNET_BATCH_FEE_TIMELOCK: TypedContractMethod<[], [bigint], "view">;
 
-  assertBatch: TypedContractMethod<[batch: BatchStruct], [void], "view">;
+  assertBatch: TypedContractMethod<[batch: BatchStruct], [bigint], "view">;
 
   computeBatchHankoHash: TypedContractMethod<
     [
@@ -890,7 +890,7 @@ export interface DepositoryOps extends BaseContract {
   ): TypedContractMethod<[], [bigint], "view">;
   getFunction(
     nameOrSignature: "assertBatch"
-  ): TypedContractMethod<[batch: BatchStruct], [void], "view">;
+  ): TypedContractMethod<[batch: BatchStruct], [bigint], "view">;
   getFunction(
     nameOrSignature: "computeBatchHankoHash"
   ): TypedContractMethod<

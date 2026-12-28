@@ -406,6 +406,86 @@
           "type": "bytes32"
         },
         {
+          "indexed": false,
+          "internalType": "uint256",
+          "name": "actionNonce",
+          "type": "uint256"
+        },
+        {
+          "indexed": false,
+          "internalType": "bytes32",
+          "name": "digest",
+          "type": "bytes32"
+        }
+      ],
+      "name": "ControlShareReleaseCancelled",
+      "type": "event"
+    },
+    {
+      "anonymous": false,
+      "inputs": [
+        {
+          "indexed": true,
+          "internalType": "bytes32",
+          "name": "entityId",
+          "type": "bytes32"
+        },
+        {
+          "indexed": true,
+          "internalType": "address",
+          "name": "recipient",
+          "type": "address"
+        },
+        {
+          "indexed": true,
+          "internalType": "bytes32",
+          "name": "beneficiaryEntity",
+          "type": "bytes32"
+        },
+        {
+          "indexed": false,
+          "internalType": "uint256",
+          "name": "actionNonce",
+          "type": "uint256"
+        },
+        {
+          "indexed": false,
+          "internalType": "uint256",
+          "name": "activateAt",
+          "type": "uint256"
+        },
+        {
+          "indexed": false,
+          "internalType": "uint256",
+          "name": "controlAmount",
+          "type": "uint256"
+        },
+        {
+          "indexed": false,
+          "internalType": "uint256",
+          "name": "dividendAmount",
+          "type": "uint256"
+        },
+        {
+          "indexed": false,
+          "internalType": "string",
+          "name": "purpose",
+          "type": "string"
+        }
+      ],
+      "name": "ControlShareReleaseQueued",
+      "type": "event"
+    },
+    {
+      "anonymous": false,
+      "inputs": [
+        {
+          "indexed": true,
+          "internalType": "bytes32",
+          "name": "entityId",
+          "type": "bytes32"
+        },
+        {
           "indexed": true,
           "internalType": "address",
           "name": "depository",
@@ -3451,7 +3531,7 @@
     }
   },
   "immutableReferences": {
-    "27256": [
+    "27237": [
       {
         "length": 32,
         "start": 7607
@@ -3463,5 +3543,5 @@
     ]
   },
   "inputSourceName": "project/solidity/EntityRegistry.sol",
-  "buildInfoId": "solc-0_8_37-449863cf54ea871440012737c7145ce75d586934"
+  "buildInfoId": "solc-0_8_37-55b652306455dd112ebaf187bc7584f92dcc9cb8"
 }

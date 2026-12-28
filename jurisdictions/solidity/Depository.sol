@@ -72,6 +72,8 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
   // is 40 gas per non-zero calldata byte (~10.5M at 256 KiB). Keep batches
   // bounded to 256 KiB so disputes remain live inside the 15M-gas envelope.
   uint256 private constant MAX_ENCODED_BATCH_BYTES = 256 * 1024;
+  /// @notice Below this many voluntary operations the Foundation fee is zero.
+  uint256 public constant MIN_BATCH_FEE_OPS = 6;
 
   event DebtCreated(bytes32 indexed debtor, bytes32 indexed creditor, uint256 indexed tokenId, Uint512 amount, uint256 debtIndex, uint256 debtSeq);
   event DebtEnforced(bytes32 indexed debtor, bytes32 indexed creditor, uint256 indexed tokenId, uint256 amountPaid, Uint512 remainingAmount, uint256 newDebtIndex);
@@ -311,7 +313,7 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     if (nonce > JS_SAFE_NONCE_MAX) revert E10();
     if (encodedBatch.length > MAX_ENCODED_BATCH_BYTES) revert E10();
     Batch memory batch = abi.decode(encodedBatch, (Batch));
-    DepositoryOps.assertBatch(batch);
+    uint256 feeOps = DepositoryOps.assertBatch(batch);
     bytes32 batchHash = DepositoryOps.computeBatchHankoHash(DOMAIN_SEPARATOR, entityId, encodedBatch, nonce);
     (bytes32 verifiedEntityId, bool hankoValid) =
       EntityRegistry(entityRegistry).verifyCurrentHankoSignature(
@@ -322,6 +324,10 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     if (nonce != entityNonces[entityId] + 1) revert E2();
     entityNonces[entityId] = nonce;
     _processBatch(entityId, batch);
+    // Charge once after settlement and the flash check. Free operations never move a batch over the threshold.
+    if (entityId != bytes32(uint256(1)) && feeOps >= MIN_BATCH_FEE_OPS) {
+      DepositoryOps.chargeBatchFee(batchFeeConfig, _reserves, debtOutstanding, entityId);
+    }
     emit HankoBatchProcessed(entityId, batchHash, nonce);
   }
 
@@ -534,18 +540,6 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     for (uint i = 0; i < batch.reserveToExternalToken.length; i++) {
       _reserveToExternalToken(entityId, batch.reserveToExternalToken[i]);
     }
-
-    // Charge Foundation fee strictly AFTER flash check & initiator clear.
-    // Only voluntary operations are chargeable; disputes, reveals, E2R, and R2E are free.
-    if (
-      entityId != bytes32(uint256(1)) &&
-      (batch.reserveToReserve.length > 0 ||
-        batch.reserveToCollateral.length > 0 ||
-        batch.collateralToReserve.length > 0 ||
-        batch.settlements.length > 0)
-    ) {
-      DepositoryOps.chargeBatchFee(batchFeeConfig, _reserves, debtOutstanding, entityId);
-    }
   }
 
   function _addDebt(bytes32 debtor, uint256 tokenId, bytes32 creditor, Uint512 memory amount) internal {
@@ -577,29 +571,32 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     return keccak256(abi.encode(tokenType, contractAddress, externalTokenId));
   }
 
+  /// @dev Issuers may not use their own Class A control shares as collateral.
+  function _requireAllowedCollateral(bytes32 owner, TokenMetadata storage meta) private view {
+    if (DepositoryOps.isIssuerControlToken(owner, meta, entityRegistry)) revert E4();
+  }
+
+  function _requireSettlementOutflow(bytes32 owner, uint256 tokenId) private {
+    _requireGovOutflowAllowed(owner, tokenId, bytes32(0));
+    _enforceDebts(owner, tokenId, DEBT_ENFORCEMENT_CHUNK);
+    if (activeDebts[owner] > 0) revert E3();
+  }
+
   function _enforceSettlementOutflowDebts(Settlement[] memory settlements) private {
     for (uint256 i = 0; i < settlements.length; i++) {
       Settlement memory settlement = settlements[i];
       for (uint256 j = 0; j < settlement.diffs.length; j++) {
         SettlementDiff memory diff = settlement.diffs[j];
-        // A12-02b: an issuer may never place its own Class A CONTROL shares into Account collateral.
         if (
-          !diff.collateralDiff.negative &&
-          diff.collateralDiff.magnitude != 0 &&
-          GovReserveCheckpoints.isGovShareToken(diff.tokenId) &&
-          (DepositoryOps.isIssuerControlToken(settlement.leftEntity, _tokens[diff.tokenId], entityRegistry) ||
-            DepositoryOps.isIssuerControlToken(settlement.rightEntity, _tokens[diff.tokenId], entityRegistry))
-        ) revert E4();
-        if (diff.leftDiff.negative) {
-          _requireGovOutflowAllowed(settlement.leftEntity, diff.tokenId, bytes32(0));
-          _enforceDebts(settlement.leftEntity, diff.tokenId, DEBT_ENFORCEMENT_CHUNK);
-          if (activeDebts[settlement.leftEntity] > 0) revert E3();
+          !diff.collateralDiff.negative && diff.collateralDiff.magnitude != 0 &&
+          GovReserveCheckpoints.isGovShareToken(diff.tokenId)
+        ) {
+          TokenMetadata storage meta = _tokens[diff.tokenId];
+          _requireAllowedCollateral(settlement.leftEntity, meta);
+          _requireAllowedCollateral(settlement.rightEntity, meta);
         }
-        if (diff.rightDiff.negative) {
-          _requireGovOutflowAllowed(settlement.rightEntity, diff.tokenId, bytes32(0));
-          _enforceDebts(settlement.rightEntity, diff.tokenId, DEBT_ENFORCEMENT_CHUNK);
-          if (activeDebts[settlement.rightEntity] > 0) revert E3();
-        }
+        if (diff.leftDiff.negative) _requireSettlementOutflow(settlement.leftEntity, diff.tokenId);
+        if (diff.rightDiff.negative) _requireSettlementOutflow(settlement.rightEntity, diff.tokenId);
       }
     }
   }
@@ -708,9 +705,9 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     // self-voting through ER-F4 collateral attestations.
     if (GovReserveCheckpoints.isGovShareToken(tokenId)) {
       TokenMetadata storage meta = _tokens[tokenId];
-      if (DepositoryOps.isIssuerControlToken(receivingEntity, meta, entityRegistry)) revert E4();
+      _requireAllowedCollateral(receivingEntity, meta);
       for (uint256 i = 0; i < params.pairs.length; i++) {
-        if (DepositoryOps.isIssuerControlToken(params.pairs[i].entity, meta, entityRegistry)) revert E4();
+        _requireAllowedCollateral(params.pairs[i].entity, meta);
       }
     }
    

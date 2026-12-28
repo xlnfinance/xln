@@ -31,7 +31,7 @@ export const ENTITY_REGISTRY_J_EVENTS = {
   ],
   telemetry: [
     'ApprovalForAll', 'BoardProposed', 'ControlReserveTokenSynced',
-    'ControlSharesReleased', 'ControlSharesReleasedByControl',
+    'ControlShareReleaseCancelled', 'ControlShareReleaseQueued', 'ControlSharesReleased', 'ControlSharesReleasedByControl',
     'ExternalTokenListed',
     'FoundationActionExecuted', 'FoundationDelayExtended', 'GovernanceEnabled',
     'ProposalCancelled', 'ShareDepositoryBound', 'TransferBatch',

@@ -196,6 +196,22 @@ contract EntityRegistry is ERC1155 {
   );
   event FoundationDelayExtended(bytes32 indexed entityId, uint32 previousDelay, uint32 newDelay);
   event ControlReserveTokenSynced(bytes32 indexed entityId, address indexed depository, uint256 internalTokenId);
+  // EntityRegistryOps emits these logs at this Registry's address through DELEGATECALL.
+  event ControlShareReleaseQueued(
+    bytes32 indexed entityId,
+    address indexed recipient,
+    bytes32 indexed beneficiaryEntity,
+    uint256 actionNonce,
+    uint256 activateAt,
+    uint256 controlAmount,
+    uint256 dividendAmount,
+    string purpose
+  );
+  event ControlShareReleaseCancelled(
+    bytes32 indexed entityId,
+    uint256 actionNonce,
+    bytes32 digest
+  );
   event ControlSharesReleasedByControl(
     bytes32 indexed entityId,
     address indexed depository,
@@ -1170,13 +1186,10 @@ contract EntityRegistry is ERC1155 {
   }
 
   /**
-   * @notice Release additional treasury CONTROL (and/or DIVIDEND) shares once
-   *         external CONTROL shares are already circulating, authorized by a
-   *         checkpointed >50% Class A CONTROL majority and credited DIRECTLY
-   *         to `beneficiaryEntity`'s Depository reserve (CRIT-3 Option 1A).
-   * @dev Uses isolated `controlActionNonces` so a hostile Board cannot front-run
-   *      the shareholder issuance, and emits dedicated `ControlSharesReleasedByControl`
-   *      (never `EntityRegistryActionExecuted`, which belongs exclusively to `entityActionNonces`).
+   * @notice Queue a treasury share release approved by a checkpointed >50% CONTROL majority.
+   * @dev Both approval routes consume a controlActionNonce and emit ControlShareReleaseQueued.
+   *      The shares reach the beneficiary's reserve only on execution after controlDelay.
+   *      EntityRegistryActionExecuted belongs exclusively to entityActionNonces.
    */
   function releaseControlSharesByControl(
     uint256 entityNumber,
@@ -1249,6 +1262,7 @@ contract EntityRegistry is ERC1155 {
   }
 
   /// @notice Execute a queued CONTROL-approved share release once `controlDelay` has elapsed.
+  /// @dev ControlSharesReleasedByControl identifies the executed release by its original CONTROL nonce.
   function executeControlShareRelease(uint256 entityNumber) external {
     bytes32 entityId = bytes32(entityNumber);
     PendingControlRelease memory pending =
@@ -1265,6 +1279,7 @@ contract EntityRegistry is ERC1155 {
   }
 
   /// @notice Cancel a queued CONTROL-approved share release using a fresh >50% CONTROL majority.
+  /// @dev Both cancellation routes emit ControlShareReleaseCancelled with the original nonce and cancellation digest.
   function cancelControlShareRelease(uint256 entityNumber, bytes[] calldata controlHankos) external {
     _cancelControlShareRelease(entityNumber, controlHankos, _emptyHubAttestations());
   }

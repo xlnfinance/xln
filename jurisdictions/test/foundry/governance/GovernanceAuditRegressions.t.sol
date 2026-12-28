@@ -472,12 +472,26 @@ contract GovernanceAuditRegressionsTest is XlnFixture {
     (,,,, effectiveAt) = dep.batchFeeConfig();
   }
 
-  function _depositErc20(uint256 actorIndex, uint256 amount) private {
+  uint88 private constant BATCH_FEE = 10_000;
+  bytes32 private constant FEE_RECIPIENT = bytes32(uint256(1));
+
+  function _activateBatchFee() private {
+    vm.warp(_queueBatchFee(uint16(TOKEN_ERC20), BATCH_FEE));
+  }
+
+  function _transfers(uint256 count) private view returns (Batch memory b) {
+    b = XlnHanko.emptyBatch();
+    b.reserveToReserve = new ReserveToReserve[](count);
+    for (uint256 i = 0; i < count; i++) {
+      b.reserveToReserve[i] = ReserveToReserve(entity[1], TOKEN_ERC20, 1);
+    }
+  }
+
+  function _submitWithDeposit(Batch memory b, uint256 actorIndex, uint256 amount) private {
     vm.prank(address(this));
     erc20.transfer(signer[actorIndex], amount);
     vm.prank(signer[actorIndex]);
     erc20.approve(address(dep), amount);
-    Batch memory b = XlnHanko.emptyBatch();
     b.externalTokenToReserve = new ExternalTokenToReserve[](1);
     b.externalTokenToReserve[0] = ExternalTokenToReserve({
       entity: entity[actorIndex],
@@ -490,6 +504,10 @@ contract GovernanceAuditRegressionsTest is XlnFixture {
     vm.startPrank(signer[actorIndex]);
     _submit(actorIndex, b);
     vm.stopPrank();
+  }
+
+  function _depositErc20(uint256 actorIndex, uint256 amount) private {
+    _submitWithDeposit(XlnHanko.emptyBatch(), actorIndex, amount);
   }
 
   function test_batchFee_testnetUses60sWhileMainnetAndLocalKeep7d() public {
@@ -505,7 +523,7 @@ contract GovernanceAuditRegressionsTest is XlnFixture {
     vm.chainId(31337);
     assertEq(_queueBatchFee(uint16(tokenId), 10_000), uint48(t0 + 7 days));
 
-    // Named public testnet (Sepolia 11155111) uses 60s and charges hubs after materialization.
+    // Sepolia uses a 60-second delay. The first qualifying batch materializes the fee.
     vm.chainId(11155111);
     uint48 testnetEffective = _queueBatchFee(uint16(tokenId), 10_000);
     assertEq(testnetEffective, uint48(t0 + 60));
@@ -516,16 +534,206 @@ contract GovernanceAuditRegressionsTest is XlnFixture {
     _depositErc20(0, 50_000);
     assertEq(dep._reserves(entity[0], tokenId), beforeE2R + 50_000);
 
-    // Chargeable R2R deducts the 10_000 fee and credits Foundation Entity #1.
-    uint256 payerBefore = dep._reserves(entity[0], tokenId);
-    uint256 foundationBefore = dep._reserves(bytes32(uint256(1)), tokenId);
-    _r2r(entity[0], pk[0], entity[1], tokenId, 100_000);
-    assertEq(dep._reserves(entity[0], tokenId), payerBefore - 100_000 - 10_000);
-    assertEq(dep._reserves(bytes32(uint256(1)), tokenId), foundationBefore + 10_000);
+    _assertTransferFee(6, BATCH_FEE);
+  }
 
-    // Foundation Entity #1 is exempt from processBatch fees.
-    uint256 foundationMid = dep._reserves(bytes32(uint256(1)), tokenId);
-    _r2r(bytes32(uint256(1)), FOUNDATION_PK, entity[1], tokenId, 5_000);
-    assertEq(dep._reserves(bytes32(uint256(1)), tokenId), foundationMid - 5_000);
+  function _assertTransferFee(uint256 count, uint256 expectedFee) private {
+    uint256 tokenId = TOKEN_ERC20;
+    uint256 payerBefore = dep._reserves(entity[0], tokenId);
+    uint256 peerBefore = dep._reserves(entity[1], tokenId);
+    uint256 foundationBefore = dep._reserves(FEE_RECIPIENT, tokenId);
+    _submit(0, _transfers(count));
+    assertEq(dep._reserves(entity[0], tokenId), payerBefore - count - expectedFee);
+    assertEq(dep._reserves(entity[1], tokenId), peerBefore + count);
+    assertEq(dep._reserves(FEE_RECIPIENT, tokenId), foundationBefore + expectedFee);
+  }
+
+  function test_batchFee_countsOnlyRowsOfThisBatchAndChargesOnce() public {
+    _depositErc20(0, 100_000);
+    _activateBatchFee();
+    _assertTransferFee(0, 0);
+    _assertTransferFee(1, 0);
+    _assertTransferFee(5, 0);
+    _assertTransferFee(6, BATCH_FEE);
+    _assertTransferFee(7, BATCH_FEE);
+    _assertTransferFee(12, BATCH_FEE);
+    _assertTransferFee(5, 0);
+  }
+
+  function test_batchFee_fiveTransfersPlusDepositOrWithdrawalRemainFree() public {
+    _activateBatchFee();
+    _submitWithDeposit(_transfers(5), 0, 50_000);
+    assertEq(dep._reserves(entity[0], TOKEN_ERC20), 49_995);
+    assertEq(dep._reserves(FEE_RECIPIENT, TOKEN_ERC20), 0);
+
+    Batch memory b = _transfers(5);
+    b.reserveToExternalToken = new ReserveToExternalToken[](1);
+    b.reserveToExternalToken[0] = ReserveToExternalToken(bytes32(uint256(uint160(signer[0]))), TOKEN_ERC20, 10);
+    _submit(0, b);
+    assertEq(erc20.balanceOf(signer[0]), 10);
+    assertEq(dep._reserves(entity[0], TOKEN_ERC20), 49_980);
+    assertEq(dep._reserves(entity[1], TOKEN_ERC20), 10);
+    assertEq(dep._reserves(FEE_RECIPIENT, TOKEN_ERC20), 0);
+  }
+
+  function test_batchFee_foundationMaySpendItsEntireReserveAcrossSixRows() public {
+    _depositErc20(0, 6);
+    _activateBatchFee();
+    _r2r(entity[0], pk[0], FEE_RECIPIENT, TOKEN_ERC20, 6);
+    bytes memory encoded = abi.encode(_transfers(6));
+    uint256 nonce = dep.entityNonces(FEE_RECIPIENT) + 1;
+    bytes32 h = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), FEE_RECIPIENT, encoded, nonce);
+    dep.processBatch(FEE_RECIPIENT, encoded, _signHanko(FEE_RECIPIENT, FOUNDATION_PK, h), nonce);
+    assertEq(dep._reserves(FEE_RECIPIENT, TOKEN_ERC20), 0);
+    assertEq(dep._reserves(entity[1], TOKEN_ERC20), 6);
+  }
+
+  // Actor 1 signs a withdrawal of one unit of actor 0's collateral.
+  function _withdrawOne(uint256 nonce) private view returns (CollateralToReserve memory) {
+    bool left = entity[0] < entity[1];
+    SettlementDiff[] memory diffs = new SettlementDiff[](1);
+    diffs[0] = SettlementDiff({
+      tokenId: TOKEN_ERC20,
+      leftDiff: SignedAmount(false, left ? 1 : 0),
+      rightDiff: SignedAmount(false, left ? 0 : 1),
+      collateralDiff: SignedAmount(true, 1),
+      ondeltaDiff: SignedAmount(left, left ? 1 : 0)
+    });
+    bytes32 h = XlnHanko.cooperativeUpdateHash(
+      address(dep), XlnHanko.accountKey(entity[0], entity[1]), nonce, diffs, new DebtForgiveness[](0)
+    );
+    return CollateralToReserve(entity[1], TOKEN_ERC20, 1, nonce, _hanko(1, h));
+  }
+
+  function _payThirdPeerOne() private view returns (Settlement memory s) {
+    bool left = entity[0] < entity[3];
+    s.leftEntity = left ? entity[0] : entity[3];
+    s.rightEntity = left ? entity[3] : entity[0];
+    s.nonce = 1;
+    s.forgiveDebts = new DebtForgiveness[](0);
+    s.diffs = new SettlementDiff[](1);
+    s.diffs[0] = SettlementDiff({
+      tokenId: TOKEN_ERC20,
+      leftDiff: SignedAmount(left, 1),
+      rightDiff: SignedAmount(!left, 1),
+      collateralDiff: SignedAmount(false, 0),
+      ondeltaDiff: SignedAmount(false, 0)
+    });
+    bytes32 h = XlnHanko.cooperativeUpdateHash(
+      address(dep), XlnHanko.accountKey(s.leftEntity, s.rightEntity), s.nonce, s.diffs, s.forgiveDebts
+    );
+    s.sig = _hanko(3, h);
+  }
+
+  function _assertMixedFee(uint256 transfers, uint256 expectedFee) private {
+    _depositErc20(0, 50_000);
+    _r2c(entity[0], pk[0], entity[0], entity[1], TOKEN_ERC20, 1);
+    _activateBatchFee();
+    Batch memory b = _transfers(transfers);
+    b.collateralToReserve = new CollateralToReserve[](1);
+    b.collateralToReserve[0] = _withdrawOne(1);
+    b.settlements = new Settlement[](1);
+    b.settlements[0] = _payThirdPeerOne();
+    EntityAmount[] memory pairs = new EntityAmount[](2);
+    pairs[0] = EntityAmount(entity[1], 1);
+    pairs[1] = EntityAmount(entity[2], 1);
+    b.reserveToCollateral = new ReserveToCollateral[](1);
+    b.reserveToCollateral[0] = ReserveToCollateral(TOKEN_ERC20, entity[0], pairs);
+    _submit(0, b);
+
+    // C2R returns one unit, settlement pays one, and the single R2C row locks two.
+    assertEq(dep._reserves(entity[0], TOKEN_ERC20), 49_999 - transfers - 2 - expectedFee);
+    assertEq(dep._reserves(entity[1], TOKEN_ERC20), transfers);
+    assertEq(dep._reserves(entity[3], TOKEN_ERC20), 1);
+    assertEq(dep._reserves(FEE_RECIPIENT, TOKEN_ERC20), expectedFee);
+  }
+
+  function test_batchFee_twoPairsInOneR2cStillMakeFiveMixedRows() public {
+    _assertMixedFee(2, 0);
+  }
+
+  function test_batchFee_sixMixedRowsAcrossAllFourFamiliesPayOnce() public {
+    _assertMixedFee(3, BATCH_FEE);
+  }
+
+  // Finalize an unsecured balance with actor 3 while actor 0 has no reserve.
+  function _bookSevenUnitsOfDebt() private {
+    bool debtorIsLeft = entity[0] < entity[3];
+    ProofBody memory proof;
+    proof.watchSeed = keccak256("batch-fee-debt");
+    proof.leftResponseSeconds = LEFT_RESPONSE_SECONDS;
+    proof.rightResponseSeconds = RIGHT_RESPONSE_SECONDS;
+    proof.tokenIds = new uint256[](1);
+    proof.tokenIds[0] = TOKEN_ERC20;
+    proof.offdeltas = new Int512[](1);
+    proof.offdeltas[0] = WideMath.fromInt(debtorIsLeft ? -int256(7) : int256(7));
+    proof.transformers = new TransformerClause[](0);
+    bytes32 bodyHash = keccak256(abi.encode(proof));
+    bytes32 h = XlnHanko.disputeProofHash(
+      address(dep), XlnHanko.accountKey(entity[0], entity[3]), 1, !debtorIsLeft, bodyHash, proof.watchSeed
+    );
+    Batch memory start = XlnHanko.emptyBatch();
+    start.disputeStarts = new InitialDisputeProof[](1);
+    start.disputeStarts[0] = InitialDisputeProof({
+      counterentity: entity[3], nonce: 1, proposerIsLeft: !debtorIsLeft, proofbodyHash: bodyHash,
+      initialProofbody: proof, watchSeed: proof.watchSeed, sig: _hanko(3, h),
+      starterInitialArguments: "", starterCounterArguments: "", starterCounterProofbodyHash: bytes32(0)
+    });
+    _submit(0, start);
+    vm.warp(vm.getBlockTimestamp() + DISPUTE_WINDOW_SECONDS);
+    Batch memory finish = XlnHanko.emptyBatch();
+    finish.disputeFinalizations = new FinalDisputeProof[](1);
+    finish.disputeFinalizations[0] = FinalDisputeProof({
+      counterentity: entity[0], initialNonce: 1, finalNonce: 1, proposerIsLeft: !debtorIsLeft,
+      initialProofbodyHash: bodyHash, finalProofbody: proof, starterArguments: "", otherArguments: "",
+      sig: "", startedByLeft: debtorIsLeft, cooperative: false
+    });
+    _submit(3, finish);
+    _assertSevenUnitsOfDebt();
+  }
+
+  function _assertSevenUnitsOfDebt() private view {
+    (uint256 high, uint256 middle, uint256 low) = dep.debtOutstanding(entity[0], TOKEN_ERC20);
+    assertEq(high, 0);
+    assertEq(middle, 0);
+    assertEq(low, 7);
+    assertEq(dep.activeDebts(entity[0]), 1);
+  }
+
+  function test_batchFee_insufficientAfterDebtRollsBackThenExactSpendableFeeSucceeds() public {
+    _depositErc20(0, 6);
+    _r2c(entity[0], pk[0], entity[0], entity[1], TOKEN_ERC20, 6);
+    _bookSevenUnitsOfDebt();
+    _activateBatchFee();
+    _depositErc20(0, BATCH_FEE);
+
+    // C2R only credits reserves. With six units back, seven remain owed to actor 3.
+    // Spendable reserve is one unit short even though the nominal balance exceeds the fee.
+    Batch memory b = XlnHanko.emptyBatch();
+    b.collateralToReserve = new CollateralToReserve[](6);
+    for (uint256 i = 0; i < 6; i++) b.collateralToReserve[i] = _withdrawOne(i + 1);
+    bytes memory encoded = abi.encode(b);
+    uint256 nonce = dep.entityNonces(entity[0]) + 1;
+    bytes32 h = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entity[0], encoded, nonce);
+    bytes memory sig = _hanko(0, h);
+    vm.expectRevert(E3.selector);
+    dep.processBatch(entity[0], encoded, sig, nonce);
+
+    bytes memory key = XlnHanko.accountKey(entity[0], entity[1]);
+    (uint256 collateral,) = dep._collaterals(key, TOKEN_ERC20);
+    assertEq(collateral, 6);
+    assertEq(dep.entityNonces(entity[0]), nonce - 1);
+    assertEq(dep._reserves(entity[0], TOKEN_ERC20), BATCH_FEE);
+    assertEq(dep._reserves(FEE_RECIPIENT, TOKEN_ERC20), 0);
+    _assertSevenUnitsOfDebt();
+
+    // The same six signed account nonces must still be usable after the revert.
+    _depositErc20(0, 1);
+    _submit(0, b);
+    (collateral,) = dep._collaterals(key, TOKEN_ERC20);
+    assertEq(collateral, 0);
+    assertEq(dep._reserves(entity[0], TOKEN_ERC20), 7);
+    assertEq(dep._reserves(FEE_RECIPIENT, TOKEN_ERC20), BATCH_FEE);
+    _assertSevenUnitsOfDebt();
   }
 }
