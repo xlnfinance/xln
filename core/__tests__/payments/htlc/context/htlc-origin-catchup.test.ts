@@ -30,6 +30,9 @@ import {
 import { quoteHtlcPaymentRoute } from '../../../../pathfinding/htlc-quote';
 import { expect, test } from 'bun:test';
 import {
+  getEffectiveHtlcFrameTxs,
+} from '../../../../books/pay/materialize-context';
+import {
   hashRawHtlcPaymentTx,
   assertOriginatedHtlcPayments,
   materializeOriginatedHtlcPayments,
@@ -469,3 +472,46 @@ test('a Hub restarts after nine forged HTLC frames from a stranger', () =>
     const { height } = env.state;
     expect((await restart()).state.height).toBe(height);
   }), 60_000);
+
+test('getEffectiveHtlcFrameTxs accumulates yes votes in order and expands an approved draft exactly once (books-1)', () => {
+  const source = entity('a1');
+  const target = entity('a2');
+  const [a, b, c] = [entity('11').slice(0, 42), entity('22').slice(0, 42), entity('33').slice(0, 42)];
+  const jurisdiction = makeJurisdiction('htlc-quorum', 31337, '33', '44');
+  const state = makeState(source, a, jurisdiction, target);
+  state.config.validators = [a, b, c];
+  state.config.shares = { [a]: 1n, [b]: 1n, [c]: 1n };
+  state.config.threshold = 3n;
+  const payment: EntityTx = {
+    type: 'htlcPayment',
+    data: {
+      targetEntityId: target,
+      tokenId: 1,
+      amount: 10n,
+      maxSenderDebit: 10n,
+      route: [source, target],
+      deliveryMode: 'instant',
+    },
+  };
+  const proposalId = 'prop-htlc-1';
+  state.proposals.set(proposalId, {
+    id: proposalId,
+    proposer: a,
+    action: { type: 'entity_transaction', data: { txs: [payment] } },
+    votes: new Map([[a, { choice: 'yes', comment: '' }]]),
+    status: 'pending',
+    created: 1,
+  });
+  const voteB: EntityTx = { type: 'vote', data: { proposalId, voter: b, choice: 'yes', comment: '' } };
+  const voteC: EntityTx = { type: 'vote', data: { proposalId, voter: c, choice: 'yes', comment: '' } };
+  // Threshold 3, A committed; B and C arrive together in one frame -> expands once on C.
+  const expanded3 = getEffectiveHtlcFrameTxs(state, [voteB, voteC]);
+  expect(expanded3).toHaveLength(1);
+  expect(expanded3[0]).toEqual(payment);
+
+  // Threshold 2, A committed; B and C arrive together -> expands once on B, NOT twice.
+  state.config.threshold = 2n;
+  const expanded2 = getEffectiveHtlcFrameTxs(state, [voteB, voteC]);
+  expect(expanded2).toHaveLength(1);
+  expect(expanded2[0]).toEqual(payment);
+});

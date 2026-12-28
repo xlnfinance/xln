@@ -277,13 +277,13 @@ export const getEntityQuorumSafetyWarning = (config: ConsensusConfig): string | 
   return null;
 };
 
-export const hasEntityLeaderWork = (replica: EntityReplica): boolean => {
+export const hasActiveEntityLeaderWork = (replica: EntityReplica): boolean => {
   const certifiedJPrefixAhead = Boolean(
     replica.jPrefixRound?.certificate &&
     replica.jPrefixRound.certificate.selected.scannedThroughHeight > replica.state.lastFinalizedJHeight,
   );
   const frozenBaseJPrefixRoll = isFrozenBaseJPrefixRollAuthorized(replica, replica.jPrefixRound?.certificate);
-  if (
+  return Boolean(
     replica.mempool.length > 0 ||
     (replica.state.deferredAccountProposals?.size ?? 0) > 0 ||
     replica.proposal ||
@@ -292,9 +292,12 @@ export const hasEntityLeaderWork = (replica: EntityReplica): boolean => {
     replica.commitQC ||
     replica.pendingLeaderCertificate ||
     certifiedJPrefixAhead ||
-    frozenBaseJPrefixRoll
-  )
-    return true;
+    frozenBaseJPrefixRoll,
+  );
+};
+
+export const hasEntityLeaderWork = (replica: EntityReplica): boolean => {
+  if (hasActiveEntityLeaderWork(replica)) return true;
   return hasQueuedOrPendingAccountWork(replica.state) ||
     hasActionableSettlementContinuation(replica.state);
 };

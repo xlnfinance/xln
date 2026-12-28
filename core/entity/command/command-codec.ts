@@ -14,7 +14,8 @@ const ENTITY_COMMAND_DOMAIN = 'xln:entity-command:binary' as const;
 export const UNREGISTERED_ENTITY_COMMAND_STACK_KEY = ethers
   .id('xln:entity-command:unregistered-stack:v1')
   .toLowerCase();
-export const MAX_ENTITY_COMMAND_BYTES = LIMITS.MAX_FRAME_SIZE_BYTES;
+// Strictly below MAX_ENTITY_FRAME_TX_BYTES (50%) and proposalWireMaxBytes() (~56.7%) with envelope headroom.
+export const MAX_ENTITY_COMMAND_BYTES = Math.floor(LIMITS.MAX_FRAME_SIZE_BYTES / 2) - 1024 * 1024;
 const ADDRESS = /^0x[0-9a-f]{40}$/;
 const BYTES32 = /^0x[0-9a-f]{64}$/;
 
@@ -71,7 +72,9 @@ const encodeEntityCommandTxs = (txs: unknown): Uint8Array => {
   }
   const bytes = encodeCanonicalConsensusBytes({ version: ENTITY_COMMAND_DOMAIN, txs });
   if (bytes.byteLength > MAX_ENTITY_COMMAND_BYTES) {
-    throw new Error(`ENTITY_COMMAND_BYTE_LIMIT_EXCEEDED:${bytes.byteLength}:${MAX_ENTITY_COMMAND_BYTES}`);
+    throw new EntityCommandRejectionError(
+      `ENTITY_COMMAND_BYTE_LIMIT_EXCEEDED:${bytes.byteLength}:${MAX_ENTITY_COMMAND_BYTES}`,
+    );
   }
   return bytes;
 };

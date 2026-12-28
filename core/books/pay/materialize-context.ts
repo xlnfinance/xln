@@ -73,6 +73,7 @@ export const getEffectiveHtlcFrameTxs = (
   proposalTxs: readonly EntityTx[],
 ): EntityTx[] => {
   const shares = resolveCanonicalEntityBoardShares(state.config);
+  const stagedYesByProposal = new Map<string, Set<string>>();
   const expand = (tx: EntityTx): EntityTx[] => {
     if (tx.type === 'entityCommand') return tx.data.txs.flatMap(expand);
     if (tx.type === 'propose' && tx.data.action.type === 'entity_transaction') {
@@ -80,16 +81,31 @@ export const getEffectiveHtlcFrameTxs = (
       return proposerShare >= state.config.threshold ? tx.data.action.data.txs.flatMap(expand) : [];
     }
     if (tx.type === 'vote') {
-      const proposal = state.proposals.get(tx.data.proposalId);
+      const proposalId = tx.data.proposalId;
+      const proposal = state.proposals.get(proposalId);
       if (!proposal || tx.data.choice !== 'yes') return [];
-      const currentYes = [...proposal.votes.entries()].reduce((total, [signerId, rawVote]) => {
+      const voterId = tx.data.voter.trim().toLowerCase();
+      let stagedYes = stagedYesByProposal.get(proposalId);
+      if (!stagedYes) {
+        stagedYes = new Set<string>();
+        stagedYesByProposal.set(proposalId, stagedYes);
+      }
+      const committedYes = [...proposal.votes.entries()].reduce((total, [signerId, rawVote]) => {
         const choice = typeof rawVote === 'object' ? rawVote.choice : rawVote;
         return choice === 'yes' ? total + (shares.bySigner.get(signerId) ?? 0n) : total;
       }, 0n);
-      const voterShare = proposal.votes.has(tx.data.voter.trim().toLowerCase())
-        ? 0n
-        : (shares.bySigner.get(tx.data.voter.trim().toLowerCase()) ?? 0n);
-      return currentYes + voterShare >= state.config.threshold && proposal.action.type === 'entity_transaction'
+      const priorStagedYes = [...stagedYes].reduce(
+        (total, signerId) => total + (proposal.votes.has(signerId) ? 0n : (shares.bySigner.get(signerId) ?? 0n)),
+        0n,
+      );
+      const currentYes = committedYes + priorStagedYes;
+      const alreadyCounted = proposal.votes.has(voterId) || stagedYes.has(voterId);
+      const voterShare = alreadyCounted ? 0n : (shares.bySigner.get(voterId) ?? 0n);
+      if (!alreadyCounted) stagedYes.add(voterId);
+      // Expand exactly once on the vote that crosses threshold across the ordered frame.
+      return currentYes < state.config.threshold
+        && currentYes + voterShare >= state.config.threshold
+        && proposal.action.type === 'entity_transaction'
         ? proposal.action.data.txs.flatMap(expand)
         : [];
     }

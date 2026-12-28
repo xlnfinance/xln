@@ -378,6 +378,17 @@ describe('runtime scheduled wake', () => {
     expect(votesAgainstLeader(leading)).toBe(0);
     leading.leaderVotes = new Map([[follower, given]]);
     expect(votesAgainstLeader(leading)).toBe(1);
+
+    // Passive Account proposal work stops rotating once the leader already changed at this height (entity-1-01).
+    const passive = board([leader, follower, third], follower);
+    passive.mempool = [];
+    const peerAccount = passive.state.accounts;
+    const origWorkCount = peerAccount.workCount.bind(peerAccount);
+    peerAccount.workCount = flag => (flag === 2 ? 1 : origWorkCount(flag));
+    passive.state.leaderState = { activeValidatorId: leader, view: 1, changedAtHeight: passive.state.height - 1 };
+    expect(votesAgainstLeader(passive)).toBe(1);
+    passive.state.leaderState = { activeValidatorId: leader, view: 2, changedAtHeight: passive.state.height };
+    expect(votesAgainstLeader(passive)).toBe(0);
   });
 
   test('rejects a scheduled wake forged through external ingress', () => {

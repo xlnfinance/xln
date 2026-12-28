@@ -761,12 +761,22 @@ describe('signed Entity command admission', () => {
     }
   });
 
-  test('rejects a canonical command payload over the frame byte cap', () => {
+  test('rejects a canonical command payload over the frame byte cap with typed EntityCommandRejectionError (entity-1-02)', () => {
     const { env, signerId, state } = setup('byte-limit');
+    expect(MAX_ENTITY_COMMAND_BYTES).toBeLessThan(MAX_ENTITY_FRAME_TX_BYTES);
     expect(() => buildSignedEntityCommand(env, state, signerId, [{
       type: 'chat',
       data: { from: signerId, message: 'x'.repeat(MAX_ENTITY_COMMAND_BYTES + 1) },
     }])).toThrow('ENTITY_COMMAND_BYTE_LIMIT_EXCEEDED');
+    try {
+      buildSignedEntityCommand(env, state, signerId, [{
+        type: 'chat',
+        data: { from: signerId, message: 'x'.repeat(MAX_ENTITY_COMMAND_BYTES + 1) },
+      }]);
+      throw new Error('expected throw');
+    } catch (error) {
+      expect((error as Error).name).toBe('EntityCommandRejectionError');
+    }
   });
 
   test('rejects a raw user transaction even when injected directly into frame replay', async () => {

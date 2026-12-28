@@ -27,7 +27,7 @@ import {
   crossJurisdictionRouteOffer,
 } from '../../../../extensions/cross-j/orderbook';
 import { applyCommittedCrossJurisdictionAccountTxFollowup } from '../../../../entity/tx/handlers/account-cross-j-followups';
-import { applyCrossJurisdictionOrderbookFill } from '../../../../entity/tx/handlers/cross-j/fill';
+import { applyCrossJurisdictionOrderbookFill, applyCrossJurisdictionOrderbookFills } from '../../../../entity/tx/handlers/cross-j/fill';
 import { updateBookOrderForProgress } from '../../../../entity/tx/handlers/cross-j/book-order';
 import { buildCrossMarketOfferFromBookOrder } from '../../../../entity/tx/handlers/account/orderbook/helpers';
 import {
@@ -467,5 +467,50 @@ describe('cross-j ratio-only fill progress', () => {
     )).toBe(0n);
     expect(() => updateBookOrderForProgress(state, dustRoute, [])).not.toThrow();
     expect(bookRow(state, meta.pairId, namespacedOrderId)).toBeNull();
+  });
+
+  test('applyCrossJurisdictionOrderbookFills frees completed maker slots before resting taker remainder on a full book (books-2)', () => {
+    const maker1 = prepareRoute('full-m1', sourceHub, 'full:m1');
+    const taker = prepareRoute('full-taker', sourceHub, 'full:taker');
+    const maker2 = prepareRoute('full-m2', sourceHub, 'full:m2');
+    const { state, namespacedOrderId: m1OrderId } = bookOwnerState(maker1, sourceHub, sourceHubSigner);
+    const meta = buildCrossMarketOfferFromBookOrder(state, m1OrderId)!;
+    // Cap pair book at 2 orders (m1 + m2p) so materializing taker before removing m2p would throw OrderbookCapacityError.
+    state.orderbookExt = createOrderbookExtState({
+      entityId: sourceHub,
+      name: 'Hub',
+      spreadDistribution: { makerBps: 0, takerBps: 0, hubBps: 0, makerReferrerBps: 0, takerReferrerBps: 0 },
+      referenceTokenId: 1,
+      usdQuoteAuthorityEntityId: sourceHub,
+      minTradeSize: 0n,
+    });
+    replaceOrderbookPair(state.orderbookExt, meta.pairId, createBook({ bucketWidthTicks: 10_000n, maxOrders: 2, stpPolicy: 1 }));
+    state.crossJurisdictionSwaps!.set(taker.orderId, { ...taker });
+    const takerOrderId = swapKey(sourceUser, taker.orderId);
+    const m2Partial = prepareRoute('full-m2p', sourceHub, 'full:m2p');
+    state.crossJurisdictionSwaps!.set(m2Partial.orderId, { ...m2Partial });
+    const m2pOrderId = swapKey(sourceUser, m2Partial.orderId);
+
+    const m1Fill = fillInstruction(state, maker1, m1OrderId, lots => lots / 2n);
+    const m2pStart = fillInstruction(state, m2Partial, m2pOrderId, lots => lots / 4n);
+    const takerFill = fillInstruction(state, taker, takerOrderId, lots => lots / 2n);
+    // Pre-seed m1 and m2p in the book (book is now FULL: 2/2).
+    applyCrossJurisdictionOrderbookFill(state, m1Fill, [], []);
+    applyCrossJurisdictionOrderbookFill(state, m2pStart, [], []);
+    expect(state.orderbookExt.books.get(meta.pairId)!.orders.size).toBe(2);
+
+    // Now apply [m1 partial reduction, taker remainder materialize, m2p full removal] in one pass.
+    // Old per-fill loop threw OrderbookCapacityError on taker before removing m2p.
+    const m1Step2 = fillInstruction(state, state.crossJurisdictionSwaps!.get(maker1.orderId)!, m1OrderId, lots => lots / 2n);
+    const m2pClose = fillInstruction(state, state.crossJurisdictionSwaps!.get(m2Partial.orderId)!, m2pOrderId, lots => lots);
+    const outputs: EntityInput[] = [];
+    expect(() => applyCrossJurisdictionOrderbookFills(state, [m1Step2, takerFill, m2pClose], outputs, [])).not.toThrow();
+    const afterBook = state.orderbookExt!.books.get(meta.pairId)!;
+    expect(afterBook.orders.size).toBe(2);
+    expect(getBookOrder(afterBook, m2pOrderId)).toBeNull();
+    expect(getBookOrder(afterBook, m1OrderId)).not.toBeNull();
+    expect(getBookOrder(afterBook, takerOrderId)).not.toBeNull();
+    expect(outputs).toHaveLength(1);
+    expect(outputs[0]?.entityTxs[0]?.type).toBe('requestCrossJurisdictionClear');
   });
 });

@@ -25,7 +25,7 @@ import { buildCrossJurisdictionFillNoticeOutput } from '../../j-events-htlc/cros
 import type { ApplyEntityTxOptions } from '../../apply';
 import { draftPreparedDisputeStartIfReady } from '../dispute';
 import type { DisputeStartResult } from '../dispute/start';
-import { updateBookOrderForProgress } from './book-order';
+import { materializePendingBookOrderRemainder, updateBookOrderRemovalsAndReductions } from './book-order';
 
 type CrossJurisdictionFillNoticeTx = Extract<EntityTx, { type: 'crossJurisdictionFillNotice' }>;
 
@@ -87,25 +87,60 @@ const requestClearWhenOver = (
   });
 };
 
+/** Emit fill notice or clear request in exact positional order for one applied route step. */
+export const emitCrossJurisdictionFillOutput = (
+  state: EntityState,
+  route: CrossJurisdictionSwapRoute,
+  cancelRemainder: boolean,
+  outputs: EntityOutput[],
+): void => {
+  if (normalizeEntityRef(route.source.counterpartyEntityId) === normalizeEntityRef(state.entityId)) {
+    requestClearWhenOver(state, route, cancelRemainder, outputs);
+  } else {
+    outputs.push(buildCrossJurisdictionFillNoticeOutput(route, cancelRemainder));
+  }
+};
+
 /**
- * A matched or cancelled order of this Hub's own book. The Hub keeps one route per order, and the book row follows it.
- * Another source Hub learns the same step from a fill notice. Nothing here touches an Account frame.
+ * A matched or cancelled order batch of this Hub's own book. Records all route progress first,
+ * applies all book removals and reductions before materializing resting remainders (so full
+ * orderbooks never throw capacity errors mid-pass), then emits outputs in original positional order.
  */
+export const applyCrossJurisdictionOrderbookFills = (
+  state: EntityState,
+  instructions: readonly CrossJurisdictionFillInstruction[],
+  outputs: EntityOutput[],
+  storageChanges: RuntimeOverlayRecord[],
+): void => {
+  const applied: Array<{ route: CrossJurisdictionSwapRoute; cancelRemainder: boolean }> = [];
+  for (const instruction of instructions) {
+    const route = recordCrossJurisdictionProgress(
+      state, buildCrossJurisdictionFillProgressData(instruction), haltRuntimeFailure);
+    if (!route) continue;
+    applied.push({ route, cancelRemainder: instruction.cancelRemainder });
+  }
+  const toMaterialize: CrossJurisdictionSwapRoute[] = [];
+  for (const { route } of applied) {
+    if (updateBookOrderRemovalsAndReductions(state, route, storageChanges)) {
+      toMaterialize.push(route);
+    }
+  }
+  for (const route of toMaterialize) {
+    materializePendingBookOrderRemainder(state, route, storageChanges);
+  }
+  for (const { route, cancelRemainder } of applied) {
+    emitCrossJurisdictionFillOutput(state, route, cancelRemainder, outputs);
+  }
+};
+
+/** Single-fill convenience wrapper preserving positional behavior. */
 export const applyCrossJurisdictionOrderbookFill = (
   state: EntityState,
   instruction: CrossJurisdictionFillInstruction,
   outputs: EntityOutput[],
   storageChanges: RuntimeOverlayRecord[],
 ): void => {
-  const route = recordCrossJurisdictionProgress(
-    state, buildCrossJurisdictionFillProgressData(instruction), haltRuntimeFailure);
-  if (!route) return;
-  updateBookOrderForProgress(state, route, storageChanges);
-  if (normalizeEntityRef(route.source.counterpartyEntityId) === normalizeEntityRef(state.entityId)) {
-    requestClearWhenOver(state, route, instruction.cancelRemainder, outputs);
-  } else {
-    outputs.push(buildCrossJurisdictionFillNoticeOutput(route, instruction.cancelRemainder));
-  }
+  applyCrossJurisdictionOrderbookFills(state, [instruction], outputs, storageChanges);
 };
 
 /**
