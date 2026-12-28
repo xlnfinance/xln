@@ -119,6 +119,16 @@ test('capped testnet gate starts from cleanup before writing run artifacts', () 
   );
 });
 
+test('binds capped topology health check to candidate git head and verifies source stability (tools-2-05)', () => {
+  const sha = 'a'.repeat(40);
+  const steps = buildCappedTestnetGateSteps(validPolicy(), { skipSoak: true, gitHead: sha });
+  const health = steps.find(step => step.name === 'capped topology health');
+  expect(health?.command).toContain(sha);
+  expect(health?.command).toContain('prod:health:capped-testnet');
+  const source = readFileSync('core/scripts/release/run-capped-testnet-gate.ts', 'utf8');
+  expect(source).toContain('CAPPED_TESTNET_SOURCE_DRIFT');
+});
+
 test('capped testnet timeout terminates the entire spawned process group', () => {
   // All three release gates share one step runner; the group kill lives there.
   for (const gate of ['run-capped-testnet-gate.ts', 'run-mainnet-preflight-gate.ts', 'run-release-gate.ts']) {
