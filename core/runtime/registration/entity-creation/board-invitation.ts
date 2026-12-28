@@ -32,8 +32,8 @@ import type { ConsensusConfig, EntityReplica } from '../../../entity/types';
 import type { RuntimeInput, RuntimeReplica } from '../../types';
 
 const MAX_CHARS = 8192;
-/** The registry record keeps the active board and the two before it, so the invited device can check no more. */
-const BOARDS_ON_CHAIN = 3;
+/** The registry record keeps the active board and the single previous board before it. */
+const BOARDS_ON_CHAIN = 2;
 const FIELDS = ['stackKey', 'entityId', 'name', 'boards', 'signed', 'inviter', 'seat', 'secret', 'signature'] as const;
 
 type Member = Readonly<{ name: string; weight: number }>;

@@ -142,14 +142,14 @@ test('history fold and eth_getProof storage give the same board leaves and root 
   const registered = await assertHistoryEqualsStorage(registeredAt);
   expect(registered.anchor.records.get(entityId)).toMatchObject({ boardHash: hashA, boardEpoch: 0, source: 'EntityRegistered' });
 
-  const rotate = async (nextBoard: string, currentSignerKey: string, epoch: bigint, nonce: bigint): Promise<number> => {
+  const rotate = async (nextBoard: string, currentSignerKey: string, epoch: bigint, nonce: bigint, waitSeconds = ONE_DAY): Promise<number> => {
     const digest = hashBoardProposalHankoPayload(
       { chainId: CHAIN_ID, entityRegistryAddress: jAdapter.addresses.entityRegistry, boardEpoch: epoch },
       { entityId, newBoardHash: hashBoard(nextBoard).toLowerCase(), authority: BOARD_AUTHORITY, actionNonce: nonce },
     );
     const hanko = buildSingleSignerHanko(entityId, digest, currentSignerKey);
     await mined(ep.proposeBoard(entityId, nextBoard, BOARD_AUTHORITY, [hanko]));
-    await provider.send('evm_increaseTime', [ONE_DAY]);
+    await provider.send('evm_increaseTime', [waitSeconds]);
     await provider.send('evm_mine', []);
     return mined(ep.activateBoard(entityId));
   };
@@ -160,7 +160,8 @@ test('history fold and eth_getProof storage give the same board leaves and root 
     boardHash: hashB, boardEpoch: 1, previousBoardHash: hashA, source: 'BoardActivated',
   });
 
-  const backToA = await rotate(boardA, signerB.privateKey, 1n, 2n);
+  // Owner Ruling #1: only one board rotation is allowed per 7-day grace window.
+  const backToA = await rotate(boardA, signerB.privateKey, 1n, 2n, 7 * ONE_DAY);
   const afterA = await assertHistoryEqualsStorage(backToA);
   const finalRecord = afterA.anchor.records.get(entityId)!;
   expect(finalRecord).toMatchObject({ boardHash: hashA, boardEpoch: 2, previousBoardHash: hashB, source: 'BoardActivated' });
