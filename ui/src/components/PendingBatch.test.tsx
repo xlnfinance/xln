@@ -163,3 +163,31 @@ test('a J-batch that waits here is never called sent', async () => {
   expect(heldBatch(false, 'Ethereum')).toEqual({ title: 'waiting in this wallet', note: 'It has not left this wallet, so Ethereum does not have it yet.', act: 'Try now' });
   expect(heldBatch(true, 'Ethereum').note).toContain('An earlier copy may have reached Ethereum');
 });
+
+test('the Foundation quote shows exact net amounts only on its own draft', async () => {
+  installBrowser();
+  const { currentFoundationFee, FoundationFee } = await import('./PendingBatch');
+  const catalog = [
+    { tokenId: asTokenId(1), symbol: 'USDC', name: 'USD Coin', decimals: asTokenDecimals(6) },
+    { tokenId: asTokenId(3), symbol: 'USDT', name: 'Tether USD', decimals: asTokenDecimals(6) },
+  ];
+  const estimate = {
+    tokenId: 1, amount: 10_001n, insufficient: false,
+    changes: [{ tokenId: 3, delta: -1_000_000n }, { tokenId: 1, delta: -10_001n }],
+  };
+  const quote = { entityId: 'payer', height: 9, estimate };
+  const html = renderToStaticMarkup(<FoundationFee catalog={catalog} fee={currentFoundationFee(quote, 'payer', 9)} />);
+  expect(html).toContain('0.010001 USDC');
+  expect(html).toContain('1.00 USDT');
+  const unknown = renderToStaticMarkup(<FoundationFee catalog={[]} fee={estimate} />);
+  expect(unknown).toContain('10001 base units of token #1');
+  expect(unknown).not.toContain('USDC');
+  for (const stale of [currentFoundationFee(quote, 'payer', 10), currentFoundationFee(quote, 'other', 9)] as const) {
+    const text = renderToStaticMarkup(<FoundationFee catalog={catalog} fee={stale} />);
+    expect(stale).toBe('pending');
+    expect(text).toContain('Checking the Foundation fee');
+    expect(text).not.toContain('0.010001');
+  }
+  expect(renderToStaticMarkup(<FoundationFee catalog={catalog} fee="unavailable" />)).toContain('unconfirmed');
+  expect(renderToStaticMarkup(<FoundationFee catalog={catalog} fee={null} />)).toBe('');
+});

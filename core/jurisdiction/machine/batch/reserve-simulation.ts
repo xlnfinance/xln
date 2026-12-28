@@ -158,7 +158,7 @@ function recordDeficitOrigin(
   simulation.deficitOrigins.set(tokenId, { ...sweep, opType, opIndex, requiredAmount: amount });
 }
 
-function spendableReserve(
+export function spendableReserve(
   reservesByToken: Map<number, bigint>,
   outgoingDebtByToken: Map<number, bigint>,
   tokenId: number,
@@ -451,6 +451,21 @@ export function simulateDraftBatchReserveAvailability(
   outgoingDebts?: OutgoingDebts,
   lockedOwnControl?: LockedOwnControlConfig,
 ): DraftBatchReserveSimulation {
+  return simulateReserveSequence(
+    entityIdInput, currentReserves, batch ? [batch] : [], outgoingDebtInput, outgoingDebts, lockedOwnControl,
+  );
+}
+
+/** Preserve the debt queue across calls, while closing flash credit at each call boundary. */
+export function simulateReserveSequence(
+  entityIdInput: string,
+  currentReserves: Map<number, bigint> | null | undefined,
+  batches: readonly JBatch[],
+  outgoingDebtInput: Map<number, bigint> | null | undefined,
+  outgoingDebts?: OutgoingDebts,
+  lockedOwnControl?: LockedOwnControlConfig,
+  afterCall?: (batch: JBatch, balances: DraftBatchReserveSimulation) => void,
+): DraftBatchReserveSimulation {
   const startingReserves = new Map(currentReserves ?? []);
   const startingDebts = new Map(outgoingDebtInput ?? []);
   const state: DraftBatchReserveSimulation = {
@@ -459,18 +474,28 @@ export function simulateDraftBatchReserveAvailability(
     outgoingDebtByToken: new Map(startingDebts),
     deficitByToken: new Map(),
   };
-  if (!batch) return state;
+  if (!batches.length) return state;
   const rollback = (): DraftBatchReserveSimulation => ({
     issues: state.issues, reservesByToken: startingReserves, outgoingDebtByToken: startingDebts, deficitByToken: new Map(),
   });
   const entityId = toEntityId(entityIdInput);
-  const { queues, incomplete } = indexDebtQueues(entityId, batch.settlements, startingDebts, outgoingDebts);
+  const settlements = batches.flatMap(batch => batch.settlements);
+  const { queues, incomplete } = indexDebtQueues(entityId, settlements, startingDebts, outgoingDebts);
   const simulation: Simulation = {
     state, deficitOrigins: new Map(),
     forgivenessQueues: queues,
     incompleteDebtTokens: incomplete,
     ...(lockedOwnControl ? { lockedOwnControl } : {}),
   };
+  for (const batch of batches) {
+    if (!simulateCall(simulation, entityId, batch)) return rollback();
+    afterCall?.(batch, state);
+  }
+  return state;
+}
+
+function simulateCall(simulation: Simulation, entityId: string, batch: JBatch): boolean {
+  const { state } = simulation;
   const settlementDebtSweeps = new Map<number, DebtSweep>();
 
   for (const op of batch.externalTokenToReserve) {
@@ -493,7 +518,7 @@ export function simulateDraftBatchReserveAvailability(
 
   // R2R can retire a referenced slot. All signed forgiveness then precedes
   // every settlement outflow sweep, even when it appears in a later settlement.
-  if (!forgiveSettlementDebts(simulation, entityId, batch.settlements)) return rollback();
+  if (!forgiveSettlementDebts(simulation, entityId, batch.settlements)) return false;
   for (const settlement of batch.settlements) {
     const isLeft = toEntityId(settlement.leftEntity) === entityId;
     const isRight = toEntityId(settlement.rightEntity) === entityId;
@@ -520,5 +545,5 @@ export function simulateDraftBatchReserveAvailability(
     spendOrRecordRevert(simulation, op.tokenId, op.amount, 'reserveToExternalToken', index, op.receivingEntity);
   }
   finalizeImplicitFlash(simulation);
-  return state.issues.length > 0 ? rollback() : state;
+  return state.issues.length === 0;
 }

@@ -1,10 +1,11 @@
+import { foundationDraft, readFoundationFee } from './foundation-fee';
 import { ethers } from 'ethers';
 import { JURISDICTION } from '../../../config/constants';
 import { isEntityActiveLeader } from '../../../entity/consensus/leader';
 import { nextBroadcast } from '../../../entity/tx/handlers/j-batch/j-broadcast';
 import type { EntityReplica, EntityState } from '../../../entity/types';
 import type { JAdapter } from '../../../jurisdiction/adapter/types';
-import type { JBatch } from '../../../jurisdiction/machine/batch';
+import { isBatchEmpty, type JBatch } from '../../../jurisdiction/machine/batch';
 import type { UnixMs } from '../../../protocol/units';
 import type { SignedTransaction } from '../../../protocol/wire/tron-transaction';
 import { decodePreparedJWires, type PreparedJWires } from '../../decode/prepared-j-wire';
@@ -23,6 +24,12 @@ type GasPrice = { units: bigint; later: bigint[]; perUnit: bigint; tip: bigint |
 
 /** What a person has to know before signing chain work, and why signed work does not arrive. Amounts are in wei, on TRON in sun. */
 export type JGasCheck = {
+  /** Estimated on the draft alone. Unavailable is distinct from a zero charge. */
+  foundationFee?: {
+    entityId: string;
+    height: number;
+    estimate: Awaited<ReturnType<typeof readFoundationFee>>;
+  };
   /** The coin that the signer of this Entity has. Null when the network did not answer; `chainError` says why. */
   native: bigint | null;
   /** The most that the next transaction can cost: exact once it is signed, before that a cautious estimate. */
@@ -55,6 +62,8 @@ type CommittedGasFacts = Pick<JGasCheck, 'failure' | 'deadline' | 'failedReveals
   leads: boolean;
   wires: PreparedJWires | null;
   gasUnits: bigint[];
+  draft: ReturnType<typeof foundationDraft>;
+  draftIdentity: { entityId: string; height: number } | null;
   signerPays: boolean;
 };
 
@@ -123,6 +132,8 @@ export const collectGasFacts = (env: RuntimeReplica, replica: EntityReplica): Co
     // Without its network a signed transaction cannot be read, and the reason and the deadline are needed most then.
     wires: adapter ? decodePreparedJWires(signed?.rawTransaction, signed?.competingTransactions, adapter.mode === 'tron') : null,
     gasUnits: gasOfEach(state),
+    draft: foundationDraft(state),
+    draftIdentity: draft && !isBatchEmpty(draft) ? { entityId: state.entityId, height: state.height } : null,
     signerPays: ((sent ?? draft)?.externalTokenToReserve.length ?? 0) > 0,
     failure: failure && !onlyWaits ? {
       message: failure.message,
@@ -172,11 +183,22 @@ const withinAnswerTime = async <T>(read: Promise<T>): Promise<T | null> => {
 };
 
 export const readGasCheck = async (
-  { adapter, signerId, leads, wires, gasUnits, signerPays, ...known }: CommittedGasFacts,
+  { adapter, signerId, leads, wires, gasUnits, signerPays, draft, draftIdentity, ...known }: CommittedGasFacts,
 ): Promise<JGasCheck> => {
   const unknown = { ...known, native: null, needed: null, price: null, sponsored: false };
-  if (!adapter) return { ...unknown, chainError: 'J_GAS_NETWORK_NOT_CONNECTED' };
-  try {
+  const readFee = async (): Promise<JGasCheck['foundationFee']> => {
+    if (!draft) return draftIdentity ? { ...draftIdentity, estimate: null } : undefined;
+    const { entityId, height } = draft;
+    if (adapter) {
+      // A zero charge is a valid answer. A late or failed RPC leaves the charge unknown.
+      const answer = await withinAnswerTime(readFoundationFee(adapter, draft).then(estimate => ({ estimate })))
+        .catch(() => null);
+      if (answer) return { entityId, height, estimate: answer.estimate };
+    }
+    return { entityId, height, estimate: 'unavailable' };
+  };
+  const gas = async (): Promise<JGasCheck> => {
+    if (!adapter) return { ...unknown, chainError: 'J_GAS_NETWORK_NOT_CONNECTED' };
     const answer = await withinAnswerTime(Promise.all([
       adapter.provider.getBalance(signerId),
       costFor(adapter, wires, gasUnits),
@@ -194,7 +216,10 @@ export const readGasCheck = async (
       sponsored: !leads || payer.toLowerCase() !== signerId.toLowerCase(),
       chainError: needed === null ? 'J_GAS_NETWORK_PRICE_MISSING' : null,
     };
-  } catch (error) {
-    return { ...unknown, chainError: error instanceof Error ? error.message : String(error) };
-  }
+  };
+  const [result, foundationFee] = await Promise.all([
+    gas().catch((error: unknown) => ({ ...unknown, chainError: error instanceof Error ? error.message : String(error) })),
+    readFee(),
+  ]);
+  return foundationFee ? { ...result, foundationFee } : result;
 };

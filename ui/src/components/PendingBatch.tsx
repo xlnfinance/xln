@@ -10,8 +10,8 @@ import type { JBatch, JFeeQuote, JGasCheck, SentJBatch } from '@xln/core/node/ap
 import { Icon } from './Icons';
 import { useApp } from '../runtime/store';
 import { sendEntityTxs } from '../runtime/tx';
-import { formatFee, formatMoment, formatMoney } from '../runtime/format';
-import { getTokenMeta } from '../runtime/token-meta';
+import { formatExactMoney, formatFee, formatMoment, formatMoney } from '../runtime/format';
+import { catalogForDepository, getTokenMeta, type TokenCatalogEntry } from '../runtime/token-meta';
 import { buildPendingBatchState, canBroadcastPendingBatch, countBatchOps } from '@xln/frontend/lib/components/Entity/move/pending-batch';
 import { accountSafety, formatDuration } from '../runtime/financial/sovereignty';
 import { nativeGasAsset, reservePreview, reserveWarning } from '../runtime/financial/move';
@@ -92,6 +92,27 @@ export function batchItems(batch: JBatch, { entityId: self, names, accounts }: P
 /** The same operations as one sentence, for a proposal that a board votes on. */
 export const batchWords = (...batch: Parameters<typeof batchItems>): string =>
 	batchItems(...batch).map(({ act, how, notes }) => `${act} ${how}${notes.length > 0 ? ` (${notes.join(' ')})` : ''}`).join('; ');
+
+export const currentFoundationFee = (quote: JGasCheck['foundationFee'], entity: string, height: number | undefined) =>
+	quote && quote.entityId === entity && quote.height === height ? quote.estimate : 'pending';
+
+export function FoundationFee({ fee, catalog }: { fee: ReturnType<typeof currentFoundationFee>; catalog: readonly TokenCatalogEntry[] }) {
+	if (!fee) return null;
+	if (fee === 'pending') return <p role="status" className="note">Checking the Foundation fee for this draft…</p>;
+	if (fee === 'unavailable') return <p role="status" className="note issue">The Foundation fee is unconfirmed. Your Reserve may be charged more.</p>;
+	const money = (tokenId: number, amount: bigint) => {
+		const meta = getTokenMeta(tokenId, catalog);
+		return meta.verified ? formatExactMoney(amount, meta.decimals) + ' ' + meta.symbol : amount.toString() + ' base units of token #' + tokenId;
+	};
+	return (
+		<div className="note" data-testid="batch-foundation-fee">
+			<p>Estimated Foundation fee from your Reserve · {money(fee.tokenId, fee.amount)}</p>
+			{fee.changes.map(({ tokenId, delta }) => (
+				<p key={tokenId}>Net Reserve change including the fee · {delta > 0n ? '+' : ''}{money(tokenId, delta)}</p>
+			))}
+		</div>
+	);
+}
 
 /** One side of the queue: what still waits for the signature, or what the network has. */
 function BatchCard({ title, note, clear, batch, wallet, children }: { title: string; note: ReactNode; clear?: ReactNode; batch: JBatch; wallet: WalletView; children: ReactNode }) {
@@ -227,6 +248,8 @@ type Action = 'clear' | 'broadcast' | 'rebroadcast' | 'sign-again' | 'remove-sen
 export function PendingBatch({ wallet }: { wallet: WalletView }) {
 	const toast = useApp(s => s.toast);
 	const commandReady = useApp(s => s.commandReady);
+	const externalWallet = useApp(s => s.externalWallet);
+	const tokenCatalog = useApp(s => s.tokenCatalog);
 	const { busy, submit } = useSubmission<Action>();
 	const [pick, setPick] = useState<GasPick>({ speed: 'normal', perUnit: '', tip: '' });
 	const [speedUpPrompt, setSpeedUpPrompt] = useState<SpeedUpSnapshot | null>(null);
@@ -280,13 +303,21 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 	) : null;
 	if (!mode || !state) return confirmed;
 	const { batch: draft, sentBatch } = state;
-	const chainId = wallet.frame?.activeEntity?.core?.config?.jurisdiction?.chainId;
+	const jurisdiction = wallet.frame?.activeEntity?.core?.config?.jurisdiction;
+	const chainId = jurisdiction?.chainId;
+	const feeCatalog = catalogForDepository(externalWallet, tokenCatalog, jurisdiction?.depositoryAddress, chainId);
 	const speedUpCost = feeRead.data ? formatFee(BigInt(feeRead.data.ceilingFeeWei), nativeGasAsset(chainId)) : '';
-	const warning = mode === 'draft' ? reserveWarning(reservePreview(wallet)) : null;
 	const gasNow = gasRead.data;
+	const foundation = gasRead.error ? 'unavailable' : currentFoundationFee(
+		gasNow?.foundationFee, wallet.entityId, wallet.frame?.activeEntity?.core?.height,
+	);
+	const short = foundation && typeof foundation === 'object' && foundation.insufficient;
+	const warning = mode === 'draft'
+		? reserveWarning(reservePreview(wallet)) ?? (short ? 'Your available Reserve after these operations cannot cover the Foundation fee.' : null)
+		: null;
 	const price = sentCount === 0 ? gasNow?.price ?? null : null;
 	const fee = price && gasFee(price, pick);
-	const canSign = commandReady && canBroadcastPendingBatch(pending, warning) && !(price && gasPickIssue(price, pick));
+	const canSign = commandReady && foundation !== 'pending' && canBroadcastPendingBatch(pending, warning) && !(price && gasPickIssue(price, pick));
 	const { counterDisputes = [], revealSecrets = [], hashLadderRegistrations = [] } = sentBatch?.batch ?? {};
 	/** Core sends such work at once: later it counts no more. */
 	const hurries = counterDisputes.length + revealSecrets.length + hashLadderRegistrations.length > 0;
@@ -459,6 +490,7 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 						<summary data-testid="batch-add"><Icon name="plus" size={16} />Add another operation</summary>
 						<BatchStarts />
 					</details>
+					<FoundationFee fee={foundation} catalog={feeCatalog} />
 					{price ? <GasChoice price={price} pick={pick} onPick={setPick} chainId={chainId} network={wallet.jurisdiction} native={gasNow?.native ?? null} sponsored={gasNow?.sponsored === true} /> : null}
 					{price?.tip != null && draft.counterDisputes.length + draft.revealSecrets.length + draft.hashLadderRegistrations.length > 0
 						? <p className="note">The step with a deadline may raise its own price by itself, so that it arrives in time.</p> : null}
@@ -466,7 +498,7 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 					{sentCount > 0 ? null : gas}
 					<div className="batch-actions">
 						<button type="button" className="btn sign" disabled={busy !== null || !canSign} onClick={() => void run('broadcast')} data-testid="batch-broadcast">
-							{busy === 'broadcast' ? 'Signing…' : `Sign and send ${operations(draftCount)}`}
+							{busy === 'broadcast' ? 'Signing…' : foundation === 'unavailable' ? 'Sign with unconfirmed fee' : `Sign and send ${operations(draftCount)}`}
 						</button>
 					</div>
 					{sentCount > 0 ? (

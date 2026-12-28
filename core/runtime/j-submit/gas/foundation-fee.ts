@@ -1,0 +1,111 @@
+import type { EntityState } from '../../../entity/types';
+import { nextBroadcast } from '../../../entity/tx/handlers/j-batch/j-broadcast';
+import type { JAdapter } from '../../../jurisdiction/adapter/types';
+import {
+  getOpenOutgoingDebtTotals,
+  simulateReserveSequence,
+  spendableReserve,
+  type JBatch,
+} from '../../../jurisdiction/machine/batch';
+
+type FeeSchedule = {
+  feeTokenId: bigint;
+  feeAmount: bigint;
+  pendingTokenId: bigint;
+  pendingAmount: bigint;
+  effectiveAt: bigint;
+};
+
+type Draft = {
+  entityId: string;
+  height: number;
+  charges: number;
+  maxFeeByToken: Map<number, bigint>;
+  reserveChanges: Map<number, bigint>;
+};
+
+const MIN_BATCH_FEE_OPS = 6;
+const FOUNDATION = '0x' + '0'.repeat(63) + '1';
+
+const feeOperations = (batch: JBatch) =>
+  batch.reserveToReserve.length + batch.reserveToCollateral.length +
+  batch.collateralToReserve.length + batch.settlements.length;
+
+/** Use the same partition as submission. Deadline and dispute calls never pay this fee. */
+const ordinaryCalls = (batch: JBatch): JBatch[] => {
+  const calls: JBatch[] = [];
+  let queue: Parameters<typeof nextBroadcast>[0] = { batch };
+  for (;;) {
+    const next = nextBroadcast(queue, Number.MAX_SAFE_INTEGER, false);
+    if (!next) return calls;
+    if (next.batchClass === 'ordinary') calls.push(next.selected);
+    queue = { batch: next.draft, recoveryBatches: next.recoveryBatches };
+  }
+};
+
+const chargeable = (batch: JBatch) => feeOperations(batch) >= MIN_BATCH_FEE_OPS;
+
+/** Copy the projections before releasing the read lease. A later credit cannot fund an earlier fee. */
+export const foundationDraft = (
+  state: Pick<EntityState, 'entityId' | 'height' | 'jBatchState' | 'reserves' | 'outDebtsByToken'>,
+): Draft | null => {
+  const { entityId, height } = state;
+  const batch = state.jBatchState?.batch;
+  if (!batch || entityId === FOUNDATION || feeOperations(batch) === 0) return null;
+  const calls = feeOperations(batch) < MIN_BATCH_FEE_OPS ? [] : ordinaryCalls(batch);
+  const charges = calls.filter(chargeable).length;
+  const maxFeeByToken = new Map<number, bigint>();
+  const reserveChanges = new Map<number, bigint>();
+  const draft = { entityId, height, charges, maxFeeByToken, reserveChanges };
+  if (!charges) return draft;
+
+  // At each boundary, the sum of fees due so far must fit the remaining spendable reserve.
+  // Tokens absent at the first charge can never be used, even if credited later.
+  let due = 0n;
+  const result = simulateReserveSequence(
+    entityId, state.reserves, calls, getOpenOutgoingDebtTotals(state.outDebtsByToken), state.outDebtsByToken,
+    undefined, (call, { reservesByToken, outgoingDebtByToken }) => {
+      if (chargeable(call)) {
+        due++;
+        if (due === 1n) {
+          for (const [id, amount] of reservesByToken) maxFeeByToken.set(id, amount);
+        }
+      }
+      for (const [id, cap] of maxFeeByToken) {
+        const available = spendableReserve(reservesByToken, outgoingDebtByToken, id) / due;
+        if (available < cap) maxFeeByToken.set(id, available);
+      }
+    },
+  );
+  if (result.issues.length) maxFeeByToken.clear();
+  for (const id of new Set([...state.reserves.keys(), ...result.reservesByToken.keys()])) {
+    const delta = (result.reservesByToken.get(id) ?? 0n) - (state.reserves.get(id) ?? 0n);
+    if (delta) reserveChanges.set(id, delta);
+  }
+  return draft;
+};
+
+/** Mirrors DepositoryOps._materializeBatchFee at the observed block, including a pending reduction to zero. */
+export const estimateFoundationFee = (draft: Draft, config: FeeSchedule, blockTime: bigint) => {
+  const pending = config.effectiveAt !== 0n && blockTime >= config.effectiveAt;
+  const tokenId = Number(pending ? config.pendingTokenId : config.feeTokenId);
+  const unitFee = pending ? config.pendingAmount : config.feeAmount;
+  const amount = BigInt(draft.charges) * unitFee;
+  if (!tokenId || !amount) return null;
+  const changes = new Map(draft.reserveChanges);
+  changes.set(tokenId, (changes.get(tokenId) ?? 0n) - amount);
+  const insufficient = (draft.maxFeeByToken.get(tokenId) ?? 0n) < unitFee;
+  return { tokenId, amount, insufficient, changes: Array.from(changes, ([id, delta]) => ({ tokenId: id, delta })) };
+};
+
+export const readFoundationFee = async (adapter: JAdapter, draft: Draft) => {
+  const block = await adapter.provider.getBlock('latest');
+  if (!block) return 'unavailable' as const;
+  // Only quote a zero fee for a small batch if the connected contract agrees on the threshold.
+  const atBlock = { blockTag: block.number };
+  const threshold = await adapter.depository.MIN_BATCH_FEE_OPS(atBlock);
+  if (threshold !== BigInt(MIN_BATCH_FEE_OPS)) return 'unavailable' as const;
+  if (!draft.charges) return null;
+  const config = await adapter.depository.batchFeeConfig(atBlock);
+  return estimateFoundationFee(draft, config, BigInt(block.timestamp));
+};
