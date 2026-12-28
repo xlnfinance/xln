@@ -205,20 +205,17 @@ export function Pay() {
 	// Apply at most once per location.key and clear history state after consuming (ui-3-02, ui-2-002).
 	const appliedLocationKeyRef = useRef<string | null>(null);
 	useEffect(() => {
+		const invoice = (location.state as { invoice?: string } | null)?.invoice;
+		if (appliedLocationKeyRef.current === location.key || !invoice) return;
 		let cancelled = false;
-		if (appliedLocationKeyRef.current === location.key) return;
-		const state = location.state as { invoice?: string } | null;
-		if (state?.invoice) {
-			const key = location.key;
-			void applyInvoice(state.invoice).then(() => {
-				if (cancelled) return;
-				appliedLocationKeyRef.current = key;
-				navigate({ pathname: location.pathname, search: location.search, hash: location.hash }, { replace: true, state: null });
-			});
-			return () => {
-				cancelled = true;
-			};
-		}
+		void applyInvoice(invoice).then(() => {
+			if (cancelled) return;
+			appliedLocationKeyRef.current = location.key;
+			navigate({ pathname: location.pathname, search: location.search, hash: location.hash }, { replace: true, state: null });
+		});
+		return () => {
+			cancelled = true;
+		};
 	}, [location.key, location.pathname, location.search, location.hash, location.state, applyInvoice, navigate]);
 
 	const known = useMemo(

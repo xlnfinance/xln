@@ -1,11 +1,12 @@
 import { describe, expect, test } from 'bun:test';
+import { asTokenDecimals } from '@xln/core/account/tx/units';
 import { asTokenId } from '@xln/core/protocol/units';
 import type { CopilotDraftTxAction } from './protocol';
 import { resolveClauseHandoff, resolveDraftHandoff } from './simulate';
 import { clearCopilotVaultThreads, useCopilotStore } from './store';
 
 describe('Copilot audit P2 regressions (ui-2-002, ui-2-003, ui-2-004)', () => {
-  const catalog = ['USDC', 'WETH', 'DUP', 'DUP'].map((symbol, index) => ({ tokenId: asTokenId(index + 1), symbol, name: symbol, decimals: 6 as const }));
+  const catalog = ['USDC', 'WETH', 'DUP', 'DUP'].map((symbol, index) => ({ tokenId: asTokenId(index + 1), symbol, name: symbol, decimals: asTokenDecimals(6) }));
   const hub = `0x${'ab'.repeat(32)}`;
   const draft = (kind: CopilotDraftTxAction['kind'], params: CopilotDraftTxAction['params']) =>
     resolveDraftHandoff({ type: 'draft_tx', kind, rationale: 'why', params }, catalog);
