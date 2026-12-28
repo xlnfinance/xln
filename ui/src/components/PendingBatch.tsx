@@ -133,7 +133,7 @@ export function FoundationFee({ fee, catalog }: { fee: ReturnType<typeof current
 		<div className="note" data-testid="batch-foundation-fee">
 			<p>Estimated Foundation fee from your Reserve · {fee.amount ? money(fee.tokenId, fee.amount) : '0'}</p>
 			{fee.upcoming ? (
-				<p role="status">If confirmed from {formatMoment(fee.upcoming.effectiveAtMs)}, the fee will be {fee.upcoming.amount ? money(fee.upcoming.tokenId, fee.upcoming.amount) : '0'}.</p>
+				<p role="status">For batches confirmed from {new Date(fee.upcoming.effectiveAtMs).toISOString().slice(0, 19).replace('T', ' ')} UTC, the estimated total is {fee.upcoming.amount ? money(fee.upcoming.tokenId, fee.upcoming.amount) : '0'}.</p>
 			) : null}
 			{fee.changes.map(({ tokenId, delta }) => (
 				<p key={tokenId}>Net Reserve change including the fee · {delta > 0n ? '+' : ''}{money(tokenId, delta)}</p>

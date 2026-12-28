@@ -14,7 +14,11 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { TEST_ARTIFACT_CLEANUP_DONE_ENV } from '../../core/scripts/e2e/harness/test-artifact-cleanup';
+import {
+  TEST_ARTIFACT_CLEANUP_DONE_ENV,
+  TEST_ARTIFACT_RUN_LOCK_PATH,
+  TEST_ARTIFACT_RUN_TOKEN_ENV,
+} from '../../core/scripts/e2e/harness/test-artifact-cleanup';
 import { git } from './git';
 import { install } from './install';
 import { validateUpdates } from './pre-push';
@@ -229,6 +233,7 @@ describe('host-independent verification', () => {
     const logPath = join(temporary, 'cleanup-wrapper.log');
     const log = openSync(logPath, 'wx');
     const wrapper = join(project, 'core/scripts/e2e/runners/run-with-test-cleanup.ts');
+    const lockPath = join(root, TEST_ARTIFACT_RUN_LOCK_PATH);
     const args = [
       wrapper,
       '--reason=verification-timeout',
@@ -240,12 +245,18 @@ describe('host-independent verification', () => {
       '--',
       process.execPath,
       '-e',
-      'console.log("owned-child="+process.pid); setInterval(()=>{},1000);',
+      `
+        const { token } = await Bun.file(${JSON.stringify(lockPath)}).json();
+        if (!token || token !== process.env[${JSON.stringify(TEST_ARTIFACT_RUN_TOKEN_ENV)}]) throw new Error("FIXTURE_LEASE_MISMATCH");
+        console.log("owned-child=" + process.pid);
+        setInterval(() => {}, 1000);
+      `,
     ];
     // The wrapper runs in its own repository. Its lease cannot belong to the parent test run.
     const command = `
       const env = { ...process.env, XLN_FOUNDRY_HOME: ${JSON.stringify(join(root, 'foundry'))} };
       delete env[${JSON.stringify(TEST_ARTIFACT_CLEANUP_DONE_ENV)}];
+      delete env[${JSON.stringify(TEST_ARTIFACT_RUN_TOKEN_ENV)}];
       Bun.spawn([process.execPath, ...${JSON.stringify(args)}], { env, stdout: 'inherit', stderr: 'inherit' });
       setInterval(() => {}, 1000);
     `;
@@ -257,7 +268,7 @@ describe('host-independent verification', () => {
       expect(childPid).toBeGreaterThan(0);
       expect(result.cleanup?.groups).toContain(childPid);
       expect(() => process.kill(childPid, 0)).toThrow();
-      expect(existsSync(join(root, '.logs/.test-artifact-run-lock.json'))).toBe(false);
+      expect(existsSync(lockPath)).toBe(false);
     } finally {
       closeSync(log);
     }

@@ -137,7 +137,7 @@ const assertSettlementReady = (left: Side, right: Side): void => {
   }
 };
 
-const prepareReadySettlement = async (left: Side, right: Side) => {
+const prepareReadySettlement = async (left: Side, right: Side, leftIsDebtor = true) => {
   const frames = [];
   frames.push(
     ...(await executeAccountRoundTrip(left, right, {
@@ -146,7 +146,7 @@ const prepareReadySettlement = async (left: Side, right: Side) => {
         counterpartyEntityId: right.entityId,
         // Forgiveness is never auto-approved: both board-authorized Hanko
         // transitions therefore execute explicitly in this parity vector.
-        ops: [{ type: 'forgive', leftIsDebtor: true, tokenId: 1, debtIndex: 0, createdSeq: 1n }],
+        ops: [{ type: 'forgive', leftIsDebtor, tokenId: 1, debtIndex: 0, createdSeq: 1n }],
         executorIsLeft: true,
         memo: 'group-e-v1',
       },
@@ -165,10 +165,13 @@ const prepareReadySettlement = async (left: Side, right: Side) => {
   return frames;
 };
 
-export const withReadySettlement = async <T>(run: (left: Side, right: Side) => Promise<T>): Promise<T> => {
+export const withReadySettlement = async <T>(
+  run: (left: Side, right: Side) => Promise<T>,
+  debtor: 'left' | 'right' = 'left',
+): Promise<T> => {
   const { left, right } = buildSides();
   try {
-    await prepareReadySettlement(left, right);
+    await prepareReadySettlement(left, right, debtor === 'left');
     return await run(left, right);
   } finally {
     await left.authority.close();

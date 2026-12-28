@@ -108,7 +108,7 @@ describe('TradFi Boardroom projections & 1-15 director slate builder', () => {
 		['a withdrawal', [
 			{ type: 'r2e', data: { receivingEntity: `0x${'00'.repeat(12)}${BOB.slice(2)}`, tokenId: 1, amount: 7_000_000n } },
 			{ type: 'j_broadcast', data: {} },
-		], [`Withdraw 7.00 USDC (#1) from our reserve to the address ${BOB} on Testnet.`, 'Send the prepared transactions to Testnet. A batch with at least six fee-bearing operations can also cost a Foundation fee from our reserve. Check the batch before approving.']],
+		], [`Withdraw 7.00 USDC (#1) from our reserve to the address ${BOB} on Testnet.`, 'Send the prepared transactions to Testnet. Each batch of six or more fee-bearing operations may incur a Foundation fee from our reserve. The amount is unconfirmed for this vote.']],
 		['a swap', [{ type: 'placeSwapOffer', data: {
 			counterpartyEntityId: HUB, offerId: 'o1', giveTokenId: 1, giveTokenDecimals: 6, giveAmount: 2_500_000_000n, wantTokenId: 2, wantTokenDecimals: 18,
 			wantAmount: 10n ** 18n, maxFee: 10n ** 15n, minNetReceive: 999n * 10n ** 15n, priceTicks: 25_000_000n,

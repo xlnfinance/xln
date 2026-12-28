@@ -138,7 +138,8 @@ test('settle_execute stops the Runtime over damaged signed evidence', async () =
   });
 });
 
-test('stale-hanko settle_execute defers atomically without queuing dependent r2r or deleting continuation', async () => {
+test.each(['left', 'right'] as const)('stale-hanko settle_execute defers atomically with %s debtor', async debtor => {
+  const leftIsDebtor = debtor === 'left';
   await withReadySettlement(async (left, right) => {
     const baseReplica = [...left.env.state.eReplicas.values()].find(row => row.entityId === left.entityId)!;
     const state = baseReplica.state;
@@ -152,8 +153,7 @@ test('stale-hanko settle_execute defers atomically without queuing dependent r2r
       accountAuthorityEntityStageProvider: undefined,
     };
     const reservesWithFree = new Map(state.reserves);
-    // R2R runs before settlement and would sweep the signed token-1 debt slot.
-    // Fund token 2 so the transfer is independently spendable even with a stale Hanko.
+    // The token-2 sweep cannot clear a token-1 debt.
     reservesWithFree.set(2, 500n);
     const continuations = new Map([
       [
@@ -185,7 +185,11 @@ test('stale-hanko settle_execute defers atomically without queuing dependent r2r
       type: 'DebtCreated',
       blockNumber: 1,
       transactionHash: `0x${'01'.repeat(32)}`,
-      data: { debtor: left.entityId, creditor: right.entityId, tokenId: 1, amount: '50', debtIndex: 0, debtSeq: '1' },
+      data: {
+        debtor: leftIsDebtor ? left.entityId : right.entityId,
+        creditor: leftIsDebtor ? right.entityId : left.entityId,
+        tokenId: 1, amount: '50', debtIndex: 0, debtSeq: '1',
+      },
     });
 
     const chatTx = [{ type: 'chat' as const, data: { from: left.signerId, message: 'wake' } }];
@@ -199,7 +203,7 @@ test('stale-hanko settle_execute defers atomically without queuing dependent r2r
     expect(deferred.workingReplica.state.jBatchState?.batch.reserveToReserve ?? []).toHaveLength(0);
     expect(deferred.workingReplica.state.settlementContinuations?.has(right.entityId)).toBe(true);
 
-    // Restore valid Hanko: both settlement and dependent r2r materialize atomically once.
+    // Restore the valid Hanko and retry the same continuation.
     const restoredAccount = deferred.workingReplica.state.accounts.get(right.entityId)!;
     const restoredReplica = {
       ...deferred.workingReplica,
@@ -220,15 +224,23 @@ test('stale-hanko settle_execute defers atomically without queuing dependent r2r
       entityTxs: chatTx,
     });
     expect(applied.outcome.kind).toBe('committed');
+    // Depository runs R2R before forgiveness. An indebted sender must still defer both operations.
+    if (leftIsDebtor) {
+      const after = applied.workingReplica.state;
+      expect(after.jBatchState?.batch.settlements ?? []).toHaveLength(0);
+      expect(after.jBatchState?.batch.reserveToReserve ?? []).toHaveLength(0);
+      expect(after.settlementContinuations?.get(right.entityId)).toEqual(continuations.get(right.entityId));
+      return;
+    }
     expect(applied.workingReplica.state.jBatchState?.batch.settlements).toHaveLength(1);
     expect(applied.workingReplica.state.jBatchState?.batch.settlements[0]?.forgiveDebts).toEqual([
-      { leftIsDebtor: true, tokenId: 1, debtIndex: 0, createdSeq: 1n },
+      { leftIsDebtor: false, tokenId: 1, debtIndex: 0, createdSeq: 1n },
     ]);
     expect(applied.workingReplica.state.jBatchState?.batch.reserveToReserve).toEqual([
       { receivingEntity: right.entityId, tokenId: 2, amount: 100n },
     ]);
     expect(applied.workingReplica.state.settlementContinuations?.has(right.entityId)).toBe(false);
-  });
+  }, debtor);
 });
 
 // Parity: the_stored_workspace_answers_before_the_request_is_read (settlement_receipt.rs).

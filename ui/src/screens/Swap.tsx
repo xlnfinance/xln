@@ -420,6 +420,10 @@ export function Swap() {
     }
   }, [xln, sameToken, giveTokenId, wantTokenId, parsedGive, parsedWant, atLimit, dimensions]);
 
+  const computedPrice = prepared ? amountInputText(prepared.priceTicks, PRICE_DECIMALS) : '';
+  // Clearing an explicit limit restores the entered receive amount and its implied price.
+  const priceHint = mode === 'same' && !typedWantText.trim() ? 'Best price in the book' : 'Price you accept';
+
   const swapFee = useMemo(() => {
     if (!hub || !prepared || mode !== 'same') return null;
     try {
@@ -953,8 +957,8 @@ export function Swap() {
               inputMode="decimal"
               aria-label={t('swap.limitPrice')}
               aria-invalid={limit.kind === 'invalid'}
-              placeholder={mode === 'same' ? 'Best price in the book' : 'Price you accept'}
-              value={limitText ?? (prepared ? amountInputText(prepared.priceTicks, PRICE_DECIMALS) : '')}
+              placeholder={limit.kind === 'empty' && typedWantText.trim() && computedPrice ? computedPrice : priceHint}
+              value={limitText ?? computedPrice}
               onChange={event => setLimitText(event.target.value)}
               data-testid="swap-limit-price"
             />
