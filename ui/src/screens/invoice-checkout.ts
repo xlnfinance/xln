@@ -18,7 +18,7 @@ export const EXTENSION_PAYMENT_HINT =
 
 export type HubInvitation = Pick<ParsedXlnInvoice, 'targetEntityId' | 'jurisdictionId'>;
 
-/** Use the wallet's normal web address, including the installed app fallback. A separate fragment never opens Pay. */
+/** Use the wallet's normal web address, including the site used by an installed app. A separate fragment never opens Pay. */
 export function hubInviteHref(wallet: Pick<WalletView, 'frame' | 'entityId'>, servedAt?: string): string | null {
   const active = wallet.frame?.activeEntity;
   if (!active?.summary?.isHub || active.summary.entityId.toLowerCase() !== wallet.entityId) return null;

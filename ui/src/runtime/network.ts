@@ -2,10 +2,36 @@ import { sendRuntimeInput } from './commands';
 import { JsonRpcProvider } from 'ethers';
 import { getEmbeddedEnv, requireAdapter } from './adapter';
 import { getXLN } from './xln-loader';
-import { resumeWalletChainCatchup } from './hosted';
+import { loadStackJurisdictions, resumeWalletChainCatchup } from './hosted';
+import { resolveSiteBase } from './http';
+import { useApp } from './store';
 import { waitFor } from './tx';
 import { CONTRACT_FIELDS, networkInput, type NetworkDraft } from './network-input';
 export { CONTRACT_FIELDS, type NetworkDraft } from './network-input';
+
+/** The menu and the wallet use the catalog name verbatim. An invitation carries a lowercase label. */
+async function importName(draft: NetworkDraft): Promise<string> {
+  const name = draft.name.trim();
+  const catalog = [...useApp.getState().networks.values()];
+  const chainId = Number(draft.chainId);
+  const reserved = catalog.find(row => row.name.trim().toLowerCase() === name);
+  if (catalog.some(row => row.open && row.chainId === chainId)) {
+    const active = await loadStackJurisdictions(resolveSiteBase());
+    const sameAddress = (left: string, right: string) => left.trim().toLowerCase() === right.trim().toLowerCase();
+    const matches = active.filter(row => row.chainId === chainId &&
+      sameAddress(row.contracts.depository, draft.contracts.depository));
+    const [listed] = matches;
+    if (listed) {
+      if (matches.length !== 1 || listed.entityRegistryDeploymentBlock !== Number(draft.deploymentBlock) ||
+          !CONTRACT_FIELDS.every(key => sameAddress(listed.contracts[key], draft.contracts[key]))) {
+        throw new Error('The deployment block or contracts do not match the catalog. Check the invitation.');
+      }
+      if (!reserved || reserved.name === listed.name) return listed.name;
+    }
+  }
+  if (reserved) throw new Error('This name belongs to another network in the catalog. Choose a different name.');
+  return name;
+}
 
 /** Connect existing contracts only; this form never deploys or silently replaces a network. */
 export async function connectNetwork(draft: NetworkDraft, signal: AbortSignal): Promise<void> {
@@ -18,12 +44,16 @@ export async function connectNetwork(draft: NetworkDraft, signal: AbortSignal): 
   };
   assertSession();
   const input = networkInput(draft);
-  const name = draft.name.trim();
-  if (env.state.jReplicas.has(name)) throw new Error(`Network ${name} already exists`);
+  const tx = input.runtimeTxs[0];
+  if (tx?.type !== 'importJ') throw new Error('Expected a network import');
+  const name = await importName(draft);
+  assertSession();
+  tx.data.name = name;
   // One chain + Depository is one watcher identity; a second import of it is refused here, before
   // the runtime ever sees a conflicting jurisdiction.
   const depository = draft.contracts.depository.trim().toLowerCase();
   for (const [existingName, replica] of env.state.jReplicas.entries()) {
+    if (existingName.toLowerCase() === name.toLowerCase()) throw new Error(`Network ${existingName} already exists`);
     if (
       Number(replica.chainId) === Number(draft.chainId) &&
       String(replica.contracts?.depository ?? '').toLowerCase() === depository

@@ -145,7 +145,7 @@ test('Jurisdictions connects a second EVM network by invitation from another wal
   expect(catalog.ok()).toBe(true);
   const { jurisdictions, ephemeralTestnet } = await catalog.json() as {
     ephemeralTestnet: boolean;
-    jurisdictions: Record<string, { chainId: number; rpc: string; contracts: { depository: string } }>;
+    jurisdictions: Record<string, { name: string; chainId: number; rpc: string; contracts: { depository: string } }>;
   };
   expect(ephemeralTestnet).toBe(true);
   // The isolated stand names its second Anvil chain Tron. Both wallets use its same-origin RPC.
@@ -162,6 +162,8 @@ test('Jurisdictions connects a second EVM network by invitation from another wal
 
   await flowStep('Start the receiving wallet on the first network alone.');
   const recipient = await enterStack(page, undefined, { firstNetworkOnly: true });
+  const homeName = await banner(page).getAttribute('data-value');
+  if (!homeName) throw new Error('Missing primary network');
   await openNetworks(page);
   const imported = chain(page, second.chainId);
   await expect(imported).toHaveCount(0);
@@ -176,6 +178,10 @@ test('Jurisdictions connects a second EVM network by invitation from another wal
     const source = chain(sender, second.chainId);
     await source.getByText('Contracts and RPC', { exact: true }).click();
     await source.getByRole('button', { name: 'Invite or propose this network' }).click();
+    await sender.getByTestId('network-name').fill('changed');
+    await sender.getByText('Review network details', { exact: true }).click();
+    await source.getByRole('button', { name: 'Invite or propose this network' }).click();
+    await expect(sender.getByTestId('network-name')).toHaveValue('tron');
     await sender.getByTestId('network-copy-link').click();
     const shared = sender.getByTestId('network-share-url');
     await expect(shared).toHaveValue(/#network=/);
@@ -194,6 +200,29 @@ test('Jurisdictions connects a second EVM network by invitation from another wal
     await address.fill(rpc.href);
     await expect(imported).toHaveCount(0);
 
+    await flowStep('Reject a different deployment on the same chain and Depository.');
+    const deployment = page.getByTestId('network-deploymentBlock');
+    const block = await deployment.inputValue();
+    await deployment.fill(String(Number(block) + 1));
+    await page.getByTestId('network-connect').click();
+    await expect(page.getByTestId('network-notice')).toContainText('do not match the catalog');
+    await expect(imported).toHaveCount(0);
+    await deployment.fill(block);
+    const account = page.getByTestId('network-contract-account');
+    const original = await account.inputValue();
+    await account.fill(second.contracts.depository);
+    await page.getByTestId('network-connect').click();
+    await expect(page.getByTestId('network-notice')).toContainText('do not match the catalog');
+    await account.fill(original);
+
+    await flowStep('Keep the catalog name reserved for the matching deployment.');
+    const depositoryField = page.getByTestId('network-contract-depository');
+    await depositoryField.fill(original);
+    await page.getByTestId('network-connect').click();
+    await expect(page.getByTestId('network-notice')).toContainText('name belongs to another network');
+    await expect(imported).toHaveCount(0);
+    await depositoryField.fill(second.contracts.depository);
+
     await flowStep('Confirm the import and check the actual connected network and its Depository.');
     await page.getByTestId('network-connect').click();
     await expect(page.getByTestId('network-notice')).toContainText(' connected.', { timeout: 60_000 });
@@ -202,7 +231,16 @@ test('Jurisdictions connects a second EVM network by invitation from another wal
     await imported.getByText('Contracts and RPC', { exact: true }).click();
     await expect(imported.getByTitle(depository)).toBeVisible();
     await expect(chain(page, 31337)).toBeVisible();
-    expect((await readWalletIdentity(page)).runtimeId).toBe(recipient.runtimeId);
+    await expect(imported).toHaveAttribute('aria-label', second.name);
+    expect((await readWalletIdentity(page)).entityId).toBe(recipient.entityId);
+
+    await flowStep('Open the invited network through the catalog menu and return to the original wallet.');
+    await chooseNetwork(page, second.name);
+    const there = await readWalletIdentity(page);
+    expect(there.runtimeId).toBe(recipient.runtimeId);
+    expect(there.entityId).not.toBe(recipient.entityId);
+    await chooseNetwork(page, homeName);
+    expect((await readWalletIdentity(page)).entityId).toBe(recipient.entityId);
   } finally {
     await context.close();
   }

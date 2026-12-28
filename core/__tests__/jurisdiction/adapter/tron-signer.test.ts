@@ -67,6 +67,9 @@ test('TRON resource prices use positive whole SUN for Energy and allow free Band
   const bandwidth = { key: 'getTransactionFee', value: 1_000 };
   expect(parseTronPrices([bandwidth, energy])).toEqual({ energy: 100, bandwidth: 1_000 });
   expect(() => parseTronPrices([energy], true)).toThrow('TRON_BANDWIDTH_FEE_UNAVAILABLE');
+  for (const missing of [{ key: bandwidth.key }, { ...bandwidth, value: ' ' }]) {
+    expect(() => parseTronPrices([energy, missing, bandwidth], true)).toThrow('TRON_BANDWIDTH_FEE_UNAVAILABLE');
+  }
   expect(parseTronPrices([energy, { ...bandwidth, value: 0 }], true)).toEqual({ energy: 100, bandwidth: 0 });
   expect(parseTronPrices([energy])).toEqual({ energy: 100, bandwidth: 0 });
   expect(parseTronPrices([energy, { ...bandwidth, value: 0 }]).bandwidth).toBe(0);

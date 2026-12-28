@@ -64,12 +64,13 @@ export const parseTronPrices = (
   parameters: readonly { key: string; value?: number | string }[],
   requireBandwidth = false,
 ): TronPrices => {
-  if (requireBandwidth && !parameters.some(p => p.key === 'getTransactionFee' && p.value != null)) {
+  const raw = parameters.find(parameter => parameter.key === 'getTransactionFee')?.value;
+  if (requireBandwidth && (raw == null || (typeof raw === 'string' && raw.trim() === ''))) {
     throw new Error('TRON_BANDWIDTH_FEE_UNAVAILABLE');
   }
   const price = (key: string): number => Number(parameters.find(parameter => parameter.key === key)?.value ?? 0);
   const energy = price('getEnergyFee');
-  const bandwidth = price('getTransactionFee');
+  const bandwidth = Number(raw ?? 0);
   if (!Number.isSafeInteger(energy) || energy <= 0) throw new Error(`TRON_ENERGY_FEE_INVALID:${String(energy)}`);
   if (!Number.isSafeInteger(bandwidth) || bandwidth < 0) {
     throw new Error(`TRON_BANDWIDTH_FEE_INVALID:${String(bandwidth)}`);

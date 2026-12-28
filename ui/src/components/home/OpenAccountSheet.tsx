@@ -1,7 +1,4 @@
-import {
-  getHubOpeningCredit,
-  readSavedCollateralPolicy,
-} from '@xln/frontend/lib/utils/onboarding/onboardingPreferences';
+import { readSavedCollateralPolicy } from '@xln/frontend/lib/utils/onboarding/onboardingPreferences';
 import {
   hubDirectoryLabel,
   loadHubDirectory,
@@ -10,7 +7,9 @@ import {
 import type { HubInvitation } from '../../screens/invoice-checkout';
 import { getJurisdictionIdentityRef, sameJurisdictionIdentity } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
 import { DEFAULT_MAX_REBALANCE_FEE_BPS } from '@xln/core/account/credit-policy/types';
-import { getTokenUsdMicros } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
+import { getTokenUsdMicros, wholeUsdToTokenAmount } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
+import type { TokenId } from '@xln/core/protocol/units';
+import { openingCreditUsd } from '../../runtime/wallet-setup';
 import { buildVerifiedHubOpeningTxs, openingAssetScope, resolveOpeningUsdCreditLimitMinor } from '../../runtime/financial/hub-opening';
 import { useEffect, useRef, useState } from 'react';
 import { Sheet } from '../Sheet';
@@ -106,12 +105,13 @@ export function reviewInvitedHub(
   summaries: readonly RuntimeAdapterEntitySummary[] | null,
 ) {
   const { targetEntityId, jurisdictionId } = invitation;
-  const listed = directory?.find(row => row.entityId.toLowerCase() === targetEntityId);
+  const entries = directory?.filter(row => row.entityId.toLowerCase() === targetEntityId);
+  const listed = entries?.find(row => getJurisdictionIdentityRef(row) === jurisdictionId);
   const peer = summaries?.find(row => row.entityId.toLowerCase() === targetEntityId);
   const warning = directory === undefined ? 'The directory is unavailable. Check with the hub that it is online.'
     : directory && !listed ? 'This hub is outside the public directory. Check its Entity ID with the hub.' : '';
   let problem = '';
-  if (listed && getJurisdictionIdentityRef(listed) !== jurisdictionId)
+  if (entries?.length && !listed)
     problem = 'The directory does not confirm this network for the invited hub.';
   else if (summaries && !peer) problem = 'The wallet could not find this hub profile.';
   else if (peer && getJurisdictionIdentityRef(peer.jurisdiction) !== jurisdictionId)
@@ -120,6 +120,12 @@ export function reviewInvitedHub(
     problem = 'The profile does not confirm the hub role.';
   const ready = !problem && !!peer && directory !== null && listed?.online !== false;
   return { warning, problem, ready, defaults: ready && !!listed };
+}
+
+/** Match wallet setup for both invitations and manual openings. Only the site's hubs get all currencies. */
+export function listedHubCredit(hub: HubDirectoryEntry | undefined, tokenId: TokenId) {
+  const credit = hub ? wholeUsdToTokenAmount(tokenId, BigInt(openingCreditUsd(hub))) : 0n;
+  return { credit, multiAssetCredit: hub?.operator ? credit : 0n };
 }
 
 export function OpenAccountSheet({ wallet, invitation, onClose }: {
@@ -177,13 +183,15 @@ export function OpenAccountSheet({ wallet, invitation, onClose }: {
       .map(entry => [entry.entityId.toLowerCase(), entry]),
   );
   const review = invitation && reviewInvitedHub(invitation, directory, peerRead.data);
-  const isOperatorHub = review ? review.defaults : hubs.has(targetId);
-  const autoCollateral = chosenCollateral ?? ((!review || isOperatorHub) && policy.mode === 'autopilot');
+  const listedHub = !review || review.defaults ? hubs.get(targetId) : undefined;
+  const autoCollateral = chosenCollateral ?? ((!review || !!listedHub) && policy.mode === 'autopilot');
   // Dollars on this device, token units in the signed Account: derived on render, since the catalog loads late.
   const limits = { ...collateralPolicyInputs(policy, selectedTokenId, meta.decimals), ...edited };
-  const hubCredit = isOperatorHub && verifiedHub && hasDollarRate(selectedTokenId) ? getHubOpeningCredit(selectedTokenId) : 0n;
-  const creditText = typedCredit ?? (target && (!review || isOperatorHub) ? amountInputText(hubCredit, meta.decimals) : '');
-  const { eligible, useDefaults } = openingAssetScope(signableAmount(creditText, meta), hubCredit, extendAllAssets);
+  const { credit, multiAssetCredit } = listedHubCredit(
+    verifiedHub && hasDollarRate(selectedTokenId) ? listedHub : undefined, selectedTokenId,
+  );
+  const creditText = typedCredit ?? (target && (!review || listedHub) ? amountInputText(credit, meta.decimals) : '');
+  const { eligible, useDefaults } = openingAssetScope(signableAmount(creditText, meta), multiAssetCredit, extendAllAssets);
   const softLimit = signableAmount(limits.soft, meta);
   const hardLimit = signableAmount(limits.hard, meta);
   // An empty field is signed as no fee at all.
@@ -421,7 +429,7 @@ export function OpenAccountSheet({ wallet, invitation, onClose }: {
         <p className="note">They may owe you up to this amount, so they can pay you without locking money first.</p>
         {verifiedHub && meta.verified === true && signableAmount(creditText, meta) === null ? (
           <p className="note" role="status" data-testid="open-account-no-credit">
-            {invitation || isOperatorHub ? '' : 'This hub is not on the list of this network, so no limit is filled in for you. '}
+            {invitation || listedHub ? '' : 'This hub is not on the list of this network, so no limit is filled in for you. '}
             Without a limit nobody can pay you through this hub until it adds collateral or you set one.
           </p>
         ) : null}
@@ -431,7 +439,7 @@ export function OpenAccountSheet({ wallet, invitation, onClose }: {
           </p>
         ) : null}
       </div>
-      {verifiedHub && isOperatorHub ? (
+      {verifiedHub && listedHub?.operator ? (
         <div className="field">
           <label className="setting" style={{ padding: '6px 0', cursor: 'pointer' }}>
             <span className="t">Let this hub owe you up to $50,000 in all its main currencies together</span>

@@ -181,8 +181,12 @@ test(
     const search = palette.getByRole('combobox');
     await expect(search).toBeFocused();
     const active = palette.getByRole('option', { selected: true });
+    const commands = await palette.getByRole('option').allTextContents();
+    const settings = commands.findIndex(title => title.startsWith('Settings'));
+    expect(commands.at(settings - 1)).toContain('Jurisdictions');
+    expect(settings).toBeGreaterThan(0);
     for (const direction of ['ArrowDown', 'ArrowUp']) {
-      for (let i = 0; i < 15; i++) await search.press(direction);
+      for (let i = 0; i < settings; i++) await search.press(direction);
       await expect(active).toBeInViewport({ ratio: 1 });
       await expect(active).toContainText(direction === 'ArrowDown' ? 'Settings' : 'Pay');
       await expect(search).toHaveAttribute('aria-activedescendant', (await active.getAttribute('id'))!);

@@ -146,6 +146,25 @@ test('a hub closed after a dispute stays in the picker with the reason, an open 
   expect(existingAccountNote({ label: 'Hub 2', disputed: false, dispute: 'none' })).toContain('already have an account');
 });
 
+test('invited and manually selected hubs use the setup credit for their directory role', async () => {
+  const { listedHubCredit } = await import('./OpenAccountSheet');
+  const { parseHubDirectory } = await import('@xln/frontend/lib/utils/onboarding/hub-directory');
+  const { asTokenId } = await import('@xln/core/protocol/units');
+  const { openingAssetScope } = await import('../../runtime/financial/hub-opening');
+  const usdc = asTokenId(1);
+  for (const [roleSource, dollars, multi] of [
+    ['operator-config', 50_000n, true],
+    ['verified-gossip-profile', 10_000n, false],
+  ] as const) {
+    const [hub] = parseHubDirectory({ hubs: [{ entityId: '0x' + 'de'.repeat(32), online: true, roleSource }] });
+    const { credit, multiAssetCredit } = listedHubCredit(hub, usdc);
+    expect(credit).toBe(dollars * 1_000_000n);
+    expect(openingAssetScope(credit, multiAssetCredit, true).useDefaults).toBe(multi);
+    expect(openingAssetScope(credit + 1n, multiAssetCredit, true).useDefaults).toBe(false);
+  }
+  expect(listedHubCredit(undefined, usdc)).toEqual({ credit: 0n, multiAssetCredit: 0n });
+});
+
 test('only a confirmed hub on the exact invitation network can proceed outside the directory, without defaults', async () => {
   const { reviewInvitedHub } = await import('./OpenAccountSheet');
   const { parseHubDirectory } = await import('@xln/frontend/lib/utils/onboarding/hub-directory');
@@ -154,7 +173,7 @@ test('only a confirmed hub on the exact invitation network can proceed outside t
   const invitation = { targetEntityId: entityId, jurisdictionId: 'stack:31337:' + jurisdiction.depositoryAddress };
   const peer = { entityId, label: 'Hub', height: 8, jurisdiction, isHub: true };
   const catalog = (chainId = jurisdiction.chainId, online = true) => parseHubDirectory({
-    hubs: [{ entityId, online, metadata: { jurisdiction: { ...jurisdiction, chainId } } }],
+    hubs: [{ entityId, online, roleSource: 'operator-config', metadata: { jurisdiction: { ...jurisdiction, chainId } } }],
   });
   expect(reviewInvitedHub(invitation, null, [peer]).ready).toBe(false);
   expect(reviewInvitedHub(invitation, undefined, [peer])).toMatchObject({ ready: true, defaults: false });
@@ -164,6 +183,9 @@ test('only a confirmed hub on the exact invitation network can proceed outside t
   expect(reviewInvitedHub(invitation, [], []).problem).toContain('find this hub profile');
   expect(reviewInvitedHub(invitation, catalog(), [peer])).toMatchObject({ ready: true, defaults: true });
   expect(reviewInvitedHub(invitation, catalog(1), [peer]).ready).toBe(false);
+  for (const mixed of [[...catalog(1, false), ...catalog()], [...catalog(), ...catalog(1, false)]]) {
+    expect(reviewInvitedHub(invitation, mixed, [peer])).toMatchObject({ ready: true, defaults: true });
+  }
   expect(reviewInvitedHub(invitation, catalog(31337, false), [peer]).ready).toBe(false);
   for (const rows of [undefined, [], catalog()]) {
     for (const profiles of [

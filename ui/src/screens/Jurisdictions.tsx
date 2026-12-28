@@ -90,7 +90,8 @@ function useGasPrice(name: string, network: JReplica) {
 
 function JurisdictionRow({ name, network, onShare }: LocalNetwork & { onShare: (draft: NetworkDraft) => void }) {
   const entry = useApp(state => state.networks.get(name));
-  const currency = entry?.currency;
+  const listed = entry?.chainId === network.chainId ? entry : undefined;
+  const currency = listed?.currency;
   const { adapter, price } = useGasPrice(name, network);
   const { saved, progress } = useNetworkProgress(name);
   const scan = adapter?.getWatcherScanProgress?.().scannedThroughHeight ?? 0;
@@ -115,7 +116,7 @@ function JurisdictionRow({ name, network, onShare }: LocalNetwork & { onShare: (
   return (
     <section className="jurisdiction-row" data-testid="jurisdiction-row" aria-label={name}>
       <div className="jurisdiction-top">
-        <NetworkGlyph name={name} listed={entry?.chainId === network.chainId ? entry : undefined} />
+        <NetworkGlyph name={name} listed={listed} />
         <div className="jurisdiction-id">
           {progress.state === 'synced' ? (
             <div className="jurisdiction-heading">
@@ -209,6 +210,11 @@ function LocalJurisdictions() {
   const catalog = useApp(state => state.networks);
   const [, redraw] = useState(0);
   const [draft, setDraft] = useState<NetworkDraft>();
+  const [revision, nextRevision] = useState(0);
+  const review = (input: NetworkDraft | undefined) => {
+    setDraft(input);
+    nextRevision(n => n + 1);
+  };
   const [problem, setProblem] = useState('');
   const form = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
@@ -220,7 +226,7 @@ function LocalJurisdictions() {
   useEffect(() => {
     setProblem('');
     try {
-      setDraft(readNetworkLink(hash) ?? undefined);
+      review(readNetworkLink(hash) ?? undefined);
     } catch (error) {
       setDraft(undefined);
       setProblem(error instanceof Error ? error.message : 'Invalid network link');
@@ -228,7 +234,7 @@ function LocalJurisdictions() {
   }, [hash]);
   useEffect(() => {
     if (draft) form.current?.querySelector('summary')?.focus();
-  }, [draft]);
+  }, [draft, revision]);
   if (!env) return null;
   const count = env.state.jReplicas.size;
   const offered = [...catalog.values()].filter(row => !env.state.jReplicas.has(row.name));
@@ -239,12 +245,12 @@ function LocalJurisdictions() {
         <p className="jurisdiction-count">
           {count === 0 ? 'No networks yet' : count === 1 ? '1 network' : count + ' networks'}
         </p>
-        <AddNetwork key={draft ? JSON.stringify(draft) : 'new'} {...(draft ? { initial: draft } : {})}
+        <AddNetwork key={revision} {...(draft ? { initial: draft } : {})}
           onClose={() => { setDraft(undefined); navigate('/jurisdictions', { replace: true }); }} />
       </div>
       <div className="jurisdiction-list">
         {[...env.state.jReplicas].map(([name, network]) => (
-          <JurisdictionRow key={name} name={name} network={network} onShare={setDraft} />
+          <JurisdictionRow key={name} name={name} network={network} onShare={review} />
         ))}
         {offered.length > 0 && (
           <details className="jurisdiction-disclosure jurisdiction-catalog">

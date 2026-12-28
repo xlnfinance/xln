@@ -54,7 +54,7 @@ test('a link cannot supply a private RPC or provider key in either direction', (
   for (const rpc of [
     'http://rpc.example.org', 'https://localhost', 'https://node.local', 'https://rpc.internal',
     'https://127.0.0.1', 'https://10.1.2.3:443', 'https://192.168.1.1', 'https://[::1]', 'https://[fd00::2]',
-    'https://rpc.example.org/v3/key', 'https://key@rpc.example.org', 'https://rpc.example.org?api=key',
+    'https://rpc.example.org/project/key', 'https://key@rpc.example.org', 'https://rpc.example.org?api=key',
     'https://rpc.example.org/#key', '/rpc2', '',
   ]) {
     expect(shareNetworkLink({ ...draft, rpc }, base)).toBe(base + 'jurisdictions' + hash);
