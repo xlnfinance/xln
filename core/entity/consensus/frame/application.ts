@@ -124,7 +124,7 @@ import { entityFrameProfileEnabled, entityFrameSlowMs } from './profile';
 import { entityLog } from '../entity-log';
 import { isSingleSignerBoard } from '../config-validation';
 import { admitOrderbookOfferForMatching } from '../account/orderbook-admission';
-import { applyCrossJurisdictionOrderbookFills } from '../../tx/handlers/cross-j/fill';
+import { applyCrossJurisdictionOrderbookFill, applyCrossJurisdictionOrderbookFills } from '../../tx/handlers/cross-j/fill';
 import {
   findCounterpartyBoardActivationConflict,
   findCounterpartyCreditPolicyConflict,

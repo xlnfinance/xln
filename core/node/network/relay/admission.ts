@@ -33,7 +33,7 @@ export type RelayPool = ReturnType<typeof createPool>;
 
 export class RelaySlot {
   private timer?: ReturnType<typeof setTimeout>;
-  private stallTimer?: ReturnType<typeof setTimeout>;
+  private stallTimer: ReturnType<typeof setTimeout> | undefined;
   private wsRef?: { close?(code?: number, reason?: string): unknown };
   private lastDrainAt = 0;
   private drainedInWindow = 0;
