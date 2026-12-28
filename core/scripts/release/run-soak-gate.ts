@@ -7,7 +7,7 @@ import { execFileSync, spawn, spawnSync, type ChildProcessByStdio } from 'node:c
 import { freemem, loadavg, totalmem } from 'node:os';
 import type { Readable } from 'node:stream';
 import { XLN_RELEASE_PATHS } from '../../../tools/release-snapshot/scope';
-import { readGateSource } from './gate-child-process';
+import { readGateSource, terminateGateProcessGroup } from './gate-child-process';
 import { gateBudgetMs } from './run-release-gate';
 import { sanitizeChildProcessEnv } from '../../node/api/server/child-process-env';
 import { safeStringify } from '../../protocol/serialization';
@@ -597,6 +597,7 @@ const runCommand = async (command: SoakCommand, iteration: number, streamOutput:
   });
 
   let timedOut = false;
+  let interrupted = false;
   const signalGroup = (signal: NodeJS.Signals) => {
     if (!proc.pid) return;
     try {
@@ -606,12 +607,22 @@ const runCommand = async (command: SoakCommand, iteration: number, streamOutput:
       try { proc.kill(signal); } catch { /* already exited */ }
     }
   };
+  let killGrace: Promise<void> | null = null;
+  const stopActiveGroup = (signal: NodeJS.Signals) => {
+    signalGroup(signal);
+    if (!killGrace) {
+      killGrace = terminateGateProcessGroup(proc, SOAK_KILL_GRACE_MS);
+    }
+  };
+  const onSignal = (signal: NodeJS.Signals) => {
+    interrupted = true;
+    stopActiveGroup(signal);
+  };
+  process.once('SIGTERM', onSignal);
+  process.once('SIGINT', onSignal);
   const timer = setTimeout(() => {
     timedOut = true;
-    signalGroup('SIGTERM');
-    setTimeout(() => {
-      if (proc.exitCode === null) signalGroup('SIGKILL');
-    }, SOAK_KILL_GRACE_MS).unref();
+    stopActiveGroup('SIGTERM');
   }, command.timeoutMs);
   timer.unref();
 
@@ -619,7 +630,10 @@ const runCommand = async (command: SoakCommand, iteration: number, streamOutput:
     proc.once('error', reject);
     proc.once('exit', resolve);
   });
-  const code = timedOut ? 124 : rawCode;
+  if (killGrace) await killGrace;
+  process.off('SIGTERM', onSignal);
+  process.off('SIGINT', onSignal);
+  const code = timedOut ? 124 : interrupted ? 130 : rawCode;
   clearTimeout(timer);
   clearInterval(sampleTimer);
   if (proc.pid) {

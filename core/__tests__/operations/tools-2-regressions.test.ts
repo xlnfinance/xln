@@ -92,12 +92,13 @@ describe('tools-2 P3 cluster regressions', () => {
         name: 'inner-sleep',
         command: \`bun -e "import { writeFileSync } from 'node:fs'; writeFileSync('${pidFile}', String(process.pid)); setInterval(() => {}, 1000);"\`,
         timeoutMs: 15000,
-      }, { cwd: '${dir}', env: process.env, logsDir: '${dir}', label: 'INNER' });
+      }, 'INNER', process.env);
     `);
     try {
       const result = await runGateStep(
-        { name: 'outer', command: `bun ${innerScript}`, timeoutMs: 700 },
-        { cwd: dir, env: process.env, logsDir: dir, label: 'OUTER' },
+        { name: 'outer', command: `bun ${innerScript}`, timeoutMs: 2500 },
+        'OUTER',
+        process.env,
       );
       expect(result.status).toBe('fail');
       expect(result.code).toBe(124);
