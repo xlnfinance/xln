@@ -149,6 +149,59 @@ test('a hub closed after a dispute stays in the picker with the reason, an open 
   expect(existingAccountNote({ label: 'Hub 2', disputed: false, dispute: 'none' })).toContain('already have an account');
 });
 
+test('opening an account locks the credit and all three automatic collateral amounts until the command finishes', async () => {
+  ensureDom();
+  const { asTokenId } = await import('@xln/core/protocol/units');
+  const { OpeningTerms, useOpeningTerms } = await import('./OpeningTerms');
+  const targetId = '0x' + 'dd'.repeat(32);
+  function Terms({ busy }: { busy: boolean }) {
+    const terms = useOpeningTerms(asTokenId(1), {
+      targetId, target: { entityId: targetId, isHub: true, label: 'Hub', height: 1 },
+      verifiedHub: true, review: null, listedHub: undefined, invitation: null,
+    });
+    return <OpeningTerms terms={terms} busy={busy} collateralId="limits" />;
+  }
+  for (const busy of [false, true]) {
+    const html = renderToStaticMarkup(<Terms busy={busy} />);
+    const amounts = html.match(/<input[^>]*inputMode="decimal"[^>]*>/gi) ?? [];
+    expect(amounts).toHaveLength(4);
+    for (const input of amounts) expect(input.includes('disabled')).toBe(busy);
+  }
+});
+
+test('an account opening that finishes after Escape or an entity switch leaves the next sheet alone', async () => {
+  ensureDom();
+  const { openingFeedback } = await import('./OpenAccountSheet');
+  const { getAdapter, getEmbeddedEnv } = await import('../../runtime/adapter');
+  const { useApp } = await import('../../runtime/store');
+  const { activeEntityId, toasts } = useApp.getState();
+  const owner = '0x' + 'aa'.repeat(32);
+  const other = '0x' + 'bb'.repeat(32);
+  let closes = 0;
+  const begin = (mounted: { current: boolean }) =>
+    openingFeedback(mounted, owner, () => { closes += 1; }, getAdapter(), getEmbeddedEnv());
+  try {
+    useApp.setState({ activeEntityId: owner, toasts: [] });
+    const first = { current: true };
+    const late = begin(first);
+    first.current = false;
+    const next = begin({ current: true });
+    late.finish('Earlier request');
+    expect(closes).toBe(0);
+    expect(useApp.getState().toasts).toEqual([]);
+    useApp.setState({ activeEntityId: other });
+    next.finish('Other wallet');
+    expect(closes).toBe(0);
+    expect(useApp.getState().toasts).toEqual([]);
+    useApp.setState({ activeEntityId: owner });
+    begin({ current: true }).finish('Account requested');
+    expect(closes).toBe(1);
+    expect(useApp.getState().toasts.map(toast => toast.text)).toEqual(['Account requested']);
+  } finally {
+    useApp.setState({ activeEntityId, toasts });
+  }
+});
+
 test('invited and manually selected hubs use the setup credit for their directory role', async () => {
   const { listedHubCredit } = await import('./OpenAccountSheet');
   const { parseHubDirectory } = await import('@xln/frontend/lib/utils/onboarding/hub-directory');

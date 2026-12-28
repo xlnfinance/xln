@@ -1,6 +1,17 @@
 import { expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { BoardQuorumDonut } from './BoardQuorumDonut';
+import { boardWeights } from './board-weights';
+import { parseBoardDraft } from '../../runtime/financial/boardroom-view';
+
+test('the board preview tolerates unfinished votes without accepting them on a signed board', () => {
+  const directors = [' 2 ', '', '0', '-3', '1.', '3'].map((weight, index) => ({
+    address: '0x' + String(index + 1).repeat(40), weight,
+  }));
+  expect(boardWeights(directors)).toEqual({ weights: [2n, 0n, 0n, 0n, 0n, 3n], total: 5n });
+  expect(renderToStaticMarkup(<BoardQuorumDonut directors={directors} thresholdText="3" />)).toContain('3 / 5');
+  expect(() => parseBoardDraft(directors, '3')).toThrow(/Voting weight/);
+});
 
 test('BoardQuorumDonut renders 12-o-clock majority ring and member shares', () => {
   const html = renderToStaticMarkup(

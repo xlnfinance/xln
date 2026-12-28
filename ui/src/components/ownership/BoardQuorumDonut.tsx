@@ -1,4 +1,5 @@
-import type { BoardDirectorDraft } from '../../runtime/financial/boardroom';
+import type { BoardDirectorDraft } from '../../runtime/financial/boardroom-view';
+import { boardWeights, positiveWeight } from './board-weights';
 
 const SEAT_COLORS = [
   'var(--accent, #16a34a)',
@@ -10,15 +11,6 @@ const SEAT_COLORS = [
   '#14b8a6',
   '#f97316',
 ] as const;
-
-const parsePositiveWeight = (raw: string): bigint => {
-  try {
-    const value = BigInt(raw.trim() || '0');
-    return value > 0n ? value : 0n;
-  } catch {
-    return 0n;
-  }
-};
 
 const shortSeat = (address: string, index: number): string => {
   if (index === 0) return 'You';
@@ -49,9 +41,8 @@ export function BoardQuorumDonut({
   directors: readonly BoardDirectorDraft[];
   thresholdText: string;
 }) {
-  const weights = directors.map(seat => parsePositiveWeight(seat.weight));
-  const total = weights.reduce((sum, w) => sum + w, 0n);
-  const parsedThreshold = parsePositiveWeight(thresholdText);
+  const { weights, total } = boardWeights(directors);
+  const parsedThreshold = positiveWeight(thresholdText);
   const validThreshold = total > 0n && parsedThreshold > 0n && parsedThreshold <= total;
   const threshold = validThreshold ? parsedThreshold : 0n;
   const pct = total > 0n && threshold > 0n ? Math.round((Number(threshold) / Number(total)) * 100) : 0;

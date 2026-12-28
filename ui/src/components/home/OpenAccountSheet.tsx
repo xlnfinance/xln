@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from 'react';
+import { useId, useLayoutEffect, useRef } from 'react';
 import { defaultAccountDisputeConfig } from '@xln/core/account/config/dispute-config';
 import { DEFAULT_MAX_REBALANCE_FEE_BPS } from '@xln/core/account/credit-policy/types';
 import { getTokenUsdMicros } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
@@ -26,20 +26,34 @@ import { OpeningTerms, useOpeningTerms } from './OpeningTerms';
 export { accountCandidates, existingAccountNote, hubInvitationIssue, reviewInvitedHub } from './opening-counterparty';
 export { listedHubCredit } from './OpeningTerms';
 
+/** A remote send can finish after Escape, even after the same wallet has opened another sheet. */
+export function openingFeedback(
+  mounted: { current: boolean }, entityId: string, onClose: () => void,
+  adapter: ReturnType<typeof getAdapter>, env: ReturnType<typeof getEmbeddedEnv>,
+) {
+  const current = () => mounted.current && useApp.getState().activeEntityId === entityId &&
+    getAdapter() === adapter && getEmbeddedEnv() === env;
+  function finish(message: string) {
+    if (!current()) return;
+    useApp.getState().toast(message);
+    onClose();
+  }
+  return { current, finish };
+}
+
 export function OpenAccountSheet({ wallet, invitation, onClose }: {
   wallet: WalletView;
   invitation?: HubInvitation | null;
   onClose: () => void;
 }) {
   const mountedRef = useRef(true);
-  useEffect(() => {
+  useLayoutEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
     };
   }, []);
   const commandReady = useApp(s => s.commandReady);
-  const toast = useApp(s => s.toast);
   const selectedTokenId = useStartToken(wallet);
   const counterparty = useOpeningCounterparty(wallet, invitation);
   const { targetId, verifiedHub, jurisdiction, invitationIssue, canOpen } = counterparty;
@@ -69,13 +83,15 @@ export function OpenAccountSheet({ wallet, invitation, onClose }: {
       // The wallet host may already be opening its first hub Account; a second
       // open for the same pair would only be rejected by the Entity.
       const env = getEmbeddedEnv();
+      const feedback = openingFeedback(mountedRef, wallet.entityId, onClose, adapter, env);
       if (env) {
         await prepareAccountRoutes(await getXLN(), env, [targetId]);
       }
       // Directory rows are discovery hints. Recheck the signed role after route
       // preparation because the opening credit depends on it.
       const summaries = await adapter.read<RuntimeAdapterEntitySummary[]>('entities', { entityId: targetId });
-      if (getAdapter() !== adapter || getEmbeddedEnv() !== env)
+      if (!mountedRef.current) return;
+      if (!feedback.current() || !useApp.getState().commandReady)
         throw new Error('The wallet changed meanwhile. Open this form again.');
       const peer = summaries.find(row => row.entityId.toLowerCase() === targetId);
       if (
@@ -87,18 +103,8 @@ export function OpenAccountSheet({ wallet, invitation, onClose }: {
         throw new Error('Their profile changed meanwhile. Check it and try again.');
       }
       const disputeConfig = defaultAccountDisputeConfig();
-      if (
-        !mountedRef.current ||
-        getAdapter() !== adapter ||
-        getEmbeddedEnv() !== env ||
-        useApp.getState().activeEntityId !== wallet.entityId ||
-        !useApp.getState().commandReady
-      ) {
-        throw new Error('The wallet changed meanwhile. Open this form again.');
-      }
       if (env && accountOpenedOrPending(env, wallet.entityId, targetId)) {
-        toast('This account is already open or being opened.');
-        onClose();
+        feedback.finish('This account is already open or being opened.');
         return;
       }
       if (verifiedHub) {
@@ -143,8 +149,7 @@ export function OpenAccountSheet({ wallet, invitation, onClose }: {
           { expectedAdapter: adapter },
         );
       }
-      toast('Sent. The account opens when the other side agrees.');
-      onClose();
+      feedback.finish('Sent. The account opens when the other side agrees.');
     });
   };
 

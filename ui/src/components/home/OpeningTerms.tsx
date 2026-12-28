@@ -19,7 +19,10 @@ export function listedHubCredit(hub: HubDirectoryEntry | undefined, tokenId: Tok
   return { credit, multiAssetCredit: hub?.operator ? credit : 0n };
 }
 
-export function useOpeningTerms(selectedTokenId: TokenId, peer: OpeningPeer) {
+export function useOpeningTerms(
+  selectedTokenId: TokenId,
+  peer: Pick<OpeningPeer, 'targetId' | 'target' | 'verifiedHub' | 'review' | 'listedHub' | 'invitation'>,
+) {
   const { targetId, target, verifiedHub, review, listedHub, invitation } = peer;
   const [typedCredit, setTypedCredit] = useState<string | null>(null);
   const [extendAllAssets, setExtendAllAssets] = useState(true);
@@ -91,6 +94,7 @@ export function OpeningTerms({ terms, busy, collateralId }: Props) {
             placeholder="0.00"
             inputMode="decimal"
             value={creditText}
+            disabled={busy}
             onChange={event => setTypedCredit(event.target.value)}
             data-testid="open-account-credit"
           />
@@ -148,6 +152,7 @@ export function OpeningTerms({ terms, busy, collateralId }: Props) {
                       inputMode="decimal"
                       aria-describedby={collateralId}
                       value={limits[key]}
+                      disabled={busy}
                       onChange={event => {
                         const value = event.currentTarget.value;
                         setEdited(current => ({ ...current, [key]: value }));

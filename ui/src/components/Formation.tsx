@@ -2,11 +2,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { getEmbeddedEnv } from '../runtime/adapter';
 import { useApp } from '../runtime/store';
-import { useWallet } from '../runtime/views';
-import { formEntity } from '../runtime/financial/formation';
+import { useWallet, type WalletView } from '../runtime/views';
+import { formEntity, type FormationForm } from '../runtime/financial/formation';
 import { nativeGasAsset } from '../runtime/financial/move';
 import { walletSignerOn } from '../runtime/wallet-signers';
-import { switchActiveEntity } from '../runtime/entities';
+import { servedEntities, switchActiveEntity } from '../runtime/entities';
+import { isNumbered } from '../runtime/financial/ownership';
+import { networkChoices } from '../runtime/network-choice';
+import { useSwitchEntity } from '../runtime/open-forms';
 import type { NumberedRegistrationRecord } from '@xln/core/runtime/types';
 import { withPerfWatchdog } from '../runtime/perf-watchdog';
 import { isDemoNetwork } from '../../../frontend/src/lib/config/demo-accounts';
@@ -27,11 +30,40 @@ import { Picker } from './Picker';
 const needsGas = (error: string): boolean =>
   /estimateGas|missing revert data|insufficient funds|execution reverted|CALL_EXCEPTION/i.test(error);
 
-export function FormationError({ error, chainId }: { error: string; chainId: number }) {
+type FormationWallet = Pick<WalletView, 'entityId' | 'summaries'>;
+type RegistrationPayer = { network: string; registry: string; signerId: string; wallet: FormationWallet };
+
+/** Assets funds the active Entity's signer. A connected network may have no local Entity yet. */
+function RegistrationGas({ chainId, payer }: { chainId: number; payer?: RegistrationPayer | undefined }) {
+  const switchTo = useSwitchEntity();
+  const help = `Add ${nativeGasAsset(chainId).symbol} for gas`;
+  if (!payer) return <span>{help}</span>;
+  const { network, registry, signerId, wallet } = payer;
+  const matches = wallet.summaries.filter(row =>
+    row.signerId?.toLowerCase() === signerId.toLowerCase() &&
+    row.jurisdiction?.name === network && Number(row.jurisdiction.chainId) === chainId &&
+    row.jurisdiction.entityRegistryAddress?.toLowerCase() === registry.toLowerCase(),
+  );
+  const target = networkChoices({
+    entities: servedEntities(matches), activeEntityId: wallet.entityId, isCompany: isNumbered, connected: [], published: [],
+  })[0]?.entityId;
+  return (
+    <div>
+      {help} on {network} (chain {chainId}) to <CopyId value={signerId} label="Registration payer" />.{' '}
+      {target === wallet.entityId ? <Link to="/assets">Open Assets</Link> : target ? (
+        <button type="button" className="btn sm" onClick={() => switchTo(target, '/assets')}>
+          Switch to {network} and open Assets
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+export function FormationError({ error, chainId, payer }: { error: string; chainId: number; payer?: RegistrationPayer }) {
   return (
     <div className="note issue" role="alert">
       <ErrorText message={error} />
-      {needsGas(error) ? <Link to="/assets">Add {nativeGasAsset(chainId).symbol} for gas in Assets</Link> : null}
+      {needsGas(error) && <RegistrationGas chainId={chainId} payer={payer} />}
     </div>
   );
 }
@@ -45,6 +77,7 @@ export function RegistrationsUnderWay({ records }: { records: readonly NumberedR
 }
 
 export function BoardForm({
+  wallet,
   signerId,
   network,
   chainId,
@@ -53,6 +86,7 @@ export function BoardForm({
   setBusy,
   finished,
 }: {
+  wallet: FormationWallet;
   signerId: string;
   network: string;
   chainId: number;
@@ -194,7 +228,7 @@ export function BoardForm({
                 {busy ? 'Registering…' : 'Register on the network'}
               </button>
             </div>
-            {error && <FormationError error={error} chainId={chainId} />}
+            {error && <FormationError error={error} chainId={chainId} payer={{ wallet, network, registry, signerId }} />}
           </div>
         </fieldset>
       </form>
@@ -204,6 +238,14 @@ export function BoardForm({
 
 /** The visit of this page that opened the form. */
 let openedFor = '';
+
+/** A refusal can arrive after this page reopened on a different network. Keep that selection until the user asks. */
+export function registrationToReview(
+  draft: (FormationForm & { failure?: string }) | null,
+  signerOn: (network: string) => string | undefined,
+) {
+  return draft?.failure && draft.signerId === signerOn(draft.network) ? draft.network : null;
+}
 
 export function Formation() {
   // The network list leads here for a network on which this person has nothing yet, the list of wallets for a new entity.
@@ -217,6 +259,10 @@ export function Formation() {
   const [network, setNetwork] = useState(() => asked ?? useApp.getState().formationDraft?.network
     ?? (refuses(wallet.jurisdiction) ? '' : wallet.jurisdiction));
   const chosen = network || networks.find(name => !refuses(name)) || networks[0] || '';
+  const failed = useApp(s => s.formationDraft?.failure ? s.formationDraft : null);
+  const review = useMemo(() => registrationToReview(failed, name =>
+    env && seed && env.state.jReplicas.has(name) ? walletSignerOn(env, seed, name) : undefined,
+  ), [failed, env, seed]);
   const [busy, setBusy] = useState(false);
   const [round, setRound] = useState(0);
   const finished = useRef(false);
@@ -240,7 +286,13 @@ export function Formation() {
     <details ref={card} className="card formation" data-testid="entity-formation">
       <summary data-testid="formation-open-form">
         Create an organization
+        {review && <span role="status"> · Registration needs attention on {review}</span>}
       </summary>
+      {review && review !== chosen && (
+        <button type="button" className="btn sm" disabled={busy} onClick={() => setNetwork(review)}>
+          Review registration on {review}
+        </button>
+      )}
       <p className="note">
         Shared money that one signer or a board controls.
       </p>
@@ -268,6 +320,7 @@ export function Formation() {
           {registry && chain?.chainId && !isTronChainId(chain.chainId) ? (
             <BoardForm
               key={chosen + signerId + registry + chain.chainId + round}
+              wallet={wallet}
               signerId={signerId}
               network={chosen}
               chainId={chain.chainId}

@@ -3,6 +3,7 @@ import { MAX_BOARD_DIRECTORS, type BoardDirectorDraft } from '../../runtime/fina
 import { shortId } from '../../runtime/format';
 import { entityChoice } from '../choices';
 import { Picker } from '../Picker';
+import { boardWeights } from './board-weights';
 
 type BoardDraftEditorProps = {
 	title: string;
@@ -33,14 +34,7 @@ export function BoardDraftEditor({
 	onDirectorsChange,
 	onThresholdChange,
 }: BoardDraftEditorProps) {
-	const totalWeight = directors.reduce((sum, item) => {
-		try {
-			const w = BigInt(item.weight.trim() || '0');
-			return w > 0n ? sum + w : sum;
-		} catch {
-			return sum;
-		}
-	}, 0n);
+	const { total: totalWeight } = boardWeights(directors);
 
 	const free = candidates?.filter(signer => !directors.some(director => director.address === signer));
 

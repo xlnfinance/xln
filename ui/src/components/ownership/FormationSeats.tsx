@@ -1,18 +1,7 @@
 import { MAX_BOARD_DIRECTORS, type BoardDirectorDraft } from '../../runtime/financial/boardroom-view';
 import type { FormationForm } from '../../runtime/financial/formation';
 import { CopyId } from '../CopyId';
-
-const positiveWeight = (raw: string): bigint => {
-  try {
-    const value = BigInt(raw.trim() || '0');
-    return value > 0n ? value : 0n;
-  } catch {
-    return 0n;
-  }
-};
-
-const totalWeightOf = (seats: readonly BoardDirectorDraft[]): bigint =>
-  seats.reduce((sum, item) => sum + positiveWeight(item.weight), 0n);
+import { boardWeights, positiveWeight } from './board-weights';
 
 type Votes = Pick<FormationForm, 'directors' | 'quorum'>;
 
@@ -23,7 +12,7 @@ export function FormationSeats({ form, testnet, edit }: {
   edit: (change: Partial<Votes>) => void;
 }) {
   const { directors, quorum, signerId } = form;
-  const totalWeight = totalWeightOf(directors);
+  const { total: totalWeight } = boardWeights(directors);
   const majorityWeight = totalWeight > 0n ? totalWeight / 2n + 1n : 1n;
 
   const updateSeat = (index: number, patch: Partial<BoardDirectorDraft>): void => {
@@ -33,7 +22,7 @@ export function FormationSeats({ form, testnet, edit }: {
   const addSigner = (): void => {
     if (!testnet || directors.length >= MAX_BOARD_DIRECTORS) return;
     const next = [...directors, { address: '', weight: '1' }];
-    const nextTotal = totalWeightOf(next);
+    const nextTotal = boardWeights(next).total;
     // Keep unanimous threshold tracking naturally when the user hasn't picked a custom lower threshold.
     edit({ directors: next, quorum: positiveWeight(quorum) === totalWeight ? nextTotal.toString() : quorum });
   };
@@ -41,7 +30,7 @@ export function FormationSeats({ form, testnet, edit }: {
   const removeSigner = (index: number): void => {
     if (index === 0 || directors.length <= 1) return;
     const next = directors.filter((_, idx) => idx !== index);
-    const nextTotal = totalWeightOf(next);
+    const nextTotal = boardWeights(next).total;
     edit({ directors: next, quorum: positiveWeight(quorum) > nextTotal && nextTotal > 0n ? nextTotal.toString() : quorum });
   };
 

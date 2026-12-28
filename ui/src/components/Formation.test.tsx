@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import type { PendingNumberedRegistration } from '@xln/core/runtime/types';
+import type { WalletView } from '../runtime/views';
 
 const g = globalThis as Record<string, unknown>;
 g['__XLN_UI_DIAGNOSTICS__'] ??= false;
@@ -13,13 +14,16 @@ g['document'] ??= { querySelectorAll: () => [],
 };
 g['localStorage'] ??= { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 
-const { BoardForm, RegistrationsUnderWay } = await import('./Formation');
+const { BoardForm, RegistrationsUnderWay, registrationToReview } = await import('./Formation');
 const { useApp } = await import('../runtime/store');
 
 const me = `0x${'11'.repeat(20)}`;
-const page = (signerId = me, network = 'Testnet') => renderToStaticMarkup(
+const registry = `0x${'22'.repeat(20)}`;
+const page = (
+  signerId = me, network = 'Testnet', wallet: Pick<WalletView, 'entityId' | 'summaries'> = { entityId: '', summaries: [] },
+) => renderToStaticMarkup(
   <MemoryRouter>
-    <BoardForm signerId={signerId} network={network} chainId={31_337} registry={`0x${'22'.repeat(20)}`} busy={false} setBusy={() => {}} />
+    <BoardForm wallet={wallet} signerId={signerId} network={network} chainId={31_337} registry={registry} busy={false} setBusy={() => {}} />
   </MemoryRouter>,
 );
 
@@ -72,6 +76,48 @@ test('a late refusal never overwrites an edit, a cleared or resubmitted draft, o
   lockAll();
   fourth('Fourth refusal');
   expect(useApp.getState().formationDraft).toBeNull();
+});
+
+test('returning on another network offers the failed registration and funds only its own signer', () => {
+  const { keepFormationDraft, startFormation, setLastFailure } = useApp.getState();
+  const other = `0x${'44'.repeat(20)}`;
+  const here = `0x${'aa'.repeat(32)}`;
+  const there = `0x${'bb'.repeat(32)}`;
+  const jurisdiction = { name: bakery.network, chainId: 31_337, entityRegistryAddress: registry };
+  const payer = { signerId: me, entityId: there, jurisdiction, label: 'Payer', height: 1 };
+  const signerOn = (network: string) => network === bakery.network ? me : other;
+  const review = () => registrationToReview(useApp.getState().formationDraft, signerOn);
+  const refuse = startFormation(bakery);
+  try {
+    expect(review()).toBeNull();
+    expect(page(other, 'Home')).not.toContain(bakery.name);
+    refuse('insufficient funds');
+    expect(review()).toBe(bakery.network);
+    expect(registrationToReview(useApp.getState().formationDraft, () => other)).toBeNull();
+    expect(page(other, 'Home')).not.toContain(bakery.name);
+
+    const wrong = [
+      { ...payer, entityId: here, jurisdiction: { ...jurisdiction, name: 'Home' } },
+      { ...payer, signerId: other },
+      { ...payer, jurisdiction: { ...jurisdiction, chainId: 31_338 } },
+      { ...payer, jurisdiction: { ...jurisdiction, entityRegistryAddress: other } },
+    ];
+    const noWallet = page(me, bakery.network, { entityId: here, summaries: wrong });
+    expect(noWallet).toContain('Add ETH for gas on Testnet (chain 31337)');
+    expect(noWallet).toContain(me);
+    expect(noWallet).not.toContain('/assets');
+    expect(noWallet).not.toContain('open Assets');
+    const summaries = [...wrong, payer];
+    const away = page(me, bakery.network, { entityId: here, summaries });
+    expect(away).toContain('Switch to Testnet and open Assets');
+    expect(away).not.toContain('href="/assets"');
+    expect(page(me, bakery.network, { entityId: there, summaries })).toContain('href="/assets"');
+    keepFormationDraft(null);
+    expect(review()).toBeNull();
+  } finally {
+    keepFormationDraft(null);
+    setLastFailure('');
+  }
 });
 
 test('a failed registration keeps the original request only while it is still current', async () => {
