@@ -153,11 +153,17 @@ export const SOURCES: readonly Readonly<{ text: string; url: string }>[] = [
   { text: 'US rule 31 CFR 1020.220: a bank must identify its customers', url: 'https://www.law.cornell.edu/cfr/text/31/1020.220' },
 ];
 
+/**
+ * Two measurements: receipts of start, finalization and withdrawal on a local chain (552,062 gas,
+ * docs/evidence/local-evm-gas-161a5b046.json), and the Foundry baseline of docs/core/uft.md (1.59M gas).
+ */
+export const FORCED_EXIT_GAS = 'about 0.5M gas in the simplest measured case, 1.6M in our conservative baseline';
+
 /** What the greens of xln rest on. It stands right under the table on every variant of the page. */
 export const COSTS = [
   { title: 'Somebody has to watch', text: 'If the other side files an old state, you or your watchtower must answer in time. A watchtower only answers: it cannot start a dispute for you. The default window is 48 hours, 24 for each side. A swap between two chains needs you online. Leaving takes longer while such a swap or a payment is open, or if the other side shows a newer state.' },
   { title: 'Hubs need capital', text: 'Collateral is real money, locked for one Account. A hub decides how much of it to put up, and charges for it.' },
   { title: 'Credit is a promise', text: 'Money above the collateral depends on the other side, and so does a Trusted payment that waits at the hub because its sender chose that way. The contract records what is missing as a debt. It cannot make anybody solvent, and there is no deposit insurance.' },
-  { title: 'A forced exit costs gas', text: 'The simplest one, in two transactions, takes about 0.5 million gas in our measurements. Open terms and debts add to it, so it does not pay for very small balances. If many people leave at once, they share the space in the blocks.' },
+  { title: 'A forced exit costs gas', text: `It takes ${FORCED_EXIT_GAS}. Open terms and debts add to it, so it does not pay for very small balances. If many people leave at once, they share the space in the blocks.` },
   { title: 'It is early', text: 'xln runs on test networks. The table compares designs, not years of service.' },
 ] as const;
