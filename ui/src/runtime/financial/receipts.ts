@@ -1,4 +1,5 @@
-import { observeRequestedPayment } from './requested-payment';
+import { observeRequestedPayment, REQUESTED_PAYMENT, type RequestedPayment } from './requested-payment';
+import { activeAnswer } from '../open-forms';
 import { useReceipts } from './receipt-state';
 import { settlementRefusedDetail } from './movement-batch';
 import { routeTimings } from './route-timings';
@@ -52,7 +53,7 @@ export function startPaymentTerminal(): () => void {
 				return;
 			}
 			routeTimings.terminal(event);
-			observeRequestedPayment(event);
+			observeRequestedPayment(activeAnswer<RequestedPayment>(REQUESTED_PAYMENT), event);
 			if (event.name === 'HtlcFailed') {
 				useApp.getState().toast(`Payment failed. ${paymentFailedDetail(event.data['reason'])}`, 'danger', `failed:${event.height}`);
 				return;

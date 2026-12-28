@@ -3,7 +3,7 @@ import { directPaymentReceipts } from '@xln/core/node/api/runtime-adapter/read/d
 import { unwrittenPaymentNote } from '@xln/core/protocol/payments/delivery';
 import type { AccountTx } from '@xln/core/types/account';
 import type { FrameLogEntry } from '@xln/core/types/logging';
-import { answers, observeRequestedPayment, useRequestedPayment } from './requested-payment';
+import { answers, createRequestedPayment, observeRequestedPayment, sameRequest } from './requested-payment';
 
 const owner = '0x' + '11'.repeat(32);
 const peer = '0x' + '22'.repeat(32);
@@ -49,14 +49,18 @@ test('one invoice keeps its first receipt even with two equal payments in one fr
   expect(rows).toHaveLength(3);
   expect(new Set(rows.map(row => row.data?.['paymentId'])).size).toBe(3);
   expect(rows[2]?.data?.['description']).toBeUndefined();
-  const before = useRequestedPayment.getState();
-  try {
-    useRequestedPayment.setState({ invoice, incoming: undefined });
-    for (const { data } of rows) observeRequestedPayment({
-      runtimeId: invoice.runtimeId, height: 9, name: 'DirectPaymentReceived', data: data ?? {},
-    });
-    expect(useRequestedPayment.getState().incoming?.data).toEqual(rows[0]?.data);
-  } finally {
-    useRequestedPayment.setState(before, true);
+  const request = createRequestedPayment();
+  request.setState({ invoice });
+  for (const { data } of rows) observeRequestedPayment(request, {
+    runtimeId: invoice.runtimeId, height: 9, name: 'DirectPaymentReceived', data: data ?? {},
+  });
+  expect(request.getState().incoming?.data).toEqual(rows[0]?.data);
+});
+
+test('a restored request keeps its original height only for the same terms and owner', () => {
+  const later = { ...invoice, fromHeight: 15 };
+  expect(sameRequest(invoice, later)).toBe(true);
+  for (const change of [{ runtimeId: 'another' }, { entityId: peer }, { tokenId: 2 }, { amount: 0n }, { description: 'coffee' }]) {
+    expect(sameRequest(invoice, { ...later, ...change })).toBe(false);
   }
 });

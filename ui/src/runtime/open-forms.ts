@@ -12,6 +12,12 @@ let sending = false;
 /** What the next form of this Entity starts with. Each answer is taken once, so a sent form never comes back filled in. */
 let returning: { entityId: string; answers: Map<string, unknown> } | null = null;
 
+/** A committed event can arrive after the Entity switches but before its form mounts again. */
+export function activeAnswer<T>(name: string): T | undefined {
+  const pending = returning?.entityId === useApp.getState().activeEntityId ? returning?.answers : undefined;
+  return (pending?.has(name) ? pending : onScreen).get(name) as T | undefined;
+}
+
 /** Like useState, for an answer that waits while its owner looks at another Entity. */
 export function useAnswer<T>(name: string, initial: T | (() => T)): [T, Dispatch<SetStateAction<T>>] {
   const [value, setValue] = useState<T>(() => {

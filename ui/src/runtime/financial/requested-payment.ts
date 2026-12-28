@@ -1,4 +1,4 @@
-import { create } from 'zustand';
+import { createStore } from 'zustand/vanilla';
 import type { PaymentTerminalEvent } from '@xln/frontend/lib/stores/network/paymentTerminalMonitor';
 
 type Invoice = {
@@ -11,8 +11,16 @@ type Invoice = {
   fromHeight: number;
 };
 
-/** The payment that Receive asks for now, and the committed receipt that answered it. */
-export const useRequestedPayment = create<{ invoice?: Invoice | undefined; incoming?: PaymentTerminalEvent | undefined }>(() => ({}));
+/** Owned by the open Receive form, including while another Entity is on screen. */
+export const REQUESTED_PAYMENT = 'receive.request';
+export const createRequestedPayment = () =>
+  createStore<{ invoice?: Invoice | undefined; incoming?: PaymentTerminalEvent | undefined }>(() => ({}));
+export type RequestedPayment = ReturnType<typeof createRequestedPayment>;
+
+/** Returning to the same request keeps the height at which it was first displayed. */
+export const sameRequest = (invoice: Invoice | undefined, next: Omit<Invoice, 'fromHeight'> | undefined): boolean =>
+  invoice === next || Boolean(invoice && next && invoice.runtimeId === next.runtimeId && invoice.entityId === next.entityId &&
+    invoice.tokenId === next.tokenId && invoice.amount === next.amount && invoice.description === next.description);
 
 export const answers = (invoice: Invoice, event: PaymentTerminalEvent): boolean =>
   (event.name === 'HtlcReceived' || event.name === 'DirectPaymentReceived') &&
@@ -22,7 +30,8 @@ export const answers = (invoice: Invoice, event: PaymentTerminalEvent): boolean 
   event.data['tokenId'] === invoice.tokenId && (invoice.amount === 0n || event.data['amount'] === invoice.amount.toString()) &&
   (event.data['description'] ?? '') === invoice.description;
 
-export function observeRequestedPayment(event: PaymentTerminalEvent): void {
-  const { invoice, incoming } = useRequestedPayment.getState();
-  if (invoice && !incoming && answers(invoice, event)) useRequestedPayment.setState({ incoming: event });
+export function observeRequestedPayment(request: RequestedPayment | undefined, event: PaymentTerminalEvent): void {
+  if (!request) return;
+  const { invoice, incoming } = request.getState();
+  if (invoice && !incoming && answers(invoice, event)) request.setState({ incoming: event });
 }

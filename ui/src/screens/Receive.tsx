@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useStore } from 'zustand';
+import type { PaymentTerminalEvent } from '@xln/frontend/lib/stores/network/paymentTerminalMonitor';
 import { useQrCode } from '../components/use-qr-code';
 import {
 	buildWalletPayHref,
@@ -7,7 +9,7 @@ import {
 	parseXlnInvoice,
 	readInvoiceAmount,
 } from '$lib/utils/xlnInvoice';
-import { useRequestedPayment } from '../runtime/financial/requested-payment';
+import { createRequestedPayment, REQUESTED_PAYMENT, sameRequest } from '../runtime/financial/requested-payment';
 import { getAdapter } from '../runtime/adapter';
 import { HOME, PageHead } from '../components/PageHead';
 import { CopyId } from '../components/CopyId';
@@ -42,9 +44,7 @@ async function copy(text: string, label: string): Promise<boolean> {
 }
 
 /** The one payment this screen asked for, taken from the committed receipt, never from a balance change. */
-function PaidNotice({ meta }: { meta: Meta }) {
-	const incoming = useRequestedPayment(s => s.incoming);
-	if (!incoming) return null;
+function PaidNotice({ meta, incoming }: { meta: Meta; incoming: PaymentTerminalEvent }) {
 	const receivedTokenId = Number(incoming.data['tokenId']);
 	const receivedMeta = Number.isInteger(receivedTokenId) && receivedTokenId > 0
 		? getTokenMeta(receivedTokenId)
@@ -69,7 +69,11 @@ export function Receive() {
 	const entityId = useApp(s => s.activeEntityId) ?? '';
 	const setTokenId = useApp(s => s.setSelectedTokenId);
 	const wallet = useWallet(entityId || null);
-	const tokenId = useStartToken(wallet);
+	const [request] = useAnswer(REQUESTED_PAYMENT, createRequestedPayment);
+	const { invoice, incoming } = useStore(request);
+	const runtimeId = getAdapter()?.runtimeId ?? '';
+	const startToken = useStartToken(wallet);
+	const tokenId = invoice?.entityId === entityId && invoice.runtimeId === runtimeId ? invoice.tokenId : startToken;
 	const [amountText, setAmountText] = useAnswer('receive.amountText', '');
 	const [description, setDescription] = useAnswer('receive.description', '');
 	const [accountId, setAccountId] = useAnswer('receive.accountId', '');
@@ -89,15 +93,15 @@ export function Receive() {
 	const receivable = roomFor(tokenId);
 	const tokens = tokenChoices(knownTokenIds(), undefined, (id, { decimals, verified }) => verified ? { fact: `up to ${formatLimit(roomFor(id), decimals)}` } : {});
 
+	const terms = useMemo(() => entityId && runtimeId && meta.verified && amount !== null ? {
+		runtimeId, entityId, tokenId, amount, description: parseXlnInvoice(buildXlnInvoiceUri(intent)).description,
+	} : undefined, [runtimeId, entityId, tokenId, amount, meta.verified, intent]);
+	const current = sameRequest(invoice, terms);
 	useEffect(() => {
-		useRequestedPayment.setState({
-			invoice: entityId && amount !== null ? {
-				runtimeId: getAdapter()?.runtimeId ?? '', entityId, tokenId, amount,
-				description: parseXlnInvoice(buildXlnInvoiceUri(intent)).description, fromHeight: wallet.frameHeight + 1,
-			} : undefined,
-			incoming: undefined,
-		});
-	}, [intent, amount]);
+		// Switching Entities temporarily clears the token catalog while the previous request can already settle.
+		if (current || !runtimeId || !meta.verified) return;
+		request.setState({ invoice: terms && { ...terms, fromHeight: wallet.frameHeight + 1 }, incoming: undefined });
+	}, [current, request, runtimeId, meta.verified, terms, wallet.frameHeight]);
 
 	const shareLink = async (): Promise<void> => {
 		if (!link) return;
@@ -112,12 +116,16 @@ export function Receive() {
 					<div className="field-row">
 						<input className="input big" placeholder="Any amount" aria-label="Amount to receive" aria-invalid={Boolean(error)} inputMode="decimal" value={amountText}
 							onChange={event => setAmountText(event.target.value)} data-testid="receive-amount" />
-						<Picker compact label="Token" choices={tokens} value={tokenId} onChange={setTokenId} testId="receive-token" />
+						<Picker compact label="Token" choices={tokens} value={tokenId} onChange={id => {
+							if (id === tokenId) return;
+							request.setState({}, true);
+							setTokenId(id);
+						}} testId="receive-token" />
 					</div>
 					<p className="receive-payee" data-testid="receive-payee">
 						Pays <b>{wallet.name || 'this wallet'}</b> <CopyId value={entityId} label="Entity ID" head={6} tail={4} />
 					</p>
-					{error ? <p role="alert" className="issue">{error}</p> : <PaidNotice meta={meta} />}
+					{error ? <p role="alert" className="issue">{error}</p> : current && incoming && <PaidNotice meta={meta} incoming={incoming} />}
 					<div className="qr receive-qr">{qr ? <img src={qr} alt="Invoice QR" /> : null}</div>
 					<button type="button" className="btn primary" style={{ width: '100%' }} disabled={!link} onClick={() => void shareLink()} data-testid="receive-copy-link" data-href={link}>
 						<Icon name="link" size={14} /> Copy payment link
