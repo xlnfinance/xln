@@ -1,6 +1,10 @@
 import { describe, expect, test, beforeAll } from 'bun:test';
 import { AbiCoder } from 'ethers';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { compileCustomContract } from '../../runtime/clause-lab/compiler';
+import { compileClauseInWorker, handleCustomContractsApi } from '../../node/api/server/clause-lab';
 import { CUSTOM_CONTRACT_TEMPLATES } from '../../runtime/clause-lab/templates';
 import { simulateCustomContract } from '../../runtime/clause-lab/simulation';
 import { encodeClauseFields } from '../../protocol/dispute/clause-abi';
@@ -36,4 +40,37 @@ describe('wallet-authored Solidity compilation and Int768 execution', () => {
     await expect(compileCustomContract(template.source.replace('contract ConditionalPayment {', 'contract ConditionalPayment { constructor() {}'), template.contractName)).rejects.toThrow('CLAUSE_CONSTRUCTOR_NOT_SUPPORTED');
     await expect(compileCustomContract(template.source.replace('contract ConditionalPayment {', 'contract ConditionalPayment { uint256 stored;'), template.contractName)).rejects.toThrow('CLAUSE_STATE_VARIABLE_NOT_SUPPORTED');
   });
+  test('clause-lab API compiles in a Worker without blocking the event loop and recovers after timeout (node-1-1)', async () => {
+    const template = CUSTOM_CONTRACT_TEMPLATES[0];
+    let timerFiredBeforeFinish = false;
+    const timer = setTimeout(() => { timerFiredBeforeFinish = true; }, 10);
+    const req = new Request('http://127.0.0.1:8080/api/clause-lab/compile', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: 'http://127.0.0.1:8080' },
+      body: JSON.stringify({ source: template.source, contractName: template.contractName }),
+    });
+    const res = await handleCustomContractsApi(req, '/api/clause-lab/compile', null);
+    clearTimeout(timer);
+    expect(res?.status).toBe(200);
+    expect(timerFiredBeforeFinish).toBe(true);
+
+    // Timed-out worker fails cleanly with CLAUSE_COMPILE_TIMEOUT and releases compilerBusy.
+    const dir = mkdtempSync(join(tmpdir(), 'xln-clause-timeout-'));
+    const hangWorker = join(dir, 'hang.ts');
+    writeFileSync(hangWorker, 'self.onmessage = () => { const end = Date.now() + 5000; while (Date.now() < end) {} };');
+    try {
+      await expect(
+        compileClauseInWorker('contract X {}', 'X', { compileTimeoutMs: 120, workerUrl: hangWorker }),
+      ).rejects.toThrow('CLAUSE_COMPILE_TIMEOUT:120');
+      const retryReq = new Request('http://127.0.0.1:8080/api/clause-lab/compile', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: 'http://127.0.0.1:8080' },
+        body: JSON.stringify({ source: template.source, contractName: template.contractName }),
+      });
+      const retryRes = await handleCustomContractsApi(retryReq, '/api/clause-lab/compile', null);
+      expect(retryRes?.status).toBe(200);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
 });

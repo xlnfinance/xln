@@ -1,4 +1,3 @@
-import { compileCustomContract } from '../../../runtime/clause-lab/compiler';
 import { simulateCustomContract } from '../../../runtime/clause-lab/simulation';
 import { CUSTOM_CONTRACT_TEMPLATES } from '../../../runtime/clause-lab/templates';
 import { requireBoundaryRecord } from '../../../protocol/boundary-validation';
@@ -6,9 +5,65 @@ import { safeStringify } from '../../../protocol/serialization';
 import { isSameOriginAssistantRequest } from './assistant/policy';
 import { readBoundedBodyText } from '../../../support/net/http-body-limit';
 import type { RuntimeReplica } from '../../../runtime/types';
-import type { ClauseSimulationInput } from '../../../runtime/clause-lab/types';
+import type { ClauseSimulationInput, CompiledClause } from '../../../runtime/clause-lab/types';
+
+export const CLAUSE_COMPILE_TIMEOUT_MS = 30_000;
+const DEFAULT_CLAUSE_WORKER_URL = new URL('./clause-lab-worker.ts', import.meta.url).href;
+
+export type ClauseContractsApiOptions = Readonly<{
+  compileTimeoutMs?: number;
+  workerUrl?: string;
+}>;
 
 let compilerBusy = false;
+
+type WorkerReply =
+  | { ok: true; artifact: CompiledClause }
+  | { ok: false; error: string };
+
+/**
+ * Run synchronous solc (AST + viaIR) in a disposable Worker so public Clause Lab
+ * requests can never freeze the orchestrator event loop (node-1-1).
+ */
+export const compileClauseInWorker = (
+  source: string,
+  contractName: string,
+  options?: ClauseContractsApiOptions,
+): Promise<CompiledClause> =>
+  new Promise<CompiledClause>((resolve, reject) => {
+    const timeoutMs = options?.compileTimeoutMs ?? CLAUSE_COMPILE_TIMEOUT_MS;
+    const workerUrl = options?.workerUrl ?? DEFAULT_CLAUSE_WORKER_URL;
+    let settled = false;
+    const worker = new Worker(workerUrl, { type: 'module' });
+    const cleanup = () => {
+      clearTimeout(timer);
+      worker.onmessage = null;
+      worker.onerror = null;
+      worker.terminate();
+    };
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error(`CLAUSE_COMPILE_TIMEOUT:${timeoutMs}`));
+    }, timeoutMs);
+    timer.unref?.();
+    worker.onmessage = (event: MessageEvent<WorkerReply>) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      const reply = event.data;
+      if (reply?.ok) resolve(reply.artifact);
+      else reject(new Error(reply?.error || 'CLAUSE_COMPILE_FAILED'));
+    };
+    worker.onerror = (event: ErrorEvent) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error(event.message || 'CLAUSE_COMPILE_WORKER_FAILED'));
+    };
+    worker.postMessage({ source, contractName });
+  });
 const readBody = async (request: Request): Promise<Record<string, unknown>> => {
   if (!request.body || !request.headers.get('content-type')?.startsWith('application/json')) throw new Error('CLAUSE_JSON_REQUIRED');
   const text = await readBoundedBodyText(request, {
@@ -67,7 +122,12 @@ const simulationInput = (row: Record<string, unknown>, env: RuntimeReplica | nul
     encodedBatch: String(data['encodedBatch']), leftArguments: String(data['leftArguments']), rightArguments: String(data['rightArguments']) };
 };
 
-export const handleCustomContractsApi = async (req: Request, path: string, env: RuntimeReplica | null): Promise<Response | null> => {
+export const handleCustomContractsApi = async (
+  req: Request,
+  path: string,
+  env: RuntimeReplica | null,
+  options?: ClauseContractsApiOptions,
+): Promise<Response | null> => {
   if (!path.startsWith('/api/clause-lab/')) return null;
   const reply = (value: unknown, status = 200) => new Response(safeStringify(value), { status,
     headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
@@ -82,7 +142,7 @@ export const handleCustomContractsApi = async (req: Request, path: string, env: 
   try {
     const body = await readBody(req);
     if (typeof body['source'] !== 'string' || typeof body['contractName'] !== 'string') throw new Error('CLAUSE_SOURCE_REQUIRED');
-    const artifact = await compileCustomContract(body['source'], body['contractName']);
+    const artifact = await compileClauseInWorker(body['source'], body['contractName'], options);
     if (path.endsWith('/compile')) return reply({ success: true, artifact });
     const result = await simulateCustomContract({ artifact, ...simulationInput(body, env) });
     return reply({ success: true, ...result, codeHash: artifact.codeHash });
