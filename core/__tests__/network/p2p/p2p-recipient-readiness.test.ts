@@ -96,6 +96,65 @@ test('committed output route bootstrap accepts authenticated endpointless user d
   }
 });
 
+test('changing the relay list preserves a shared session and waits for a removed transport', async () => {
+  const first = startStandaloneRelayServer({ host: '127.0.0.1', port: 0, serverId: 'relay-first' });
+  const second = startStandaloneRelayServer({ host: '127.0.0.1', port: 0, serverId: 'relay-second' });
+  const a = `ws://127.0.0.1:${first.server.port}`;
+  const b = `ws://127.0.0.1:${second.server.port}`;
+  const sourceSeed = 'relay-list-source';
+  const targetSeed = 'relay-list-target';
+  const sourceId = deriveSignerAddressSync(sourceSeed, '1').toLowerCase();
+  const targetId = deriveSignerAddressSync(targetSeed, '1').toLowerCase();
+  const source = createEmptyEnv(sourceSeed, 1);
+  const target = createEmptyEnv(targetSeed, 1);
+  const received: number[] = [];
+  const sender = new RuntimeP2P({
+    env: source, runtimeId: sourceId, relayUrls: [a], onEntityInputs: () => {}, onGossipProfiles: () => {},
+  });
+  const recipient = new RuntimeP2P({
+    env: target, runtimeId: targetId, relayUrls: [a, b], onGossipProfiles: () => {},
+    onEntityInputs: (_from, envelope) => { received.push(envelope.sourceRuntimeHeight); },
+  });
+  const profile = certifySingleSignerProfileFixture(buildCryptographicProfileFixture({
+    entityId: deriveSingleSignerFixtureEntityId(targetSeed), signingSeed: targetSeed, name: 'recipient',
+    isHub: false, runtimeId: targetId, runtimeEncPubKey: pubKeyToHex(deriveEncryptionKeyPair(targetSeed).publicKey),
+  }), targetSeed);
+  const send = (height: number) => {
+    const envelope = decodeRuntimeEntityInputsEnvelope({
+      sourceRuntimeId: sourceId, sourceRuntimeHeight: height, sourceRuntimeTimestamp: 100 + height,
+      entityInputs: [{ entityId: profile.entityId, runtimeId: targetId, signerId: targetId, entityTxs: [] }],
+    });
+    expect(sender.enqueueEntityInputsDelivery(targetId, envelope).outcome).toBe('delivered');
+  };
+  try {
+    sender.connect();
+    recipient.connect();
+    await waitFor(() => sender.isConnected() && recipient.isConnected() && !recipient.isConnecting());
+    await sender.admitSharedProfiles([profile]);
+    const original = first.store.clients.get(sourceId);
+    expect(original).toBeDefined();
+    send(1);
+    sender.updateConfig({ relayUrls: [a, b] });
+    expect(sender.isConnected()).toBe(true);
+    send(2);
+    await waitFor(() => received.length === 2 && second.store.clients.has(sourceId) && !sender.isConnecting());
+    expect(first.store.clients.get(sourceId)).toBe(original);
+    const retained = second.store.clients.get(sourceId);
+    sender.updateConfig({ relayUrls: [b] });
+    sender.updateConfig({ relayUrls: [a, b] });
+    // No event loop turn has elapsed for the old A socket's close handshake.
+    expect(sender.getRelayClientCount()).toBe(1);
+    send(3);
+    await waitFor(() => received.length === 3 && first.store.clients.has(sourceId) && sender.getRelayClientCount() === 2);
+    expect(second.store.clients.get(sourceId)).toBe(retained);
+    expect(received).toEqual([1, 2, 3]);
+  } finally {
+    await Promise.all([sender.closeAndWait(), recipient.closeAndWait(), closeInfraDb(source), closeInfraDb(target)]);
+    first.close();
+    second.close();
+  }
+});
+
 test('a relay restart gives live Runtimes one new session each and delivers the committed outbox', async () => {
   const sourceSeed = 'relay-restart-source';
   const targetSeed = 'relay-restart-target';

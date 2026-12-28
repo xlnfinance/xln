@@ -603,16 +603,12 @@ interface RuntimeInfrastructure {
   processingPromise?: Promise<void> | null;
   /** Current process-local Runtime frame phase; diagnostics only, never committed or persisted. */
   runtimeFramePhase?: string | null;
-  /** Writer-preference gate: queued financial frames cannot be starved by new API readers. */
+  /** Diagnostics for the live frame writer. */
   queuedFrameWriters?: number;
-  /**
-   * Ticket counter so a committed reader only waits for writers already queued
-   * ahead of it, not every writer that queues while it waits.
-   */
   frameWriterTicket?: number;
   completedFrameWriters?: number;
-  frameWriterProgress?: Promise<void> | null;
-  resolveFrameWriterProgress?: (() => void) | null;
+  /** Admission in arrival order. Writers hold their turn until release, readers only until entry. */
+  frameAccessTail?: Promise<void> | null;
   /** Infra-only read/write barrier; never part of deterministic Runtime State. */
   activeCommittedReaders?: number;
   committedReadersDrained?: Promise<void> | null;

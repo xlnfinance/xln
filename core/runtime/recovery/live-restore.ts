@@ -25,7 +25,7 @@ export type RuntimeLiveRestoreDeps = {
     trustedJurisdictionRpcBindings?: readonly TrustedJurisdictionRpcBinding[],
     tolerateUnreachableJurisdictions?: boolean,
   ): Promise<void>;
-  registerCommittedSingleSignerWallets(env: RuntimeReplica): void;
+  failAfterCleanup(env: RuntimeReplica, error: unknown): Promise<never>;
 };
 
 export const loadLiveRuntimeFromDB = async (
@@ -35,6 +35,7 @@ export const loadLiveRuntimeFromDB = async (
   options?: RuntimeLoadOptions,
 ): Promise<RuntimeReplica | null> => {
   assertTypeScriptAccountExecution();
+  let env: RuntimeReplica | null = null;
   try {
     const snapshotHeight = Number.isFinite(options?.fromSnapshotHeight)
       ? Math.floor(Number(options?.fromSnapshotHeight))
@@ -42,17 +43,19 @@ export const loadLiveRuntimeFromDB = async (
     const restored = await deps.loadByReplay(runtimeId, runtimeSeed, snapshotHeight, {
       ...(options?.prepareLocalSigners ? { prepareLocalSigners: options.prepareLocalSigners } : {}),
     });
-    const env = restored?.env ?? null;
+    env = restored?.env ?? null;
     if (!env) return null;
 
     await deps.rehydrate(env, options?.trustedJurisdictionRpcBindings, options?.tolerateUnreachableJurisdictions);
-    deps.registerCommittedSingleSignerWallets(env);
     // Keep the WAL-proven flat outbox. Runtime republishes it through the same
     // writer when recipients become ready; no separate recovery queue exists.
     return env;
   } catch (error) {
     const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
     runtimeLog.error('load_env_from_db.failed', { error: message });
+    // Replay closes its own handles on failure. After it returns we own them
+    // until a fully initialized Runtime can be handed to the caller.
+    if (env) return deps.failAfterCleanup(env, error);
     throw error;
   }
 };

@@ -275,11 +275,15 @@ type RestoredJAdapter = { name: string; adapter: JAdapter };
  */
 const connectRestoredJAdapters = async (
   env: RuntimeReplica,
+  loadGossipProfiles: (env: RuntimeReplica) => Promise<void>,
   options: LiveJAdapterOptions,
 ): Promise<RestoredJAdapter[]> => {
   const names = [...env.state.jReplicas.keys()];
-  const settled = await Promise.allSettled(
-    names.map(async name => {
+  // Wait for every connection even if the local profile read fails first.
+  // No adapter may arrive after cleanup, and no read may race the DB close.
+  const [gossip, ...settled] = await Promise.allSettled([
+    loadGossipProfiles(env),
+    ...names.map(async name => {
       const jReplica = env.state.jReplicas.get(name);
       if (!jReplica) throw new Error(`RESTORE_JREPLICA_MISSING:${name}`);
       if (getLiveJAdapter(env, name)) throw new Error(`RESTORE_JADAPTER_ALREADY_LIVE:${name}`);
@@ -288,7 +292,7 @@ const connectRestoredJAdapters = async (
         adapter: await connectVerifiedJAdapter(env, name, jReplica, { ...options, context: `restore:${name}` }),
       };
     }),
-  );
+  ] as const);
   const restored = settled.flatMap((result): RestoredJAdapter[] =>
     result.status === 'fulfilled' && result.value.adapter
       ? [{ name: result.value.name, adapter: result.value.adapter }]
@@ -303,6 +307,9 @@ const connectRestoredJAdapters = async (
         ]
       : [],
   );
+  if (gossip.status === 'rejected') {
+    failures.unshift(gossip.reason instanceof Error ? gossip.reason : new Error(String(gossip.reason)));
+  }
   if (failures.length === 0) return restored;
   for (const [index, result] of settled.entries()) {
     if (result.status === 'rejected')
@@ -338,6 +345,7 @@ export const rehydrateRestoredRuntimeInfra = async (
   env: RuntimeReplica,
   options: {
     loadGossipProfiles: (env: RuntimeReplica) => Promise<void>;
+    registerCommittedSingleSignerWallets: (env: RuntimeReplica) => void;
     assertPersistedContractConfigReady: (env: RuntimeReplica, label: string) => void;
     assertBrowserVMJurisdiction: (depositoryAddress: string, chainId: number, browserVM: BrowserVMProvider) => void;
     trustedJurisdictionRpcBindings?: readonly TrustedJurisdictionRpcBinding[];
@@ -348,19 +356,11 @@ export const rehydrateRestoredRuntimeInfra = async (
   applyTrustedJurisdictionRpcBindings(env, options.trustedJurisdictionRpcBindings ?? []);
   options.assertPersistedContractConfigReady(env, 'loadEnvFromDB post-replay');
 
-  if (!env.state.jReplicas || env.state.jReplicas.size === 0) {
-    await options.loadGossipProfiles(env);
-    return;
-  }
-
-  const [, restored] = await Promise.all([
-    options.loadGossipProfiles(env),
-    connectRestoredJAdapters(env, {
-      allowBrowserVm: Boolean(env.browserVMState),
-      attempts: 5,
-      ...(options.tolerateUnreachableJurisdictions ? { tolerateUnreachable: true } : {}),
-    }),
-  ]);
+  const restored = await connectRestoredJAdapters(env, options.loadGossipProfiles, {
+    allowBrowserVm: Boolean(env.browserVMState),
+    attempts: 5,
+    ...(options.tolerateUnreachableJurisdictions ? { tolerateUnreachable: true } : {}),
+  });
   const attached: RestoredJAdapter[] = [];
   try {
     const browserVM = validateRestoredBrowserVM(restored, options.assertBrowserVMJurisdiction);
@@ -368,6 +368,7 @@ export const rehydrateRestoredRuntimeInfra = async (
       attachLiveJAdapter(env, entry.name, entry.adapter);
       attached.push(entry);
     }
+    options.registerCommittedSingleSignerWallets(env);
     if (browserVM && typeof window !== 'undefined') {
       (window as Window & { __xlnBrowserVM?: BrowserVMProvider | null }).__xlnBrowserVM = browserVM;
     }

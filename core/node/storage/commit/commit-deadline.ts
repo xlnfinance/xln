@@ -1,5 +1,6 @@
 import { getPerfMs } from '../../../support/time';
 import type { RuntimeReplica } from '../../../runtime/types';
+import { pendingRuntimeFrame } from '../../../runtime/frame/lifecycle/writer-lock';
 import type { RuntimeStorageApiDeps } from '../runtime-storage-deps';
 
 const monotonicNowMs = (): number => Math.floor(getPerfMs());
@@ -61,7 +62,7 @@ export const waitForRuntimeProcessingIdle = async (
 ): Promise<boolean> => {
   const startedAt = monotonicNowMs();
   while (true) {
-    const pending = env.infrastructure?.processingPromise;
+    const pending = pendingRuntimeFrame(env.infrastructure);
     if (!pending) return true;
     const elapsedMs = Math.max(0, monotonicNowMs() - startedAt);
     const remaining = timeoutMs - elapsedMs;

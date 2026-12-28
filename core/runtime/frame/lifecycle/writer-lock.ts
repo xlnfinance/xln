@@ -37,67 +37,42 @@ const waitForCommittedReaders = async (
   }
 };
 
-const queueFrameWriter = (state: RuntimeLifecycleState): number => {
-  state.queuedFrameWriters = (state.queuedFrameWriters ?? 0) + 1;
-  return (state.frameWriterTicket = (state.frameWriterTicket ?? 0) + 1);
-};
-
-const finishFrameWriterQueueEntry = (state: RuntimeLifecycleState): void => {
-  state.queuedFrameWriters = Math.max(0, (state.queuedFrameWriters ?? 1) - 1);
-};
-
-/**
- * Broadcast that one ticketed writer fully released its frame, waking any
- * committed reader whose target ticket that completion satisfies. Readers
- * re-check their own ticket after waking rather than trusting a single
- * "drained" flag, so a reader never waits past the writers it actually
- * arrived behind.
- */
-const markFrameWriterCompleted = (state: RuntimeLifecycleState): void => {
-  state.completedFrameWriters = (state.completedFrameWriters ?? 0) + 1;
-  const resolvePrevious = state.resolveFrameWriterProgress;
+// Reserve synchronously, including behind a turn whose release is already
+// scheduled. No later writer can win a wake-up race with a waiting reader.
+const reserveTurn = (state: RuntimeLifecycleState) => {
+  const previous = state.frameAccessTail ?? state.processingPromise;
   let resolve!: () => void;
-  state.frameWriterProgress = new Promise<void>(done => {
+  const turn = new Promise<void>(done => {
     resolve = done;
   });
-  state.resolveFrameWriterProgress = resolve;
-  resolvePrevious?.();
+  state.frameAccessTail = turn;
+  const advance = () => {
+    if (state.frameAccessTail === turn) state.frameAccessTail = null;
+    resolve();
+  };
+  return { previous, turn, advance };
 };
 
-/**
- * Hold a stable committed view across asynchronous API/storage reads.
- *
- * JavaScript's single event loop serializes the final check and increment, so
- * a writer cannot appear between them. The writer performs the symmetric
- * check before installing processingPromise.
- */
+/** A writer behind a reader has already been admitted to the queue but does not own the frame yet. */
+export const pendingRuntimeFrame = (state: RuntimeReplica['infrastructure']): Promise<void> | null | undefined =>
+  state?.processingPromise ?? state?.frameAccessTail;
+
+/** Readers can share the same committed view once all earlier writers have finished. */
 export const acquireRuntimeCommittedRead = async (
   env: RuntimeReplica,
 ): Promise<() => void> => {
-  // The barrier belongs to the live Runtime replica. A detached substitute
-  // object would let a writer miss an already-active reader on a fresh Runtime.
   const state = ensureRuntimeInfrastructure(env);
-  // Only wait for writers already ticketed ahead of this read. Waiting on the
-  // whole queue draining to zero (the prior behavior) starves reads
-  // indefinitely once writers arrive back-to-back under continuous load.
-  const admitAfterTicket = state.frameWriterTicket ?? 0;
-  // Re-check processingPromise alongside the ticket count: once W1 finishes and
-  // wakes both a queued writer W2 and this reader, W2 may claim processingPromise
-  // before this microtask runs. Without checking processingPromise, the reader would
-  // enter concurrently while W2 is already running and before stateMutationInFlight flips.
-  while (state.processingPromise || (state.completedFrameWriters ?? 0) < admitAfterTicket) {
-    // Lazily install the wake promise: it only otherwise exists once a writer
-    // has completed at least once, but a reader can arrive behind a still
-    // in-flight first-ever writer.
-    if (!state.frameWriterProgress) {
-      let resolve!: () => void;
-      state.frameWriterProgress = new Promise<void>(done => {
-        resolve = done;
-      });
-      state.resolveFrameWriterProgress = resolve;
-    }
-    await state.frameWriterProgress;
+  if (!state.frameAccessTail && !state.processingPromise) return enterRead(state);
+  const { previous, advance } = reserveTurn(state);
+  try {
+    await previous;
+    return enterRead(state);
+  } finally {
+    advance();
   }
+};
+
+const enterRead = (state: RuntimeLifecycleState): (() => void) => {
   if (state.stateMutationInFlight) throw new RuntimeCommittedStateUnavailableError(state);
   state.activeCommittedReaders = (state.activeCommittedReaders ?? 0) + 1;
   if (state.activeCommittedReaders === 1) {
@@ -172,40 +147,28 @@ export const withRuntimeCommittedRead = async <T>(
 export const acquireRuntimeFrameWriter = async (
   state: RuntimeLifecycleState,
 ): Promise<() => void> => {
-  queueFrameWriter(state);
-  let queueEntryFinished = false;
-  const finishQueueEntry = (): void => {
-    if (queueEntryFinished) return;
-    queueEntryFinished = true;
-    finishFrameWriterQueueEntry(state);
+  assertRuntimeWriterAcceptingIngress(state);
+  const { previous, turn, advance } = reserveTurn(state);
+  state.queuedFrameWriters = (state.queuedFrameWriters ?? 0) + 1;
+  state.frameWriterTicket = (state.frameWriterTicket ?? 0) + 1;
+  const finish = () => {
+    state.completedFrameWriters = (state.completedFrameWriters ?? 0) + 1;
+    advance();
   };
   try {
-    for (;;) {
-      assertRuntimeWriterAcceptingIngress(state);
-      while (state.processingPromise) await state.processingPromise;
-      if ((state.activeCommittedReaders ?? 0) === 0) break;
-      await waitForCommittedReaders(state);
-      // Several writers may have awaited the same reader drain. Loop back so
-      // only the first installs processingPromise; every other writer queues
-      // behind it instead of overwriting its ownership token.
-    }
+    if (previous) await previous;
+    if (state.activeCommittedReaders) await waitForCommittedReaders(state);
     assertRuntimeWriterAcceptingIngress(state);
-
-    let unlock!: () => void;
-    state.processingPromise = new Promise<void>(resolve => {
-      unlock = resolve;
-    });
-    finishQueueEntry();
+    state.processingPromise = turn;
     return () => {
+      if (state.processingPromise !== turn) return;
       state.processingPromise = null;
-      unlock();
-      markFrameWriterCompleted(state);
+      finish();
     };
   } catch (error) {
-    // This ticket will never reach the processing-and-release path above, so
-    // a committed read waiting on it would hang forever without this.
-    markFrameWriterCompleted(state);
-    finishQueueEntry();
+    finish();
     throw error;
+  } finally {
+    state.queuedFrameWriters--;
   }
 };

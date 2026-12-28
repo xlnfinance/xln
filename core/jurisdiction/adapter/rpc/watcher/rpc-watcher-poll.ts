@@ -92,6 +92,7 @@ const auditCanonicalStateWhenDue = async (
   currentBlock: number,
   fromBlock: number,
   safeToBlock: number,
+  cancelled: () => boolean,
 ): Promise<boolean> => {
   const session = request.session;
   const nowMs = Date.now();
@@ -113,7 +114,9 @@ const auditCanonicalStateWhenDue = async (
     currentBlock,
     request.services,
     request.emitDebug,
+    cancelled,
   );
+  if (cancelled()) return true;
   session.lastCanonicalAuditAtMs = nowMs;
   session.unfitPolls = 0;
   if (!rewound) return false;
@@ -157,14 +160,16 @@ const resolveExpectedParent = (
  */
 export const runWatcherPoll = async (request: PollRequest): Promise<void> => {
   const { session, services } = request;
+  const cancelled = () => request.isCancelled() || isIngressPaused(session.env);
   if (isIngressPaused(session.env)) {
     pauseForQuiesce(request, { step: 'before-block-number' });
     return;
   }
   request.trace.step = 'eth_blockNumber';
   const currentBlock = await services.readCurrentBlockNumber();
-  if (request.isCancelled()) return;
+  if (cancelled()) return;
   const safeHead = services.mode === 'tron' ? await services.readSafeBlockNumber() : currentBlock;
+  if (cancelled()) return;
   const safeToBlock = safeHead - session.confirmationDepth;
   if (safeToBlock <= 0) return;
   const watcherReplica = findWatcherJurisdictionReplica(session.env, services.depositoryAddress, services.chainId);
@@ -186,10 +191,10 @@ export const runWatcherPoll = async (request: PollRequest): Promise<void> => {
     const nextGlobalBlock = session.lastSyncedBlock + 1;
     return Math.min(nextGlobalBlock, minimumLocalScan === null ? nextGlobalBlock : minimumLocalScan + 1);
   };
-  if (await auditCanonicalStateWhenDue(request, currentBlock, nextFromBlock(), safeToBlock)) return;
+  if (cancelled() || await auditCanonicalStateWhenDue(request, currentBlock, nextFromBlock(), safeToBlock, cancelled)) return;
   if (waitForPendingHistory(request)) return;
-  if (await refillSigningBoundaries(session.env, watcherReplica, services,
-    () => request.isCancelled() || isIngressPaused(session.env))) return;
+  if (await refillSigningBoundaries(session.env, watcherReplica, services, cancelled)) return;
+  if (cancelled()) return;
   if (!session.disputeReferences) {
     const durableHeight = Number(watcherReplica.blockNumber);
     const target = getMinimumCommittedSignerJHeight(session.env, watcherReplica) ?? durableHeight;
@@ -209,7 +214,7 @@ export const runWatcherPoll = async (request: PollRequest): Promise<void> => {
     if (fromBlock <= target && !anchor.hash) throw new Error(`J_DISPUTE_REFERENCE_ANCHOR_MISSING:${target}`);
     const references = await rebuildWatcherDisputeReferences({
       env: session.env, watcherReplica, fromBlock, toBlock: target, tipBlockHash: anchor.hash ?? '', targetFinalized: anchor.finalized,
-      isCancelled: () => request.isCancelled() || isIngressPaused(session.env),
+      isCancelled: cancelled,
       references: referencesThrough(watcherReplica.disputeReferences ?? emptyDisputeReferences(), target),
       maxBlocksPerPoll: stepLimit(session, services, watcherReplica),
       readRange: (from, to) => {
@@ -221,7 +226,7 @@ export const runWatcherPoll = async (request: PollRequest): Promise<void> => {
           services.sendAuthenticatedBatch);
       },
     });
-    if (!references || request.isCancelled() || isIngressPaused(session.env)) return;
+    if (!references || cancelled()) return;
     session.disputeReferences = references;
     // The restored private suffix has no durable cache. Reauthenticate it on
     // the normal scan path before it can become a cursor carrying that cache.

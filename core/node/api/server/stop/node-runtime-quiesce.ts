@@ -9,6 +9,7 @@ import {
   type RuntimeLoopConfig,
 } from '../../../../runtime';
 import { createCheckpointBarrierRuntimeTx } from '../../../../runtime/checkpoint/barrier';
+import { pendingRuntimeFrame } from '../../../../runtime/frame/lifecycle/writer-lock';
 import { enqueueRuntimeContinuation } from '../../../../runtime/loop/loop-envelope';
 import { haltRuntimeRequiresOperator, transitionRuntimeLifecycle } from '../../../../runtime/replica/lifecycle';
 import type { RuntimeP2PConfig } from '../../../../runtime/envelope/p2p-types';
@@ -227,7 +228,7 @@ const quiesceForCheckpoint = async (
   } catch (error) {
     // A loop that outlived its drain deadline may still apply a frame. A second
     // loop beside it is unsafe, so the Runtime halts for the operator.
-    if (state.loopPromise || state.processingPromise) {
+    if (state.loopPromise || pendingRuntimeFrame(state)) {
       haltRuntimeRequiresOperator(env, error);
       throw new Error(`NODE_RUNTIME_CHECKPOINT_FAILED:quiesce:${errorText(error)}|halted:loop_not_drained`, {
         cause: error,

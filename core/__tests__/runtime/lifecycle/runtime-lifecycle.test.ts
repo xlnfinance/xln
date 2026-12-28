@@ -8,6 +8,7 @@ import {
 } from '../../../runtime/replica/lifecycle';
 import {
   createEmptyEnv,
+  enqueueRuntimeInput,
   resumeRuntimeAfterPersistenceQuiesce,
   resumeRuntimeLoop,
   startRuntimeLoop,
@@ -21,6 +22,10 @@ import { waitForPromiseBeforeTimeout } from '../../../runtime/loop/loop-drain';
 import { reportFatalLoopError } from '../../../runtime/loop/loop-failure';
 import { registerRuntimePublishedCallback, type RuntimePublishedNotice } from '../../../runtime/loop/loop-environment';
 import { setRuntimeDeliveryReady } from '../../../runtime/envelope/p2p-lifecycle';
+import { createCheckpointBarrierRuntimeTx } from '../../../runtime/checkpoint/barrier';
+import { requestRuntimeLoopWake } from '../../../runtime/mempool/input-queue';
+import { getPerfMs } from '../../../support/time';
+import { ensureRuntimeInfrastructure } from '../../../runtime/envelope/replica-envelope';
 
 describe('runtime lifecycle', () => {
   test('uses one explicit phase as the lifecycle source of truth', () => {
@@ -46,6 +51,49 @@ describe('runtime lifecycle', () => {
       /RUNTIME_LIFECYCLE_INVALID_TRANSITION: halted->running/,
     );
   });
+
+  test('an external halt releases an idle loop without accepting new work', async () => {
+    const env = createEmptyEnv('halt-during-idle-wait');
+    startRuntimeLoop(env);
+    const state = env.infrastructure;
+    if (!state) throw new Error('Runtime did not start');
+    await Bun.sleep(0);
+    expect(state.wakeLoop).toBeFunction();
+    haltRuntimeRequiresOperator(env, new Error('EXTERNAL_STOP'));
+    expect(await stopRuntimeLoopAndWait(env, 500)).toBe(true);
+    expect(state.lifecyclePhase).toBe('halted');
+    expect(state.fatalDebugPayload?.message).toBe('EXTERNAL_STOP');
+    expect(state.wakeLoop).toBeNull();
+    expect(state.loopPromise).toBeNull();
+    expect(state.wakeRequested).toBe(false);
+  });
+
+  for (const delay of ['frame', 'tick'] as const) {
+    test(`halt cancels the ${delay} delay while an ordinary wake leaves it intact`, async () => {
+      const env = createEmptyEnv(`halt-during-${delay}-delay`);
+      const state = ensureRuntimeInfrastructure(env);
+      env.runtimeConfig = { minFrameDelayMs: delay === 'frame' ? 60_000 : 0, loopIntervalMs: 1 };
+      state.lastFrameStartedAt = getPerfMs();
+      const barrier = createCheckpointBarrierRuntimeTx();
+      // Start with work to hit the pre-frame delay. For the tick delay, deliver
+      // the work between the empty first pass and the loop's next-work check.
+      if (delay === 'tick') startRuntimeLoop(env, { tickDelayMs: 60_000 });
+      enqueueRuntimeInput(env, { runtimeTxs: [barrier], entityInputs: [] });
+      if (delay === 'frame') startRuntimeLoop(env);
+      await Bun.sleep(0);
+      requestRuntimeLoopWake(env);
+      await Bun.sleep(0);
+      expect(state.wakeRequested).toBe(true);
+      expect(state.lifecyclePhase).toBe('running');
+      haltRuntimeRequiresOperator(env, new Error('STOP_DURING_DELAY'));
+      expect(await stopRuntimeLoopAndWait(env, 500)).toBe(true);
+      expect(await stopRuntimeLoopAndWait(env, 500)).toBe(true);
+      expect(state.loopPromise).toBeNull();
+      expect(state.lifecyclePhase).toBe('halted');
+      expect(state.wakeRequested).toBe(false);
+      expect(env.runtimeMempool?.runtimeTxs).toEqual([barrier]);
+    });
+  }
 
   test('halts only the failed Runtime and keeps the host process live', async () => {
     const failed = createEmptyEnv('runtime-failed');

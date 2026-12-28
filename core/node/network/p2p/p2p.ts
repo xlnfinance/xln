@@ -611,12 +611,31 @@ export class RuntimeP2P {
     if (config.relayUrls) {
       const nextUrls = uniqueTransportValues(config.relayUrls);
       if (!isSameWsUrlList(nextUrls, this.relayUrls)) {
-        this.relayUrls = nextUrls;
-        this.reconnect();
-        return;
+        this.updateRelayClients(nextUrls);
       }
     }
     this.announceLocalProfiles();
+  }
+
+  private updateRelayClients(nextUrls: string[]): void {
+    // Preserve the spelling that owns a live socket and its retry timer.
+    const previous = this.relayUrls;
+    this.relayUrls = nextUrls.map(url => previous.find(current => sameWsUrl(current, url)) ?? url);
+    for (const url of previous) {
+      if (this.relayUrls.includes(url)) continue;
+      const key = relayRedialKey(url);
+      const pending = this.redials.get(key);
+      if (pending?.timer) clearTimeout(pending.timer);
+      this.redials.delete(key);
+    }
+    for (const client of this.clients) {
+      if (!this.relayUrls.includes(client.getUrl())) this.retireRelayClient(client);
+    }
+    if (!this.mayDial()) return;
+    this.startPolling();
+    for (const url of this.relayUrls) {
+      if (!this.redials.get(relayRedialKey(url))?.timer) this.redialRelay(url);
+    }
   }
 
   connect() {
@@ -624,7 +643,7 @@ export class RuntimeP2P {
     this.startPolling();
     if (this.hasRelayConnectionActivity()) return;
     this.closeClients();
-    for (const url of this.relayUrls) this.dialRelay(url);
+    for (const url of this.relayUrls) this.redialRelay(url);
   }
 
   private dialRelay(url: string): void {
@@ -707,7 +726,7 @@ export class RuntimeP2P {
     if (!this.relayUrls.includes(url) || this.clients.some(client => client.getUrl() === url)) return;
     // One Runtime never holds two live sessions: the old socket must be closed before a new one opens.
     const draining = [...this.retiringClients].some(
-      ([client, { kind }]) => kind === 'relay' && client.getUrl() === url && !client.isTransportClosed(),
+      ([client, { kind }]) => kind === 'relay' && sameWsUrl(client.getUrl(), url) && !client.isTransportClosed(),
     );
     if (draining) this.scheduleRedial(relayRedialKey(url), () => this.redialRelay(url));
     else this.dialRelay(url);

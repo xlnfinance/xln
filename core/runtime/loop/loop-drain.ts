@@ -4,6 +4,7 @@ import { inferRuntimeLifecyclePhase } from '../replica/lifecycle.ts';
 import { requestRuntimeLoopWake } from '../mempool/input-queue.ts';
 import { getRemainingRuntimeFrameDelayMs } from './loop-work.ts';
 import { ensureRuntimeInfrastructure } from '../envelope/replica-envelope.ts';
+import { pendingRuntimeFrame } from '../frame/lifecycle/writer-lock.ts';
 import { hasQueuedOrPendingAccountWork } from '../../entity/consensus/account/work-index';
 import { needsRemoteBoardSeats } from '../delivery/topology/board-seat';
 import { ACCOUNT_WORK_PENDING, ACCOUNT_WORK_QUEUED } from '../../entity/account/account-work-flags';
@@ -33,7 +34,7 @@ export const waitForPromiseBeforeTimeout = <T>(
   });
 
 const waitForProcessingCycle = async (env: RuntimeReplica, remaining: number): Promise<void> => {
-  const processing = env.infrastructure?.processingPromise;
+  const processing = pendingRuntimeFrame(env.infrastructure);
   if (!processing) return;
   await Promise.race([
     processing.then(
@@ -94,7 +95,7 @@ const drainInactiveRuntime = async (
   const state = ensureRuntimeInfrastructure(env);
   if (state.persistencePaused) throw new Error('RUNTIME_WORK_DRAIN_PERSISTENCE_PAUSED');
   if (inferRuntimeLifecyclePhase(state) === 'halted') throw new Error('RUNTIME_WORK_DRAIN_HALTED');
-  if (state.loopPromise || state.processingPromise) return false;
+  if (state.loopPromise || pendingRuntimeFrame(state)) return false;
   const delayMs = getRemainingRuntimeFrameDelayMs(env);
   if (delayMs > 0) {
     await sleep(Math.min(remaining, delayMs, 25));
@@ -123,7 +124,7 @@ export const waitForRuntimeWorkDrained = async (
     const hasWork =
       hasDrainableWork ||
       hasRuntimeDrainBlocker(env, options) ||
-      Boolean(env.infrastructure?.processingPromise);
+      Boolean(pendingRuntimeFrame(env.infrastructure));
     if (!hasWork) {
       idleSince ??= Date.now();
       const quietFor = Date.now() - idleSince;
@@ -143,7 +144,7 @@ export const waitForRuntimeWorkDrained = async (
       hasDrainableWork &&
       options.allowPersistencePaused &&
       !env.infrastructure?.loopPromise &&
-      !env.infrastructure?.processingPromise
+      !pendingRuntimeFrame(env.infrastructure)
     ) {
       await deps.processRuntime(env);
       continue;

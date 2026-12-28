@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 
-import { createEmptyEnv } from '../../../runtime';
+import {
+  createEmptyEnv,
+  stopRuntimeLoopAndWait,
+  waitForRuntimeProcessingIdle,
+  waitForRuntimeWorkDrained,
+} from '../../../runtime';
 import { haltRuntimeRequiresOperator } from '../../../runtime/replica/lifecycle';
 import { deriveRuntimeAdapterCapabilityToken } from '../../../node/api/runtime-adapter/security/auth';
 import { decodeRuntimeAdapterBrowserMessage } from '../../../node/api/runtime-adapter/codec';
@@ -331,6 +336,66 @@ describe('runtime committed read barrier', () => {
       payload: { status: 'pending' },
     });
     expect(enqueued).toBe(1);
+  });
+
+  test('a queued reader enters ahead of later writers even if the first releases in the same turn', async () => {
+    const env = createEmptyEnv('ordered writer and reader admission');
+    const state = env.infrastructure ??= {};
+    const first = await acquireRuntimeFrameWriter(state);
+    const order: string[] = [];
+    const observe = async (lease: Promise<() => void>, label: string) => {
+      const release = await lease;
+      order.push(label);
+      release();
+    };
+    const earlier = observe(acquireRuntimeCommittedRead(env), 'first read');
+    const next = observe(acquireRuntimeFrameWriter(state), 'write');
+    first();
+    const later = observe(acquireRuntimeCommittedRead(env), 'second read');
+    await Promise.all([earlier, next, later]);
+    expect(order).toEqual(['first read', 'write', 'second read']);
+    expect(env.infrastructure?.processingPromise).toBeNull();
+  });
+
+  test('drain waits for a writer queued behind a committed reader between frames', async () => {
+    const env = createEmptyEnv('drain between writers');
+    const state = env.infrastructure!;
+    const first = await acquireRuntimeFrameWriter(state);
+    const reader = acquireRuntimeCommittedRead(env);
+    const writer = acquireRuntimeFrameWriter(state);
+    first();
+    const releaseRead = await reader;
+    expect(state.processingPromise).toBeNull();
+    expect(await waitForRuntimeProcessingIdle(env, 0)).toBe(false);
+    expect(await waitForRuntimeWorkDrained(env, 25, 0)).toBe(false);
+    expect(await stopRuntimeLoopAndWait(env, 0)).toBe(false);
+
+    const stopped = stopRuntimeLoopAndWait(env, 500);
+    releaseRead();
+    const releaseWriter = await writer;
+    expect(await waitForRuntimeProcessingIdle(env, 0)).toBe(false);
+    releaseWriter();
+    expect(await stopped).toBe(true);
+    expect(state.frameAccessTail).toBeNull();
+    expect(await waitForRuntimeWorkDrained(env, 500, 0)).toBe(true);
+  });
+
+  test('a writer refused after halt releases its turn to the drain and later readers', async () => {
+    const env = createEmptyEnv('halt queued frame');
+    const state = env.infrastructure!;
+    const releaseRead = await acquireRuntimeCommittedRead(env);
+    const writer = acquireRuntimeFrameWriter(state);
+    const reader = acquireRuntimeCommittedRead(env);
+    haltRuntimeRequiresOperator(env, new Error('EXTERNAL_STOP'));
+    const stopped = stopRuntimeLoopAndWait(env, 500);
+    releaseRead();
+    await expect(writer).rejects.toThrow('RUNTIME_PROCESS_HALTED');
+    const releaseNext = await reader;
+    releaseNext();
+    expect(await stopped).toBe(true);
+    expect(state.frameAccessTail).toBeNull();
+    expect(state.queuedFrameWriters).toBe(0);
+    expect(state.lifecyclePhase).toBe('halted');
   });
 
   test('a waiting reader cannot enter while a queued successor writer holds processingPromise', async () => {

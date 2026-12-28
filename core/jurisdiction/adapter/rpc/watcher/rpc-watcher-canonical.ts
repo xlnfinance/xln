@@ -731,6 +731,7 @@ const reconcileAuditedCanonicalTip = async (
   audit: WatcherCanonicalAudit,
   canonicalHeaders: ReadonlyMap<number, string>,
   emitWatcherDebug: EmitWatcherDebug,
+  cancelled: () => boolean,
 ): Promise<boolean> => {
   assertFinalizedWatcherAnchors(audit, canonicalHeaders, services.chainId);
   const unavailable: UnavailableStateHeights = new Set();
@@ -743,6 +744,7 @@ const reconcileAuditedCanonicalTip = async (
     session, replicas, canonicalHeaders, services, depositoryBases, unavailable,
   );
   await assertEntityDebtProvenance(session, replicas, canonicalHeaders, services, emitWatcherDebug, unavailable);
+  if (cancelled()) return false;
   assertEntityProvenValuesMatchStorage(
     session,
     audit.relevantReplicaEntries,
@@ -801,6 +803,7 @@ const reconcileAuditedCanonicalTip = async (
     canonicalTipHash,
     expectedTipHash,
   );
+  if (cancelled()) return false;
   const firstGroup = sortedGroups[0];
   if (sortedGroups.length === 1 && firstGroup) {
     enqueueTipRewind(
@@ -909,6 +912,7 @@ export const auditWatcherCanonicalState = async (
   currentHead: number,
   services: RpcWatcherServices,
   emitWatcherDebug: EmitWatcherDebug,
+  cancelled: () => boolean = () => false,
 ): Promise<boolean> => {
   const evidence = collectAuthorityEvidence(activeEnv, services);
   const authorityHeights = [
@@ -921,6 +925,7 @@ export const auditWatcherCanonicalState = async (
     (await services.readBlockHeaders([...authorityHeights, ...auditHeights]))
       .map(header => [header.jHeight, header.jBlockHash]),
   );
+  if (cancelled()) return false;
   assertAuthorityEvidenceHeaders(session, evidence, currentHead, pickHeaders(headers, authorityHeights));
   if (plan.kind === 'failed') throw plan.error;
   if (plan.kind === 'rewind-pending') return true;
@@ -932,5 +937,6 @@ export const auditWatcherCanonicalState = async (
     plan.audit,
     pickHeaders(headers, auditHeights),
     emitWatcherDebug,
+    cancelled,
   );
 };

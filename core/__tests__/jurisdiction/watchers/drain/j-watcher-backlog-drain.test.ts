@@ -560,6 +560,19 @@ describe('RPC J-watcher backlog drain', () => {
       expect(await provider.send('evm_revert', [beforeEmptyTail])).toBe(true);
       await provider.send('evm_increaseTime', [10]);
       await provider.send('anvil_mine', ['0x2']);
+      // Stop while the real canonical header batch is in flight. Only the
+      // next watcher may reconcile the abandoned tip or advance its cursor.
+      const cancelledAudit = rpcProxy.armHeaderBatchGate();
+      const auditing = pollWatcher();
+      await waitForGate('cancelled-reorg-audit', cancelledAudit, auditing);
+      const beforeStop = safeStringify(env.runtimeMempool);
+      const stopping = adapter.stopWatchingAndWait();
+      cancelledAudit.release();
+      await Promise.all([stopping, auditing]);
+      expect(safeStringify(env.runtimeMempool)).toBe(beforeStop);
+      expect(env.infrastructure?.carriedJScanTips?.get(replicaKey)?.data.tipBlockHash).toBe(abandonedTip);
+      expect(Number(env.state.jReplicas.get(jurisdictionName)?.blockNumber)).toBe(durableSemanticHeight);
+      adapter.startWatching(env);
       await pollWatcher();
       expect(env.infrastructure?.carriedJScanTips?.has(replicaKey)).toBe(false);
       expect(env.runtimeMempool?.runtimeTxs ?? []).toEqual([]);

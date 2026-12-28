@@ -13,6 +13,7 @@ import { flushCommittedNetworkOutputs } from './dispatch';
 import { ensureRuntimeConfig } from '../replica/environment';
 import { enqueueRuntimeContinuation, enqueueRuntimeInputs, requireRuntimeMempool } from '../mempool/input-queue';
 import { buildRuntimeFrameInput, generateHookPings } from '../mempool/work';
+import { createCheckpointBarrierRuntimeTx } from '../checkpoint/barrier';
 import { notifyRuntimeFrameCommitted, notifyRuntimeSyncAfterCommit } from './notifications';
 import type { createRuntimeLoopApi } from '../loop/loop.ts';
 import { materializePendingJurisdictionImportResults } from '../j-submit/jurisdiction-import';
@@ -416,7 +417,7 @@ const planAppliedRuntimeOutputs = (
 const buildRuntimePostCommitInput = (
   applied: Awaited<ReturnType<typeof applyPreparedRuntimeFrame>>,
   planned: ReturnType<typeof planAppliedRuntimeOutputs>,
-  frameAdvanced: boolean,
+  startNextFrameDelay: boolean,
   started: RuntimeFrameStart,
 ) => ({
   appliedInput: applied.appliedInput,
@@ -425,10 +426,21 @@ const buildRuntimePostCommitInput = (
   queuedJSubmitRetries: applied.queuedJSubmitRetries,
   outputPlan: planned.outputPlan,
   routing: planned.routing,
-  ...(frameAdvanced && started.frameStartedAt !== undefined
+  ...(startNextFrameDelay && started.frameStartedAt !== undefined
     ? { frameStartedAt: started.frameStartedAt }
     : {}),
 });
+
+// A command can put the imported Entity straight into a voting round.
+// Only after admission of the whole batch, seed its WAL with a solo
+// checkpoint. The transaction keeps all original inputs queued together.
+const insertInitialCheckpoint = (candidate: RuntimeFrameCandidate, started: RuntimeFrameStart): boolean => {
+  const { env, runtimeInput } = candidate;
+  if (started.frameHeightBeforeTick !== 0 || env.runtimeConfig?.storage?.enabled === false) return false;
+  if (!runtimeInput.entityInputs.length || !runtimeInput.runtimeTxs.some(tx => tx.type === 'importReplica')) return false;
+  candidate.runtimeInput = { runtimeTxs: [createCheckpointBarrierRuntimeTx()], entityInputs: [] };
+  return true;
+};
 
 const applyAndCommitRuntimeFrame = async (
   liveEnv: RuntimeReplica,
@@ -440,15 +452,11 @@ const applyAndCommitRuntimeFrame = async (
 ): Promise<{
   env: RuntimeReplica;
   staleWriterStopped: boolean;
+  insertedCheckpoint?: boolean;
   rejectedIngress: readonly RejectedEntityIngressEvidence[];
 }> => {
   ensureRuntimeInfrastructure(liveEnv).runtimeFramePhase = 'candidate.open';
-  const candidate = openRuntimeFrameCandidate(
-    liveEnv,
-    processState,
-    frame,
-    profile,
-  );
+  const candidate = openRuntimeFrameCandidate(liveEnv, processState, frame, profile);
   let env = candidate.env;
   let state = candidate.state;
   frame.restoreUndurableInput = async (
@@ -472,6 +480,7 @@ const applyAndCommitRuntimeFrame = async (
   };
   candidate.state.runtimeFramePhase = 'candidate.validate';
   deps.applyRuntimeInput.validate(candidate.env, candidate.runtimeInput, { frameLimits: false });
+  const insertedCheckpoint = insertInitialCheckpoint(candidate, started);
   candidate.state.runtimeFramePhase = 'candidate.prepare';
   const applied = await applyRuntimeFrameCandidate(env, state, candidate, frame, profile, deps);
   candidate.state.runtimeFramePhase = 'outputs.plan';
@@ -509,7 +518,9 @@ const applyAndCommitRuntimeFrame = async (
   try {
     await runCommittedRuntimeEffects(
       commit.env,
-      buildRuntimePostCommitInput(applied, planned, frameAdvanced, started),
+      // The admitted batch has already waited for its processing slot. Only
+      // its own commit starts the delay for the next batch.
+      buildRuntimePostCommitInput(applied, planned, frameAdvanced && !insertedCheckpoint, started),
       profile,
       { reconcileRuntimeInfraEffects: deps.recovery.reconcileCommittedRuntimeInfraEffects },
     );
@@ -522,6 +533,7 @@ const applyAndCommitRuntimeFrame = async (
   return {
     env: commit.env,
     staleWriterStopped: false,
+    insertedCheckpoint,
     rejectedIngress: applied.rejectedIngress,
   };
 };
@@ -554,28 +566,29 @@ const processRuntimeFrameOnce = async (
   const releaseProcessLock = await acquireRuntimeFrameWriter(processState);
   processState.runtimeFramePhase = 'frame.start';
   const profile = createRuntimeProcessProfile(liveEnv, deps.loop.getRuntimeWorkReason(env));
-  const frame = createFrameExecutionState();
+  let frame = createFrameExecutionState();
   try {
     await flushCommittedNetworkOutputs(env, deps.getRuntimeOutputRoutingDeps());
-    const started = await startRuntimeFrame(
-      env,
-      profile,
-      { collectIngress: (target, processProfile) => collectRuntimeIngress(target, processProfile, deps) },
-    );
-    if (!started.ready) return env;
-    const committed = await applyAndCommitRuntimeFrame(
-      liveEnv,
-      processState,
-      frame,
-      profile,
-      started,
-      deps,
-    );
-    env = committed.env;
-    if (committed.staleWriterStopped) return env;
-    profile.outcome = 'completed';
-    applyRejectedIngressPolicy(committed.rejectedIngress);
-    return env;
+    for (;;) {
+      const started = await startRuntimeFrame(
+        env,
+        profile,
+        { collectIngress: (target, processProfile) => collectRuntimeIngress(target, processProfile, deps) },
+      );
+      if (!started.ready) return env;
+      const committed = await applyAndCommitRuntimeFrame(liveEnv, processState, frame, profile, started, deps);
+      env = committed.env;
+      if (committed.staleWriterStopped) return env;
+      applyRejectedIngressPolicy(committed.rejectedIngress);
+      if (!committed.insertedCheckpoint) {
+        profile.outcome = 'completed';
+        return env;
+      }
+      // Only height zero can require this extra frame. Keep the writer and
+      // give the original work its own rollback boundary after publication.
+      assertRuntimeWriterAcceptingIngress(processState);
+      frame = createFrameExecutionState();
+    }
   } catch (error) {
     const failure = await handleRuntimeFrameFailure(error, liveEnv, frame, {
       isStorageError: candidate => candidate instanceof deps.storage.RuntimeFrameStorageError,

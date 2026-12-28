@@ -99,8 +99,8 @@ export const createRuntimeRecoveryApi = (deps: RuntimeRecoveryDeps) => {
       loadGossipProfiles: target => loadGossipProfilesFromInfraDb(target, infraGossipDbAccess),
       assertPersistedContractConfigReady,
       assertBrowserVMJurisdiction,
+      registerCommittedSingleSignerWallets,
     });
-    registerCommittedSingleSignerWallets(env);
     for (const profile of gossipProfiles) env.gossip?.announce?.(profile);
   };
 
@@ -109,7 +109,13 @@ export const createRuntimeRecoveryApi = (deps: RuntimeRecoveryDeps) => {
     options: CheckpointRestoreOptions = {},
   ): Promise<RuntimeReplica> => {
     const { env, gossipProfiles } = await decodeRestoredCheckpoint(snapshot, options);
-    if (!options.readOnly) await activateRestoredRuntime(env, gossipProfiles);
+    if (!options.readOnly) {
+      try {
+        await activateRestoredRuntime(env, gossipProfiles);
+      } catch (error) {
+        return failRecoveryRestoreAfterCleanup(env, error);
+      }
+    }
     return env;
   };
 
@@ -179,6 +185,7 @@ export const createRuntimeRecoveryApi = (deps: RuntimeRecoveryDeps) => {
   ) => applyRecoveryRuntimeOutputPlan(env, entityOutbox, outputRoutingDeps, enqueueRuntimeContinuation);
 
   return {
+    failRecoveryRestoreAfterCleanup,
     restoreEnvFromCheckpointSnapshot,
     restoreEnvFromRecoveryBundles,
     persistRestoredEnvToDB,

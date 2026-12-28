@@ -1,7 +1,7 @@
 import type { RuntimeReplica } from '../types.ts';
 import { getPerfMs, getWallClockMs } from '../../support/time.ts';
 import { inferRuntimeLifecyclePhase, transitionRuntimeLifecycle } from '../replica/lifecycle.ts';
-import { requestRuntimeLoopWake, requireRuntimeMempool } from '../mempool/input-queue.ts';
+import { requireRuntimeMempool } from '../mempool/input-queue.ts';
 import {
   waitForRuntimeLoopWake,
   waitForRuntimeLoopWakeOrTimeout,
@@ -27,7 +27,6 @@ import {
   type RuntimeDrainOptions,
 } from './loop-drain.ts';
 import { emitRuntimeLoopError, reportFatalLoopError } from './loop-failure.ts';
-import { sleep } from '../../support/boundary-guards';
 import { setRuntimeDeliveryReady } from '../envelope/p2p-lifecycle.ts';
 
 type RuntimeLifecycleState = NonNullable<RuntimeReplica['infrastructure']>;
@@ -57,7 +56,20 @@ export type RuntimeLoopLifecycleDeps = {
 type LoopControl = {
   running: boolean;
   promise: Promise<void> | null;
+  cancelDelay?: () => void;
 };
+
+// New work never shortens the configured cadence. Only stop can cancel this timer.
+const waitForFrameDelay = (control: LoopControl, delayMs: number): Promise<void> =>
+  new Promise(resolve => {
+    const finish = () => {
+      clearTimeout(timer);
+      delete control.cancelDelay;
+      resolve();
+    };
+    const timer = setTimeout(finish, delayMs);
+    control.cancelDelay = finish;
+  });
 
 const setPositiveFrameCap = (
   state: RuntimeLifecycleState,
@@ -85,11 +97,12 @@ const waitForNextRuntimeWork = async (
   env: RuntimeReplica,
   tickDelayMs: number,
   deps: RuntimeLoopLifecycleDeps,
+  control: LoopControl,
 ): Promise<void> => {
   if (deps.hasRuntimeWork(env)) {
     const remainingDelayMs = getRemainingRuntimeFrameDelayMs(env);
-    if (remainingDelayMs > 0) await sleep(remainingDelayMs);
-    else if (getRuntimeFramePeriodMs(env) === 0 && tickDelayMs > 0) await sleep(tickDelayMs);
+    if (remainingDelayMs > 0) await waitForFrameDelay(control, remainingDelayMs);
+    else if (getRuntimeFramePeriodMs(env) === 0 && tickDelayMs > 0) await waitForFrameDelay(control, tickDelayMs);
     return;
   }
   const nextDueAt = deps.getNextWallClockWakeTimestamp(env);
@@ -102,7 +115,7 @@ const waitForNextRuntimeWork = async (
     env,
     Math.min(Math.max(0, nextDueAt - getWallClockMs()), WALL_CLOCK_RECHECK_MS),
   );
-  if (waitResult !== 'timeout' || getWallClockMs() < nextDueAt) return;
+  if (!control.running || waitResult !== 'timeout' || getWallClockMs() < nextDueAt) return;
   // A timer observes overdue work now; its historical deadline remains wake
   // metadata. Reusing the deadline as ingress time replays every missed retry
   // after downtime and can starve a dispute whose real timeout has passed.
@@ -149,7 +162,7 @@ const processAvailableRuntimeWork = async (
   if (!deps.hasRuntimeWork(env)) return;
   const remainingDelayMs = getRemainingRuntimeFrameDelayMs(env);
   if (remainingDelayMs > 0) {
-    await sleep(remainingDelayMs);
+    await waitForFrameDelay(control, remainingDelayMs);
     return;
   }
   if (offerBatchMs > 0) {
@@ -195,7 +208,7 @@ const runRuntimeLoop = async (
         await processAvailableRuntimeWork(env, deps, control, offerBatchMs);
         // Inside the try: a throw while waiting is a reported halt, not a
         // loop that silently reads "stopped" behind an unobserved rejection.
-        if (control.running) await waitForNextRuntimeWork(env, tickDelayMs, deps);
+        if (control.running) await waitForNextRuntimeWork(env, tickDelayMs, deps, control);
       } catch (error) {
         haltedMessage = await reportFatalLoopError(env, config, error);
         control.running = false;
@@ -238,7 +251,9 @@ const startRuntimeLoopWithDeps = (
   void control.promise;
   state.stopLoop = () => {
     control.running = false;
-    requestRuntimeLoopWake(env);
+    control.cancelDelay?.();
+    // Release an existing wait even after halt has closed admission to new work.
+    state.wakeLoop?.();
   };
   return state.stopLoop;
 };
@@ -274,7 +289,7 @@ const resumeRuntimeLoopWithDeps = (
   if (phase === 'halted') throw new Error('RUNTIME_RESUME_HALTED');
   if (phase === 'running') return state.stopLoop ?? (() => {});
   if (phase === 'quiescing') {
-    if (state.loopPromise || state.processingPromise) {
+    if (state.loopPromise || state.processingPromise || state.queuedFrameWriters) {
       throw new Error('RUNTIME_RESUME_BEFORE_QUIESCE_DRAINED');
     }
     transitionRuntimeLifecycle(state, 'stopped');
@@ -294,7 +309,7 @@ const resumeAfterPersistenceQuiesce = (
     throw new Error('RUNTIME_DURABLE_RESUME_RUNNING_WITH_PERSISTENCE_FENCE');
   }
   if (phase === 'running') return state.stopLoop ?? (() => {});
-  if (state.processingPromise || state.loopPromise) {
+  if (state.processingPromise || state.loopPromise || state.queuedFrameWriters) {
     throw new Error('RUNTIME_DURABLE_RESUME_BEFORE_QUIESCE_DRAINED');
   }
   state.persistencePaused = false;
