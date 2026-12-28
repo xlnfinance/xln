@@ -146,7 +146,10 @@ export const expandEffectiveHtlcFrameTxsWithOwners = (
     return [{ tx, owner }];
   };
 
-  return getEffectiveEntityInputTxs({ entityTxs: [...proposalTxs] }).flatMap(tx => expand(tx, tx));
+  // Preserve each top-level transaction (including runtimeOutput wrappers) as owner before unwrapping.
+  return proposalTxs.flatMap(owner =>
+    getEffectiveEntityInputTxs({ entityTxs: [owner] }).flatMap(tx => expand(tx, owner)),
+  );
 };
 
 /** Reducer-visible txs whose HTLC facts must be committed by the frame context. */

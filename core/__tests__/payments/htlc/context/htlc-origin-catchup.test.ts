@@ -525,7 +525,7 @@ test('getEffectiveHtlcFrameTxs accumulates yes votes in order and expands an app
   const voteBNo: EntityTx = { type: 'vote', data: { proposalId, voter: b, choice: 'no', comment: '' } };
   expect(getEffectiveHtlcFrameTxs(state, [voteBNo, voteC])).toHaveLength(0);
 
-  // Duplicate vote from A (already committed) cannot satisfy threshold.
+  // Duplicate vote inside the same proposal or frame cannot add power or re-trigger execution.
   const voteADup: EntityTx = { type: 'vote', data: { proposalId, voter: a, choice: 'yes', comment: '' } };
   expect(getEffectiveHtlcFrameTxs(state, [voteADup, voteB])).toHaveLength(0);
 });

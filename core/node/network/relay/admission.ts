@@ -38,7 +38,6 @@ export class RelaySlot {
   private wsRef?: { getBufferedAmount?(): number; close?(code?: number, reason?: string): unknown };
   private lastDrainAt = 0;
   private drainedInWindow = 0;
-  private lastObservedBuffered = 0;
   private closed = false;
   private buffered = 0;
   private onDrain: (() => void) | undefined;
@@ -78,14 +77,14 @@ export class RelaySlot {
     if (this.isLocal || this.closed || this.buffered <= 0 || !this.wsRef?.close) return;
     if (this.stallTimer) return;
     this.lastDrainAt = now;
-    this.lastObservedBuffered = this.buffered;
     this.stallTimer = setTimeout(() => {
       this.stallTimer = undefined;
       if (this.closed || this.buffered <= 0) return;
       const liveBuffered = this.wsRef?.getBufferedAmount?.();
-      if (typeof liveBuffered === 'number' && liveBuffered < this.lastObservedBuffered) {
-        const drained = this.lastObservedBuffered - liveBuffered;
-        this.noteBuffered(liveBuffered);
+      if (typeof liveBuffered === 'number' && liveBuffered < this.buffered) {
+        const drained = this.buffered - liveBuffered;
+        // Flush pool/IP waiters whenever partial progress relieves congestion.
+        this.drain(liveBuffered);
         if (liveBuffered === 0) return;
         if (drained >= MIN_DRAIN_PROGRESS_BYTES) {
           this.armStallTimer();
@@ -155,12 +154,10 @@ export class RelaySlot {
     const { prev } = this.updateBufferedCounters(bytes);
     if (bytes === 0) {
       this.drainedInWindow = 0;
-      this.lastObservedBuffered = 0;
       this.clearStallTimer();
     } else if (bytes < prev) {
       // Guard against 1-byte trickle readers resetting the stall deadline forever.
       this.drainedInWindow += prev - bytes;
-      this.lastObservedBuffered = bytes;
       if (this.drainedInWindow >= MIN_DRAIN_PROGRESS_BYTES) {
         this.drainedInWindow = 0;
         this.clearStallTimer();
@@ -221,7 +218,7 @@ export class RelaySlot {
 
   drain(bytes: number): void {
     if (this.closed) return;
-    const congested = this.pool.buffered > this.pool.maxPayload;
+    const congested = this.pool.buffered > this.pool.maxPayload || this.pool.waiters.size > 0;
     const ipCongested = !this.isLocal && this.pool.ipWaiters.has(this.clientIp);
     this.noteBuffered(bytes);
     if (!bytes && this.onDrain) {
