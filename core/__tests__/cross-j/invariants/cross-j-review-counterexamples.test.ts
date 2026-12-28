@@ -162,7 +162,17 @@ test('a waiting opening beside a full lock table is not work, and no leg goes wh
   // The sibling leg is missing, and the payment waits for a lock to resolve: neither can go.
   const locks = source.state.locks;
   source.state.locks = new Map(Array.from({ length: LIMITS.MAX_ACCOUNT_HTLC_LOCKS }, (_, index) => [`lock-${index}`, {}])) as unknown as typeof locks;
-  source.mempool.push({ type: 'htlc_lock', data: {} } as unknown as AccountTx);
+  source.mempool.push({
+    type: 'htlc_lock',
+    data: {
+      lockId: entity('cd'),
+      hashlock: entity('cd'),
+      tokenId: 1,
+      amount: 1n,
+      timelock: 1_800_000_000_000n,
+      revealBeforeHeight: 100,
+    },
+  });
   expect(accountHasProposableMempool(source)).toBe(true);
   expect(hasProposableAccount(env, state)).toBe(false);
   source.state.locks = locks;

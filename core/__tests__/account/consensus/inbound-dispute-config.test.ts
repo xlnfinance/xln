@@ -40,8 +40,18 @@ const genesisFor = (receiver: string, sender: string, own: number, other: number
     disputeConfig: receiverIsLeft
       ? { leftResponseSeconds: own, rightResponseSeconds: other }
       : { leftResponseSeconds: other, rightResponseSeconds: own },
-    proposal: { frame: { height: 1, accountTxs: [] } },
-  } as unknown as AccountInput;
+    proposal: {
+      frame: {
+        height: 1,
+        timestamp: 1,
+        jHeight: 0,
+        accountTxs: [],
+        prevFrameHash: 'genesis',
+        accountStateRoot: `0x${'44'.repeat(32)}`,
+        stateHash: `0x${'55'.repeat(32)}`,
+      },
+    },
+  };
 };
 const genesisInput = (own: number, other: number): AccountInput => genesisFor(owner, peer, own, other);
 

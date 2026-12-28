@@ -1636,7 +1636,22 @@ describe('Audit 66-item closing regressions', () => {
     state.accounts = parentAccounts;
     const tx0 = {
       type: 'accountInput' as const,
-      data: { fromEntityId: peer, toEntityId: owner, kind: 'dispute' as const, dispute: { reason: 'TEST' } } as never,
+      data: {
+        kind: 'dispute' as const,
+        fromEntityId: peer,
+        toEntityId: owner,
+        domain: {
+          chainId: state.config.jurisdiction.chainId,
+          depositoryAddress: state.config.jurisdiction.depositoryAddress,
+        },
+        disputeConfig: account.state.disputeConfig,
+        disputeHanko: {
+          hash: entityHex(0x11),
+          proofBodyHash: entityHex(0x22),
+          proofNonce: 0,
+          proposerIsLeft: true,
+        },
+      },
     };
     const host = {} as never;
     const provider = {
@@ -1701,7 +1716,7 @@ describe('Audit 66-item closing regressions', () => {
     );
   });
 
-  test('RC10 1.7: selectProposableEntityTxs defers cross-j policy conflicts before filtering, and relayPreparedFrameIfReady rejects wrong-hash handover frame', async () => {
+  test('RC10 1.7: selectProposableEntityTxs defers cross-j policy conflicts before filtering, and relayPreparedFrameIfReady keeps pending certificate without halting when handover frame is missing', async () => {
     const peer = entityHex(0xc1);
     const otherPeer = entityHex(0xc3);
     const signer = addrHex(0xc2);
@@ -1761,20 +1776,22 @@ describe('Audit 66-item closing regressions', () => {
     expect(crossJPhase.reason).toBe('CROSS_J_ACCOUNT_COMMIT_PRIORITY');
 
     // relayPreparedFrameIfReady: if handover state returns a wrong-hash frame and workingReplica.state
-    // also cannot supply the expected hash, it must fail loudly with ENTITY_PREPARED_RELAY_FRAME_MISSING.
+    // also cannot supply the expected hash, it returns without halting, clearing the pending certificate,
+    // or recording a proposal.
     const expectedHash = entityHex(0xc9);
+    const pendingLeaderCertificate = {
+      targetHeight: 1,
+      toView: 1,
+      nextLeaderId: signer,
+      preparedFrameHash: expectedHash,
+      votes: new Map(),
+    };
     const workingReplica = {
       entityId,
       signerId: signer,
       state,
       mempool: [],
-      pendingLeaderCertificate: {
-        targetHeight: 1,
-        toView: 1,
-        nextLeaderId: signer,
-        preparedFrameHash: expectedHash,
-        votes: new Map(),
-      },
+      pendingLeaderCertificate,
     };
     await expect(
       relayPreparedFrameIfReady(
@@ -1787,7 +1804,9 @@ describe('Audit 66-item closing regressions', () => {
         true,
         false,
       ),
-    ).rejects.toThrow(`ENTITY_PREPARED_RELAY_FRAME_MISSING:expected=${expectedHash}:actual=none`);
+    ).resolves.toBeUndefined();
+    expect((workingReplica as { proposal?: unknown }).proposal).toBeUndefined();
+    expect(workingReplica.pendingLeaderCertificate).toBe(pendingLeaderCertificate);
   });
 
   test('RC10 1.8: missing probe header and empty rewind summary fail loudly without clearing watcher session', async () => {
