@@ -19,7 +19,7 @@ import {
 } from '../../../node/watchtower/push/dispute-wake';
 import { runDisputeWatchSweep, type DisputeWatchStore } from '../../../node/watchtower/dispute-watch';
 import { ConsolePushSender, WebhookPushSender } from '../../../node/watchtower/push/sender';
-import { startStandaloneWatchtowerServer } from '../../../node/watchtower/standalone-server';
+import { parsePushBackfillOverflow, startStandaloneWatchtowerServer } from '../../../node/watchtower/standalone-server';
 import type { PushNotificationV1, PushSender, StoredPushRegistration } from '../../../node/watchtower/push/types';
 import { serializeTaggedJson } from '../../../protocol/serialization';
 
@@ -762,6 +762,48 @@ describe('runDisputeWatchSweep', () => {
     } finally {
       await server.close();
     }
+  });
+
+  test('a device that registers for a long idle target is watched from the head and woken', async () => {
+    const path = join(await mkdtemp(join(tmpdir(), 'xln-push-idle-')), 'push.level');
+    const store = createPushStore({ dbPath: path, now: () => 5_000 });
+    const victim = makeRegistration({ entityId: entityId(2), token: 'victim', tokenHash: hashPushToken('victim') });
+    let head = 1_000;
+    const log = await disputeLog(2, 6, 60_990);
+    const sent: string[] = [];
+    const sender: PushSender = { kind: 'ok', send: async wake => { sent.push(wake.token); return { ok: true }; } };
+    const options = {
+      confirmations: 0,
+      providerFactory: () => ({
+        send: async () => chainIdHex,
+        getBlockNumber: async () => head,
+        getLogs: async (range: { fromBlock: number; toBlock: number }) =>
+          range.fromBlock <= 60_990 && range.toBlock >= 60_990 ? [log] : [],
+      }),
+    };
+    try {
+      await store.registerToken(victim);
+      expect(await runDisputeWatchSweep(store, sender, options)).toMatchObject({ errors: 0 });
+      // A second device does not move the cursor of a target that is being watched.
+      await store.registerToken({ ...victim, token: 'second', tokenHash: hashPushToken('second') });
+      expect(await store.getCursor(CHAIN_ID, DEPOSITORY)).toBe(1_000);
+      await store.removeToken(victim.runtimeId, victim.tokenHash);
+      await store.removeToken(victim.runtimeId, hashPushToken('second'));
+      head = 61_000;
+      await store.registerToken({ ...victim, signedAt: 2_000 });
+      expect(await runDisputeWatchSweep(store, sender, options)).toMatchObject({ errors: 0, notificationsSent: 1 });
+      expect(sent).toEqual(['victim']);
+      expect(await store.getCursor(CHAIN_ID, DEPOSITORY)).toBe(61_000);
+    } finally {
+      await store.close();
+    }
+  });
+
+  test('the operator picks what a sweep does behind the backfill limit; the default still stops', () => {
+    expect(parsePushBackfillOverflow(undefined)).toBe('fail');
+    expect(parsePushBackfillOverflow('')).toBe('fail');
+    expect(parsePushBackfillOverflow('advance-to-retained')).toBe('advance-to-retained');
+    expect(() => parsePushBackfillOverflow('skip')).toThrow('XLN_PUSH_BACKFILL_OVERFLOW_INVALID:skip');
   });
 
   test('scans and persists only through the confirmation-safe head', async () => {

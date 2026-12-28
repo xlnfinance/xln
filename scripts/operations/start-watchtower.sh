@@ -37,6 +37,8 @@ export XLN_WATCHTOWER_OPERATOR_API="${XLN_WATCHTOWER_OPERATOR_API:-0}"
 export XLN_PUSH_ENABLE="${XLN_PUSH_ENABLE:-0}"
 export XLN_PUSH_DB_PATH="${XLN_PUSH_DB_PATH:-$RDB_ROOT/watchtower/push-main}"
 export XLN_PUSH_SWEEP_INTERVAL_MS="${XLN_PUSH_SWEEP_INTERVAL_MS:-15000}"
+# After an outage longer than the backfill limit: "fail" keeps the sweep red, "advance-to-retained" skips the lost blocks.
+export XLN_PUSH_BACKFILL_OVERFLOW="${XLN_PUSH_BACKFILL_OVERFLOW:-fail}"
 # When XLN_PUSH_WEBHOOK_URL is set the tower POSTs notifications there (fan out to
 # APNs/FCM); otherwise it falls back to a console sender (logs only).
 export XLN_PUSH_WEBHOOK_URL="${XLN_PUSH_WEBHOOK_URL:-}"
