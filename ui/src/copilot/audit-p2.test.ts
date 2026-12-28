@@ -1,47 +1,37 @@
 import { describe, expect, test } from 'bun:test';
+import { asTokenId } from '@xln/core/protocol/units';
+import type { CopilotDraftTxAction } from './protocol';
 import { resolveClauseHandoff, resolveDraftHandoff } from './simulate';
 import { clearCopilotVaultThreads, useCopilotStore } from './store';
 
 describe('Copilot audit P2 regressions (ui-2-002, ui-2-003, ui-2-004)', () => {
-  test('resolveDraftHandoff sanitizes untrusted model params and drops invalid amounts', () => {
-    const handoff = resolveDraftHandoff({
-      type: 'draft_tx',
-      kind: 'pay',
-      rationale: 'Pay Alice',
-      params: {
-        to: '  0x1234  ',
-        amount: '12.50',
-        memo: 'invoice 42',
-        injected: 'should-be-dropped',
-      },
-    });
-    expect(handoff.path).toBe('/pay');
-    expect(handoff.state?.['draft']).toEqual({
-      to: '0x1234',
-      amount: '12.50',
-      memo: 'invoice 42',
-    });
+  const catalog = ['USDC', 'WETH', 'DUP', 'DUP'].map((symbol, index) => ({ tokenId: asTokenId(index + 1), symbol, name: symbol, decimals: 6 as const }));
+  const hub = `0x${'ab'.repeat(32)}`;
+  const draft = (kind: CopilotDraftTxAction['kind'], params: CopilotDraftTxAction['params']) =>
+    resolveDraftHandoff({ type: 'draft_tx', kind, rationale: 'why', params }, catalog);
 
-    const badAmount = resolveDraftHandoff({
-      type: 'draft_tx',
-      kind: 'pay',
-      rationale: 'Bad amount',
-      params: { to: 'alice', amount: '1e9;alert(1)' },
-    });
-    expect((badAmount.state?.['draft'] as Record<string, unknown>)['amount']).toBeUndefined();
+  test('a draft opens its screen by a link, and an amount never travels without its token', () => {
+    expect(draft('pay', { to: ' 0x1234 ', token: 'usdc', amount: '12.50', memo: 'invoice 42', injected: 'x' }))
+      .toEqual({ path: '/pay?to=0x1234&token=1&amount=12.50&desc=invoice+42', label: 'Open in Pay to review & sign' });
+    expect(draft('pay', { to: 'alice', token: 'USDC', amount: '1e9;alert(1)' }).path).toBe('/pay?to=alice&token=1');
+    for (const token of ['EURC', 'DUP']) {
+      const unknown = draft('pay', { to: 'alice', token, amount: 100 });
+      expect(unknown.path).toBe('/pay?to=alice');
+      expect(unknown.missing).toContain(token);
+    }
+    expect(draft('pay', { to: 'alice', tokenId: 2, token: 'USDC', amount: '5' }).path).toBe('/pay?to=alice');
+    expect(draft('pay', { to: 'alice', amount: '5' })).toMatchObject({ path: '/pay?to=alice', missing: expect.stringContaining('names no token') });
+  });
 
-    const numericDraft = resolveDraftHandoff({
-      type: 'draft_tx',
-      kind: 'pay',
-      rationale: 'Numeric amount and symbol',
-      params: { to: '0xabc', amount: 12.5, symbol: 'USDC' },
-    });
-    expect(numericDraft.state?.['draft']).toEqual({
-      to: '0xabc',
-      amount: '12.5',
-      symbol: 'USDC',
-    });
+  test('Swap, Move and Account drafts keep what they name', () => {
+    expect(draft('swap', { fromToken: 'USDC', toToken: 'WETH', amount: '10', hubId: hub }).path).toBe(`/swap?hub=${hub}&give=1&want=2&amount=10`);
+    expect(draft('move', { from: 'reserve', to: 'account', token: 'USDC', amount: '3', hubId: hub }).path)
+      .toBe(`/move?from=reserve&to=account&token=1&amount=3&account=${hub}`);
+    expect(draft('collateral', { counterpartyId: hub, token: 'USDC' }).path).toBe(`/accounts/${hub}?manage=collateral&token=1`);
+    expect(draft('dispute_sim', { counterpartyId: '../settings' }).path).toBe('/manage');
+  });
 
+  test('a clause draft keeps its source and a bounded name', () => {
     const clause = resolveClauseHandoff({
       type: 'draft_clause',
       contractName: '  MyClause  ',

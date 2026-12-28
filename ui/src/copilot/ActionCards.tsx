@@ -2,6 +2,7 @@ import { useNavigate } from 'react-router-dom';
 import type { CopilotAction } from './protocol';
 import { resolveClauseHandoff, resolveDraftHandoff } from './simulate';
 import { useCopilotStore } from './store';
+import { useApp } from '../runtime/store';
 
 /**
  * Renders structured read-only actions extracted from an assistant reply.
@@ -10,6 +11,7 @@ import { useCopilotStore } from './store';
  */
 export function ActionCards({ actions }: { actions: readonly CopilotAction[] }) {
   const navigate = useNavigate();
+  const catalog = useApp(s => s.tokenCatalog);
   const setSpotlight = useCopilotStore(s => s.setSpotlight);
   const startWalkthrough = useCopilotStore(s => s.startWalkthrough);
 
@@ -63,7 +65,7 @@ export function ActionCards({ actions }: { actions: readonly CopilotAction[] }) 
         }
 
         if (action.type === 'draft_tx') {
-          const handoff = resolveDraftHandoff(action);
+          const handoff = resolveDraftHandoff(action, catalog);
           return (
             <div key={`tx-${index}`} className="copilot-action" data-testid="copilot-action-draft-tx">
               <div className="copilot-action-head">
@@ -71,10 +73,15 @@ export function ActionCards({ actions }: { actions: readonly CopilotAction[] }) 
                 <span className="faint">Read-only</span>
               </div>
               <div className="note">{action.rationale}</div>
+              {handoff.missing ? <div className="note" role="status">{handoff.missing}</div> : null}
               <button
                 type="button"
                 className="btn"
-                onClick={() => navigate(handoff.path, handoff.state ? { state: handoff.state } : undefined)}
+                onClick={() => {
+                  // The same screen may be open already: a new visit starts its form from the link.
+                  useApp.setState(state => ({ screenVisit: state.screenVisit + 1 }));
+                  navigate(handoff.path);
+                }}
               >
                 {handoff.label}
               </button>

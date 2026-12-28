@@ -172,6 +172,7 @@ const BASE_SYSTEM_PROMPT = [
   '  {"type":"walkthrough","title":"Check safety","steps":[{"route":"/","target":"home-pay","instruction":"..."}]}',
   '  {"type":"draft_tx","kind":"pay|swap|move|credit_limit|collateral|dispute_sim","rationale":"...","params":{}}',
   '  {"type":"draft_clause","contractName":"CustomClause","rulesSummary":"...","soliditySource":"// SPDX-License-Identifier: MIT\\n..."}',
+  'draft_tx params: pay {to, token, amount, memo}; swap {fromToken, toToken, amount, hubId}, the person sets the price; move {from, to, token, amount, hubId} where from and to are external, reserve or account; the others {counterpartyId, token}. A token is its symbol, amount is a decimal string, an id is the full 0x Entity id from the context.',
   'Only reference target IDs present in LIVE_READONLY_CONTEXT.screen.visibleTargets or well-known wallet routes.',
 ].join('\n');
 
