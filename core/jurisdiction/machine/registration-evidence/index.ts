@@ -79,9 +79,11 @@ export const getChainBoardHashes = (
   jurisdiction: Parameters<typeof resolveStackCertifiedRegisteredBoardRecord>[2],
 ): string[] => {
   const record = resolveStackCertifiedRegisteredBoardRecord(env, entityId, jurisdiction);
-  return record
-    ? [record.boardHash, record.previousBoardHash]
-    : [evidence.boardHash.toLowerCase()];
+  if (!record) return [evidence.boardHash.toLowerCase()];
+  const hashes = [record.boardHash, record.previousBoardHash]
+    .map(hash => hash.toLowerCase())
+    .filter(hash => hash !== ZERO_BYTES32);
+  return [...new Set(hashes)];
 };
 
 const buildRegistrationEvidenceRawLogDigest = (

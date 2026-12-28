@@ -116,11 +116,38 @@ export const createBoardInvitation = (env: RuntimeReplica, boardId: string, seat
   const replica = findInvitingReplica(env, entityId);
   if (!replica || !env.runtimeSeed) throw refuse('MEMBER_ONLY', 'Only a member of this organization can invite.');
   const { signerId, state: { height, profile } } = replica;
-  const observed = getObservedBoards(env, replica).slice(0, BOARDS_ON_CHAIN);
+  const observed = getObservedBoards(env, replica);
+  if (observed.length === 0) {
+    throw refuse('BOARD_UNAVAILABLE', 'This organization currently has no representable active board.');
+  }
+  if (observed.length > BOARDS_ON_CHAIN) {
+    throw refuse('BOARD_ROTATIONS_UNFINALIZED', 'Certify a frame on the active board before inviting a new device.');
+  }
   const config = observed.at(-1);
   if (!config?.jurisdiction?.chainId) throw refuse('NETWORK_MISSING', 'This organization has no registered network.');
+  const configHash = hashBoard(encodeBoard(config, env)).toLowerCase();
+  const stateConfigHash = hashBoard(encodeBoard(replica.state.config, env)).toLowerCase();
+  if (configHash !== stateConfigHash) {
+    throw refuse('BOARD_ROTATIONS_UNFINALIZED', 'Certify a frame on the active board before inviting a new device.');
+  }
+  const stackKey = getCertifiedBoardStackKey(config.jurisdiction);
+  if (observed.length > 1) {
+    const evidence = env.infrastructure?.certifiedRegistrationEvidence?.get(registrationEvidenceKey(stackKey, entityId));
+    if (evidence) {
+      const inviterChain = getChainBoardHashes(env, entityId, evidence, config.jurisdiction);
+      const observedHashes = observed.map(board => hashBoard(encodeBoard(board, env)).toLowerCase());
+      const isPrefix = observedHashes.length <= inviterChain.length
+        && observedHashes.every((hash, index) => inviterChain[index] === hash);
+      if (!isPrefix) {
+        throw refuse('BOARD_ROTATIONS_UNFINALIZED', 'Certify a frame on the active board before inviting a new device.');
+      }
+    }
+  }
   if (height === 0 && config.validators[0]?.toLowerCase() !== signerId) {
     throw refuse('CREATOR_ONLY', 'Until the board has signed together, only the device that created this organization can invite.');
+  }
+  if (height === 0 && replica.memberSync !== undefined) {
+    throw refuse('SYNC_INCOMPLETE', 'Wait until this device finishes syncing with the earlier board before inviting.');
   }
   if (!listInvitableSigners(env, entityId).includes(seat)) {
     throw refuse('SEAT_UNKNOWN', 'This signer is neither another member of the active board nor an observer.');
@@ -133,7 +160,7 @@ export const createBoardInvitation = (env: RuntimeReplica, boardId: string, seat
     throw refuse('SECRET_NOT_SHAREABLE', 'This organization has no secret of its own to share. Create it again in this wallet.');
   }
   const invitation = {
-    stackKey: getCertifiedBoardStackKey(config.jurisdiction),
+    stackKey,
     entityId,
     name: profile.name,
     boards: observed.map(describeBoard),
@@ -212,11 +239,12 @@ export const reviewBoardInvitation = (env: RuntimeReplica, text: string): Review
   const [active, config] = [boards[0], configs.at(-1)];
   const chain = getChainBoardHashes(env, entityId, evidence, jurisdiction);
   const hashes = configs.map(board => hashBoard(encodeBoard(board, env)).toLowerCase());
-  // The chain also names a board that no Runtime can represent. It signed nothing, and the invitation leaves it out.
-  const onChain = chain.filter(hash => hashes.includes(hash)).slice(0, hashes.length);
+  const isExactChainPrefix = new Set(hashes).size === hashes.length
+    && hashes.length <= chain.length
+    && hashes.every((hash, index) => chain[index] === hash);
   const joinsAsObserver = !active?.members.some(member => member.name === seat);
   // Only a frame can name an observer, so there is none before the first one.
-  if (!active || !config || (joinsAsObserver && !signed) || hashes[0] !== chain[0] || hashes.join() !== onChain.join()) {
+  if (!active || !config || (joinsAsObserver && !signed) || !isExactChainPrefix) {
     throw refuse('BOARD_MISMATCH', 'This device does not see this board on the network. Wait for the network to sync, then ask for a new invitation.');
   }
   const others = [...new Set(configs.flatMap(({ validators }) => validators))].filter(member => member !== seat);

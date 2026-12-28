@@ -18,7 +18,7 @@ const ABI = ethers.AbiCoder.defaultAbiCoder();
 const domain = (label: string): string => ethers.keccak256(ethers.toUtf8Bytes(label));
 const STACK_DOMAIN = domain('xln.certified-board.stack.v1');
 const KEY_DOMAIN = domain('xln.certified-board.key.v1');
-const RECORD_DOMAIN = domain('xln.certified-board.record.v3');
+const RECORD_DOMAIN = domain('xln.certified-board.record.v4');
 const LEAF_DOMAIN = domain('xln.certified-board.leaf.v1');
 const BRANCH_DOMAIN = domain('xln.certified-board.branch.v1');
 export const EMPTY_CERTIFIED_BOARD_ROOT = domain('xln.certified-board.empty.v1');

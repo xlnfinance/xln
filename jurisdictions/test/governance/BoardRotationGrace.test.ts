@@ -190,10 +190,9 @@ describe('EntityRegistry board rotation grace', function () {
     expect(await provider.verifyHankoSignature(newNestedHanko, digest)).to.deep.equal([parentId, true]);
   });
 
-  it('cannot evict a retired board before its exact grace boundary (two historical slots)', async function () {
-    // Redesign: two retired slots. The rotation right after old->new lands at
-    // once (old moves to slot 2); only a THIRD rotation must wait until the
-    // oldest retired board's seven-day evidence window has elapsed.
+  it('cannot evict a retired board before its exact grace boundary (single historical slot)', async function () {
+    // Owner Ruling #1: single retired slot. A second rotation must wait until
+    // the active retired board's seven-day evidence window has elapsed.
     const {
       provider,
       foundation,

@@ -766,21 +766,21 @@ describe('registered Entity certified board authority', () => {
     const expected = [
       {
         key: '0x101d8743884cf0bcfb79aac20c3e58f2e38223ef22c443f130f465fcab2dfe5d',
-        record: '0xd5e7a55854047f4cc62229c1691e4e30d88c9c0da8c481383aed0eb066c767d7',
-        leaf: '0x0197e6508594d4b7c1da57b399292b4a05f8932df8f5c70a6248ac0f22f3e82a',
-        root: '0x0197e6508594d4b7c1da57b399292b4a05f8932df8f5c70a6248ac0f22f3e82a',
+        record: '0x94f8e99f4ab09aec1738824ac8a48ec81899c75b15012a09fa2d4dcae6fb98ed',
+        leaf: '0xf68e2e9281d849cb7c52a286f8d9501cdd56d2acd07fd5dc2233ed509e495259',
+        root: '0xf68e2e9281d849cb7c52a286f8d9501cdd56d2acd07fd5dc2233ed509e495259',
       },
       {
         key: '0x6a4415fffbcfa0b81563e18f4533cef61b69e68423d73670ce00274e29b8f345',
-        record: '0xefc9814f331312ac808635ec712973f449a4b5215ccad9264fa335a8052504d1',
-        leaf: '0xc6e94abcf0d37a2bfa7adee3dade19aa95e47eef8336877cabc995bb197c453d',
-        root: '0x0ac771a9692c3ed77fa7d8232596536fa8c47a144d40925d6f093a9ccdbdd250',
+        record: '0xae3ffe64d57f5e47a9a3899c52edaf12333097ff58a8f743e234bf6783a12be4',
+        leaf: '0x508a95d3b30fca869accc56ed29afb3edc2692f76479349cb4ad4297466fd798',
+        root: '0x44d201b65a6cbffe25654e8e9fc887b73b213677102aa38637a3302d8e524189',
       },
       {
         key: '0x995cbe426d58a56ecfe2c946c943b3e7c0737a8b5e3482da001332fee22e361f',
-        record: '0x864e346be0a2a35790015006b114ed52a06d942daf1727d8d09e9e83cf7cd321',
-        leaf: '0xbddf4a698feccc49f857ff67b16e392e8e6c536905656ba8c4d5c41101509067',
-        root: '0xc6c635c8cf3a61569707d723cb565e043a89c98aa9f8c230c892782ca687388b',
+        record: '0x490dc17a83506683733791865c4125fbfc5c8846eb19ed0508b60959ff32a9e1',
+        leaf: '0x822422c0a8337c367684324b2e8ef12c502c7b4518dcd5a310019900fcdcb79c',
+        root: '0xca6b941e19696dcca1ec3f2c64380a61f8f30dd88032ac707e3dfb4e03cd96e9',
       },
     ];
     for (let index = 0; index < expected.length; index += 1) {
@@ -1322,7 +1322,7 @@ describe('registered Entity certified board authority', () => {
     )).valid).toBe(false);
   });
 
-  test('two board rotations A -> B -> C retain historical slot-2 grace and enforce expiry & currentOnly', async () => {
+  test('two board rotations A -> B -> C retain single previous-board grace and enforce expiry & currentOnly', async () => {
     const { profile, localEnv, boardHash: boardA } = await buildRegisteredProfile();
     const state = [...localEnv.state.eReplicas.values()][0]!.state;
     const boardB = blockHash('66');
