@@ -21,6 +21,6 @@ export const authorizeTestLending = (
   ];
   for (const tx of txs) {
     validateEntityTx(tx, 'TEST_BANK_POLICY');
-    handleLendingPolicy(state, tx, true);
+    handleLendingPolicy(state, tx);
   }
 };

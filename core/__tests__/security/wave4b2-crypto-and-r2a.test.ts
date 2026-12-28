@@ -15,7 +15,7 @@ import {
 } from '../../protocol/htlc/multi-recipient';
 import { rejectFrozenAccountInput } from '../../entity/tx/handlers/account/frozen-input';
 import { acceptsInboundAccountInput } from '../../account/consensus/dispute/policy';
-import { resolveEffectiveCounterpartyDisputeProof } from '../../account/tx/handlers/j-events/finality';
+import { heldPeerDisputeProofs } from '../../account/tx/handlers/j-events/finality';
 import { readEntityFrameEvents } from '../../entity/frame-events';
 import { buildBoardQuorumHanko } from '../../hanko/batch';
 import { hashHankoBoardClaim, resolveHankoBoardDelays, verifyCanonicalHanko } from '../../hanko/claims';
@@ -168,13 +168,7 @@ test('handlePrepareDispute keeps account active when stored peer dispute Hanko i
     config: { jurisdiction: { depositoryAddress: `0x${'33'.repeat(20)}`, chainId: 31337 } },
   } as unknown as EntityState;
 
-  const result = await handlePrepareDispute(
-    entityState,
-    { type: 'prepareDispute', data: { counterpartyEntityId: counterpartyId } },
-    env,
-    [],
-    true,
-  );
+  const result = await handlePrepareDispute(entityState, { type: 'prepareDispute', data: { counterpartyEntityId: counterpartyId } }, env, { storageChanges: [] });
   expect(result.newState.accounts.get(counterpartyId)?.status).toBe('active');
   const events = readEntityFrameEvents(result.newState);
   expect(events.some(event => event.type === 'status' && event.message.includes('waiting for board refresh'))).toBe(true);
@@ -222,7 +216,7 @@ test('buildBoardQuorumHanko orders validators canonically with compareStableText
   expect(verifyCanonicalHanko({ hanko: hanko1 as `0x${string}`, digest, expectedTargetEntityId: entityId }).targetEntityId.toLowerCase()).toBe(entityId);
 });
 
-test('resolveEffectiveCounterpartyDisputeProof prefers higher-nonce postSettlementDisputeProof', () => {
+test('heldPeerDisputeProofs prefers higher-nonce postSettlementDisputeProof', () => {
   const account = {
     counterpartyDisputeProofHanko: `0x${'11'.repeat(65)}`,
     counterpartyDisputeProofNonce: 3,
@@ -244,7 +238,7 @@ test('resolveEffectiveCounterpartyDisputeProof prefers higher-nonce postSettleme
     },
     proofHeader: { fromEntity: `0x${'01'.repeat(32)}`, toEntity: `0x${'02'.repeat(32)}` },
   } as unknown as AccountReplica;
-  const effective = resolveEffectiveCounterpartyDisputeProof(account);
+  const effective = heldPeerDisputeProofs(account)[0];
   expect(effective.nonce).toBe(4);
   expect(effective.hanko).toBe(`0x${'22'.repeat(65)}`);
   expect(effective.proofBodyHash).toBe(`0x${'cc'.repeat(32)}`);

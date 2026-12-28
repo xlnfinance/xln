@@ -1,5 +1,6 @@
-import type { AccountInput, AccountReplica, AccountTx } from '../../../types/account';
-import type { EntityOutput, EntityState, HashToSign, HashType } from '../../types';
+import type { AccountAckFrame, AccountInput, AccountReplica, AccountTx } from '../../../types/account';
+import type { EntityFrame, EntityOutput, EntityState, HashToSign, HashType } from '../../types';
+import { logError } from '../../../support/logger';
 import type { JInput } from '../../../jurisdiction/machine/input';
 import type { HankoString } from '../../../types/hanko';
 import { compareCanonicalText } from '../../../books/swap/swap-execution';
@@ -32,6 +33,9 @@ export type AccountHankoWitnessRequirement = Readonly<{
   hash: string;
   type: Extract<HankoWitnessEntry['type'], 'accountFrame' | 'dispute' | 'settlement'>;
 }>;
+
+/** One place for a Hanko of this Entity inside an Account, and the hash it signs. */
+type AccountHankoSlot = AccountHankoWitnessRequirement & Readonly<{ hanko: HankoString | undefined }>;
 
 const requireReachableWitness = (
   witness: Map<string, HankoWitnessEntry>,
@@ -88,23 +92,6 @@ export const pruneHankoWitnessToReachableState = (
 export const isWitnessHashType = (type: HashType): type is HankoWitnessEntry['type'] =>
   type !== 'entityFrame' && type !== 'entityOutput' && type !== 'accountEnvelopes';
 
-const getTypedWitness = (
-  witness: Map<string, HankoWitnessEntry>,
-  hash: string,
-  type: HankoWitnessEntry['type'],
-  entityHeight: number,
-): HankoWitnessEntry | undefined => {
-  const entry = witness.get(hash);
-  if (!entry) return undefined;
-  if (entry.type !== type || entry.entityHeight !== entityHeight) {
-    throw new Error(
-      `HANKO_WITNESS_BINDING_MISMATCH:hash=${hash}:expected=${type}@${entityHeight}:` +
-      `received=${entry.type}@${entry.entityHeight}`,
-    );
-  }
-  return entry;
-};
-
 const requireDraftWitness = (
   witness: Map<string, HankoWitnessEntry>,
   hash: string,
@@ -112,8 +99,8 @@ const requireDraftWitness = (
   entityHeight: number,
   existing: HankoString | undefined,
 ): HankoString => {
+  const entry = witness.get(hash);
   if (existing) {
-    const entry = witness.get(hash);
     if (!entry) return existing;
     if (entry.type !== type || entry.entityHeight > entityHeight) {
       throw new Error(
@@ -134,63 +121,48 @@ const requireDraftWitness = (
     // the current height makes any unrelated next frame fail after restore.
     return existing;
   }
-  const entry = getTypedWitness(witness, hash, type, entityHeight);
-  if (entry) return entry.hanko;
-  throw new Error(`HANKO_DRAFT_WITNESS_MISSING:hash=${hash}:type=${type}:entityHeight=${entityHeight}`);
+  if (!entry) throw new Error(`HANKO_DRAFT_WITNESS_MISSING:hash=${hash}:type=${type}:entityHeight=${entityHeight}`);
+  if (entry.type !== type || entry.entityHeight !== entityHeight) {
+    throw new Error(
+      `HANKO_WITNESS_BINDING_MISMATCH:hash=${hash}:expected=${type}@${entityHeight}:` +
+      `received=${entry.type}@${entry.entityHeight}`,
+    );
+  }
+  return entry.hanko;
 };
 
-const getOutboundAccount = (
+/** An ACK in a reply must name the frame this side holds at that height. */
+const requireAckFrameHash = (
   state: AccountHankoWitnessState | undefined,
-  input: AccountInput,
-): AccountReplica | undefined =>
-  state?.accounts.get(input.toEntityId);
-
-const getAckFrameHash = (
-  state: AccountHankoWitnessState | undefined,
-  input: AccountInput,
-): string | undefined => {
-  const ack = accountInputAck(input);
-  if (!ack) return undefined;
+  { toEntityId }: AccountInput,
+  ack: AccountAckFrame,
+): string => {
   if (typeof ack.frameHash !== 'string' || ack.frameHash.trim().length === 0) {
-    throw new Error(`ACK_FRAME_HASH_MISSING:counterparty=${input.toEntityId}:height=${ack.height}`);
+    throw new Error(`ACK_FRAME_HASH_MISSING:counterparty=${toEntityId}:height=${ack.height}`);
   }
-  const account = getOutboundAccount(state, input);
+  const current = state?.accounts.get(toEntityId)?.currentFrame;
   if (
-    account &&
-    Number(account.currentFrame.height) === Number(ack.height) &&
-    account.currentFrame.stateHash.toLowerCase() !== ack.frameHash.toLowerCase()
+    current &&
+    Number(current.height) === Number(ack.height) &&
+    current.stateHash.toLowerCase() !== ack.frameHash.toLowerCase()
   ) {
     throw new Error(
-      `ACK_FRAME_HASH_MISMATCH:counterparty=${input.toEntityId}:height=${ack.height}:` +
-      `wire=${ack.frameHash}:local=${account.currentFrame.stateHash}`,
+      `ACK_FRAME_HASH_MISMATCH:counterparty=${toEntityId}:height=${ack.height}:` +
+      `wire=${ack.frameHash}:local=${current.stateHash}`,
     );
   }
   return ack.frameHash;
 };
 
-const attachDisputeHanko = (
-  disputeHanko: ReturnType<typeof accountInputDisputeHanko>,
-  witness: Map<string, HankoWitnessEntry>,
-  entityHeight: number,
-): HankoString | undefined => {
-  if (!disputeHanko) return undefined;
-  disputeHanko.hanko = requireDraftWitness(witness, disputeHanko.hash, 'dispute', entityHeight, disputeHanko.hanko);
-  return disputeHanko.hanko;
-};
-
+/** Fill the Hankos of one Account message, and those kept by the Account it belongs to, if one is given. */
 const attachAccountInputHankos = (
   input: AccountInput,
   state: AccountHankoWitnessState | undefined,
   witness: Map<string, HankoWitnessEntry>,
   entityHeight: number,
-  persistAccountWitness: boolean,
-  writableAccount?: AccountReplica,
+  accountForWrite?: AccountReplica,
 ): number => {
   let attached = 0;
-  const accountForWrite = persistAccountWitness ? writableAccount : undefined;
-  if (persistAccountWitness && !accountForWrite) {
-    throw new Error(`HANKO_ATTACHMENT_WRITABLE_ACCOUNT_REQUIRED:${input.toEntityId}`);
-  }
   const boardHankoRefresh = accountInputBoardHankoRefresh(input);
   if (boardHankoRefresh) {
     boardHankoRefresh.frameHanko = requireDraftWitness(
@@ -209,15 +181,10 @@ const attachAccountInputHankos = (
   }
   const ack = accountInputAck(input);
   if (ack) {
-    const ackHash = getAckFrameHash(state, input);
-    if (!ackHash && !ack.frameHanko) {
-      throw new Error(`ACK_FRAME_HASH_UNRESOLVED:counterparty=${input.toEntityId}:height=${ack.height}`);
-    }
-    if (ackHash) {
-      ack.frameHanko = requireDraftWitness(witness, ackHash, 'accountFrame', entityHeight, ack.frameHanko);
-      if (accountForWrite) accountForWrite.currentFrameHanko = ack.frameHanko;
-      attached += 1;
-    }
+    const ackHash = requireAckFrameHash(state, input, ack);
+    ack.frameHanko = requireDraftWitness(witness, ackHash, 'accountFrame', entityHeight, ack.frameHanko);
+    if (accountForWrite) accountForWrite.currentFrameHanko = ack.frameHanko;
+    attached += 1;
   }
 
   // A ack_frame first acknowledges the committed current frame and then opens
@@ -237,14 +204,13 @@ const attachAccountInputHankos = (
     attached += 1;
   }
 
-  const disputeHankos = [ack?.disputeHanko, proposal?.disputeHanko, accountInputDisputeHanko(input)];
-  for (const disputeHanko of disputeHankos) {
-    const hanko = attachDisputeHanko(disputeHanko, witness, entityHeight);
-    if (!disputeHanko || !hanko) continue;
+  for (const disputeHanko of [ack?.disputeHanko, proposal?.disputeHanko, accountInputDisputeHanko(input)]) {
+    if (!disputeHanko) continue;
+    disputeHanko.hanko = requireDraftWitness(witness, disputeHanko.hash, 'dispute', entityHeight, disputeHanko.hanko);
     // A retained input may be older than our latest proof: RIGHT keeps its frame
     // after it signed a refusal above that frame.
     if (accountForWrite && accountForWrite.currentDisputeHash === disputeHanko.hash) {
-      accountForWrite.currentDisputeProofHanko = hanko;
+      accountForWrite.currentDisputeProofHanko = disputeHanko.hanko;
     }
     attached += 1;
   }
@@ -255,48 +221,34 @@ const attachAccountInputHankos = (
   return attached;
 };
 
-const attachSettlementAccountTxHankos = (
-  tx: AccountTx,
-  witness: Map<string, HankoWitnessEntry>,
-  entityHeight: number,
-): number => {
-  if (tx.type !== 'settle_transition' || tx.data.kind !== 'hanko') return 0;
-  let attached = 1;
-  if (tx.data.settlementHash !== undefined) {
-    tx.data.settlementHanko = requireDraftWitness(
-      witness,
-      tx.data.settlementHash,
-      'settlement',
-      entityHeight,
-      tx.data.settlementHanko,
-    );
-    attached += 1;
-  }
-  tx.data.postProof.hanko = requireDraftWitness(
-    witness,
-    tx.data.postProof.disputeHash,
-    'dispute',
-    entityHeight,
-    tx.data.postProof.hanko,
-  );
-  return attached;
-};
+type SettlementHankoTx = AccountTx & { type: 'settle_transition'; data: { kind: 'hanko' } };
+
+const isSettlementHankoTx = (tx: AccountTx): tx is SettlementHankoTx =>
+  tx.type === 'settle_transition' && tx.data.kind === 'hanko';
 
 const attachSettlementAccountMempoolHankos = (
   account: AccountReplica,
   witness: Map<string, HankoWitnessEntry>,
   entityHeight: number,
 ): number => {
-  if (!account.mempool.some(
-    tx => tx.type === 'settle_transition' && tx.data.kind === 'hanko',
-  )) return 0;
+  if (!account.mempool.some(isSettlementHankoTx)) return 0;
   let attached = 0;
   account.mempool = account.mempool.map(tx => {
-    if (tx.type !== 'settle_transition' || tx.data.kind !== 'hanko') return tx;
+    if (!isSettlementHankoTx(tx)) return tx;
     // Persistent projection may freeze the array and its bounded values. Fork
     // only the touched tx; post-commit Hankos are excluded from its leaf hash.
     const writableTx = cloneIsolatedAccountTx(tx);
-    attached += attachSettlementAccountTxHankos(writableTx, witness, entityHeight);
+    const { data } = writableTx;
+    if (data.settlementHash !== undefined) {
+      data.settlementHanko = requireDraftWitness(
+        witness, data.settlementHash, 'settlement', entityHeight, data.settlementHanko,
+      );
+      attached += 1;
+    }
+    data.postProof.hanko = requireDraftWitness(
+      witness, data.postProof.disputeHash, 'dispute', entityHeight, data.postProof.hanko,
+    );
+    attached += 1;
     return writableTx;
   });
   return attached;
@@ -309,7 +261,7 @@ const attachSettlementAccountMempoolHankos = (
  * as an invalid transaction before the commit path can attach the witness.
  */
 export const accountTxAwaitsPostCommitHanko = (tx: AccountTx): boolean =>
-  tx.type === 'settle_transition' && tx.data.kind === 'hanko' &&
+  isSettlementHankoTx(tx) &&
   (!tx.data.postProof.hanko || (tx.data.settlementHash !== undefined && !tx.data.settlementHanko));
 
 export const attachHankoWitnessToOutputs = (
@@ -332,65 +284,37 @@ export const attachHankoWitnessToOutputs = (
       // attachment is post-commit witness material, so mutate an isolated
       // bounded protocol copy instead of writing through the readonly alias.
       const hankoAttachedInput = cloneIsolatedAccountInput(accountInput);
-      const boardHankoRefresh = accountInputBoardHankoRefresh(hankoAttachedInput);
-      const persistBoardRefresh = boardHankoRefresh !== undefined && state !== undefined;
-      const writableAccount = boardHankoRefresh && state
+      // Retained Account messages keep their own copy. Only a new board's Hanko refresh also changes the Account.
+      const refreshedAccount = state && accountInputBoardHankoRefresh(hankoAttachedInput)
         ? getEntityAccountForWrite(state.accounts, hankoAttachedInput.toEntityId)
         : undefined;
-      attachedCount += attachAccountInputHankos(
-        hankoAttachedInput,
-        state,
-        hankoWitness,
-        entityHeight,
-        persistBoardRefresh,
-        writableAccount,
-      );
+      if (state && accountInputBoardHankoRefresh(hankoAttachedInput) && !refreshedAccount) {
+        throw new Error(`HANKO_ATTACHMENT_WRITABLE_ACCOUNT_REQUIRED:${hankoAttachedInput.toEntityId}`);
+      }
+      attachedCount += attachAccountInputHankos(hankoAttachedInput, state, hankoWitness, entityHeight, refreshedAccount);
       tx.data = hankoAttachedInput;
     }
   }
 
-  for (const jInput of jOutputs) {
-    for (const jTx of jInput.jTxs) {
-      if (jTx.type === 'batch' && jTx.data?.batchHash) {
-        jTx.data.hankoSignature = requireDraftWitness(
-          hankoWitness,
-          jTx.data.batchHash,
-          'jBatch',
-          entityHeight,
-          jTx.data.hankoSignature,
-        );
-        attachedCount++;
+  const signJTx = (target: { hankoSignature?: HankoString }, hash: string, type: HankoWitnessEntry['type']): void => {
+    target.hankoSignature = requireDraftWitness(hankoWitness, hash, type, entityHeight, target.hankoSignature);
+    attachedCount++;
+  };
+  for (const jTx of jOutputs.flatMap(jInput => jInput.jTxs)) {
+    if (jTx.type === 'batch' && jTx.data?.batchHash) {
+      signJTx(jTx.data, jTx.data.batchHash, 'jBatch');
+    } else if (
+      jTx.type === 'entityRegistryTransfer' ||
+      jTx.type === 'entityRegistryReleaseControlShares' ||
+      jTx.type === 'entityRegistryCancelAction'
+    ) {
+      signJTx(jTx.data, jTx.data.intent.actionHash, 'entityRegistryAction');
+    } else if (jTx.type === 'entityRegistryProposeControlBoard') {
+      const ownVote = jTx.data.supporterVotes.find(vote => vote.entityId === jTx.entityId);
+      if (!ownVote || ownVote.hankoSignature) {
+        throw new Error(`CONTROL_BOARD_PROPOSAL_OWN_VOTE_INVALID:${jTx.entityId}`);
       }
-      if (
-        jTx.type === 'entityRegistryTransfer' ||
-        jTx.type === 'entityRegistryReleaseControlShares' ||
-        jTx.type === 'entityRegistryCancelAction'
-      ) {
-        jTx.data.hankoSignature = requireDraftWitness(
-          hankoWitness,
-          jTx.data.intent.actionHash,
-          'entityRegistryAction',
-          entityHeight,
-          jTx.data.hankoSignature,
-        );
-        attachedCount++;
-      }
-      if (jTx.type === 'entityRegistryProposeControlBoard') {
-        const ownVote = jTx.data.supporterVotes.find(
-          (vote) => vote.entityId === jTx.entityId,
-        );
-        if (!ownVote || ownVote.hankoSignature) {
-          throw new Error(`CONTROL_BOARD_PROPOSAL_OWN_VOTE_INVALID:${jTx.entityId}`);
-        }
-        ownVote.hankoSignature = requireDraftWitness(
-          hankoWitness,
-          jTx.data.proposalHash,
-          'entityRegistryAction',
-          entityHeight,
-          ownVote.hankoSignature,
-        );
-        attachedCount++;
-      }
+      signJTx(ownVote, jTx.data.proposalHash, 'entityRegistryAction');
     }
   }
 
@@ -414,25 +338,8 @@ export const attachHankoWitnessesToState = (
     attached += attachSettlementAccountMempoolHankos(account, hankoWitness, entityHeight);
     // Attach the reusable ACK cache first. A bundled pending ack_frame is newer
     // and must leave currentFrameHanko on its proposal, not on the old ACK.
-    if (account.lastOutboundAckFrame) {
-      attached += attachAccountInputHankos(
-        account.lastOutboundAckFrame.response,
-        state,
-        hankoWitness,
-        entityHeight,
-        true,
-        account,
-      );
-    }
-    if (account.pendingAccountInput) {
-      attached += attachAccountInputHankos(
-        account.pendingAccountInput,
-        state,
-        hankoWitness,
-        entityHeight,
-        true,
-        account,
-      );
+    for (const input of [account.lastOutboundAckFrame?.response, account.pendingAccountInput]) {
+      if (input) attached += attachAccountInputHankos(input, state, hankoWitness, entityHeight, account);
     }
     // Settlement witnesses are attached only into an exact AccountTx `hanko`
     // above. Mutating the workspace directly here would bypass bilateral
@@ -442,52 +349,43 @@ export const attachHankoWitnessesToState = (
   return attached;
 };
 
-const addAccountHankoRequirement = (
-  requirements: Map<string, AccountHankoWitnessRequirement['type']>,
-  hash: string | undefined,
-  type: AccountHankoWitnessRequirement['type'],
-): void => {
-  if (!hash) return;
-  const existing = requirements.get(hash);
-  if (existing !== undefined && existing !== type) {
-    throw new Error(`ACCOUNT_HANKO_WITNESS_TYPE_CONFLICT:${hash}:${existing}:${type}`);
-  }
-  requirements.set(hash, type);
-};
-
-const addAccountInputWitnessRequirements = (
-  requirements: Map<string, AccountHankoWitnessRequirement['type']>,
-  input: AccountInput,
-): void => {
-  const boardHankoRefresh = accountInputBoardHankoRefresh(input);
+export const accountInputHankos = (input: AccountInput): AccountHankoSlot[] => {
+  const refresh = accountInputBoardHankoRefresh(input);
   const ack = accountInputAck(input);
   const proposal = accountInputProposal(input);
-  addAccountHankoRequirement(requirements, boardHankoRefresh?.frameHash, 'accountFrame');
-  addAccountHankoRequirement(requirements, ack?.frameHash, 'accountFrame');
-  addAccountHankoRequirement(requirements, proposal?.frame.stateHash, 'accountFrame');
-  for (const dispute of [
-    boardHankoRefresh?.disputeHanko,
-    ack?.disputeHanko,
-    proposal?.disputeHanko,
-    accountInputDisputeHanko(input),
-  ]) addAccountHankoRequirement(requirements, dispute?.hash, 'dispute');
+  return [
+    ...[refresh, ack].flatMap((part): AccountHankoSlot[] =>
+      part ? [{ hash: part.frameHash, type: 'accountFrame', hanko: part.frameHanko }] : []),
+    ...(proposal
+      ? [{ hash: proposal.frame.stateHash, type: 'accountFrame', hanko: proposal.frameHanko } as const]
+      : []),
+    ...[ack?.disputeHanko, proposal?.disputeHanko, accountInputDisputeHanko(input)].flatMap((part): AccountHankoSlot[] =>
+      part ? [{ hash: part.hash, type: 'dispute', hanko: part.hanko }] : []),
+  ];
 };
+
+export const settlementTxHankos = (txs: readonly AccountTx[]): AccountHankoSlot[] =>
+  txs.filter(isSettlementHankoTx).flatMap(({ data }): AccountHankoSlot[] => [
+    { hash: data.postProof.disputeHash, type: 'dispute', hanko: data.postProof.hanko },
+    ...(data.settlementHash === undefined
+      ? []
+      : [{ hash: data.settlementHash, type: 'settlement', hanko: data.settlementHanko } as const]),
+  ]);
 
 /** Exact post-commit witnesses referenced by one resident Account envelope. */
 export const accountHankoWitnessRequirements = (
   account: AccountReplica,
 ): readonly AccountHankoWitnessRequirement[] => {
   const requirements = new Map<string, AccountHankoWitnessRequirement['type']>();
-  if (account.lastOutboundAckFrame) {
-    addAccountInputWitnessRequirements(requirements, account.lastOutboundAckFrame.response);
-  }
-  if (account.pendingAccountInput) {
-    addAccountInputWitnessRequirements(requirements, account.pendingAccountInput);
-  }
-  for (const tx of account.mempool) {
-    if (tx.type !== 'settle_transition' || tx.data.kind !== 'hanko') continue;
-    addAccountHankoRequirement(requirements, tx.data.postProof.disputeHash, 'dispute');
-    addAccountHankoRequirement(requirements, tx.data.settlementHash, 'settlement');
+  const retained = [account.lastOutboundAckFrame?.response, account.pendingAccountInput]
+    .flatMap(input => input ? accountInputHankos(input) : []);
+  for (const { hash, type } of [...retained, ...settlementTxHankos(account.mempool)]) {
+    if (!hash) continue;
+    const existing = requirements.get(hash);
+    if (existing !== undefined && existing !== type) {
+      throw new Error(`ACCOUNT_HANKO_WITNESS_TYPE_CONFLICT:${hash}:${existing}:${type}`);
+    }
+    requirements.set(hash, type);
   }
   return [...requirements].map(([hash, type]) => ({ hash, type }));
 };
@@ -498,33 +396,24 @@ export const buildEntityHashesToSign = (
   frameHash: string,
   collectedHashes: Array<{ hash: string; type: HashType | string; context: string }> = [],
 ): HashToSign[] => {
-  const seenHashes = new Map<string, { type: string; context: string }>([[frameHash, {
-    type: 'entityFrame',
-    context: `entity:${entityId.slice(-4)}:frame:${height}`,
-  }]]);
-  const additionalHashes = collectedHashes
-    .map((hashInfo) => {
-      const seen = seenHashes.get(hashInfo.hash);
-      if (seen) {
-        throw new Error(
-          `SECONDARY_HASH_DUPLICATE:hash=${hashInfo.hash}:first=${seen.type}:${seen.context}:` +
-          `duplicate=${hashInfo.type}:${hashInfo.context}`,
-        );
-      }
-      seenHashes.set(hashInfo.hash, { type: hashInfo.type, context: hashInfo.context });
-      return hashInfo;
-    })
-    .map((hashInfo) => ({
-      hash: hashInfo.hash,
-      type: hashInfo.type as HashType,
-      context: hashInfo.context,
-    }))
-    .sort((a, b) => compareCanonicalText(a.hash, b.hash));
-  return [{
+  const frameEntry: HashToSign = {
     hash: frameHash,
     type: 'entityFrame',
     context: `entity:${entityId.slice(-4)}:frame:${height}`,
-  }, ...additionalHashes];
+  };
+  const seen = new Map<string, HashToSign>([[frameHash, frameEntry]]);
+  const additionalHashes = collectedHashes.map(({ hash, type, context }) => {
+    const first = seen.get(hash);
+    if (first) {
+      throw new Error(
+        `SECONDARY_HASH_DUPLICATE:hash=${hash}:first=${first.type}:${first.context}:duplicate=${type}:${context}`,
+      );
+    }
+    const entry: HashToSign = { hash, type: type as HashType, context };
+    seen.set(hash, entry);
+    return entry;
+  });
+  return [frameEntry, ...additionalHashes.sort((a, b) => compareCanonicalText(a.hash, b.hash))];
 };
 
 export const getEntityHashManifestMismatch = (
@@ -543,4 +432,20 @@ export const getEntityHashManifestMismatch = (
     }
   }
   return null;
+};
+
+/** Compare a received manifest with the one derived here, and report a difference as the fault of its proposer. */
+export const isEntityHashManifestRejected = (
+  expected: readonly HashToSign[],
+  frame: EntityFrame,
+  label: 'Secondary' | 'Commit secondary',
+): boolean => {
+  const mismatch = getEntityHashManifestMismatch(expected, frame.hashesToSign);
+  if (!mismatch) return false;
+  logError('FRAME_CONSENSUS', `❌ BYZANTINE: ${label} hash manifest mismatch: ${mismatch}`, {
+    frame: frame.hash,
+    expected,
+    received: frame.hashesToSign ?? null,
+  });
+  return true;
 };

@@ -4,27 +4,29 @@ import { TypeSafetyViolationError, validateObject } from '../../protocol/boundar
 import { INT512_MAX, INT512_MIN, UINT256_MAX } from '../../protocol/boundary/integer-ranges';
 import { TOKENS } from '../../config/constants';
 
-const BIGINT_FIELDS = [
-  'collateral',
-  'ondelta',
-  'offdelta',
-  'leftCreditLimit',
-  'rightCreditLimit',
-  'leftAllowance',
-  'rightAllowance',
-  'leftHold',
-  'rightHold',
-] as const;
+const UNSIGNED = [0n, UINT256_MAX] as const;
+const SIGNED = [INT512_MIN, INT512_MAX] as const;
+const DELTA_RANGES = {
+  collateral: UNSIGNED,
+  ondelta: SIGNED,
+  offdelta: SIGNED,
+  leftCreditLimit: UNSIGNED,
+  rightCreditLimit: UNSIGNED,
+  leftAllowance: UNSIGNED,
+  rightAllowance: UNSIGNED,
+  leftHold: UNSIGNED,
+  rightHold: UNSIGNED,
+} as const satisfies Readonly<Record<Exclude<keyof Delta, 'tokenId'>, readonly [min: bigint, max: bigint]>>;
 
-const UNSIGNED_FIELDS = [
-  'collateral',
-  'leftCreditLimit',
-  'rightCreditLimit',
-  'leftAllowance',
-  'rightAllowance',
-  'leftHold',
-  'rightHold',
-] as const;
+// No numeric-string coercion: every decoder hands over real bigints, and
+// converting here rewrote the caller's (possibly committed) Delta in place.
+const amountError = (value: unknown, [min, max]: readonly [bigint, bigint]): string | undefined => {
+  if (value === null || value === undefined) return `cannot be null/undefined, got: ${value}`;
+  if (typeof value !== 'bigint') return `must be BigInt, got: ${typeof value} (${String(value)})`;
+  if (min === 0n && value < 0n) return `must be non-negative, got: ${value}`;
+  if (min === 0n && value > max) return `exceeds maximum ${max}, got: ${value}`;
+  return value < min || value > max ? `must fit int512, got: ${value}` : undefined;
+};
 
 /** Decode one complete financial Delta. Missing capacity fields are corruption. */
 export const validateDelta = (delta: unknown, source = 'unknown'): Delta => {
@@ -34,30 +36,9 @@ export const validateDelta = (delta: unknown, source = 'unknown'): Delta => {
   if (typeof tokenId !== 'number' || !Number.isInteger(tokenId) || tokenId < 0 || tokenId > TOKENS.MAX_TOKEN_ID) {
     errors.push(`tokenId must be integer in [0, ${TOKENS.MAX_TOKEN_ID}], got: ${String(tokenId)}`);
   }
-  for (const field of BIGINT_FIELDS) {
-    const fieldValue = value[field];
-    if (fieldValue === null || fieldValue === undefined) {
-      errors.push(`${field} cannot be null/undefined, got: ${fieldValue}`);
-      continue;
-    }
-    // No numeric-string coercion: every decoder hands over real bigints, and
-    // converting here rewrote the caller's (possibly committed) Delta in place.
-    if (typeof fieldValue === 'bigint') continue;
-    errors.push(`${field} must be BigInt, got: ${typeof fieldValue} (${fieldValue})`);
-  }
-  for (const field of UNSIGNED_FIELDS) {
-    const fieldValue = value[field];
-    if (typeof fieldValue === 'bigint' && fieldValue < 0n) {
-      errors.push(`${field} must be non-negative, got: ${fieldValue}`);
-    } else if (typeof fieldValue === 'bigint') {
-      if (fieldValue > UINT256_MAX) errors.push(`${field} exceeds maximum ${UINT256_MAX}, got: ${fieldValue}`);
-    }
-  }
-  for (const field of ['ondelta', 'offdelta'] as const) {
-    const fieldValue = value[field];
-    if (typeof fieldValue === 'bigint' && (fieldValue < INT512_MIN || fieldValue > INT512_MAX)) {
-      errors.push(`${field} must fit int512, got: ${fieldValue}`);
-    }
+  for (const [field, range] of Object.entries(DELTA_RANGES)) {
+    const error = amountError(value[field], range);
+    if (error) errors.push(`${field} ${error}`);
   }
   if (errors.length > 0) {
     throw new Error(`Delta validation failed from ${source}:\n${errors.join('\n')}`);

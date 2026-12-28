@@ -1105,16 +1105,10 @@ describe('audit fail-fast regressions', () => {
       env,
     );
 
-    await expect(
-      applyJEvent(
-        state,
-        {
+    await expect((async () => applyJEvent(createEntityFrameCandidateState(state), {
           ...validRange,
           from: 'not-a-validator',
-        },
-        env,
-      ),
-    ).rejects.toThrow('J_RANGE_NOT_ACTIVE_PROPOSER');
+        }, env, { candidateEffects: [] }))()).rejects.toThrow('J_RANGE_NOT_ACTIVE_PROPOSER');
   });
 
   test('single-validator j_event observations must still be signed by the claimed signer', async () => {
@@ -1145,7 +1139,7 @@ describe('audit fail-fast regressions', () => {
     });
 
     const unsignedSignature = buildJEventRangeData(state, { ...common, ...signed }, env);
-    await expect(applyJEvent(state, { ...unsignedSignature, signature: '' }, env)).rejects.toThrow(
+    await expect((async () => applyJEvent(createEntityFrameCandidateState(state), { ...unsignedSignature, signature: '' }, env, { candidateEffects: [] }))()).rejects.toThrow(
       'invalid proposer signature',
     );
 
@@ -1481,18 +1475,10 @@ describe('audit fail-fast regressions', () => {
       status: 'resting' as const,
     };
 
-    applyCommittedCrossJurisdictionAccountTxFollowup(
-      sourceHubState,
-      sourceUser,
-      {
+    applyCommittedCrossJurisdictionAccountTxFollowup(sourceHubState, sourceUser, {
         type: 'cross_pull_lock',
         data: { leg: 'source', route: committedRoute },
-      },
-      outputs,
-      env.state.timestamp,
-      swapOffersCreated,
-      [],
-    );
+      }, env.state.timestamp, { outputs: outputs, swapOffersCreated: swapOffersCreated, accountTxs: [], candidateEffects: [] } as never);
 
     const sourceRoute = sourceHubState.crossJurisdictionSwaps.get(route.orderId);
     expect(sourceRoute?.status).toBe('resting');
@@ -1683,7 +1669,7 @@ describe('audit fail-fast regressions', () => {
     } satisfies CrossJurisdictionSwapRoute;
     const targetHubState = makeEntityState(targetHub);
     targetHubState.crossJurisdictionSwaps = new Map([[route.orderId, route]]);
-    const admitted = handleAdmitCrossJurisdictionBookOrderEntityTx(targetHubState, {
+    const admitted = handleAdmitCrossJurisdictionBookOrderEntityTx(createEntityFrameCandidateState(targetHubState), {
       type: 'admitCrossJurisdictionBookOrder', data: { orderId: route.orderId },
     });
     expect(admitted.swapOffersCreated).toHaveLength(1);

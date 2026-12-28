@@ -1,5 +1,6 @@
 import { buildQuorumHanko } from '../../../hanko/signing';
 import { logError, shortHash, shortId } from '../../../support/logger';
+import { normalizeEntityRef } from '../../../support/boundary-guards';
 import { removeCommittedTxsFromMempool } from '../../../protocol/state/tx-multiset';
 import type { EntityFrame, EntityCandidate, EntityReplica } from '../../types';
 import type { HankoString } from '../../../types/hanko';
@@ -9,13 +10,10 @@ import {
   verifyHashPrecommitSignatures,
 } from '../leader/certificates';
 import { entityLog } from '../entity-log';
-import {
-  emitCommittedEntitySizeLog,
-  prepareCommittedEntitySizeLog,
-} from '../state-quota';
+import { logCommittedEntitySize } from '../state-quota';
 import {
   pruneReplicaFinalizedJHistory,
-  runLocalPostCommitHooks,
+  advanceLocalJPrefixRoundAfterCommit,
   seedReplicaJHistoryFromCommittedAnchor,
 } from '../j-prefix/prefix-round';
 import { materializeSeatOutputs } from '../output/publication';
@@ -26,14 +24,15 @@ import {
 import { requireCertifiedEntityFrameAfterQuorum } from '../frame/phase-views';
 import {
   attachHankoWitnessToOutputs,
-  getEntityHashManifestMismatch,
+  isEntityHashManifestRejected,
   isWitnessHashType,
   pruneHankoWitnessToReachableState,
   attachHankoWitnessesToState,
 } from '../input/hanko-witness';
 import { touchedAccountIdsForHankoAttachment } from '../account/touched-accounts';
+import { dropOpenRound } from '../authority/board-activation';
 import { getOtherHolders, mayReceive } from '../authority/board-seats';
-import { replayCommitFrame } from './catch-up';
+import { replayReceivedFrame } from '../frame/replay';
 import {
   commitEntityConsensusInput,
   rejectEntityConsensusInput,
@@ -41,28 +40,23 @@ import {
   type ApplyEntityInputResult,
 } from '../input/types';
 import { dropNonLeaderScheduledWakes, isEntityActiveLeader } from '../leader';
-import { cloneEntityBftQC } from '../leader/bft-votes';
+import { cloneEntityBftQC, effectiveProposalPrepareSigner } from '../leader/bft-votes';
 
-type HankoBuildResult =
-  | { accepted: true; hankos: HankoString[] }
-  | { accepted: false; result: ApplyEntityInputResult };
-
+/** One Hanko for each hash of the manifest, or null when the manifest or a signature is not that of this frame. */
 const buildCommitHankos = async (
   context: ApplyEntityInputContext,
   frame: EntityFrame,
   execution: EntityCandidate,
   signaturesBySigner: Map<string, string[]>,
-  localProposal: boolean,
-  localCommitHankos?: readonly HankoString[],
-): Promise<HankoBuildResult> => {
+  localCommitHankos: readonly HankoString[] | undefined,
+): Promise<readonly HankoString[] | null> => {
   const { env, workingReplica } = context;
   const hashes = execution.hashesToSign;
   // The single-signer proposer built every exact secondary Hanko once while
   // certification. Keep that full list on the local stack only: the certified frame
   // persists just its own Hanko after Account/output witnesses are attached.
-  if (localProposal) {
+  if (localCommitHankos) {
     if (
-      !localCommitHankos ||
       localCommitHankos.length !== hashes.length ||
       localCommitHankos.some(hanko => typeof hanko !== 'string' || hanko.length === 0) ||
       frame.hankos?.length !== 1 ||
@@ -70,45 +64,20 @@ const buildCommitHankos = async (
     ) {
       throw new Error(
         `LOCAL_ENTITY_COMMIT_HANKO_MANIFEST_MISMATCH:${frame.height}:${frame.hash}:` +
-        `${localCommitHankos?.length ?? 0}:${hashes.length}`,
+        `${localCommitHankos.length}:${hashes.length}`,
       );
     }
-    return { accepted: true, hankos: [...localCommitHankos] };
+    return localCommitHankos;
   }
-  const manifestMismatch = getEntityHashManifestMismatch(
-    hashes,
-    frame.hashesToSign,
-  );
-  if (manifestMismatch) {
-    logError(
-      'FRAME_CONSENSUS',
-      `❌ BYZANTINE: Commit secondary hash manifest mismatch: ${manifestMismatch}`,
-      {
-        frame: frame.hash,
-        expected: hashes,
-        received: frame.hashesToSign ?? null,
-      },
-    );
-    return { accepted: false, result: rejectEntityConsensusInput(context) };
-  }
+  if (isEntityHashManifestRejected(hashes, frame, 'Commit secondary')) return null;
   for (const [signerId, signatures] of signaturesBySigner) {
-    if (
-      verifyHashPrecommitSignatures(
-        env,
-        signerId,
-        hashes,
-        signatures,
-        'COMMIT_REJECTED',
-      )
-    ) {
-      continue;
-    }
+    if (verifyHashPrecommitSignatures(env, signerId, hashes, signatures, 'COMMIT_REJECTED')) continue;
     logError(
       'FRAME_CONSENSUS',
       `❌ BYZANTINE: Invalid hash signature bundle from ${signerId}`,
       { frame: frame.hash },
     );
-    return { accepted: false, result: rejectEntityConsensusInput(context) };
+    return null;
   }
   const hankos: HankoString[] = [];
   for (let index = 0; index < hashes.length; index += 1) {
@@ -135,14 +104,14 @@ const buildCommitHankos = async (
     count: signaturesBySigner.size,
     frame: shortHash(frame.hash),
   });
-  return { accepted: true, hankos };
+  return hankos;
 };
 
 const attachCommitProofsAndOutputs = async (
   context: ApplyEntityInputContext,
   frame: EntityFrame,
   execution: EntityCandidate,
-  hankos: HankoString[],
+  hankos: readonly HankoString[],
 ): Promise<void> => {
   const { env, entityOutbox, jOutbox, workingReplica } = context;
   const hankoWitness = workingReplica.hankoWitness ?? new Map();
@@ -178,13 +147,7 @@ const attachCommitProofsAndOutputs = async (
   const accountHankos = new Map<string, AccountAuthorityCommittedHanko>();
   for (const [hash, witness] of workingReplica.hankoWitness) {
     if (witness.type !== 'accountFrame' && witness.type !== 'dispute' && witness.type !== 'settlement') continue;
-    accountHankos.set(hash, {
-      hash,
-      hanko: witness.hanko,
-      type: witness.type,
-      entityHeight: witness.entityHeight,
-      createdAt: witness.createdAt,
-    });
+    accountHankos.set(hash, { ...witness, hash, type: witness.type });
   }
   await env.accountAuthorityEntityStage?.installCommittedAccountHankos({
     ownerEntityId: execution.state.entityId,
@@ -197,12 +160,8 @@ const attachCommitProofsAndOutputs = async (
     execution.state,
     workingReplica.hankoWitness,
   );
-  const emitterId =
-    frame.leader.relayCertificate?.preparedFrameHash === frame.hash
-      ? frame.leader.relayCertificate.nextLeaderId
-      : frame.leader.proposerSignerId;
-  const isEmitter =
-    emitterId.toLowerCase() === workingReplica.signerId.toLowerCase();
+  const emitterId = effectiveProposalPrepareSigner(frame);
+  const isEmitter = emitterId === normalizeEntityRef(workingReplica.signerId);
   entityOutbox.push(...materializeSeatOutputs(execution.outputs, execution.state, workingReplica.signerId, emitterId));
   if (isEmitter) jOutbox.push(...execution.jOutputs);
 };
@@ -211,7 +170,7 @@ const installCommittedState = (
   context: ApplyEntityInputContext,
   frame: EntityFrame,
   execution: EntityCandidate,
-  hankos: HankoString[],
+  hankos: readonly HankoString[],
 ): void => {
   const { env, workingReplica, candidateEffects, storageChanges } = context;
   const previousState = workingReplica.state;
@@ -223,17 +182,12 @@ const installCommittedState = (
   execution.state.prevFrameHash = frame.hash;
   // Keep the sealed overlay object. Do not spread-clone EntityState on commit.
   const committedState = execution.state;
-  const entitySizeLog = prepareCommittedEntitySizeLog(
-    env,
-    previousState,
-    committedState,
-  );
+  logCommittedEntitySize(env, previousState, committedState);
   workingReplica.state = committedState;
   storageChanges.push(
     ...execution.storageChanges,
     { family: 'entity', entityId: committedState.entityId },
   );
-  emitCommittedEntitySizeLog(entitySizeLog);
   const entityFrameHanko = hankos[0];
   if (!entityFrameHanko) {
     throw new Error(`ENTITY_FRAME_COMMIT_HANKO_MISSING:${frame.height}:${frame.hash}`);
@@ -269,16 +223,10 @@ export const clearCommittedRoundEnvelope = (
   workingReplica: EntityReplica,
   frame: EntityFrame,
 ): void => {
-  delete workingReplica.proposal;
-  delete workingReplica.lockedFrame;
-  delete workingReplica.bftRound;
-  delete workingReplica.lockedQC;
-  delete workingReplica.pendingPrepareQC;
-  delete workingReplica.commitQC;
+  dropOpenRound(workingReplica);
   if (workingReplica.bftVotedViews && workingReplica.state.height >= workingReplica.bftVotedViews.height) {
     delete workingReplica.bftVotedViews;
   }
-  delete workingReplica.candidate;
   if (frame.leader.relayCertificate?.preparedFrameHash === frame.hash) {
     workingReplica.pendingLeaderCertificate = structuredClone(
       frame.leader.relayCertificate,
@@ -302,42 +250,37 @@ export const finalizeCommitNotification = async (
   signaturesBySigner: Map<string, string[]>,
   options: {
     broadcastCommit?: boolean;
-    /** Frame built by this replica in this same input (single-signer board = own quorum). */
-    localProposal?: boolean;
-    /** Full single-signer proof list owned only by the current call stack. */
+    /**
+     * Full proof list of the frame that this replica built in this same input (single-signer board = own quorum).
+     * Only the current call stack owns it.
+     */
     localCommitHankos?: readonly HankoString[];
   } = {},
 ): Promise<ApplyEntityInputResult> => {
   const { env, entityOutbox, workingReplica } = context;
-  const proof = await buildCommitHankos(
-    context,
-    frame,
-    execution,
-    signaturesBySigner,
-    options.localProposal === true,
-    options.localCommitHankos,
-  );
-  if (!proof.accepted) return proof.result;
+  const { localCommitHankos } = options;
+  const hankos = await buildCommitHankos(context, frame, execution, signaturesBySigner, localCommitHankos);
+  if (!hankos) return rejectEntityConsensusInput(context);
   let committedExecution = execution;
   const stage = env.accountAuthorityEntityStage;
   const expectedAccountsRoot = execution.state.accounts.rootHash();
   if (stage?.hasMatchingAccountsRoot && !(await stage.hasMatchingAccountsRoot(expectedAccountsRoot))) {
-    const resolved = await replayCommitFrame(context, frame, { skipJRangeCheck: true });
-    if (resolved.kind === 'result') return resolved.result;
-    const replayedAccountsRoot = resolved.execution.state.accounts.rootHash();
+    const replayed = await replayReceivedFrame(context, frame, 'COMMIT');
+    if ('result' in replayed) return replayed.result;
+    const replayedAccountsRoot = replayed.candidate.state.accounts.rootHash();
     if (replayedAccountsRoot !== expectedAccountsRoot) {
       throw new Error(
         `ENTITY_COMMIT_WORKER_REPLAY_ROOT_MISMATCH:${expectedAccountsRoot}:${replayedAccountsRoot}`,
       );
     }
-    committedExecution = resolved.execution;
+    committedExecution = replayed.candidate;
   }
-  await attachCommitProofsAndOutputs(context, frame, committedExecution, proof.hankos);
-  installCommittedState(context, frame, committedExecution, proof.hankos);
+  await attachCommitProofsAndOutputs(context, frame, committedExecution, hankos);
+  installCommittedState(context, frame, committedExecution, hankos);
   // Runtime persists the exact proposer-observed context committed by this
   // frame. A validator must never reconstruct it from its own live gossip.
   // Our own frame's context is already exclusively ours; no clone.
-  context.entityContext = options.localProposal ? frame.entityContext : structuredClone(frame.entityContext);
+  context.entityContext = localCommitHankos ? frame.entityContext : structuredClone(frame.entityContext);
   if (options.broadcastCommit) {
     if (workingReplica.commitQC && workingReplica.commitQC.frameHash.toLowerCase() === frame.hash.toLowerCase()) {
       frame.commitQC = cloneEntityBftQC(workingReplica.commitQC);
@@ -358,7 +301,7 @@ export const finalizeCommitNotification = async (
   clearCommittedRoundEnvelope(workingReplica, frame);
   workingReplica.lastConsensusProgressAt = env.state.timestamp;
   workingReplica.isProposer = isEntityActiveLeader(workingReplica);
-  await runLocalPostCommitHooks(env, workingReplica, entityOutbox);
+  advanceLocalJPrefixRoundAfterCommit(env, workingReplica, entityOutbox);
   entityLog.debug('commit.applied', {
     height: workingReplica.state.height,
     frame: shortHash(frame.hash),

@@ -1,9 +1,9 @@
-import type { AccountFrame, AccountInput, AccountReplica } from '../../types/account';
 import { cloneIsolatedAccountFrame } from '../../protocol/state/account-input-clone';
-import { accountInputProposal } from './flush';
 import { AccountInputEvidenceError, type AccountInputRejectionCode } from '../input/input-rejection';
 import type { AccountTxRejection } from '../tx/apply-types';
+import type { AccountInputSession, IncomingAccountFrame } from './incoming/session';
 import type {
+  AccountFailedIntents,
   HandleAccountInputApplied,
   HandleAccountInputDispute,
   HandleAccountInputRejected,
@@ -19,6 +19,21 @@ import type {
 export const accountInputApplied = (
   payload: Omit<HandleAccountInputApplied, 'ok'>,
 ): HandleAccountInputApplied => ({ ok: true, ...payload });
+
+export const noFailedIntents = (): AccountFailedIntents => ({
+  failedDirectPayments: [],
+  failedHtlcLocks: [],
+  failedLendingDisbursements: [],
+  refusedTransactions: [],
+  endedOpenings: [],
+});
+
+/** An empty list is absent from a result, never sent as an empty one. */
+export const nonEmptyLists = <T extends Readonly<Record<string, readonly unknown[]>>>(lists: T): Partial<T> => {
+  const present: Partial<T> = {};
+  for (const key in lists) if (lists[key]?.length) present[key] = lists[key];
+  return present;
+};
 
 const accountInputRejected = (
   rejection: HandleAccountInputRejection,
@@ -64,20 +79,17 @@ export const accountInputValidationRejected = (
  * tx; any other answer would let that stranger halt the Runtime.
  */
 export const disputeIncomingFrame = (
-  account: AccountReplica,
-  input: AccountInput,
-  receivedFrame: AccountFrame,
+  { account, events }: AccountInputSession,
+  { frame, frameHanko }: IncomingAccountFrame,
   reason: string,
-  evidenceSecrets: AccountInputDisputeRequired['evidenceSecrets'],
-  events: string[],
-): HandleAccountInputRejected | HandleAccountInputDispute => {
-  if (account.currentHeight === 0) return rejectAccountInput('ACCOUNT_INPUT_FRAME_GENESIS_INVALID', reason, events);
-  const frameHanko = accountInputProposal(input)?.frameHanko;
+  evidenceSecrets: AccountInputDisputeRequired['evidenceSecrets'] = [],
+): HandleAccountInputDispute => {
+  if (account.currentHeight === 0) throw new AccountInputEvidenceError('ACCOUNT_INPUT_FRAME_GENESIS_INVALID', reason);
   if (!frameHanko) throw new Error('INBOUND_ACCOUNT_FRAME_HANKO_MISSING_AFTER_VALIDATION');
   return {
     ok: false,
     disposition: 'dispute',
-    disputeRequired: { reason, evidenceSecrets, signedFrame: { frame: cloneIsolatedAccountFrame(receivedFrame), frameHanko } },
+    disputeRequired: { reason, evidenceSecrets, signedFrame: { frame: cloneIsolatedAccountFrame(frame), frameHanko } },
     events,
   };
 };
@@ -92,7 +104,7 @@ export const proposeAccountFrameIdle = (
 
 export const proposeAccountFrameRejected = (
   message: string,
-  events: string[],
+  events: string[] = [],
 ): ProposeAccountFrameRejected => ({
   ok: false,
   rejection: { message },

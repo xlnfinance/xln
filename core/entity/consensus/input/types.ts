@@ -61,13 +61,6 @@ export type ApplyEntityInputContext = {
   frameHash: string;
   /** False while Runtime stages one touched-only Entity candidate. */
   promoteCandidateState: boolean;
-  /**
-   * Trusted same-Runtime cross-J cascades are separate Entity frames created
-   * after the persisted external input commits. They must materialize their
-   * own height/parent-bound context during replay instead of reusing the
-   * external input's context stored under the same local replica key.
-   */
-  usePersistedReplayContext: boolean;
   canonicalAppliedInput?: EntityInput;
   entityContext?: EntityInfraContext;
   fullStateCodec?: FullStateCodec;
@@ -93,41 +86,28 @@ export const commitEntityConsensusInput = (
   ...(context.fullStateInstalled ? { fullStateInstalled: context.fullStateInstalled } : {}),
 });
 
-export const noopEntityConsensusInput = (
-  context: ApplyEntityInputContext,
-  reason: string,
-): ApplyEntityInputResult => ({
-  outcome: { kind: 'noop', reason },
-  newState: context.workingReplica.state,
+/** Nothing leaves this replica and nothing is stored. */
+export const effectFreeResult = (workingReplica: EntityReplica, outcome: EntityInputOutcome): ApplyEntityInputResult => ({
+  outcome,
+  newState: workingReplica.state,
   outputs: [],
   jOutputs: [],
-  workingReplica: context.workingReplica,
+  workingReplica,
   candidateEffects: [],
   storageChanges: [],
 });
+
+export const noopEntityConsensusInput = (
+  { workingReplica }: ApplyEntityInputContext,
+  reason: string,
+): ApplyEntityInputResult => effectFreeResult(workingReplica, { kind: 'noop', reason });
 
 export const deferEntityConsensusInput = (
-  context: ApplyEntityInputContext,
+  { workingReplica }: ApplyEntityInputContext,
   reason: string,
-): ApplyEntityInputResult => ({
-  outcome: { kind: 'deferred', reason },
-  newState: context.workingReplica.state,
-  outputs: [],
-  jOutputs: [],
-  workingReplica: context.workingReplica,
-  candidateEffects: [],
-  storageChanges: [],
-});
+): ApplyEntityInputResult => effectFreeResult(workingReplica, { kind: 'deferred', reason });
 
 export const rejectEntityConsensusInput = (
-  context: ApplyEntityInputContext,
+  { workingReplica }: ApplyEntityInputContext,
   code = 'ENTITY_CONSENSUS_REJECTED',
-): ApplyEntityInputResult => ({
-  outcome: { kind: 'rejected', code },
-  newState: context.workingReplica.state,
-  outputs: [],
-  jOutputs: [],
-  workingReplica: context.workingReplica,
-  candidateEffects: [],
-  storageChanges: [],
-});
+): ApplyEntityInputResult => effectFreeResult(workingReplica, { kind: 'rejected', code });

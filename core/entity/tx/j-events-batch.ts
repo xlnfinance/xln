@@ -6,6 +6,7 @@ import {
   initJBatch,
   hasJBatchWork,
   restoreMinedBatch,
+  type JBatchState,
 } from '../../jurisdiction/machine/batch';
 import { addMessage } from '../frame-events';
 import { createStructuredLogger } from '../../support/logger';
@@ -20,21 +21,18 @@ const normalizeBatchHash = (value: unknown, label: string): string => {
   return normalized;
 };
 
-const syncEntityNonce = (state: EntityState, nonce: number): void => {
-  if (!state.jBatchState) return;
-  const currentNonce = Number(state.jBatchState.entityNonce || 0);
-  const eventNonceNum = Number(nonce || 0);
-  state.jBatchState.entityNonce = eventNonceNum > currentNonce ? eventNonceNum : currentNonce;
+const syncEntityNonce = (batchState: JBatchState, nonce: number): void => {
+  batchState.entityNonce = Math.max(nonce, Number(batchState.entityNonce || 0));
 };
 
 const handleNonPendingBatch = (
   state: EntityState,
-  batchState: NonNullable<EntityState['jBatchState']>,
-  sentBatch: NonNullable<EntityState['jBatchState']>['sentBatch'],
+  batchState: JBatchState,
+  sentBatch: JBatchState['sentBatch'],
   nonce: number,
   eventBatchHash: string,
 ): void => {
-  syncEntityNonce(state, nonce);
+  syncEntityNonce(batchState, nonce);
   if (!sentBatch || nonce < sentBatch.entityNonce) {
     jEventBatchLog.warn('non_pending_batch_observed', {
       nonce,
@@ -79,37 +77,23 @@ export const queueLocalJBatchBroadcast = (
   return true;
 };
 
-const finalizePendingBatch = (
-  state: EntityState,
-  batchState: NonNullable<EntityState['jBatchState']>,
-  nonce: number,
-  outputs: EntityInput[],
-): void => {
-  delete batchState.sentBatch;
-  batchState.status = hasJBatchWork(batchState) ? 'accumulating' : 'empty';
-  syncEntityNonce(state, nonce);
-  if (batchState.autoBroadcastDraft) queueLocalJBatchBroadcast(state, outputs);
-};
-
 export const adoptMinedBatch = (state: EntityState, event: JurisdictionEvent): void => {
   if (event.type !== 'HankoBatchProcessed' || !state.jBatchState) return;
   if (String(event.data.entityId).toLowerCase() !== state.entityId.toLowerCase()) return;
   restoreMinedBatch(state.jBatchState, normalizeBatchHash(event.data.batchHash, 'BATCH_HASH'), event.data.nonce);
 };
 
-export async function applyHankoBatchProcessedEvent(opts: {
+export const applyHankoBatchProcessedEvent = ({
+  newState,
+  event: { data: { entityId: batchEntityId, batchHash, nonce } },
+  blockNumber,
+  outputs = [],
+}: {
   newState: EntityState;
-  event: JurisdictionEvent;
+  event: Extract<JurisdictionEvent, { type: 'HankoBatchProcessed' }>;
   blockNumber: number;
   outputs?: EntityInput[];
-}): Promise<void> {
-  const { newState, event, blockNumber } = opts;
-  const outputs = opts.outputs ?? [];
-  const { entityId: batchEntityId, batchHash, nonce } = event.data as {
-    entityId: string;
-    batchHash: string;
-    nonce: number;
-  };
+}): void => {
 
   if (String(batchEntityId || '').toLowerCase() !== String(newState.entityId || '').toLowerCase()) {
     return;
@@ -145,11 +129,9 @@ export async function applyHankoBatchProcessedEvent(opts: {
     return;
   }
 
-  finalizePendingBatch(
-    newState,
-    batchState,
-    nonce,
-    outputs,
-  );
+  delete batchState.sentBatch;
+  batchState.status = hasJBatchWork(batchState) ? 'accumulating' : 'empty';
+  syncEntityNonce(batchState, nonce);
+  if (batchState.autoBroadcastDraft) queueLocalJBatchBroadcast(newState, outputs);
   addMessage(newState, `✅ jBatch finalized (nonce ${nonce}) | Block ${blockNumber}`);
-}
+};

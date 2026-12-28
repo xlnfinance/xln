@@ -1,3 +1,4 @@
+import { createBookIntentProgram } from '../../../entity/books/book-intents';
 import { PersistentAccountStateMap } from "../../../account/state/persistent-state-map";
 import { PersistentEntityAccountMap } from "../../../entity/state/persistent-account-map";
 import { computeEntityAccountValueHash } from "../../../entity/consensus/state-root";
@@ -17,7 +18,7 @@ import { encodeBoard, generateLazyEntityId, hashBoard } from '../../../entity/fa
 import { provisionTestEntityEncryptionKey } from '../../helpers/cross-j';
 import { catalogUsdReferenceTokens } from '../../helpers/j-replica';
 import { isLeftEntity } from '../../../entity/id';
-import { applyAccountInputToEntity } from '../../../entity/tx/handlers/account/index';
+import { handleAccountInputEntityTx } from '../../../entity/tx/handlers/account/index';
 import { handleOpenAccountEntityTx } from '../../../entity/tx/handlers/account/lifecycle/open-account';
 import { MAX_PROFILE_ADVERTISED_ACCOUNTS } from '../../../entity/profile/profile-descriptor';
 import { applyAccountSettledJEvent } from '../../../entity/tx/j-events-account-settled';
@@ -163,7 +164,7 @@ test('local opening keeps H0 unsigned and admits tokens after seeding the Accoun
   const env = createEmptyEnv('local-account-genesis');
   env.quietRuntimeLogs = true;
   const policy = { r2cRequestSoftLimit: 20n, hardLimit: 40n, maxAcceptableFee: 1n };
-  const result = await handleOpenAccountEntityTx(makeState(), {
+  const result = await handleOpenAccountEntityTx(createEntityFrameCandidateState(makeState()), {
     type: 'openAccount',
     data: {
       targetEntityId: counterpartyId,
@@ -175,7 +176,7 @@ test('local opening keeps H0 unsigned and admits tokens after seeding the Accoun
       disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
       rebalancePolicy: policy,
     },
-  }, createAccountConsensusContext(env));
+  }, {} as never, { candidateEffects: [], accountConsensusContext: createAccountConsensusContext(env) });
   const account = result.newState.accounts.get(counterpartyId);
   if (!account) throw new Error('TEST_LOCAL_ACCOUNT_MISSING');
   expect(account.currentHeight).toBe(0);
@@ -197,7 +198,7 @@ test('local opening keeps H0 unsigned and admits tokens after seeding the Accoun
 test('an opening takes three exact policy amounts and opens nothing for token 0, as Rust does', async () => {
   const context = createAccountConsensusContext(createEmptyEnv('opening-policy-fields'));
   const amounts = { r2cRequestSoftLimit: 20n, hardLimit: 40n, maxAcceptableFee: 1n };
-  const open = (rebalancePolicy: object, tokenId = 1) => handleOpenAccountEntityTx(makeState(), {
+  const open = (rebalancePolicy: object, tokenId = 1) => handleOpenAccountEntityTx(createEntityFrameCandidateState(makeState()), {
     type: 'openAccount',
     data: {
       targetEntityId: counterpartyId,
@@ -207,7 +208,7 @@ test('an opening takes three exact policy amounts and opens nothing for token 0,
       rebalancePolicy: rebalancePolicy as typeof amounts,
       tokenId,
     },
-  }, context);
+  }, {} as never, { candidateEffects: [], accountConsensusContext: context });
   const account = (await open(amounts, 0)).newState.accounts.get(counterpartyId)!;
   expect([...account.shadow.rebalance.policy.keys()].sort()).toEqual([1, 2, 3]);
   expect(account.mempool.map(tx => tx.data)).toEqual([{ tokenId: 1 }, { tokenId: 3 }, { tokenId: 2 }]);
@@ -225,7 +226,7 @@ test('only advertised Accounts fill the ceiling of the profile, as in Rust', asy
   const open = async (pinPublic: boolean): Promise<boolean> => {
     peers += 1;
     const targetEntityId = `0x${peers.toString(16).padStart(64, '0')}`;
-    state = (await handleOpenAccountEntityTx(state, {
+    state = (await handleOpenAccountEntityTx(createEntityFrameCandidateState(state), {
       type: 'openAccount',
       data: {
         targetEntityId,
@@ -234,7 +235,7 @@ test('only advertised Accounts fill the ceiling of the profile, as in Rust', asy
         disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
         pinPublic,
       },
-    }, context)).newState;
+    }, {} as never, { candidateEffects: [], accountConsensusContext: context })).newState;
     return state.accounts.get(targetEntityId)?.publicPinned === true;
   };
   for (let count = 0; count < MAX_PROFILE_ADVERTISED_ACCOUNTS; count += 1) expect(await open(false)).toBe(false);
@@ -245,7 +246,7 @@ test('only advertised Accounts fill the ceiling of the profile, as in Rust', asy
 test('openAccount rejects identical parties before mutating the candidate', async () => {
   const state = makeState();
   const context = createAccountConsensusContext(createEmptyEnv('reject-self-account'));
-  await expect(handleOpenAccountEntityTx(state, {
+  await expect((async () => handleOpenAccountEntityTx(state, {
     type: 'openAccount',
     data: {
       targetEntityId: state.entityId,
@@ -253,7 +254,7 @@ test('openAccount rejects identical parties before mutating the candidate', asyn
       accountDomain: { chainId: jurisdiction.chainId, depositoryAddress: jurisdiction.depositoryAddress },
       disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
     },
-  }, context, [], true)).rejects.toThrow('ACCOUNT_PARTIES_INVALID');
+  }, {} as never, { candidateEffects: [], accountConsensusContext: context }))()).rejects.toThrow('ACCOUNT_PARTIES_INVALID');
   expect(state.accounts.size).toBe(0);
 });
 
@@ -273,7 +274,7 @@ test('ordinary openAccount cannot replace a permanently disputed Account', async
     state: { ...makeState(), entityId: counterpartyId },
   } as EntityReplica);
 
-  await expect(handleOpenAccountEntityTx(state, {
+  await expect((async () => handleOpenAccountEntityTx(createEntityFrameCandidateState(state), {
     type: 'openAccount',
     data: {
       targetEntityId: counterpartyId,
@@ -284,7 +285,7 @@ test('ordinary openAccount cannot replace a permanently disputed Account', async
       },
       disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
     },
-  }, createAccountConsensusContext(env))).rejects.toThrow('OPEN_ACCOUNT_ALREADY_EXISTS');
+  }, {} as never, { candidateEffects: [], accountConsensusContext: createAccountConsensusContext(env) }))()).rejects.toThrow('OPEN_ACCOUNT_ALREADY_EXISTS');
   expect(state.accounts.get(counterpartyId)).toBe(finalized);
   expect(finalized.status).toBe('disputed');
 });
@@ -319,9 +320,7 @@ test('settlements update Entity reserve without filling a permanently closed Acc
       },
     };
     applyAccountSettledJEvent({
-      entityState: state,
       newState: state,
-      event,
       env,
       accountConsensusContext: createAccountConsensusContext(env),
       blockNumber: index + 1,
@@ -329,7 +328,9 @@ test('settlements update Entity reserve without filling a permanently closed Acc
       accountTxs,
       outputs: [],
       dirtyAccounts,
-    }, []);
+      candidateEffects: [],
+      ownSentBatchWillAck: false,
+    }, event);
   }
 
   expect(state.reserves.get(1)).toBe(BigInt(LIMITS.ACCOUNT_MEMPOOL_SIZE + 5));
@@ -364,9 +365,7 @@ test('a settlement of a token outside the static catalog queues its claim withou
     },
   };
   applyAccountSettledJEvent({
-    entityState: state,
     newState: state,
-    event,
     env,
     accountConsensusContext: createAccountConsensusContext(env),
     blockNumber: 43,
@@ -374,7 +373,9 @@ test('a settlement of a token outside the static catalog queues its claim withou
     accountTxs,
     outputs: [],
     dirtyAccounts: new Set<string>(),
-  }, []);
+      candidateEffects: [],
+      ownSentBatchWillAck: false,
+    }, event);
   expect(accountTxs.map(entry => entry.tx.type)).toEqual(['j_event_claim']);
   expect(readEntityFrameEvents(state).at(-1)).toEqual({
     type: 'status',
@@ -471,32 +472,17 @@ test('only an accepted signed genesis can reserve an Account slot', async () => 
   const accountConsensusContext = createAccountConsensusContext(env);
   const malformedHankoInput = structuredClone(hankoAttachedProposal);
   malformedHankoInput.proposal.frameHanko = `0x${'55'.repeat(64)}`;
-  await expect(applyAccountInputToEntity(
-    targetState,
-    malformedHankoInput,
-    env,
-    accountConsensusContext,
-  )).rejects.toMatchObject({
+  await expect(handleAccountInputEntityTx(targetState, { type: 'accountInput', data: malformedHankoInput }, env, { accountConsensusContext, bookIntentSlot: createBookIntentProgram().openSlot(), candidateEffects: [], storageChanges: [] })).rejects.toMatchObject({
     name: 'MalformedEntityFrameInputError',
     rejection: expect.stringContaining('ACCOUNT_INPUT_INPUT_REJECTED:ACCOUNT_INPUT_FRAME_HANKO_INVALID'),
   });
   expect(targetState.accounts.size).toBe(0);
 
-  await applyAccountInputToEntity(
-    targetState,
-    invalidInput,
-    env,
-    accountConsensusContext,
-  ).catch(() => undefined);
+  await handleAccountInputEntityTx(targetState, { type: 'accountInput', data: invalidInput }, env, { accountConsensusContext, bookIntentSlot: createBookIntentProgram().openSlot(), candidateEffects: [], storageChanges: [] }).catch(() => undefined);
   expect(targetState.accounts.has(sourceEntityId)).toBe(false);
   expect(targetState.accounts.size).toBe(0);
 
-  await applyAccountInputToEntity(
-    targetState,
-    hankoAttachedProposal,
-    env,
-    accountConsensusContext,
-  );
+  await handleAccountInputEntityTx(targetState, { type: 'accountInput', data: hankoAttachedProposal }, env, { accountConsensusContext, bookIntentSlot: createBookIntentProgram().openSlot(), candidateEffects: [], storageChanges: [] });
   expect(targetState.accounts.get(sourceEntityId)?.currentHeight).toBe(1);
   expect(targetState.accounts.size).toBe(1);
 });
@@ -665,7 +651,6 @@ test('cutover inbound divergence throws AccountFrameRejectionError (reject) inst
   await runAccountAuthorityEntityStage(env, {
     ownerEntityId: state.entityId,
     ownerSignerId: signerId,
-    deferProposal: false,
     occurrence: { kind: 'runtime-input', inputIndex: 0 },
     provider,
   }, async () => {
@@ -682,7 +667,7 @@ test('cutover inbound divergence throws AccountFrameRejectionError (reject) inst
       createInboundAccount: () => { throw new Error('unused'); },
     });
     try {
-      await applyAccountInputToEntity(state, {
+      await handleAccountInputEntityTx(state, { type: 'accountInput', data: {
         kind: 'ack_frame',
         fromEntityId: counterpartyId,
         toEntityId: state.entityId,
@@ -691,7 +676,7 @@ test('cutover inbound divergence throws AccountFrameRejectionError (reject) inst
           depositoryAddress: jurisdiction.depositoryAddress,
         },
         disputeConfig: { leftResponseSeconds: 576, rightResponseSeconds: 576 },
-      }, env, createAccountConsensusContext(env));
+      } }, env, { accountConsensusContext: createAccountConsensusContext(env), bookIntentSlot: createBookIntentProgram().openSlot(), candidateEffects: [], storageChanges: [] });
     } catch (error) {
       caught = error;
     }

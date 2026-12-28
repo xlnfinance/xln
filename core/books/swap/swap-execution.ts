@@ -24,22 +24,17 @@ export function deriveSwapOffdeltaChanges(
   };
 }
 
-interface SwapOfferLike {
-  giveTokenId: number;
-  giveTokenDecimals: number;
-  wantTokenId: number;
-  wantTokenDecimals: number;
-  giveAmount: bigint;
-  maxFee: bigint;
-  minNetReceive: bigint;
-}
-
-export interface NormalizedOrderbookOffer extends SwapOfferLike {
+export interface NormalizedOrderbookOffer {
   offerId: string;
   accountId: string;
   makerIsLeft: boolean;
   fromEntity: string;
   toEntity: string;
+  giveTokenId: number;
+  giveTokenDecimals: number;
+  giveAmount: bigint;
+  wantTokenId: number;
+  wantTokenDecimals: number;
   wantAmount: bigint;
   maxFee: bigint;
   minNetReceive: bigint;
@@ -50,25 +45,10 @@ export interface NormalizedOrderbookOffer extends SwapOfferLike {
   accountOutputVerified?: true;
 }
 
-export interface OrderbookOfferInput {
-  offerId: string;
-  makerIsLeft: boolean;
-  fromEntity: string;
-  toEntity: string;
-  createdHeight?: number | undefined;
-  giveTokenId: number;
-  giveTokenDecimals: number;
-  giveAmount: bigint;
-  wantTokenId: number;
-  wantTokenDecimals: number;
-  wantAmount: bigint;
-  maxFee: bigint;
-  minNetReceive: bigint;
-  priceTicks?: bigint | undefined;
-  timeInForce?: 0 | 1 | 2 | undefined;
-  crossJurisdiction?: CrossJurisdictionSwapRoute | undefined;
-  accountOutputVerified?: true | undefined;
-}
+type DefaultedOfferField = 'createdHeight' | 'priceTicks' | 'timeInForce' | 'crossJurisdiction' | 'accountOutputVerified';
+export type OrderbookOfferInput = Omit<NormalizedOrderbookOffer, 'accountId' | DefaultedOfferField> & {
+  [Field in DefaultedOfferField]?: NormalizedOrderbookOffer[Field] | undefined;
+};
 
 /** Convert an Account-owned committed offer event into the book's one shape. */
 export const normalizeSwapOfferForOrderbook = (
@@ -107,14 +87,10 @@ export const normalizeSwapOfferForOrderbook = (
   };
 };
 
-const compareSwapOffersForOrderbook = <T extends NormalizedOrderbookOffer>(left: T, right: T): number => {
-  if (left.createdHeight !== right.createdHeight) return left.createdHeight - right.createdHeight;
-  const accountOrder = compareCanonicalText(left.accountId, right.accountId);
-  return accountOrder !== 0 ? accountOrder : compareCanonicalText(left.offerId, right.offerId);
-};
-
 export const sortSwapOffersForOrderbook = <T extends NormalizedOrderbookOffer>(offers: readonly T[]): T[] =>
-  [...offers].sort(compareSwapOffersForOrderbook);
+  [...offers].sort((left, right) => left.createdHeight - right.createdHeight
+    || compareCanonicalText(left.accountId, right.accountId)
+    || compareCanonicalText(left.offerId, right.offerId));
 
 const WORKING_ORDERBOOK_OFFER_BRAND: unique symbol = Symbol('WORKING_ORDERBOOK_OFFER_BRAND');
 
@@ -165,61 +141,16 @@ export interface ExactFillRatio {
   denominator: bigint;
 }
 
-const bigintGcd = (left: bigint, right: bigint): bigint => {
-  let a = left < 0n ? -left : left;
-  let b = right < 0n ? -right : right;
-  while (b !== 0n) {
-    const next = a % b;
-    a = b;
-    b = next;
-  }
-  return a === 0n ? 1n : a;
-};
-
-function reduceExactFillRatio(numerator: bigint, denominator: bigint): ExactFillRatio {
-  if (denominator <= 0n) {
-    throw new Error(`EXACT_FILL_RATIO_INVALID_DENOMINATOR:${denominator.toString()}`);
-  }
-  const boundedNumerator = numerator <= 0n ? 0n : numerator >= denominator ? denominator : numerator;
-  if (boundedNumerator === 0n) return { numerator: 0n, denominator: 1n };
-  if (boundedNumerator === denominator) return { numerator: 1n, denominator: 1n };
-  const divisor = bigintGcd(boundedNumerator, denominator);
-  return {
-    numerator: boundedNumerator / divisor,
-    denominator: denominator / divisor,
-  };
+/** The smallest uint16 ratio whose floored share of the denominator still reaches the numerator. */
+export function exactFillRatioToUint16({ numerator, denominator }: ExactFillRatio): number {
+  if (denominator <= 0n) throw new Error(`EXACT_FILL_RATIO_INVALID_DENOMINATOR:${denominator.toString()}`);
+  if (numerator <= 0n) return 0;
+  if (numerator >= denominator) return MAX_SWAP_FILL_RATIO;
+  return Number((numerator * BigInt(MAX_SWAP_FILL_RATIO) + denominator - 1n) / denominator);
 }
 
-export function exactFillRatioToUint16(ratio: ExactFillRatio): number {
-  if (ratio.denominator <= 0n) {
-    throw new Error(`EXACT_FILL_RATIO_INVALID_DENOMINATOR:${ratio.denominator.toString()}`);
-  }
-  if (ratio.numerator <= 0n) return 0;
-  if (ratio.numerator >= ratio.denominator) return MAX_SWAP_FILL_RATIO;
-
-  const max = BigInt(MAX_SWAP_FILL_RATIO);
-  let coarse = Number((ratio.numerator * max + ratio.denominator - 1n) / ratio.denominator);
-  if (coarse < 0) coarse = 0;
-  if (coarse > MAX_SWAP_FILL_RATIO) coarse = MAX_SWAP_FILL_RATIO;
-
-  while (coarse > 0 && (ratio.denominator * BigInt(coarse - 1)) / max >= ratio.numerator) {
-    coarse -= 1;
-  }
-  while (coarse < MAX_SWAP_FILL_RATIO && (ratio.denominator * BigInt(coarse)) / max < ratio.numerator) {
-    coarse += 1;
-  }
-
-  return coarse;
-}
-
-function deriveExactSwapFillRatio(effectiveGive: bigint, filledGive: bigint): ExactFillRatio {
-  if (effectiveGive <= 0n || filledGive <= 0n) return { numerator: 0n, denominator: 1n };
-  return reduceExactFillRatio(filledGive, effectiveGive);
-}
-
-export function deriveCanonicalSwapFillRatio(effectiveGive: bigint, filledGive: bigint): number {
-  return exactFillRatioToUint16(deriveExactSwapFillRatio(effectiveGive, filledGive));
-}
+export const deriveCanonicalSwapFillRatio = (effectiveGive: bigint, filledGive: bigint): number =>
+  effectiveGive <= 0n ? 0 : exactFillRatioToUint16({ numerator: filledGive, denominator: effectiveGive });
 
 type SwapResolveData = Extract<AccountTx, { type: 'swap_resolve' }>['data'];
 type RestingSwapTerms = Pick<SwapOffer, 'offerId' | 'giveTokenId' | 'wantTokenId' | 'giveAmount'>;

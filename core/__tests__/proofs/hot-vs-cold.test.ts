@@ -37,11 +37,9 @@ import { isProposedAccountFrame } from '../../account/consensus/result';
 import type { AccountConsensusHashToSign } from '../../account/consensus/types';
 import {
   computeAccountCommitmentSectionDetail,
-  computeAccountCommitmentSectionDetailCold,
   computeAccountStateRoot,
   computeAccountStateRootCold,
   computeAccountStateSectionHashes,
-  computeAccountStateSectionHashesCold,
   peekAccountStateRoot,
 } from '../../account/commitment/state-root';
 import { isPersistentAccountStateMap, PersistentAccountStateMap } from '../../account/state/persistent-state-map';
@@ -803,9 +801,9 @@ class BilateralHarness {
     expect(hotRoot, `${label} stateRoot hot-vs-cold`).toBe(coldRoot);
     expect(computeAccountStateRoot(account.state), `${label} stateRoot hot-repeat`).toBe(coldRoot);
     expect(computeAccountStateSectionHashes(account.state), `${label} sectionHashes hot-vs-cold`)
-      .toEqual(computeAccountStateSectionHashesCold(account.state));
+      .toEqual(computeAccountStateSectionHashes(account.state, true));
     expect(computeAccountCommitmentSectionDetail(account.state), `${label} commitmentDetail hot-vs-cold`)
-      .toEqual(computeAccountCommitmentSectionDetailCold(account.state));
+      .toEqual(computeAccountCommitmentSectionDetail(account.state, true));
     const memo = peekAccountStateRoot(account.state);
     if (memo !== undefined) {
       expect(memo, `${label} stateRoot memo-vs-cold`).toBe(coldRoot);

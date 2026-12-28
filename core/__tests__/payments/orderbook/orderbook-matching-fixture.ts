@@ -84,7 +84,7 @@ export const applyFixtureSwapResolve = async (
 ) => {
   const owner = beginAccountTransition(account);
   try {
-    const result = await handleSwapResolve(accountTransitionView(owner), tx, byLeft, 1);
+    const result = await handleSwapResolve(accountTransitionView(owner), tx, byLeft);
     if (!result.ok) {
       discardAccountTransition(owner);
       return result;

@@ -15,7 +15,8 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 
-import { encodeAccountStateValue, encodeAccountStateValueOracle } from '../../../core/account/commitment/account-state-value';
+import { encodeAccountStateValue } from '../../../core/account/commitment/account-state-value';
+import { encodeAccountStateValueOracle } from '../../../core/__tests__/helpers/account-state-value-oracle';
 import { computeCanonicalMerkleRoot } from '../../../core/account/commitment/state-root';
 import { canonicalAccountTxForFrameHash } from '../../../core/account/consensus/frame/hash';
 import {

@@ -8,6 +8,7 @@ import { compareStableText } from '../../protocol/serialization';
 import { LIMITS } from '../../config/constants';
 import { HANKO_MAX_BYTES } from '../../hanko/codec';
 import { encodeCanonicalConsensusBytes } from '../../protocol/serialization/binary-codec';
+import { omitUndefined } from '../../support/omit-undefined';
 import { RecencyMemo } from '../../support/collections/recency-memo';
 import type {
   Profile,
@@ -48,16 +49,12 @@ export const profileJurisdiction = (state: EntityState): ProfileJurisdiction | u
   const jurisdiction = state.config.jurisdiction;
   const name = String(jurisdiction?.name || '').trim();
   if (!jurisdiction || !name) return undefined;
-  return {
+  return omitUndefined({
     name,
-    ...(jurisdiction.chainId !== undefined ? { chainId: jurisdiction.chainId } : {}),
-    ...(jurisdiction.entityRegistryAddress
-      ? { entityRegistryAddress: jurisdiction.entityRegistryAddress.toLowerCase() }
-      : {}),
-    ...(jurisdiction.depositoryAddress
-      ? { depositoryAddress: jurisdiction.depositoryAddress.toLowerCase() }
-      : {}),
-  };
+    chainId: jurisdiction.chainId,
+    entityRegistryAddress: jurisdiction.entityRegistryAddress?.toLowerCase() || undefined,
+    depositoryAddress: jurisdiction.depositoryAddress?.toLowerCase() || undefined,
+  });
 };
 
 const compareTokenId = (left: string, right: string): number => {
@@ -148,32 +145,23 @@ const buildProfileAccounts = (state: EntityState): {
     const ranked = rankedLiquidProfileCapacities(state, account);
     const [first] = ranked;
     if (!first) continue;
-    const capacities = { [first.tokenId]: first.capacity };
     extras.push(...ranked.slice(1).map(candidate => ({ counterpartyId, ...candidate })));
-    const hasInboundCapacity = Object.values(capacities).some(capacity => capacity.inCapacity > 0n);
     accounts.push({
       counterpartyId,
       domain: account.state.domain,
-      tokenCapacities: capacities,
+      tokenCapacities: { [first.tokenId]: first.capacity },
     });
-    if (hasInboundCapacity) publicAccounts.push(counterpartyId);
+    if (first.capacity.inCapacity > 0n) publicAccounts.push(counterpartyId);
   }
   // Over the ceiling the most liquid rows are the ones worth routing through,
   // and the tie-break keeps the choice identical on every replica.
   if (accounts.length > MAX_PROFILE_ADVERTISED_ACCOUNTS) {
-    const liquidityByCounterparty = new Map(
-      accounts.map(entry => [
-        entry.counterpartyId,
-        Object.values(entry.tokenCapacities as Record<string, ProfileTokenCapacity>)
-          .reduce((total, capacity) => total + capacity.inCapacity + capacity.outCapacity, 0n),
-      ]),
-    );
+    const liquidityOf = ({ tokenCapacities }: ProfileAccount): bigint =>
+      Object.values(tokenCapacities as Record<string, ProfileTokenCapacity>)
+        .reduce((total, capacity) => total + capacity.inCapacity + capacity.outCapacity, 0n);
     accounts.sort((left, right) => {
-      const leftLiquidity = liquidityByCounterparty.get(left.counterpartyId);
-      const rightLiquidity = liquidityByCounterparty.get(right.counterpartyId);
-      if (leftLiquidity === undefined || rightLiquidity === undefined) {
-        throw new Error('ENTITY_PROFILE_LIQUIDITY_SORT_KEY_MISSING');
-      }
+      const leftLiquidity = liquidityOf(left);
+      const rightLiquidity = liquidityOf(right);
       if (leftLiquidity !== rightLiquidity) return leftLiquidity > rightLiquidity ? -1 : 1;
       return compareStableText(left.counterpartyId, right.counterpartyId);
     });
@@ -196,7 +184,6 @@ export const buildEntityProfileDescriptor = (
   const { accounts, publicAccounts, extras } = buildProfileAccounts(state);
   const hubConfig = state.hubRebalanceConfig;
   const isHub = state.profile.isHub === true;
-  const jurisdiction = profileJurisdiction(state);
   const base = {
     entityId: state.entityId.toLowerCase(),
     entityEncryptionPublicKey: state.entityEncryptionPublicKey,
@@ -206,27 +193,25 @@ export const buildEntityProfileDescriptor = (
     website: state.profile.website,
     publicAccounts,
     accounts,
-    metadata: {
+    metadata: omitUndefined({
       isHub,
-      ...(state.profile.entityKind ? { entityKind: state.profile.entityKind } : {}),
-      ...(state.profile.sectors?.length ? { sectors: [...state.profile.sectors] } : {}),
+      entityKind: state.profile.entityKind,
+      sectors: state.profile.sectors?.length ? [...state.profile.sectors] : undefined,
       routingFeePPM: hubConfig?.routingFeePPM ?? 1,
       baseFee: hubConfig?.baseFee ?? 0n,
-      ...(hubConfig?.swapTakerFeeBps !== undefined ? { swapTakerFeeBps: hubConfig.swapTakerFeeBps } : {}),
-      ...(jurisdiction ? { jurisdiction } : {}),
+      swapTakerFeeBps: hubConfig?.swapTakerFeeBps,
+      jurisdiction: profileJurisdiction(state),
       ...(isHub && hubConfig
         ? {
-            ...(hubConfig.hubName ? { hubName: hubConfig.hubName } : {}),
+            hubName: hubConfig.hubName || undefined,
             policyVersion: hubConfig.policyVersion,
-            ...(hubConfig.rebalanceBaseFee !== undefined
-              ? { rebalanceBaseFee: String(hubConfig.rebalanceBaseFee) }
-              : {}),
+            rebalanceBaseFee: hubConfig.rebalanceBaseFee?.toString(),
             rebalanceLiquidityFeeBps: String(hubConfig.rebalanceLiquidityFeeBps),
             rebalanceGasFee: String(hubConfig.rebalanceGasFee ?? 0n),
             rebalanceTimeoutMs: hubConfig.rebalanceTimeoutMs ?? 10 * 60 * 1000,
           }
         : {}),
-    },
+    }),
   } satisfies EntityProfileDescriptor;
   const withExtraPrefix = (count: number): EntityProfileDescriptor => {
     const byCounterparty = new Map(base.accounts.map(account => [account.counterpartyId, {
@@ -308,31 +293,14 @@ export const buildChangedEntityProfileHashToSign = (
   return previousProfileHash === hash ? null : { hash, type: 'profile', context: `profile:${hash}` };
 };
 
-export const profileToEntityProfileDescriptor = (profile: Profile): EntityProfileDescriptor => {
-  const metadata = profile.metadata;
-  return {
-    entityId: profile.entityId,
-    entityEncryptionPublicKey: profile.entityEncryptionPublicKey,
-    name: profile.name,
-    avatar: profile.avatar,
-    bio: profile.bio,
-    website: profile.website,
-    publicAccounts: profile.publicAccounts,
-    accounts: profile.accounts,
-    metadata: {
-      isHub: metadata.isHub,
-      ...(metadata.entityKind ? { entityKind: metadata.entityKind } : {}),
-      ...(metadata.sectors?.length ? { sectors: [...metadata.sectors] } : {}),
-      routingFeePPM: metadata.routingFeePPM,
-      baseFee: metadata.baseFee,
-      ...(metadata.swapTakerFeeBps !== undefined ? { swapTakerFeeBps: metadata.swapTakerFeeBps } : {}),
-      ...(metadata.jurisdiction ? { jurisdiction: metadata.jurisdiction } : {}),
-      ...(metadata.hubName ? { hubName: metadata.hubName } : {}),
-      ...(metadata.policyVersion !== undefined ? { policyVersion: metadata.policyVersion } : {}),
-      ...(metadata.rebalanceBaseFee ? { rebalanceBaseFee: metadata.rebalanceBaseFee } : {}),
-      ...(metadata.rebalanceLiquidityFeeBps ? { rebalanceLiquidityFeeBps: metadata.rebalanceLiquidityFeeBps } : {}),
-      ...(metadata.rebalanceGasFee ? { rebalanceGasFee: metadata.rebalanceGasFee } : {}),
-      ...(metadata.rebalanceTimeoutMs !== undefined ? { rebalanceTimeoutMs: metadata.rebalanceTimeoutMs } : {}),
-    },
-  };
-};
+/** The part of a profile that the Entity itself certifies: without its Runtime route, mirrors and Hanko. */
+export const profileToEntityProfileDescriptor = ({
+  lastUpdated: _lastUpdated,
+  runtimeId: _runtimeId,
+  runtimeEncPubKey: _runtimeEncPubKey,
+  runtimeSignature: _runtimeSignature,
+  wsUrl: _wsUrl,
+  relays: _relays,
+  metadata: { mirrors: _mirrors, profileHanko: _profileHanko, ...metadata },
+  ...descriptor
+}: Profile): EntityProfileDescriptor => ({ ...descriptor, metadata });

@@ -132,18 +132,10 @@ const reconcileFinalizedDeltas = (
 };
 
 const clearFinalizedCollections = (account: AccountReplica): void => {
-  if (account.state.swapOffers.size > 0) {
-    account.state.swapOffers = requirePersistentAccountStateMap(
-      account.state.swapOffers,
-      'swapOffers',
-    ).emptied();
-  }
-  if (account.state.locks.size > 0) {
-    account.state.locks = requirePersistentAccountStateMap(account.state.locks, 'locks').emptied();
-  }
-  if (account.state.pulls && account.state.pulls.size > 0) {
-    account.state.pulls = requirePersistentAccountStateMap(account.state.pulls, 'pulls').emptied();
-  }
+  const { swapOffers, locks, pulls } = account.state;
+  account.state.swapOffers = requirePersistentAccountStateMap(swapOffers, 'swapOffers').emptied();
+  account.state.locks = requirePersistentAccountStateMap(locks, 'locks').emptied();
+  if (pulls) account.state.pulls = requirePersistentAccountStateMap(pulls, 'pulls').emptied();
   if (account.state.subcontracts && account.state.subcontracts.size > 0) {
     for (const [id, claim] of account.state.subcontracts) {
       if (!('kind' in claim)) continue;

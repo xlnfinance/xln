@@ -4,70 +4,41 @@ import {
   requireCanonicalJurisdictionEvents,
 } from '../../jurisdiction/machine/events/event-normalization';
 import { compareStableText } from '../../protocol/serialization';
-import type { JEventClaimTx, JEventAccountTx } from './j-events-types';
+import type { AccountTx } from '../../types/account';
+import type { AccountTxTarget } from './handlers/account';
 
-const isJEventClaimOp = (
-  op: JEventAccountTx,
-): op is { accountId: string; tx: JEventClaimTx } =>
-  op.tx.type === 'j_event_claim';
+type JEventClaim = AccountTxTarget & { tx: Extract<AccountTx, { type: 'j_event_claim' }> };
+
+const isJEventClaim = (target: AccountTxTarget): target is JEventClaim => target.tx.type === 'j_event_claim';
 
 /**
+ * One claim for each Account and block, in canonical order; other transactions keep their places.
  * Entity owns claim ordering only. Financial application of finalized claims
  * lives in Account handlers, where delta/proof invariants can be enforced.
  */
-export function mergeJEventClaimOps(ops: JEventAccountTx[]): void {
-  const groups = new Map<string, number>();
-  for (let index = 0; index < ops.length; ) {
-    const op = ops[index];
-    if (!op) {
-      ops.splice(index, 1);
-      continue;
-    }
-    if (!isJEventClaimOp(op)) {
-      index += 1;
-      continue;
-    }
-    const key =
-      `${op.accountId.toLowerCase()}:${op.tx.data.jHeight}:` +
-      op.tx.data.jBlockHash.toLowerCase();
-    const targetIndex = groups.get(key);
-    if (targetIndex === undefined) {
-      groups.set(key, index);
-      index += 1;
-      continue;
-    }
-    const target = ops[targetIndex];
-    if (!target || !isJEventClaimOp(target)) {
-      throw new Error(`ACCOUNT_J_CLAIM_MERGE_TARGET_MISSING:${key}`);
-    }
-    target.tx.data.events.push(
-      ...requireCanonicalJurisdictionEvents(op.tx.data.events),
-    );
-    ops.splice(index, 1);
-  }
-  for (const op of ops) {
-    if (!isJEventClaimOp(op)) continue;
-    const events = requireCanonicalJurisdictionEvents(op.tx.data.events).sort(
-      compareCanonicalJurisdictionEvents,
-    );
-    const keys = events.map(canonicalJurisdictionEventKey);
-    if (new Set(keys).size !== keys.length) {
+export function mergeJEventClaimOps(targets: AccountTxTarget[]): void {
+  const claims = new Map<string, JEventClaim>();
+  const kept = targets.filter(target => {
+    if (!isJEventClaim(target)) return true;
+    const { jHeight, jBlockHash, events } = target.tx.data;
+    const key = `${target.accountId.toLowerCase()}:${jHeight}:${jBlockHash.toLowerCase()}`;
+    const claim = claims.get(key);
+    if (claim) claim.tx.data.events.push(...requireCanonicalJurisdictionEvents(events));
+    else claims.set(key, target);
+    return !claim;
+  });
+  for (const { tx } of claims.values()) {
+    tx.data.events = requireCanonicalJurisdictionEvents(tx.data.events).sort(compareCanonicalJurisdictionEvents);
+    if (new Set(tx.data.events.map(canonicalJurisdictionEventKey)).size !== tx.data.events.length) {
       throw new Error('ACCOUNT_J_CLAIM_EVENT_DUPLICATE');
     }
-    op.tx.data.events = events;
   }
-  const claims = ops.filter(isJEventClaimOp).sort(
+  const sorted = [...claims.values()].sort(
     (left, right) =>
       compareStableText(left.accountId, right.accountId) ||
       left.tx.data.jHeight - right.tx.data.jHeight ||
       compareStableText(left.tx.data.jBlockHash, right.tx.data.jBlockHash),
-  );
-  let claimIndex = 0;
-  for (let index = 0; index < ops.length; index += 1) {
-    const op = ops[index];
-    if (!op || !isJEventClaimOp(op)) continue;
-    const sortedClaim = claims[claimIndex++];
-    if (!sortedClaim) throw new Error('ACCOUNT_J_CLAIM_SORT_MISMATCH');
-    ops[index] = sortedClaim;
-  }
+  ).values();
+  targets.splice(0, targets.length, ...kept.map(target =>
+    isJEventClaim(target) ? sorted.next().value ?? target : target));
 }

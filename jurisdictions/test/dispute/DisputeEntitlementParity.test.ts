@@ -701,7 +701,7 @@ describe('Dispute entitlement: TS mirror == Depository finalization', () => {
         const admission = await handleSwapOffer(draft, { type: 'swap_offer', data }, byLeft, 1);
         if (!admission.ok) throw new Error(admission.rejection.message);
       }
-      const { account } = prepareAccountStateDraft(owner, draft);
+      const account = prepareAccountStateDraft(owner);
       const resolved = beginAccountStateDraft(account).draft;
       const left: AccountReplica = { ...account, mempool: [] };
       const right: AccountReplica = { ...account, mempool: [] };
@@ -715,7 +715,7 @@ describe('Dispute entitlement: TS mirror == Depository finalization', () => {
         const fill = buildSwapResolveDataFromOrderbookFill(offer, base, quote, false);
         const tx = { type: 'swap_resolve' as const, data: fill };
         (offer.makerIsLeft ? right : left).mempool.push(tx);
-        const result = await handleSwapResolve(resolved, tx, !offer.makerIsLeft, 2);
+        const result = await handleSwapResolve(resolved, tx, !offer.makerIsLeft);
         expect(result.ok, offerId).to.equal(offerId !== 'd-fok');
         if (!result.ok) expect(result.rejection.message).to.contain('FOK');
       }

@@ -162,21 +162,20 @@ test('ordered Account frames replay with identical roots/effects across a restar
   for (const [time, tx] of rows) {
     const candidate = forkAccountReplicaShell(account);
     expect((await apply(candidate, tx, time)).ok).toBe(true);
-    const built = await buildProposalFrame(account, candidate, [tx], time, 0, [], () => {});
-    if (!built.ok) throw new Error('notice frame build rejected');
+    const frame = buildProposalFrame(account, [tx], time, 0, computeAccountStateRoot(candidate.state));
     const results = [];
     for (const target of [account, replay]) {
       results.push(
         await commitAccountFrameTransition({
           context,
           account: target,
-          frame: built.frame,
+          frame,
           proposerIsLeft: true,
           role: 'proposer/commit',
         }),
       );
-      target.currentFrame = built.frame;
-      target.currentHeight = built.frame.height;
+      target.currentFrame = frame;
+      target.currentHeight = frame.height;
     }
     expect(results[0]).toEqual(results[1]);
     expect(computeAccountStateRoot(account.state)).toBe(computeAccountStateRoot(replay.state));

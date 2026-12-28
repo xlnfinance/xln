@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../../core/entity/state-clone';
 import { createHash } from 'node:crypto';
 
 import { computeAccountStateRoot, encodeAccountStateValue } from '../../../core/account/commitment/state-root';
@@ -196,13 +197,14 @@ const executeHtlcPayment = async () => {
       ciphertext: 'RERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERE',
     },
   };
-  const value = state();
+  const value = createEntityFrameCandidateState(state());
   const effects: EntityCandidateEffect[] = [];
   const program = createBookIntentProgram();
-  const result = await handleHtlcPayment(
-    value, input, runtimeContext(), effects, true,
-    { htlc: { version: 1, entries: [], originated: [prepared] } }, program.openSlot(),
-  );
+  const result = await handleHtlcPayment(value, input, runtimeContext(), {
+    candidateEffects: effects,
+    infraContext: { htlc: { version: 1, entries: [], originated: [prepared] } },
+    bookIntentSlot: program.openSlot(),
+  });
   applyBookIntentProgram(result.newState, program);
   return project('htlcPayment', input, result, {
     preparedTxHash: txHash,
@@ -212,16 +214,16 @@ const executeHtlcPayment = async () => {
 };
 
 const executeResolveHtlc = () => {
-  const value = state({
+  const value = createEntityFrameCandidateState(state({
     lockId: HASHLOCK, hashlock: HASHLOCK, timelock: 100n, revealBeforeHeight: 10,
     amount: 7n, tokenId: 1, senderIsLeft: false, createdHeight: 1, createdTimestamp: 2,
-  });
+  }));
   const input: Extract<EntityTx, { type: 'resolveHtlcLock' }> = {
     type: 'resolveHtlcLock',
     data: { counterpartyEntityId: PEER, lockId: HASHLOCK, secret: SECRET },
   };
   const program = createBookIntentProgram();
-  const result = handleResolveHtlcLockEntityTx(value, input, true, program.openSlot());
+  const result = handleResolveHtlcLockEntityTx(value, input, runtimeContext(), { bookIntentSlot: program.openSlot() });
   applyBookIntentProgram(result.newState, program);
   return project('resolveHtlcLock', input, result, {
     paybookEntry: result.newState.paybook.entries.get(HASHLOCK),
@@ -239,10 +241,11 @@ const executeOpenAccount = async () => {
       creditAmount: 7n, tokenId: 1, pinPublic: true,
     },
   };
-  const value = stateWithoutAccount();
-  const result = await handleOpenAccountEntityTx(
-    value, input, createAccountConsensusContext(runtimeContext()), [], false,
-  );
+  const value = createEntityFrameCandidateState(stateWithoutAccount());
+  const env = runtimeContext();
+  const result = await handleOpenAccountEntityTx(value, input, env, {
+    accountConsensusContext: createAccountConsensusContext(env), candidateEffects: [],
+  });
   const created = result.newState.accounts.get(PEER);
   if (!created) throw new Error('SAME_J_FIXTURE_ACCOUNT_NOT_CREATED');
   return project('openAccount', input, {
@@ -309,20 +312,21 @@ export const executeSameJFinancialEntitySemanticVector = async () => {
     type: 'setAccountCreditPolicy', data: { counterpartyEntityId: PEER, usdCreditLimitMinor: null },
   };
   const env = runtimeContext();
+  const candidate = () => createEntityFrameCandidateState(state());
   return {
     version: 1,
     canonicalSource: 'TypeScript Entity production handlers',
     cases: [
-      project('lendingOffer', offer, handleLendingOfferEntityTx(state(), offer)),
-      project('lendingBorrow', borrow, handleLendingBorrowEntityTx(state(), borrow)),
-      project('lendingRepay', repay, handleLendingRepayEntityTx(state(), repay)),
-      project('lendingClosePosition', close, handleLendingClosePositionEntityTx(state(), close)),
-      project('placeSwapOffer', place, handlePlaceSwapOfferRequest(state(), place)),
-      project('proposeCancelSwap', cancel, handleCancelSwapRequest(state(), cancel)),
-      project('requestCollateral', request, handleRequestCollateralEntityTx(state(), request)),
-      project('setRebalancePolicy', setPolicy, handleSetRebalancePolicyEntityTx(env, state(), setPolicy)),
-      project('extendCredit', credit, handleExtendCreditEntityTx(state(), credit)),
-      project('setAccountCreditPolicy', creditPolicy, handleSetAccountCreditPolicyEntityTx(state(), creditPolicy)),
+      project('lendingOffer', offer, handleLendingOfferEntityTx(candidate(), offer)),
+      project('lendingBorrow', borrow, handleLendingBorrowEntityTx(candidate(), borrow)),
+      project('lendingRepay', repay, handleLendingRepayEntityTx(candidate(), repay)),
+      project('lendingClosePosition', close, handleLendingClosePositionEntityTx(candidate(), close)),
+      project('placeSwapOffer', place, handlePlaceSwapOfferRequest(candidate(), place)),
+      project('proposeCancelSwap', cancel, handleCancelSwapRequest(candidate(), cancel)),
+      project('requestCollateral', request, handleRequestCollateralEntityTx(candidate(), request)),
+      project('setRebalancePolicy', setPolicy, handleSetRebalancePolicyEntityTx(candidate(), setPolicy, env)),
+      project('extendCredit', credit, handleExtendCreditEntityTx(candidate(), credit)),
+      project('setAccountCreditPolicy', creditPolicy, handleSetAccountCreditPolicyEntityTx(candidate(), creditPolicy)),
       await executeHtlcPayment(),
       executeResolveHtlc(),
       await executeOpenAccount(),

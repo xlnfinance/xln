@@ -15,6 +15,8 @@ import { normalizeEntityRef } from '../../../support/boundary-guards';
 const ENTITY_LEADER_TIMEOUT_BASE_MS = 10_000;
 const ENTITY_LEADER_TIMEOUT_MAX_MS = 60_000;
 export const ENTITY_J_SUBMIT_RETRY_MS = 60_000;
+/** A certificate may carry a prepared frame whose leader has a certificate of its own, this many times. */
+export const MAX_LEADER_CERT_DEPTH = 8;
 
 /**
  * Exact pre-frame authority projection used by both live consensus and durable
@@ -58,31 +60,25 @@ export const getEntityLeaderState = (state: EntityLeaderStateView): EntityLeader
   };
 };
 
-const getNextLeaderId = (order: readonly string[], currentLeaderId: string): string => {
+/** The first seat leads once; after it the lead goes round the others. `steps` is at least one. */
+const getLeaderAfter = (order: readonly string[], currentLeaderId: string, steps: number): string => {
   if (order.length < 2) return order[0] ?? '';
-  const activeIndex = order.indexOf(normalizeEntityRef(currentLeaderId));
-  const nextIndex = activeIndex <= 0 ? 1 : 1 + (activeIndex % (order.length - 1));
-  return order[nextIndex] ?? '';
+  const activeIndex = Math.max(0, order.indexOf(normalizeEntityRef(currentLeaderId)));
+  return order[1 + ((activeIndex - 1 + steps) % (order.length - 1))] ?? '';
 };
 
 const getLeaderIdForView = (state: EntityLeaderStateView, targetView: number): string => {
-  const order = getEntityLeaderOrder(state.config);
   const committed = getEntityLeaderState(state);
   if (!Number.isSafeInteger(targetView) || targetView < committed.view) {
     throw new Error(`ENTITY_LEADER_VIEW_INVALID:${targetView}:committed=${committed.view}`);
   }
-  if (order.length < 2 || targetView === committed.view) return committed.activeValidatorId;
-  const activeIndex = order.indexOf(committed.activeValidatorId);
-  const steps = targetView - committed.view;
-  const successorCount = order.length - 1;
-  const offset = activeIndex <= 0 ? steps - 1 : activeIndex - 1 + steps;
-  const next = order[1 + (offset % successorCount)];
-  if (!next) throw new Error(`ENTITY_LEADER_MISSING:${targetView}`);
-  return next;
+  return targetView === committed.view
+    ? committed.activeValidatorId
+    : getLeaderAfter(getEntityLeaderOrder(state.config), committed.activeValidatorId, targetView - committed.view);
 };
 
 export const getNextEntityFailoverLeader = (state: EntityLeaderStateView): string =>
-  getNextLeaderId(getEntityLeaderOrder(state.config), getEntityLeaderState(state).activeValidatorId);
+  getLeaderAfter(getEntityLeaderOrder(state.config), getEntityLeaderState(state).activeValidatorId, 1);
 
 export const isEntityActiveLeader = (replica: EntityReplica): boolean =>
   getEntityLeaderState(replica.state).activeValidatorId === normalizeEntityRef(replica.signerId);
@@ -119,7 +115,6 @@ export const buildEntityLeaderVoteBody = (
   state: EntityLeaderStateView,
   currentLeader: EntityLeaderState = getEntityLeaderState(state),
 ): EntityLeaderTimeoutVoteBody => {
-  const order = getEntityLeaderOrder(state.config);
   const activeValidatorId = normalizeEntityRef(currentLeader.activeValidatorId);
   return {
     entityId: normalizeEntityRef(state.entityId),
@@ -128,14 +123,14 @@ export const buildEntityLeaderVoteBody = (
     fromView: currentLeader.view,
     toView: currentLeader.view + 1,
     previousLeaderId: activeValidatorId,
-    nextLeaderId: getNextLeaderId(order, activeValidatorId),
+    nextLeaderId: getLeaderAfter(getEntityLeaderOrder(state.config), activeValidatorId, 1),
   };
 };
 
 export const buildReplicaLeaderVoteBody = (replica: EntityReplica): EntityLeaderTimeoutVoteBody =>
   buildEntityLeaderVoteBody(replica.state, getReplicaProposalLeader(replica));
 
-const leaderVoteFields = (vote: EntityLeaderTimeoutVoteBody): EntityLeaderTimeoutVoteBody => ({
+export const leaderVoteFields = (vote: EntityLeaderTimeoutVoteBody): EntityLeaderTimeoutVoteBody => ({
   entityId: normalizeEntityRef(vote.entityId),
   targetHeight: vote.targetHeight,
   previousFrameHash: vote.previousFrameHash,
@@ -145,7 +140,9 @@ const leaderVoteFields = (vote: EntityLeaderTimeoutVoteBody): EntityLeaderTimeou
   nextLeaderId: normalizeEntityRef(vote.nextLeaderId),
 });
 
-export const buildPreparedFrameEvidence = (frame: EntityFrame | undefined): EntityFrame | undefined => {
+export function buildPreparedFrameEvidence(frame: EntityFrame): EntityFrame;
+export function buildPreparedFrameEvidence(frame: EntityFrame | undefined): EntityFrame | undefined;
+export function buildPreparedFrameEvidence(frame: EntityFrame | undefined): EntityFrame | undefined {
   if (!frame) return undefined;
   const evidence = cloneIsolatedProposedEntityFrame(frame);
   // Relay certificates, Hankos, and commit QCs do not participate in the
@@ -155,7 +152,7 @@ export const buildPreparedFrameEvidence = (frame: EntityFrame | undefined): Enti
   delete evidence.hankos;
   delete evidence.commitQC;
   return evidence;
-};
+}
 
 const canonicalHighQCForHash = (qc: EntityBftQC | undefined) =>
   qc
@@ -187,35 +184,18 @@ export const assertEntityLeaderVoteMatchesState = (
   minFromView = 0,
 ): void => {
   const committed = getEntityLeaderState(state);
-  const expectedPrefix = {
-    entityId: normalizeEntityRef(state.entityId),
-    targetHeight: state.height + 1,
-    previousFrameHash: state.height === 0 ? 'genesis' : String(state.prevFrameHash || ''),
-  };
-  const validView =
+  const leaderAt = (view: number): EntityLeaderState => view > committed.view
+    ? { activeValidatorId: getLeaderIdForView(state, view), view, changedAtHeight: state.height + 1 }
+    : committed;
+  if (
     Number.isSafeInteger(vote.fromView) &&
     Number.isSafeInteger(vote.toView) &&
     vote.toView === vote.fromView + 1 &&
-    vote.fromView >= Math.max(committed.view, minFromView);
-  if (
-    !validView ||
-    normalizeEntityRef(vote.entityId) !== expectedPrefix.entityId ||
-    vote.targetHeight !== expectedPrefix.targetHeight ||
-    vote.previousFrameHash !== expectedPrefix.previousFrameHash ||
-    normalizeEntityRef(vote.previousLeaderId) !== getLeaderIdForView(state, vote.fromView) ||
-    normalizeEntityRef(vote.nextLeaderId) !== getLeaderIdForView(state, vote.toView)
-  ) {
-    const floorLeader =
-      minFromView > committed.view
-        ? {
-            activeValidatorId: getLeaderIdForView(state, minFromView),
-            view: minFromView,
-            changedAtHeight: expectedPrefix.targetHeight,
-          }
-        : committed;
-    const expected = buildEntityLeaderVoteBody(state, floorLeader);
-    throw new Error(`ENTITY_LEADER_VOTE_STALE_OR_INVALID: expected=${serializeTaggedJson(expected)}`);
-  }
+    vote.fromView >= Math.max(committed.view, minFromView) &&
+    leaderVoteCollectionKey(vote) === leaderVoteCollectionKey(buildEntityLeaderVoteBody(state, leaderAt(vote.fromView)))
+  ) return;
+  const expected = buildEntityLeaderVoteBody(state, leaderAt(minFromView));
+  throw new Error(`ENTITY_LEADER_VOTE_STALE_OR_INVALID: expected=${serializeTaggedJson(expected)}`);
 };
 
 export const leaderVoteCollectionKey = (vote: EntityLeaderTimeoutVoteBody): string =>
@@ -282,7 +262,6 @@ export const hasEntityLeaderWork = (replica: EntityReplica): boolean => {
     replica.jPrefixRound?.certificate &&
     replica.jPrefixRound.certificate.selected.scannedThroughHeight > replica.state.lastFinalizedJHeight,
   );
-  const frozenBaseJPrefixRoll = isFrozenBaseJPrefixRollAuthorized(replica, replica.jPrefixRound?.certificate);
   if (
     replica.mempool.length > 0 ||
     (replica.state.deferredAccountProposals?.size ?? 0) > 0 ||
@@ -292,9 +271,8 @@ export const hasEntityLeaderWork = (replica: EntityReplica): boolean => {
     replica.commitQC ||
     replica.pendingLeaderCertificate ||
     certifiedJPrefixAhead ||
-    frozenBaseJPrefixRoll
-  )
-    return true;
+    isFrozenBaseJPrefixRollAuthorized(replica, replica.jPrefixRound?.certificate)
+  ) return true;
   return hasQueuedOrPendingAccountWork(replica.state) ||
     hasActionableSettlementContinuation(replica.state);
 };

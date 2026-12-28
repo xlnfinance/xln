@@ -118,7 +118,6 @@ const runDisputedFrame = async (workers: number, peerIsKnown: boolean, accountTx
           ownerSignerId: hub.signerId,
           provider: authority.provider,
           occurrence: { kind: 'runtime-input', inputIndex: 0 },
-          deferProposal: false,
         }
       : null, apply);
     return { root: newState.accounts.rootHash(), account: newState.accounts.get(peer.entityId), frame };

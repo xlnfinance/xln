@@ -1,7 +1,7 @@
 import type { AccountLendingCovenant, AccountReplica, AccountTx } from '../../../../../../types/account';
 import { lendingCovenantHash, lendingMaximumAmount } from '../../../../../../protocol/dispute/lending-covenant';
 import { deriveSameOrderbookPriceBandBounds } from '../../../../../../books/swap/price-band';
-import { haltRuntimeFailure } from '../../../../../../protocol/errors/failure-taxonomy';
+import { halt } from '../../../../processing/failures';
 
 import type { EntityState } from '../../../../../types';
 import {
@@ -21,7 +21,6 @@ import { accountMempoolHeadroom } from '../../../../../../account/input/mempool'
 import { hasPendingSettlementTransition } from '../../../../../../account/tx/handlers/settlement/transition';
 import { SWAP_CONSTANTS } from '../../../../../../config/constants';
 import { crossJurisdictionLegPull } from '../../../../../../extensions/cross-j';
-import type { SwapPairPolicy } from '../../../../../../account/utils';
 import { createStructuredLogger, shortId, shortOrder } from '../../../../../../support/logger';
 import type {
   NormalizedOrderbookOffer,
@@ -34,8 +33,7 @@ import {
   type AccountTxTarget,
   type SwapResolveEnqueueData,
 } from '../queue';
-import { resolveStoredOfferEntityRefs } from '../offers';
-import { parseNamespacedOrderId, resolvePairBandReference } from '../helpers';
+import { parseNamespacedOrderId, resolvePairBandReference, type SameOrderTerms } from '../helpers';
 
 const orderbookSameLog = createStructuredLogger('orderbook.same');
 
@@ -174,25 +172,10 @@ export const buildLiveSameOfferMeta = (
   const account = pass.hubState.accounts.get(accountId);
   const liveOffer = account?.state.swapOffers?.get(offerId);
   if (!account || !liveOffer) return null;
-  const entityRefs = resolveStoredOfferEntityRefs(account.state);
+  const { leftEntity: fromEntity, rightEntity: toEntity } = account.state;
+  if (!fromEntity || !toEntity) throw halt('ORDERBOOK_ACCOUNT_ENDPOINTS_MISSING');
   return normalizeSwapOfferForOrderbook(
-    {
-      offerId,
-      makerIsLeft: liveOffer.makerIsLeft,
-      fromEntity: entityRefs.fromEntity,
-      toEntity: entityRefs.toEntity,
-      createdHeight: liveOffer.createdHeight,
-      giveTokenId: liveOffer.giveTokenId,
-      giveTokenDecimals: liveOffer.giveTokenDecimals,
-      giveAmount: liveOffer.giveAmount,
-      wantTokenId: liveOffer.wantTokenId,
-      wantTokenDecimals: liveOffer.wantTokenDecimals,
-      wantAmount: liveOffer.wantAmount,
-      maxFee: liveOffer.maxFee,
-      minNetReceive: liveOffer.minNetReceive,
-      priceTicks: liveOffer.priceTicks,
-      timeInForce: liveOffer.timeInForce,
-    },
+    { ...liveOffer, offerId, fromEntity, toEntity },
     accountId,
   );
 };
@@ -200,7 +183,7 @@ export const buildLiveSameOfferMeta = (
 export const requireSameOfferMeta = (pass: SameOrderbookPass, namespacedOrderId: string): NormalizedOrderbookOffer => {
   const meta = pass.orderbookOfferMeta.get(namespacedOrderId) ?? buildLiveSameOfferMeta(pass, namespacedOrderId);
   if (meta) return meta;
-  throw haltRuntimeFailure('ORDERBOOK_SAME_SNAPSHOT_MISSING', `ORDERBOOK_SAME_SNAPSHOT_MISSING: order=${namespacedOrderId}`);
+  throw halt('ORDERBOOK_SAME_SNAPSHOT_MISSING', ` order=${namespacedOrderId}`);
 };
 
 /**
@@ -272,6 +255,14 @@ export const matchingDebtorLendingClaim = (
   return claim.kind === 'savings' || claim.kind === 'demand' ? claim : undefined;
 };
 
+/** The fixed amount that this transaction can take from one side's outCapacity in tokenId. */
+export const fixedTokenDebit = (tx: AccountTx, tokenId: number, payerIsLeft: boolean, iAmLeft: boolean): bigint => {
+  const debit = outboundDebit(tx);
+  return debit && debit !== 'all' && debit.tokenId === tokenId && (debit.payerIsLeft ?? iAmLeft) === payerIsLeft
+    ? debit.amount
+    : 0n;
+};
+
 /** What these uncommitted txs can still take from one side's outCapacity in tokenId. */
 export const queuedTokenDebit = (
   account: AccountReplica,
@@ -300,18 +291,14 @@ export const queuedTokenDebit = (
       }
       continue;
     }
-    const debit = outboundDebit(tx);
-    if (debit && debit !== 'all' && debit.tokenId === tokenId && (debit.payerIsLeft ?? iAmLeft) === payerIsLeft) {
-      total += debit.amount;
-    }
+    total += fixedTokenDebit(tx, tokenId, payerIsLeft, iAmLeft);
   }
   return total;
 };
 
 /** Only an ACK can tell how much of tokenId is left; a settlement has no fixed debit even while queued. */
 export const awaitsTokenDebit = (pass: SameOrderbookPass, accountId: string, account: AccountReplica, tokenId: number): boolean =>
-  hasPendingSettlementTransition(account)
-  || pass.stagedAccountTxs(accountId).some(tx => tx.type === 'settle_transition')
+  hasPendingSettlementTransition(account, pass.stagedAccountTxs(accountId))
   || hasPendingFrameTokenDebit(account, tokenId);
 
 export const classifySameBookMaker = (
@@ -324,10 +311,7 @@ export const classifySameBookMaker = (
   const { accountId } = parseNamespacedOrderId(order.orderId, 'ORDERBOOK_MALFORMED_BOOK_ORDER');
   const account = pass.hubState.accounts.get(accountId);
   if (!account) {
-    throw haltRuntimeFailure(
-      'ORDERBOOK_SAME_SNAPSHOT_MISSING',
-      `ORDERBOOK_SAME_SNAPSHOT_MISSING: pair=${pairId} order=${order.orderId}`,
-    );
+    throw halt('ORDERBOOK_SAME_SNAPSHOT_MISSING', ` pair=${pairId} order=${order.orderId}`);
   }
   if (remainingSameAccountHeadroom(pass, accountId, commandPendingResolves) <= 0) {
     if (remainingSameAccountHeadroom(pass, accountId) <= 0) {
@@ -356,54 +340,58 @@ export const classifySameBookMaker = (
     order.ownerId !== canonicalOwner ||
     order.qtyLots !== canonicalQtyLots
   ) {
-    throw haltRuntimeFailure(
+    throw halt(
       'ORDERBOOK_CACHE_MISMATCH',
-      `ORDERBOOK_CACHE_MISMATCH: pair=${pairId} order=${order.orderId} ` +
-        `storedOwner=${order.ownerId} canonicalOwner=${canonicalOwner} ` +
-        `storedSide=${order.side} canonicalSide=${side} ` +
-        `storedPrice=${order.priceTicks.toString()} canonicalPrice=${meta.priceTicks.toString()} ` +
-        `storedQtyLots=${order.qtyLots.toString()} canonicalQtyLots=${canonicalQtyLots.toString()}`,
+      ` pair=${pairId} order=${order.orderId} storedOwner=${order.ownerId} canonicalOwner=${canonicalOwner}`
+      + ` storedSide=${order.side} canonicalSide=${side} storedPrice=${order.priceTicks} canonicalPrice=${meta.priceTicks}`
+      + ` storedQtyLots=${order.qtyLots} canonicalQtyLots=${canonicalQtyLots}`,
     );
   }
   return 'eligible';
 };
 
-export const containSamePairFailure = (pairId: string, accountId: string, offerId: string, message: string): void => {
+/** Which resting orders of this pair a taker of this pass may meet. */
+export const sameMakerOptions = (
+  pass: SameOrderbookPass,
+  pairId: string,
+  commandPendingResolves?: () => ReadonlyMap<string, ReadonlySet<string>>,
+) => ({
+  suspendedOrderIds: pass.suspendedSameOrderIds,
+  makerDisposition: (order: Readonly<BookOrderState>) =>
+    classifySameBookMaker(pass, pairId, order, commandPendingResolves?.()),
+});
+
+/** The pair cannot be matched, and the matcher holds money of both sides, so this Hub stops. */
+export const samePairFailure = (pairId: string, { accountId, offerId }: NormalizedOrderbookOffer, cause: unknown): Error => {
+  const error = cause instanceof Error ? cause.message : String(cause);
   orderbookSameLog.debug('pair.command_failed', {
     pair: pairId,
     offer: shortOrder(offerId, 8),
     account: shortId(accountId, 8),
-    error: message,
+    error,
   });
-  throw haltRuntimeFailure(
-    'ORDERBOOK_PAIR_COMMAND_FAILED',
-    `ORDERBOOK_PAIR_COMMAND_FAILED: pair=${pairId} account=${accountId} ` + `offer=${offerId} error=${message}`,
-  );
+  return halt('ORDERBOOK_PAIR_COMMAND_FAILED', ` pair=${pairId} account=${accountId} offer=${offerId} error=${error}`);
 };
 
+/** Cancel resting orders that the price left behind. Returns undefined when there are none. */
 export const sweepSamePairOutOfBandOffers = (
   pass: SameOrderbookPass,
-  pairId: string,
-  pairPolicy: SwapPairPolicy,
-  hasExplicitPairPolicy: boolean,
+  { bookKey: pairId, pairPolicy, hasExplicitPairPolicy }: Pick<SameOrderTerms, 'bookKey' | 'pairPolicy' | 'hasExplicitPairPolicy'>,
   currentBook: BookState,
-): { book: BookState; removed: number } => {
-  const makerOptions = {
-    suspendedOrderIds: pass.suspendedSameOrderIds,
-    makerDisposition: (order: Readonly<BookOrderState>) => classifySameBookMaker(pass, pairId, order),
-  };
+): BookState | undefined => {
+  const makerOptions = sameMakerOptions(pass, pairId);
   const bestBid = getBestBid(currentBook, makerOptions);
   const bestAsk = getBestAsk(currentBook, makerOptions);
   const { anchor, label } = resolvePairBandReference(pairPolicy, hasExplicitPairPolicy, bestBid, bestAsk);
-  if (anchor === null) return { book: currentBook, removed: 0 };
+  if (anchor === null) return undefined;
   const { minAllowed, maxAllowed } = deriveSameOrderbookPriceBandBounds(anchor);
   let nextBook = currentBook;
-  let removed = 0;
+  let removed = false;
   for (const order of bookOrdersOutsidePriceRange(currentBook, minAllowed, maxAllowed)) {
     const disposition = classifySameBookMaker(pass, pairId, order);
     if (disposition === 'suspended') continue;
+    removed = true;
     const liveOffer = disposition === 'eligible' ? buildLiveSameOfferMeta(pass, order.orderId) : null;
-    removed += 1;
     orderbookSameLog.debug('sweep.out_of_band', {
       offer: shortOrder(liveOffer?.offerId ?? order.orderId, 8),
       pair: pairId,
@@ -419,10 +407,10 @@ export const sweepSamePairOutOfBandOffers = (
         orderId: order.orderId,
       }).state,
     );
-    if (liveOffer) cancelSameOffer(pass, liveOffer, `outside-anchor-band:${order.priceTicks.toString()}`);
+    if (liveOffer) cancelSameOffer(pass, liveOffer, `outside-anchor-band:${order.priceTicks}`);
     else recordZeroFillCancel(pass, 'outside-anchor-band');
   }
-  if (removed === 0) return { book: currentBook, removed: 0 };
+  if (!removed) return undefined;
   pass.pairSweepCount += 1;
-  return { book: nextBook, removed };
+  return nextBook;
 };

@@ -82,114 +82,65 @@ export function applyProofClauses(
   const open = { payments: 0, orders: 0, pulls: 0 };
   const clauses: DisputeClausePreview[] = [];
   const next = { left: 0, right: 0 };
-  const move = (index: number, amount: bigint): void => {
-    deltas[index] = deltaAt(deltas, index) + amount;
+  const settle = (
+    kind: DisputeClausePreview['kind'], deltaIndex: number, amount: bigint, detail: string,
+    more?: Partial<DisputeClausePreview>,
+  ): void => {
+    deltas[deltaIndex] = deltaAt(deltas, deltaIndex) + amount;
+    clauses.push({ kind, status: 'applied', tokenId: tokenIds[deltaIndex], deltaApplied: amount, detail, ...more });
+  };
+  const leaveOpen = (
+    kind: DisputeClausePreview['kind'], deltaIndex: number, potentialAmount: bigint, detail: string,
+    more?: Partial<DisputeClausePreview>,
+  ): void => {
+    clauses.push({ kind, status: 'open', tokenId: tokenIds[deltaIndex], potentialAmount, detail, ...more });
   };
   for (const batch of batches) {
     for (const payment of batch.payments) {
-      const tokenId = tokenIds[payment.deltaIndex];
       const revealed = evidence.revealedAt.get(payment.hash) ?? 0n;
-      const deadlineMs = payment.revealedUntilTimestamp * 1000;
-      const shortHash = `${payment.hash.slice(0, 10)}…`;
-      if (revealed > 0n && revealed <= BigInt(payment.revealedUntilTimestamp)) {
-        move(payment.deltaIndex, payment.amount);
-        clauses.push({
-          kind: 'payment',
-          status: 'applied',
-          tokenId,
-          deltaApplied: payment.amount,
-          deadlineMs,
-          detail: `HTLC ${shortHash} secret revealed`,
-        });
-      } else {
-        open.payments += 1;
-        const lateReveal = revealed > BigInt(payment.revealedUntilTimestamp);
-        const expiredUnrevealed = revealed === 0n
-          && evidence.startedAtMs > 0
-          && BigInt(Math.floor(evidence.startedAtMs / 1000)) > BigInt(payment.revealedUntilTimestamp);
-        clauses.push({
-          kind: 'payment',
-          status: 'open',
-          tokenId,
-          potentialAmount: payment.amount,
-          deadlineMs,
-          detail: lateReveal
-            ? `HTLC ${shortHash} revealed after deadline (expired)`
-            : expiredUnrevealed
-              ? `HTLC ${shortHash} expired (unrevealed)`
-              : `HTLC ${shortHash} awaiting secret reveal`,
-        });
+      const deadline = BigInt(payment.revealedUntilTimestamp);
+      const timing = { deadlineMs: payment.revealedUntilTimestamp * 1000 };
+      const name = `HTLC ${payment.hash.slice(0, 10)}…`;
+      if (revealed > 0n && revealed <= deadline) {
+        settle('payment', payment.deltaIndex, payment.amount, `${name} secret revealed`, timing);
+        continue;
       }
+      open.payments += 1;
+      const { startedAtMs } = evidence;
+      const state = revealed > 0n ? 'revealed after deadline (expired)'
+        : startedAtMs > 0 && BigInt(Math.floor(startedAtMs / 1000)) > deadline ? 'expired (unrevealed)' : 'awaiting secret reveal';
+      leaveOpen('payment', payment.deltaIndex, payment.amount, `${name} ${state}`, timing);
     }
     for (const swap of batch.swaps) {
       const makerIsLeft = (swap.flags & 1) !== 0;
       const taker = makerIsLeft ? 'right' : 'left';
       const fill = fills[taker][next[taker]++];
-      const addTokenId = tokenIds[swap.addDeltaIndex];
-      const subTokenId = tokenIds[swap.subDeltaIndex];
+      const secondary = { secondaryTokenId: tokenIds[swap.subDeltaIndex] };
       if (!fill || !fillIsValid(swap, fill)) {
         open.orders += 1;
-        clauses.push({
-          kind: 'swap',
-          status: 'open',
-          tokenId: addTokenId,
-          secondaryTokenId: subTokenId,
-          potentialAmount: makerIsLeft ? -swap.addAmount : swap.addAmount,
-          detail: (swap.flags & 2) !== 0 ? 'Fill-or-kill swap order (unfilled)' : 'Swap order (unfilled)',
-        });
+        leaveOpen('swap', swap.addDeltaIndex, makerIsLeft ? -swap.addAmount : swap.addAmount,
+          (swap.flags & 2) !== 0 ? 'Fill-or-kill swap order (unfilled)' : 'Swap order (unfilled)', secondary);
         continue;
       }
-      const addDelta = makerIsLeft ? -fill.give : fill.give;
       const subDelta = makerIsLeft ? fill.want : -fill.want;
-      move(swap.addDeltaIndex, addDelta);
-      move(swap.subDeltaIndex, subDelta);
-      clauses.push({
-        kind: 'swap',
-        status: 'applied',
-        tokenId: addTokenId,
-        secondaryTokenId: subTokenId,
-        deltaApplied: addDelta,
-        secondaryDeltaApplied: subDelta,
-        detail: 'Swap order fill applied',
-      });
+      settle('swap', swap.addDeltaIndex, makerIsLeft ? -fill.give : fill.give, 'Swap order fill applied',
+        { ...secondary, secondaryDeltaApplied: subDelta });
+      deltas[swap.subDeltaIndex] = deltaAt(deltas, swap.subDeltaIndex) + subDelta;
     }
     for (const pull of batch.pulls) {
-      const tokenId = tokenIds[pull.deltaIndex];
       const size = pull.amount < 0n ? -pull.amount : pull.amount;
       const applied = (size * BigInt(evidence.ladderFill.get(ladderHashForPull(pull)) ?? 0)) / FILL_DENOMINATOR;
       if (applied === 0n) {
         open.pulls += 1;
-        clauses.push({
-          kind: 'pull',
-          status: 'open',
-          tokenId,
-          potentialAmount: pull.amount,
-          detail: 'Cross-jurisdiction pull (no fill published)',
-        });
+        leaveOpen('pull', pull.deltaIndex, pull.amount, 'Cross-jurisdiction pull (no fill published)');
       } else {
-        const pullDelta = pull.amount < 0n ? -applied : applied;
-        move(pull.deltaIndex, pullDelta);
-        clauses.push({
-          kind: 'pull',
-          status: 'applied',
-          tokenId,
-          deltaApplied: pullDelta,
-          detail: 'Cross-jurisdiction pull fill applied',
-        });
+        settle('pull', pull.deltaIndex, pull.amount < 0n ? -applied : applied, 'Cross-jurisdiction pull fill applied');
       }
     }
     for (const loan of batch.loans) {
-      const tokenId = tokenIds[loan.deltaIndex];
       const amount = lendingExitAmount(loan, evidence.startedAtMs);
-      const loanDelta = loan.creditorIsLeft ? amount : -amount;
-      move(loan.deltaIndex, loanDelta);
-      clauses.push({
-        kind: 'loan',
-        status: 'applied',
-        tokenId,
-        deltaApplied: loanDelta,
-        detail: 'Lending / savings covenant settled at dispute time',
-      });
+      settle('loan', loan.deltaIndex, loan.creditorIsLeft ? amount : -amount,
+        'Lending / savings covenant settled at dispute time');
     }
   }
   return { deltas, open, clauses };

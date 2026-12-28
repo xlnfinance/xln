@@ -12,6 +12,7 @@ import {
 } from '../../../../jurisdiction/machine/batch';
 import { hashProofBodyStruct } from '../../../../protocol/dispute/proof-builder';
 import { beatsDisputeProof } from '../../../../account/consensus/dispute/hanko';
+import { hasNonEmptyHanko } from '../../../../account/tx/handlers/j-events/finality';
 import { accountAfterOwnProposal, buildDisputeArgumentsForCurrentState } from '../../../dispute-arguments';
 import { createAccountConsensusContext } from '../../../account/account-consensus-context';
 import {
@@ -25,111 +26,76 @@ import {
   reportOptionalArgumentWarnings,
 } from './shared';
 
-export type StartEvidence = {
+type StartProof = {
   initialProofbody: ProofBodyStruct;
   proofBodyHash: string;
   counterpartyHanko: string;
   storedDisputeHash?: string;
-  signedNonce: number;
   proposerIsLeft: boolean;
-  nonceSource: string;
-  jNonce: number;
+};
+type StarterArguments = {
   starterInitialArguments: string;
   starterCounterArguments: string;
   starterCounterProofbodyHash: string;
 };
+export type StartEvidence = StartProof & StarterArguments & { signedNonce: number; jNonce: number };
 
-export const resolveStoredDisputeStartNonce = (
-  account: AccountReplica,
-  proofBodyHash: string,
-): { signedNonce: number; nonceSource: string } => {
-  const counterpartyHankoProofBodyHash = account.counterpartyDisputeProofBodyHash;
-  if (!counterpartyHankoProofBodyHash || counterpartyHankoProofBodyHash.toLowerCase() !== proofBodyHash.toLowerCase()) {
-    throw new Error(
-      `DISPUTE_START_HANKO_PROOFBODY_MISMATCH:${String(counterpartyHankoProofBodyHash)}:${proofBodyHash}`,
-    );
+/**
+ * A Hanko is bound to the nonce stored alongside that exact counterparty
+ * proof; mixing the local nonce with the peer Hanko makes valid evidence
+ * unverifiable and can halt dispute preparation.
+ */
+export const resolveStoredDisputeStartNonce = (account: AccountReplica, proofBodyHash: string): number => {
+  const signedHash = account.counterpartyDisputeProofBodyHash;
+  if (signedHash?.toLowerCase() !== proofBodyHash.toLowerCase()) {
+    throw new Error(`DISPUTE_START_HANKO_PROOFBODY_MISMATCH:${String(signedHash)}:${proofBodyHash}`);
   }
   const signedNonce = account.counterpartyDisputeProofNonce;
   if (!Number.isSafeInteger(signedNonce) || signedNonce === undefined || signedNonce <= 0) {
     throw new Error(`DISPUTE_START_HANKO_NONCE_INVALID:${String(signedNonce)}`);
   }
-  // A Hanko is bound to the nonce stored alongside that exact counterparty
-  // proof; mixing the local nonce with the peer Hanko makes valid evidence
-  // unverifiable and can halt dispute preparation.
-  return { signedNonce, nonceSource: 'counterpartyHanko' };
-};
-
-/** The page the peer signed: without it no chain takes a dispute start, so nothing may freeze the Account for one. */
-const requirePeerDisputeHanko = (
-  state: EntityState,
-  account: AccountReplica,
-  counterpartyId: string,
-): string | null => {
-  const hanko = account.counterpartyDisputeProofHanko;
-  if (hanko && hanko !== '0x' && hanko.length > 2) return hanko;
-  addMessage(state, '❌ Missing counterparty dispute hanko - cannot start dispute');
-  disputeLog.error('start.hanko_missing', { counterparty: shortId(counterpartyId) });
-  return null;
+  return signedNonce;
 };
 
 export const loadStartProof = (
-  sourceState: EntityState,
   state: EntityState,
   account: AccountReplica,
   counterpartyId: string,
   jurisdictions: AccountJurisdictionView,
-): Omit<
-  StartEvidence,
-  | 'signedNonce'
-  | 'nonceSource'
-  | 'jNonce'
-  | 'starterInitialArguments'
-  | 'starterCounterArguments'
-  | 'starterCounterProofbodyHash'
-> | null => {
-  const counterpartyHanko = requirePeerDisputeHanko(state, account, counterpartyId);
-  if (!counterpartyHanko) return null;
-  disputeLog.debug('start.hanko_loaded', {
-    counterparty: shortId(counterpartyId),
-    length: counterpartyHanko.length,
-    prefix: shortHash(counterpartyHanko, 18),
-    sigBytes: Math.max(counterpartyHanko.length - 2, 0) / 2,
-  });
-  const proofBodyHash = account.counterpartyDisputeProofBodyHash;
-  const proposerIsLeft = account.counterpartyDisputeProofProposerIsLeft;
-  if (typeof proposerIsLeft !== 'boolean') {
-    throw new Error(`DISPUTE_START_PROPOSER_ROLE_MISSING:${counterpartyId}`);
+): StartProof | null => {
+  // The page the peer signed: without it no chain takes a dispute start, so nothing may freeze the Account for one.
+  const counterpartyHanko = account.counterpartyDisputeProofHanko;
+  if (!hasNonEmptyHanko(counterpartyHanko)) {
+    addMessage(state, '❌ Missing counterparty dispute hanko - cannot start dispute');
+    disputeLog.error('start.hanko_missing', { counterparty: shortId(counterpartyId) });
+    return null;
   }
+  const {
+    counterpartyDisputeProofBodyHash: proofBodyHash,
+    counterpartyDisputeProofProposerIsLeft: proposerIsLeft,
+    counterpartyDisputeHash: storedDisputeHash,
+  } = account;
+  if (typeof proposerIsLeft !== 'boolean') throw new Error(`DISPUTE_START_PROPOSER_ROLE_MISSING:${counterpartyId}`);
   if (!proofBodyHash) {
-    addMessage(
-      state,
-      '❌ Missing stored counterparty proofBodyHash - cannot start dispute safely',
-    );
+    addMessage(state, '❌ Missing stored counterparty proofBodyHash - cannot start dispute safely');
     disputeLog.error('start.proof_body_hash_missing', { counterparty: shortId(counterpartyId) });
     return null;
   }
-  const currentProof = buildAccountProofBodyFromJurisdictions(jurisdictions, account);
+  const { proofBodyStruct } = buildAccountProofBodyFromJurisdictions(jurisdictions, account);
   const initialProofbody = canonicalizeProofBodyStruct(
-    currentProof.proofBodyStruct,
-    sourceState.entityId,
-    counterpartyId,
-    'disputeStart.initial',
+    proofBodyStruct, state.entityId, counterpartyId, 'disputeStart.initial',
   );
   assertDisputeProofBodyWithinContractLimits(initialProofbody, 'disputeStart.initial');
   const revealedHash = hashProofBodyStruct(initialProofbody);
   if (revealedHash.toLowerCase() !== proofBodyHash.toLowerCase()) {
-    throw new Error(
-      `DISPUTE_START_PROOFBODY_HASH_MISMATCH:${counterpartyId}:${proofBodyHash}:${revealedHash}`,
-    );
+    throw new Error(`DISPUTE_START_PROOFBODY_HASH_MISMATCH:${counterpartyId}:${proofBodyHash}:${revealedHash}`);
   }
   return {
     initialProofbody,
     proofBodyHash,
     counterpartyHanko,
     proposerIsLeft,
-    ...(account.counterpartyDisputeHash
-      ? { storedDisputeHash: account.counterpartyDisputeHash }
-      : {}),
+    ...(storedDisputeHash ? { storedDisputeHash } : {}),
   };
 };
 
@@ -138,37 +104,13 @@ export const resolveStartNonce = (
   account: AccountReplica,
   counterpartyId: string,
   proofBodyHash: string,
-): Pick<StartEvidence, 'signedNonce' | 'nonceSource' | 'jNonce'> | null => {
-  const { signedNonce, nonceSource } = resolveStoredDisputeStartNonce(account, proofBodyHash);
-  if (signedNonce <= 0) {
-    addMessage(state, `❌ Invalid dispute signedNonce=${signedNonce} — must be > 0`);
-    disputeLog.error('start.signed_nonce_invalid', {
-      counterparty: shortId(counterpartyId),
-      signedNonce,
-      nonceSource,
-    });
-    return null;
-  }
+): Pick<StartEvidence, 'signedNonce' | 'jNonce'> | null => {
+  const signedNonce = resolveStoredDisputeStartNonce(account, proofBodyHash);
   const jNonce = Number(account.state.jNonce ?? 0);
-  disputeLog.debug('start.nonce', {
-    counterparty: shortId(counterpartyId),
-    signedNonce,
-    nonceSource,
-    jNonce,
-  });
-  if (signedNonce <= jNonce) {
-    addMessage(
-      state,
-      `❌ Stale dispute proof nonce ${signedNonce} (on-chain=${jNonce}) - reopen required`,
-    );
-    disputeLog.warn('start.nonce_stale', {
-      counterparty: shortId(counterpartyId),
-      signedNonce,
-      jNonce,
-    });
-    return null;
-  }
-  return { signedNonce, nonceSource, jNonce };
+  if (signedNonce > jNonce) return { signedNonce, jNonce };
+  addMessage(state, `❌ Stale dispute proof nonce ${signedNonce} (on-chain=${jNonce}) - reopen required`);
+  disputeLog.warn('start.nonce_stale', { counterparty: shortId(counterpartyId), signedNonce, jNonce });
+  return null;
 };
 
 type CounterEvidence = Readonly<{ rawArguments: string; proofBodyHash: string; warnings: readonly OptionalDisputeArgumentWarning[] }>;
@@ -230,31 +172,21 @@ export const buildStarterArguments = async (
   initialProof: Pick<StartEvidence, 'signedNonce' | 'proposerIsLeft' | 'proofBodyHash'>,
   overrideInitial: string | undefined,
   env: EntityRuntimeContext,
-): Promise<Pick<
-  StartEvidence,
-  | 'starterInitialArguments'
-  | 'starterCounterArguments'
-  | 'starterCounterProofbodyHash'
->> => {
+): Promise<StarterArguments> => {
   const starterIsLeft = account.state.leftEntity === state.entityId;
   const initial = buildDisputeArgumentsForCurrentState(account, env.state, initialProof.proofBodyHash);
-  const rawInitial =
-    overrideInitial && overrideInitial !== '0x'
-      ? overrideInitial
-      : starterIsLeft
-        ? initial.leftArguments
-        : initial.rightArguments;
+  const ownInitial = starterIsLeft ? initial.leftArguments : initial.rightArguments;
   const counter = await buildCounterEvidence(
     state, account, counterpartyId, initialProof, starterIsLeft, env,
   );
-  const warnings = [...initial.warnings, ...(counter?.warnings ?? [])];
   const sanitized = sanitizeOptionalDisputeStarterArgumentPair(
-    rawInitial,
+    overrideInitial && overrideInitial !== '0x' ? overrideInitial : ownInitial,
     counter?.rawArguments ?? '0x',
     'disputeStart.starterArguments',
   );
-  warnings.push(...sanitized.warnings);
-  reportOptionalArgumentWarnings(env, counterpartyId, warnings);
+  reportOptionalArgumentWarnings(env, counterpartyId, [
+    ...initial.warnings, ...(counter?.warnings ?? []), ...sanitized.warnings,
+  ]);
   assertDisputeArgumentsWithinContractLimits(
     [sanitized.initial, sanitized.counter],
     'disputeStart.starterArguments',

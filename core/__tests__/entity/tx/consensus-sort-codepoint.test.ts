@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 
 import { mergeJEventClaimOps } from '../../../entity/tx/j-events-account';
-import type { JEventAccountTx } from '../../../entity/tx/j-events-types';
+import type { AccountTxTarget } from '../../../entity/tx/handlers/account';
 
-const claim = (accountId: string, jBlockHash: string): JEventAccountTx => ({
+const claim = (accountId: string, jBlockHash: string): AccountTxTarget => ({
   accountId,
   tx: {
     type: 'j_event_claim',

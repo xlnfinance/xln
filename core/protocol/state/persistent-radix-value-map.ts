@@ -1,47 +1,35 @@
+import { bytesEqual, bytesToHex } from '../../support/bytes/hex-bytes';
 import { createStructuredLogger } from '../../support/logger';
-
+import { EMPTY_RADIX_MERKLE_ROOT, radixMerklePathSlots } from './radix-merkle';
 import {
-  EMPTY_RADIX_MERKLE_ROOT,
-} from './radix-merkle';
-import {
-  buildRadixValueTree,
+  deleteRadixNode,
+  ensureRadixRootBranch,
+  leafValueHash,
+  makeRadixBranch,
+  makeRadixLeaf,
+  ownRadixKey,
+  putRadixNode,
+  radixCommonPrefixLength,
+  sealRadixNode,
+  type OwnedRadixKey,
   type PersistentRadixValueMapOptions,
   type RadixFoldMutation,
   type RadixValueBranch,
   type RadixValueLeaf,
   type RadixValueNode,
-} from './persistent-radix-value-build';
-import {
-  deleteRadixNode,
-  ensureRadixRootBranch,
-  foldPreparedRadixMutations,
-  foldRadixMutations,
-  makeRadixBranch,
-  makeRadixLeaf,
-  putRadixNode,
-  radixBytesEqual,
-  radixBytesKey,
-  radixPathSlots,
-  radixPathStartsWith,
-  sealRadixNode,
-  type PreparedRadixFoldMutation,
 } from './persistent-radix-value-ops';
 
-export type {
-  PersistentRadixValueMapOptions,
-  RadixFoldMutation,
-} from './persistent-radix-value-build';
+export type { PersistentRadixValueMapOptions, RadixFoldMutation } from './persistent-radix-value-ops';
 
-type ValueLeaf<K, V> = RadixValueLeaf<K, V>;
-type ValueBranch<K, V> = RadixValueBranch<K, V>;
-type ValueNode<K, V> = RadixValueNode<K, V>;
+type NodeKind = 'branch' | 'leaf';
+type NodeRef = Readonly<{ kind: NodeKind; path: readonly number[] }>;
 
 export type PersistentRadixBranchRecord = Readonly<{
   kind: 'branch';
   path: readonly number[];
   children: readonly Readonly<{
     slot: number;
-    kind: 'branch' | 'leaf';
+    kind: NodeKind;
     path: readonly number[];
     edgeHash: string;
   }>[];
@@ -60,7 +48,7 @@ export type PersistentRadixNodeRecord<K, V> =
   | PersistentRadixLeafRecord<K, V>;
 
 export type PersistentRadixNodeCommitment = Readonly<{
-  kind: 'branch' | 'leaf';
+  kind: NodeKind;
   path: readonly number[];
   hash: string;
 }>;
@@ -77,101 +65,66 @@ export type PersistentRadixNodeChanges<K, V> = Readonly<{
 const radixLog = createStructuredLogger('persistent-radix');
 
 const prefixNode = <K, V>(
-  node: ValueNode<K, V> | null,
+  node: RadixValueNode<K, V> | null,
   prefix: readonly number[],
-): ValueNode<K, V> | null => {
+): RadixValueNode<K, V> | null => {
   if (!node) return null;
-  let shared = 0;
-  const limit = Math.min(node.path.length, prefix.length);
-  while (shared < limit && node.path[shared] === prefix[shared]) shared += 1;
-  if (shared < Math.min(node.path.length, prefix.length)) return null;
-  if (prefix.length <= node.path.length) return node;
-  if (node.kind === 'leaf') return null;
-  const slot = prefix[node.path.length];
-  return slot === undefined ? null : prefixNode(node.children[slot] ?? null, prefix);
+  const shared = radixCommonPrefixLength(node.path, prefix);
+  if (shared === prefix.length) return node;
+  const slot = prefix[shared];
+  if (node.kind === 'leaf' || shared < node.path.length || slot === undefined) return null;
+  return prefixNode(node.children[slot] ?? null, prefix);
 };
 
-const extremeLeaf = <K, V>(
-  node: ValueNode<K, V> | null,
-  direction: 'first' | 'last',
-): ValueLeaf<K, V> | undefined => {
-  if (!node) return undefined;
-  if (node.kind === 'leaf') return node;
-  if (direction === 'first') {
-    for (const child of node.children) {
-      if (child) return extremeLeaf(child, direction);
-    }
-  } else {
-    for (let slot = node.children.length - 1; slot >= 0; slot -= 1) {
-      const child = node.children[slot];
-      if (child) return extremeLeaf(child, direction);
-    }
-  }
-  return undefined;
-};
+const isNode = <T>(child: T | undefined): child is T => child !== undefined;
 
-function* iterateLeaves<K, V>(node: ValueNode<K, V> | null): Generator<ValueLeaf<K, V>> {
+const firstLeaf = <K, V>(node: RadixValueNode<K, V> | null | undefined): RadixValueLeaf<K, V> | undefined =>
+  node?.kind === 'branch' ? firstLeaf(node.children.find(isNode)) : node ?? undefined;
+
+const lastLeaf = <K, V>(node: RadixValueNode<K, V> | null | undefined): RadixValueLeaf<K, V> | undefined =>
+  node?.kind === 'branch' ? lastLeaf(node.children.findLast(isNode)) : node ?? undefined;
+
+const leafEntry = <K, V>(leaf: RadixValueLeaf<K, V> | undefined): [K, V] | undefined =>
+  leaf && [leaf.key, leaf.value];
+
+/**
+ * Leaves in canonical raw-key order, or its reverse. O(visited), never O(n log n):
+ * branch slots already encode the order and fanout is bounded by the radix.
+ */
+function* iterateLeaves<K, V>(node: RadixValueNode<K, V> | null, reverse = false): Generator<RadixValueLeaf<K, V>> {
   if (!node) return;
   if (node.kind === 'leaf') {
     yield node;
     return;
   }
-  // Explicit iteration is O(n), but never O(n log n): branch slots already
-  // encode canonical raw-key order and fanout is bounded by the radix.
-  for (const child of node.children) if (child) yield* iterateLeaves(child);
+  const { children } = node;
+  for (let index = 0; index < children.length; index += 1) {
+    const child = children[reverse ? children.length - 1 - index : index];
+    if (child) yield* iterateLeaves(child, reverse);
+  }
 }
 
-function* iterateLeavesReverse<K, V>(node: ValueNode<K, V> | null): Generator<ValueLeaf<K, V>> {
-  if (!node) return;
-  if (node.kind === 'leaf') {
-    yield node;
-    return;
-  }
-  // Fanout is bounded (16 or 256). Reverse traversal visits only the required
-  // Patricia branches and never materializes or globally sorts all leaves.
-  for (let slot = node.children.length - 1; slot >= 0; slot -= 1) {
-    const child = node.children[slot];
-    if (child) yield* iterateLeavesReverse(child);
-  }
+/** A node and everything below it, parents first. */
+function* iterateNodes<K, V>(node: RadixValueNode<K, V>): Generator<RadixValueNode<K, V>> {
+  yield node;
+  if (node.kind === 'branch') for (const child of node.children) if (child) yield* iterateNodes(child);
 }
 
 const samePath = (left: readonly number[], right: readonly number[]): boolean =>
-  left.length === right.length && left.every((slot, index) => slot === right[index]);
+  left.length === right.length && radixCommonPrefixLength(left, right) === left.length;
 
-const nodePathKey = (kind: 'branch' | 'leaf', path: readonly number[]): string =>
-  `${kind}:${path.join('.')}`;
+const pathStartsWith = (path: readonly number[], prefix: readonly number[]): boolean =>
+  radixCommonPrefixLength(path, prefix) === prefix.length;
 
-const compareNodePaths = (left: readonly number[], right: readonly number[]): number => {
-  const limit = Math.min(left.length, right.length);
-  for (let index = 0; index < limit; index += 1) {
-    const leftSlot = left[index];
-    const rightSlot = right[index];
-    if (leftSlot === undefined || rightSlot === undefined) break;
-    if (leftSlot !== rightSlot) return leftSlot - rightSlot;
-  }
-  return left.length - right.length;
-};
+const nodePathKey = ({ kind, path }: NodeRef): string => `${kind}:${path.join('.')}`;
 
-const compareNodeOrder = (
-  left: Readonly<{ kind: 'branch' | 'leaf'; path: readonly number[] }>,
-  right: Readonly<{ kind: 'branch' | 'leaf'; path: readonly number[] }>,
-): number => {
-  const pathOrder = compareNodePaths(left.path, right.path);
-  if (pathOrder !== 0) return pathOrder;
+const compareNodeOrder = (left: NodeRef, right: NodeRef): number => {
+  const shared = radixCommonPrefixLength(left.path, right.path);
+  const leftSlot = left.path[shared];
+  const rightSlot = right.path[shared];
+  if (leftSlot !== undefined && rightSlot !== undefined) return leftSlot - rightSlot;
+  if (left.path.length !== right.path.length) return left.path.length - right.path.length;
   return left.kind < right.kind ? -1 : left.kind > right.kind ? 1 : 0;
-};
-
-const childrenInSlotOrder = <K, V>(branch: ValueBranch<K, V>): readonly ValueNode<K, V>[] =>
-  branch.children.filter((child): child is ValueNode<K, V> => child !== undefined);
-
-const assertCanonicalBranchRecord = (record: PersistentRadixBranchRecord): void => {
-  let previous = -1;
-  for (const child of record.children) {
-    if (!Number.isSafeInteger(child.slot) || child.slot <= previous) {
-      throw new Error(`PERSISTENT_RADIX_BRANCH_CHILD_ORDER_INVALID:${record.path.join('.')}`);
-    }
-    previous = child.slot;
-  }
 };
 
 const indexNodeRecords = <K, V>(
@@ -179,134 +132,85 @@ const indexNodeRecords = <K, V>(
 ): Map<string, PersistentRadixNodeRecord<K, V>> => {
   const indexed = new Map<string, PersistentRadixNodeRecord<K, V>>();
   for (const record of records) {
-    if (record.kind === 'branch') assertCanonicalBranchRecord(record);
-    const key = nodePathKey(record.kind, record.path);
+    let previous = -1;
+    for (const { slot } of record.kind === 'branch' ? record.children : []) {
+      if (!Number.isSafeInteger(slot) || slot <= previous) {
+        throw new Error(`PERSISTENT_RADIX_BRANCH_CHILD_ORDER_INVALID:${record.path.join('.')}`);
+      }
+      previous = slot;
+    }
+    const key = nodePathKey(record);
     if (indexed.has(key)) throw new Error(`PERSISTENT_RADIX_NODE_DUPLICATE:${key}`);
     indexed.set(key, record);
   }
   return indexed;
 };
 
-const assertBranchRecordMatches = <K, V>(
+/**
+ * Relink and seal the graph under one persisted branch.
+ * A child path strictly extends its parent path and slots are unique, so no
+ * record can be reached twice and no cycle can exist.
+ */
+const linkBranch = <K, V>(
   record: PersistentRadixBranchRecord,
-  branch: ValueBranch<K, V>,
-): void => {
+  indexed: ReadonlyMap<string, PersistentRadixNodeRecord<K, V>>,
+  options: PersistentRadixValueMapOptions<K, V>,
+): RadixValueBranch<K, V> => {
+  const recordKey = nodePathKey(record);
+  const branch = makeRadixBranch(options, [...record.path], record.children.map((child): RadixValueNode<K, V> => {
+    if (
+      child.path.length <= record.path.length
+      || !pathStartsWith(child.path, record.path)
+      || child.path[record.path.length] !== child.slot
+    ) {
+      throw new Error(`PERSISTENT_RADIX_CHILD_PATH_INVALID:${recordKey}:${child.slot}`);
+    }
+    const target = indexed.get(nodePathKey(child));
+    if (!target) throw new Error(`PERSISTENT_RADIX_CHILD_MISSING:${recordKey}:${child.slot}`);
+    if (target.kind === 'branch') return linkBranch(target, indexed, options);
+    const leaf = makeRadixLeaf(options, ownRadixKey(options, target.key), target.value);
+    if (!samePath(leaf.path, target.path) || !bytesEqual(leaf.keyBytes, target.keyBytes)) {
+      throw new Error(`PERSISTENT_RADIX_LEAF_KEY_MISMATCH:${nodePathKey(target)}`);
+    }
+    return leaf;
+  }));
+  sealRadixNode(options, branch);
   for (const child of record.children) {
     if (branch.edgeHashes[child.slot] !== child.edgeHash) {
       throw new Error(`PERSISTENT_RADIX_EDGE_HASH_MISMATCH:${record.path.join('.')}:${child.slot}`);
     }
   }
+  return branch;
 };
 
-const relinkNodeRecords = <K, V>(
-  indexed: ReadonlyMap<string, PersistentRadixNodeRecord<K, V>>,
-  options: PersistentRadixValueMapOptions<K, V>,
-): Readonly<{ root: ValueBranch<K, V>; leafCount: number }> => {
-  const linked = new Map<string, ValueNode<K, V>>();
-  const visiting = new Set<string>();
-  let leafCount = 0;
-  const link = (record: PersistentRadixNodeRecord<K, V>): ValueNode<K, V> => {
-    const recordKey = nodePathKey(record.kind, record.path);
-    const cached = linked.get(recordKey);
-    if (cached) return cached;
-    if (visiting.has(recordKey)) throw new Error(`PERSISTENT_RADIX_NODE_CYCLE:${recordKey}`);
-    visiting.add(recordKey);
-    let node: ValueNode<K, V>;
-    if (record.kind === 'leaf') {
-      node = makeRadixLeaf(options, record.key, record.value);
-      if (!samePath(node.path, record.path) || !radixBytesEqual(node.keyBytes, record.keyBytes)) {
-        throw new Error(`PERSISTENT_RADIX_LEAF_KEY_MISMATCH:${recordKey}`);
-      }
-      leafCount += 1;
-    } else {
-      const children = record.children.map(child => {
-        if (
-          child.path.length <= record.path.length
-          || !radixPathStartsWith(child.path, record.path)
-          || child.path[record.path.length] !== child.slot
-        ) {
-          throw new Error(`PERSISTENT_RADIX_CHILD_PATH_INVALID:${recordKey}:${child.slot}`);
-        }
-        const target = indexed.get(nodePathKey(child.kind, child.path));
-        if (!target || target.kind !== child.kind || !samePath(target.path, child.path)) {
-          throw new Error(`PERSISTENT_RADIX_CHILD_MISSING:${recordKey}:${child.slot}`);
-        }
-        return link(target);
-      });
-      node = makeRadixBranch(options, record.path, children);
-    }
-    visiting.delete(recordKey);
-    linked.set(recordKey, node);
-    return node;
-  };
-  const rootRecord = indexed.get(nodePathKey('branch', []));
-  if (!rootRecord || rootRecord.kind !== 'branch') throw new Error('PERSISTENT_RADIX_ROOT_MISSING');
-  const root = link(rootRecord);
-  if (root.kind !== 'branch') throw new Error('PERSISTENT_RADIX_ROOT_INVALID');
-  if (linked.size !== indexed.size) throw new Error('PERSISTENT_RADIX_NODE_ORPHAN');
-  return { root, leafCount };
-};
-
-const verifyPersistedBranchRecords = <K, V>(
-  node: ValueNode<K, V>,
-  indexed: ReadonlyMap<string, PersistentRadixNodeRecord<K, V>>,
-): void => {
-  if (node.kind === 'leaf') return;
-  const record = indexed.get(nodePathKey('branch', node.path));
-  if (!record || record.kind !== 'branch') {
-    throw new Error(`PERSISTENT_RADIX_BRANCH_RECORD_MISSING:${node.path.join('.')}`);
-  }
-  assertBranchRecordMatches(record, node);
-  for (const child of childrenInSlotOrder(node)) verifyPersistedBranchRecords(child, indexed);
-};
-
-const branchRecord = <K, V>(branch: ValueBranch<K, V>): PersistentRadixBranchRecord => ({
-  kind: 'branch',
-  path: [...branch.path],
-  children: branch.children.flatMap((child, slot) => {
-    if (!child) return [];
-    const edgeHash = branch.edgeHashes[slot];
-    if (!edgeHash) throw new Error(`PERSISTENT_RADIX_EDGE_HASH_MISSING:${slot}`);
-    return {
-      slot,
-      kind: child.kind,
-      path: [...child.path],
-      edgeHash,
-    };
-  }),
-});
-
-const nodeRecord = <K, V>(node: ValueNode<K, V>): PersistentRadixNodeRecord<K, V> =>
-  node.kind === 'branch'
-    ? branchRecord(node)
+const nodeRecord = <K, V>(node: RadixValueNode<K, V>): PersistentRadixNodeRecord<K, V> =>
+  node.kind === 'leaf'
+    ? { ...leafRef(node), key: node.key, value: node.value }
     : {
-        kind: 'leaf',
+        kind: 'branch',
         path: [...node.path],
-        key: node.key,
-        keyBytes: Uint8Array.from(node.keyBytes),
-        value: node.value,
+        children: node.children.flatMap((child, slot) => {
+          if (!child) return [];
+          const edgeHash = node.edgeHashes[slot];
+          if (!edgeHash) throw new Error(`PERSISTENT_RADIX_EDGE_HASH_MISSING:${slot}`);
+          return { slot, kind: child.kind, path: [...child.path], edgeHash };
+        }),
       };
 
-const collectAllNodePuts = <K, V>(
-  node: ValueNode<K, V>,
-  output: PersistentRadixNodeRecord<K, V>[],
-): void => {
-  output.push(nodeRecord(node));
-  if (node.kind === 'branch') {
-    for (const child of childrenInSlotOrder(node)) collectAllNodePuts(child, output);
-  }
-};
+const leafRef = <K, V>(leaf: RadixValueLeaf<K, V>) =>
+  ({ kind: 'leaf', path: [...leaf.path], keyBytes: Uint8Array.from(leaf.keyBytes) }) as const;
 
-const collectAllNodeDels = <K, V>(
-  node: ValueNode<K, V>,
-  output: PersistentRadixNodeRef[],
-): void => {
-  output.push(node.kind === 'branch'
-    ? { kind: 'branch', path: [...node.path] }
-    : { kind: 'leaf', path: [...node.path], keyBytes: Uint8Array.from(node.keyBytes) });
-  if (node.kind === 'branch') {
-    for (const child of childrenInSlotOrder(node)) collectAllNodeDels(child, output);
-  }
+const nodeRef = <K, V>(node: RadixValueNode<K, V>): PersistentRadixNodeRef =>
+  node.kind === 'leaf' ? leafRef(node) : { kind: 'branch', path: [...node.path] };
+
+/** What a node holds under one slot of the branch path `length` slots long; a longer node sits in one slot whole. */
+const nodeUnderSlot = <K, V>(
+  node: RadixValueNode<K, V>,
+  length: number,
+  slot: number,
+): RadixValueNode<K, V> | null => {
+  if (node.path.length > length) return node.path[length] === slot ? node : null;
+  return node.kind === 'branch' ? node.children[slot] ?? null : null;
 };
 
 /**
@@ -314,86 +218,55 @@ const collectAllNodeDels = <K, V>(
  * subtrees in O(1) and aligns compressed branch splits/collapses in O(dirty nodes).
  */
 const diffRadixSubtrees = <K, V>(
-  next: ValueNode<K, V> | null,
-  prev: ValueNode<K, V> | null,
+  options: PersistentRadixValueMapOptions<K, V>,
+  next: RadixValueNode<K, V> | null,
+  prev: RadixValueNode<K, V> | null,
   puts: PersistentRadixNodeRecord<K, V>[],
   dels: PersistentRadixNodeRef[],
-  storageValueEqual?: (left: V, right: V) => boolean,
 ): void => {
   if (next === prev) return;
-  if (!prev) {
-    if (next) collectAllNodePuts(next, puts);
-    return;
-  }
-  if (!next) {
-    collectAllNodeDels(prev, dels);
-    return;
-  }
-  if (next.kind === prev.kind && samePath(next.path, prev.path)) {
-    const hashesEqual = next.hash !== undefined && prev.hash !== undefined && next.hash === prev.hash;
-    if (next.kind === 'leaf' && prev.kind === 'leaf') {
-      if (hashesEqual && (!storageValueEqual || storageValueEqual(next.value, prev.value))) return;
-      puts.push(nodeRecord(next));
+  if (next && prev) {
+    const shared = radixCommonPrefixLength(next.path, prev.path);
+    if (next.kind === 'leaf' && prev.kind === 'leaf' && samePath(next.path, prev.path)) {
+      if (next.hash !== prev.hash || options.storageValueEqual?.(next.value, prev.value) === false) {
+        puts.push(nodeRecord(next));
+      }
       return;
     }
-    if (next.kind === 'branch' && prev.kind === 'branch') {
-      if (hashesEqual && !storageValueEqual) return;
-      if (!hashesEqual) puts.push(nodeRecord(next));
-      for (let slot = 0; slot < next.children.length; slot += 1) {
-        diffRadixSubtrees(
-          next.children[slot] ?? null,
-          prev.children[slot] ?? null,
-          puts,
-          dels,
-          storageValueEqual,
-        );
+    // A branch at the shared path holds the other node, or its split, below itself.
+    // A leaf that ends exactly there is under no slot: the two only replace each other.
+    const leafEndsThere = [next, prev].some(node => node.kind === 'leaf' && node.path.length === shared);
+    const nextCovers = !leafEndsThere && next.path.length === shared;
+    const prevCovers = !leafEndsThere && prev.path.length === shared;
+    if (nextCovers || prevCovers) {
+      const hashesEqual = nextCovers && prevCovers && next.hash === prev.hash;
+      if (hashesEqual && !options.storageValueEqual) return;
+      if (!nextCovers) dels.push(nodeRef(prev));
+      else if (!hashesEqual) puts.push(nodeRecord(next));
+      for (let slot = 0; slot < options.radix; slot += 1) {
+        diffRadixSubtrees(options, nodeUnderSlot(next, shared, slot), nodeUnderSlot(prev, shared, slot), puts, dels);
       }
       return;
     }
   }
-  if (next.kind === 'branch' && next.path.length < prev.path.length && radixPathStartsWith(prev.path, next.path)) {
-    puts.push(nodeRecord(next));
-    const targetSlot = prev.path[next.path.length];
-    if (targetSlot === undefined) throw new Error('PERSISTENT_RADIX_DIFF_SLOT_MISSING');
-    for (let slot = 0; slot < next.children.length; slot += 1) {
-      const child = next.children[slot];
-      if (slot === targetSlot) diffRadixSubtrees(child ?? null, prev, puts, dels, storageValueEqual);
-      else if (child) collectAllNodePuts(child, puts);
-    }
-    return;
-  }
-  if (prev.kind === 'branch' && prev.path.length < next.path.length && radixPathStartsWith(next.path, prev.path)) {
-    dels.push({ kind: 'branch', path: [...prev.path] });
-    const targetSlot = next.path[prev.path.length];
-    if (targetSlot === undefined) throw new Error('PERSISTENT_RADIX_DIFF_SLOT_MISSING');
-    for (let slot = 0; slot < prev.children.length; slot += 1) {
-      const child = prev.children[slot];
-      if (slot === targetSlot) diffRadixSubtrees(next, child ?? null, puts, dels, storageValueEqual);
-      else if (child) collectAllNodeDels(child, dels);
-    }
-    return;
-  }
-  collectAllNodePuts(next, puts);
-  collectAllNodeDels(prev, dels);
+  if (next) for (const node of iterateNodes(next)) puts.push(nodeRecord(node));
+  if (prev) for (const node of iterateNodes(prev)) dels.push(nodeRef(node));
 };
 
 /** Overlay-first value store. Mutations do not hash; rootHash seals dirty nodes once. */
 export class PersistentRadixValueMap<K, V> implements ReadonlyMap<K, V> {
-  readonly #root: ValueBranch<K, V> | null;
-  #hash: string | undefined;
+  readonly #root: RadixValueBranch<K, V> | null;
   readonly #leafCount: number;
   readonly #options: PersistentRadixValueMapOptions<K, V>;
 
   private constructor(
-    root: ValueBranch<K, V> | null,
+    root: RadixValueBranch<K, V> | null,
     leafCount: number,
     options: PersistentRadixValueMapOptions<K, V>,
   ) {
     this.#root = root;
     this.#leafCount = leafCount;
     this.#options = options;
-    if (root === null && options.commitment !== false) this.#hash = EMPTY_RADIX_MERKLE_ROOT;
-    else if (root?.hash !== undefined) this.#hash = root.hash;
   }
 
   static empty<K, V>(
@@ -407,27 +280,17 @@ export class PersistentRadixValueMap<K, V> implements ReadonlyMap<K, V> {
     source: Iterable<readonly [K, V]>,
     options: PersistentRadixValueMapOptions<K, V>,
   ): PersistentRadixValueMap<K, V> {
-    const leaves: ValueLeaf<K, V>[] = [];
-    const seen = new Set<string>();
+    let node: RadixValueNode<K, V> | null = null;
+    let leaves = 0;
     for (const [key, value] of source) {
-      const leaf = makeRadixLeaf(options, key, value);
-      const hex = radixBytesKey(leaf.keyBytes);
-      if (seen.has(hex)) throw new Error(`PERSISTENT_RADIX_DUPLICATE_KEY:${hex}`);
-      seen.add(hex);
-      leaves.push(leaf);
+      const leaf = makeRadixLeaf(options, ownRadixKey(options, key), value);
+      const put: ReturnType<typeof putRadixNode<K, V>> = putRadixNode(options, node, leaf);
+      if (!put.inserted) throw new Error(`PERSISTENT_RADIX_DUPLICATE_KEY:${bytesToHex(leaf.keyBytes)}`);
+      node = put.node;
+      leaves += 1;
     }
-    radixLog.debug('from_map', { leaves: leaves.length, radix: options.radix });
-    const built = leaves.length === 0
-      ? null
-      : buildRadixValueTree(
-          leaves,
-          (path, nodes) => makeRadixBranch(options, path, nodes),
-        );
-    return new PersistentRadixValueMap(
-      ensureRadixRootBranch(options, built),
-      leaves.length,
-      options,
-    );
+    radixLog.debug('from_map', { leaves, radix: options.radix });
+    return new PersistentRadixValueMap(ensureRadixRootBranch(options, node), leaves, options);
   }
 
   /** Cold storage boundary: validate and relink the exact persisted graph. */
@@ -435,27 +298,35 @@ export class PersistentRadixValueMap<K, V> implements ReadonlyMap<K, V> {
     records: Iterable<PersistentRadixNodeRecord<K, V>>,
     options: PersistentRadixValueMapOptions<K, V>,
   ): PersistentRadixValueMap<K, V> {
-    if (options.commitment === false) {
-      throw new Error('PERSISTENT_RADIX_NODE_STORAGE_REQUIRES_COMMITMENT');
-    }
+    const empty = PersistentRadixValueMap.empty(options);
+    empty.#requireNodeStorage();
     const indexed = indexNodeRecords(records);
-    if (indexed.size === 0) return PersistentRadixValueMap.empty(options);
-    const linked = relinkNodeRecords(indexed, options);
-    const hydrated = new PersistentRadixValueMap(linked.root, linked.leafCount, options);
-    hydrated.rootHash();
-    verifyPersistedBranchRecords(linked.root, indexed);
-    return hydrated;
+    if (indexed.size === 0) return empty;
+    const rootRecord = indexed.get(nodePathKey({ kind: 'branch', path: [] }));
+    if (rootRecord?.kind !== 'branch') throw new Error('PERSISTENT_RADIX_ROOT_MISSING');
+    const root = linkBranch(rootRecord, indexed, options);
+    const linked = [...iterateNodes(root)];
+    if (linked.length !== indexed.size) throw new Error('PERSISTENT_RADIX_NODE_ORPHAN');
+    return new PersistentRadixValueMap(root, linked.filter(node => node.kind === 'leaf').length, options);
+  }
+
+  #requireCommitment(): void {
+    if (this.#options.commitment === false) throw new Error('PERSISTENT_RADIX_COMMITMENT_DISABLED');
+  }
+
+  #requireNodeStorage(): void {
+    if (this.#options.commitment === false) throw new Error('PERSISTENT_RADIX_NODE_STORAGE_REQUIRES_COMMITMENT');
   }
 
   get size(): number {
     return this.#leafCount;
   }
 
-  #lookupLeaf(key: K): ValueLeaf<K, V> | undefined {
+  #lookupLeaf(key: K): RadixValueLeaf<K, V> | undefined {
     const keyBytes = this.#options.keyBytes(key);
     const { radix } = this.#options;
     const bits = radix === 16 ? 4 : Math.log2(radix);
-    let node: ValueNode<K, V> | null = this.#root;
+    let node: RadixValueNode<K, V> | null = this.#root;
     // Only branch slots select a candidate. The full leaf key also checks
     // every compressed prefix and the length, including on a miss.
     while (node?.kind === 'branch') {
@@ -465,7 +336,7 @@ export class PersistentRadixValueMap<K, V> implements ReadonlyMap<K, V> {
       const slot = (byte >>> (8 - bits - (bit & 7))) & (radix - 1);
       node = node.children[slot] ?? null;
     }
-    return node && radixBytesEqual(node.keyBytes, keyBytes) ? node : undefined;
+    return node && bytesEqual(node.keyBytes, keyBytes) ? node : undefined;
   }
 
   get(key: K): V | undefined {
@@ -488,94 +359,48 @@ export class PersistentRadixValueMap<K, V> implements ReadonlyMap<K, V> {
 
   /** Exact committed value digest, reusing the leaf seal's RAM cache. */
   valueHashAt(key: K): string | undefined {
-    if (this.#options.commitment === false) {
-      throw new Error('PERSISTENT_RADIX_COMMITMENT_DISABLED');
-    }
+    this.#requireCommitment();
     const leaf = this.#lookupLeaf(key);
-    if (!leaf) return undefined;
-    if (leaf.valueHash === undefined) {
-      leaf.valueHash = this.#options.valueHash(leaf.value);
-    }
-    return leaf.valueHash;
-  }
-
-  encodeKey(key: K): Uint8Array {
-    const keyBytes = Uint8Array.from(this.#options.keyBytes(key));
-    if (keyBytes.length === 0) throw new Error('PERSISTENT_RADIX_KEY_EMPTY');
-    return keyBytes;
+    return leaf && leafValueHash(this.#options, leaf);
   }
 
   /** Overlay boundary: snapshot the key object and its canonical bytes once. */
-  prepareKey(key: K): Readonly<{ key: K; keyBytes: Uint8Array }> {
-    const owned = this.#options.ownKey(key);
-    return { key: owned, keyBytes: this.encodeKey(owned) };
+  prepareKey(key: K): OwnedRadixKey<K> {
+    return ownRadixKey(this.#options, key);
   }
 
-  /** Overlay-only fast fold for already-owned, deduplicated, keyBytes-sorted entries. */
-  foldPreparedMutations(
-    sortedMutations: readonly PreparedRadixFoldMutation<K, V>[],
-    reset = false,
-  ): PersistentRadixValueMap<K, V> {
-    const folded = foldPreparedRadixMutations(
-      this.#options,
-      this.#root,
-      this.#leafCount,
-      sortedMutations,
-      reset,
-    );
-    if (folded.root === this.#root && folded.leafCount === this.#leafCount) return this;
-    radixLog.debug('fold', { leaves: folded.leafCount, reset });
-    return new PersistentRadixValueMap(folded.root, folded.leafCount, this.#options);
-  }
-
-  /** One-shot overlay fold. Does not hash; call rootHash at the Runtime boundary. */
+  /** Path-copy every mutation in order. Does not hash; call rootHash at the Runtime boundary. */
   foldMutations(
     mutations: Iterable<RadixFoldMutation<K, V>>,
     reset = false,
     ownValue: PersistentRadixValueMapOptions<K, V>['ownValue'] = this.#options.ownValue,
   ): PersistentRadixValueMap<K, V> {
-    const folded = foldRadixMutations(
-      ownValue === this.#options.ownValue ? this.#options : { ...this.#options, ownValue },
-      this.#root,
-      this.#leafCount,
-      [...mutations],
-      reset,
-    );
-    if (folded.root === this.#root && folded.leafCount === this.#leafCount) return this;
-    radixLog.debug('fold', { leaves: folded.leafCount, reset });
-    return new PersistentRadixValueMap(folded.root, folded.leafCount, this.#options);
+    const options = ownValue === this.#options.ownValue ? this.#options : { ...this.#options, ownValue };
+    let node: RadixValueNode<K, V> | null = reset ? null : this.#root;
+    let leafCount = reset ? 0 : this.#leafCount;
+    for (const mutation of mutations) {
+      const { key, keyBytes } = mutation;
+      const owned = keyBytes ? { key, keyBytes } : ownRadixKey(options, key);
+      if (mutation.kind === 'put') {
+        const put: ReturnType<typeof putRadixNode<K, V>> = putRadixNode(options, node, makeRadixLeaf(options, owned, mutation.value));
+        node = put.node;
+        if (put.inserted) leafCount += 1;
+      } else if (node) {
+        const rest: RadixValueNode<K, V> | null = deleteRadixNode(node, radixMerklePathSlots(owned.keyBytes, options.radix), owned.keyBytes);
+        if (rest !== node) leafCount -= 1;
+        node = rest;
+      }
+    }
+    if (node === this.#root) return this;
+    return new PersistentRadixValueMap(ensureRadixRootBranch(options, node), leafCount, this.#options);
   }
 
   updated(key: K, value: V): PersistentRadixValueMap<K, V> {
-    const result = putRadixNode(this.#options, this.#root, makeRadixLeaf(
-      this.#options,
-      key,
-      value,
-    ));
-    return result.node === this.#root
-      ? this
-      : new PersistentRadixValueMap(
-          ensureRadixRootBranch(this.#options, result.node),
-          this.#leafCount + (result.inserted ? 1 : 0),
-          this.#options,
-        );
+    return this.foldMutations([{ kind: 'put', key, value }]);
   }
 
   removed(key: K): PersistentRadixValueMap<K, V> {
-    const keyBytes = this.#options.keyBytes(key);
-    const result = deleteRadixNode(
-      this.#options,
-      this.#root,
-      radixPathSlots(keyBytes, this.#options.radix),
-      radixBytesKey(keyBytes),
-    );
-    return result.deleted
-      ? new PersistentRadixValueMap(
-          ensureRadixRootBranch(this.#options, result.node),
-          this.#leafCount - 1,
-          this.#options,
-        )
-      : this;
+    return this.foldMutations([{ kind: 'delete', key }]);
   }
 
   emptied(): PersistentRadixValueMap<K, V> {
@@ -590,33 +415,18 @@ export class PersistentRadixValueMap<K, V> implements ReadonlyMap<K, V> {
   }
 
   rootHash(): string {
-    if (this.#options.commitment === false) {
-      throw new Error('PERSISTENT_RADIX_COMMITMENT_DISABLED');
-    }
-    if (this.#hash !== undefined) return this.#hash;
-    if (!this.#root) {
-      this.#hash = EMPTY_RADIX_MERKLE_ROOT;
-      return this.#hash;
-    }
-    this.#hash = sealRadixNode(this.#options, this.#root);
-    return this.#hash;
+    this.#requireCommitment();
+    return this.#root ? sealRadixNode(this.#options, this.#root) : EMPTY_RADIX_MERKLE_ROOT;
   }
 
   /** O(path): exact committed Patricia node covering one slot prefix. */
   nodeCommitmentAtPath(prefix: readonly number[]): PersistentRadixNodeCommitment | null {
-    if (this.#options.commitment === false) {
-      throw new Error('PERSISTENT_RADIX_COMMITMENT_DISABLED');
-    }
+    this.#requireCommitment();
     if (prefix.some(slot => !Number.isSafeInteger(slot) || slot < 0 || slot >= this.#options.radix)) {
       throw new Error('PERSISTENT_RADIX_PREFIX_SLOT_INVALID');
     }
     const node = prefixNode(this.#root, prefix);
-    if (!node) return null;
-    return {
-      kind: node.kind,
-      path: [...node.path],
-      hash: sealRadixNode(this.#options, node),
-    };
+    return node && { kind: node.kind, path: [...node.path], hash: sealRadixNode(this.#options, node) };
   }
 
   /**
@@ -628,20 +438,10 @@ export class PersistentRadixValueMap<K, V> implements ReadonlyMap<K, V> {
    * cold snapshots; ordinary frames use `nodeChangesSince` below.
    */
   *nodeRecords(): Generator<PersistentRadixNodeRecord<K, V>> {
-    if (this.#options.commitment === false) {
-      throw new Error('PERSISTENT_RADIX_NODE_STORAGE_REQUIRES_COMMITMENT');
-    }
+    this.#requireNodeStorage();
+    if (!this.#root) return;
     this.rootHash();
-    const visit = function* (
-      node: ValueNode<K, V> | null,
-    ): Generator<PersistentRadixNodeRecord<K, V>> {
-      if (!node) return;
-      yield nodeRecord(node);
-      if (node.kind === 'branch') {
-        for (const child of childrenInSlotOrder(node)) yield* visit(child);
-      }
-    };
-    yield* visit(this.#root);
+    for (const node of iterateNodes(this.#root)) yield nodeRecord(node);
   }
 
   /**
@@ -653,59 +453,46 @@ export class PersistentRadixValueMap<K, V> implements ReadonlyMap<K, V> {
     if (this.#options !== previous.#options) {
       throw new Error('PERSISTENT_RADIX_NODE_DIFF_OPTIONS_MISMATCH');
     }
-    if (this.#options.commitment === false) {
-      throw new Error('PERSISTENT_RADIX_NODE_STORAGE_REQUIRES_COMMITMENT');
-    }
+    this.#requireNodeStorage();
     this.rootHash();
     previous.rootHash();
-    if (this.#root === previous.#root) return { puts: [], dels: [] };
     const puts: PersistentRadixNodeRecord<K, V>[] = [];
     const dels: PersistentRadixNodeRef[] = [];
-    diffRadixSubtrees(this.#root, previous.#root, puts, dels, this.#options.storageValueEqual);
+    diffRadixSubtrees(this.#options, this.#root, previous.#root, puts, dels);
     puts.sort(compareNodeOrder);
     dels.sort(compareNodeOrder);
     // Replacement keeps the physical `(kind,path)` key as a put. A del at that
     // same key would delete the node we just wrote.
-    const putKeys = new Set(puts.map(record => nodePathKey(record.kind, record.path)));
-    for (const record of dels) {
-      const key = nodePathKey(record.kind, record.path);
+    const putKeys = new Set(puts.map(nodePathKey));
+    for (const key of dels.map(nodePathKey)) {
       if (putKeys.has(key)) throw new Error(`PERSISTENT_RADIX_NODE_DIFF_OVERLAP:${key}`);
     }
     return { puts, dels };
   }
 
+  #subtree(prefixBytes: Uint8Array): RadixValueNode<K, V> | null {
+    if (prefixBytes.length === 0) throw new Error('PERSISTENT_RADIX_PREFIX_EMPTY');
+    return prefixNode(this.#root, radixMerklePathSlots(prefixBytes, this.#options.radix));
+  }
+
   firstEntry(): [K, V] | undefined {
-    const leaf = extremeLeaf(this.#root, 'first');
-    return leaf ? [leaf.key, leaf.value] : undefined;
+    return leafEntry(firstLeaf(this.#root));
   }
 
   lastEntry(): [K, V] | undefined {
-    const leaf = extremeLeaf(this.#root, 'last');
-    return leaf ? [leaf.key, leaf.value] : undefined;
+    return leafEntry(lastLeaf(this.#root));
   }
 
   firstEntryWithPrefix(prefixBytes: Uint8Array): [K, V] | undefined {
-    if (prefixBytes.length === 0) throw new Error('PERSISTENT_RADIX_PREFIX_EMPTY');
-    const leaf = extremeLeaf(
-      prefixNode(this.#root, radixPathSlots(prefixBytes, this.#options.radix)),
-      'first',
-    );
-    return leaf ? [leaf.key, leaf.value] : undefined;
+    return leafEntry(firstLeaf(this.#subtree(prefixBytes)));
   }
 
   lastEntryWithPrefix(prefixBytes: Uint8Array): [K, V] | undefined {
-    if (prefixBytes.length === 0) throw new Error('PERSISTENT_RADIX_PREFIX_EMPTY');
-    const leaf = extremeLeaf(
-      prefixNode(this.#root, radixPathSlots(prefixBytes, this.#options.radix)),
-      'last',
-    );
-    return leaf ? [leaf.key, leaf.value] : undefined;
+    return leafEntry(lastLeaf(this.#subtree(prefixBytes)));
   }
 
   *entriesWithPrefix(prefixBytes: Uint8Array): MapIterator<[K, V]> {
-    if (prefixBytes.length === 0) throw new Error('PERSISTENT_RADIX_PREFIX_EMPTY');
-    const node = prefixNode(this.#root, radixPathSlots(prefixBytes, this.#options.radix));
-    for (const leaf of iterateLeaves(node)) yield [leaf.key, leaf.value];
+    for (const leaf of iterateLeaves(this.#subtree(prefixBytes))) yield [leaf.key, leaf.value];
   }
 
   *entries(): MapIterator<[K, V]> {
@@ -713,7 +500,7 @@ export class PersistentRadixValueMap<K, V> implements ReadonlyMap<K, V> {
   }
 
   *reverseEntries(): MapIterator<[K, V]> {
-    for (const leaf of iterateLeavesReverse(this.#root)) yield [leaf.key, leaf.value];
+    for (const leaf of iterateLeaves(this.#root, true)) yield [leaf.key, leaf.value];
   }
 
   *keys(): MapIterator<K> {

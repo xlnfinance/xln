@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { provisionEntityEncryptionKey } from '../../../entity/auth/crypto';
 import { anchoredAmountToUsdMicros } from '../../../jurisdiction/machine/config/usd-reference-rate';
 import { getJurisdictionStackId } from '../../../jurisdiction/machine/jurisdiction-runtime';
@@ -688,12 +689,12 @@ describe('USD creditor credit policy', () => {
       policy: { usdCreditLimitMinor: null, tokenHardLimits: { 1: 100n * ONE_USDC } },
       isHub: true,
     });
-    expect(() => handleExtendCreditEntityTx(state, {
+    expect(() => handleExtendCreditEntityTx(createEntityFrameCandidateState(state), {
       type: 'extendCredit',
       data: { counterpartyEntityId: RIGHT, tokenId: 1, amount: 150n * ONE_USDC },
     })).toThrow('ACCOUNT_CREDIT_POLICY_TOKEN_CAP_EXCEEDED');
 
-    const lowered = handleExtendCreditEntityTx(state, {
+    const lowered = handleExtendCreditEntityTx(createEntityFrameCandidateState(state), {
       type: 'extendCredit',
       data: { counterpartyEntityId: RIGHT, tokenId: 1, amount: 25n * ONE_USDC },
     });
@@ -722,7 +723,7 @@ describe('USD creditor credit policy', () => {
         maxRebalanceFeeBps: 25,
       },
     };
-    const updated = handleSetAccountCreditPolicyEntityTx(baseState, command).newState;
+    const updated = handleSetAccountCreditPolicyEntityTx(createEntityFrameCandidateState(baseState), command).newState;
     expect(computeCanonicalEntityConsensusStateHashCold(updated))
       .not.toBe(computeCanonicalEntityConsensusStateHashCold(baseState));
 
@@ -758,7 +759,7 @@ describe('USD creditor credit policy', () => {
     const state = makeEntityState(LEFT, makeAccount(LEFT, [makeDelta(1)]), { timestamp: 2_000 });
     const doc = projectEntityCoreDoc(state);
     for (const [tokenId, refused] of [[0, true], ['01', true], [1, false], [65_535, false], [65_536, true]] as const) {
-      const command = () => handleSetAccountCreditPolicyEntityTx(state, {
+      const command = () => handleSetAccountCreditPolicyEntityTx(createEntityFrameCandidateState(state), {
         type: 'setAccountCreditPolicy',
         data: { counterpartyEntityId: RIGHT, usdCreditLimitMinor: null, tokenHardLimits: { [tokenId]: 1n } },
       });
@@ -853,7 +854,6 @@ describe('USD creditor credit policy', () => {
           ownerSignerId: clientSigner,
           provider: authority.provider,
           occurrence: { kind: 'runtime-input', inputIndex: 0 },
-          deferProposal: false,
         },
         () => applyEntityInput(env, clientReplica, {
           entityId: clientId,
@@ -1006,7 +1006,6 @@ describe('USD creditor credit policy', () => {
         ownerEntityId: clientId,
         ownerSignerId: clientSigner,
         unsupportedEntityTxTypes: [] as const,
-        deferProposal: false,
       };
       const overCapInput = await buildSignedAck(21n * ONE_WETH);
       const overCapMat = await inboundAuthority.provider.executeAccountInboundBatch({
@@ -1151,7 +1150,7 @@ describe('USD creditor credit policy', () => {
       ),
     };
     const configure = (state: EntityState, hub: string, usdLimit: bigint) =>
-      handleSetAccountCreditPolicyEntityTx(state, {
+      handleSetAccountCreditPolicyEntityTx(createEntityFrameCandidateState(state), {
         type: 'setAccountCreditPolicy',
         data: { counterpartyEntityId: hub, usdCreditLimitMinor: usdLimit * ONE_USD },
       }).newState;
@@ -1316,7 +1315,7 @@ describe('USD creditor credit policy', () => {
     const eval0 = evaluateAccountCreditorPolicy(state0, RIGHT);
     expect(eval0.policyFingerprint).toBe('unconfigured');
 
-    const state1 = handleSetAccountCreditPolicyEntityTx(state0, {
+    const state1 = handleSetAccountCreditPolicyEntityTx(createEntityFrameCandidateState(state0), {
       type: 'setAccountCreditPolicy',
       data: {
         counterpartyEntityId: RIGHT,
@@ -1327,19 +1326,16 @@ describe('USD creditor credit policy', () => {
     const eval1 = evaluateAccountCreditorPolicy(state1, RIGHT);
     expect(eval1.policyFingerprint).not.toBe('unconfigured');
 
-    const state2 = handleSetAccountCreditPolicyEntityTx(
-      { ...state1, timestamp: state1.timestamp + 1_000 },
-      {
+    const state2 = handleSetAccountCreditPolicyEntityTx(createEntityFrameCandidateState({ ...state1, timestamp: state1.timestamp + 1_000 }), {
         type: 'setAccountCreditPolicy',
         data: {
           counterpartyEntityId: RIGHT,
           usdCreditLimitMinor: 0n,
           expectedPolicyFingerprint: eval1.policyFingerprint,
         },
-      },
-    ).newState;
+      }).newState;
     expect(() =>
-      handleSetAccountCreditPolicyEntityTx(state2, {
+      handleSetAccountCreditPolicyEntityTx(createEntityFrameCandidateState(state2), {
         type: 'setAccountCreditPolicy',
         data: {
           counterpartyEntityId: RIGHT,
@@ -1387,7 +1383,7 @@ describe('USD creditor credit policy', () => {
     const ctx = { ...baseCtx, verifyHanko: async () => ({ valid: true, entityId: RIGHT }) };
     const draftOverlay = beginAccountTransition(forkAccountReplicaShell(leftAccount));
     const draftView = accountTransitionView(draftOverlay);
-    const applyRes = await applyAccountTx(draftView, pullLockTx, false, 1_010, 0, true, ctx);
+    const applyRes = await applyAccountTx(draftView, pullLockTx, false, 1_010, 0, { consensusContext: ctx });
     expect(applyRes.ok).toBe(true);
     const nextReplica = commitAccountTransition(draftOverlay, 'rc10-cross-pull').account;
     const nextFrame: AccountFrame = {
@@ -1505,7 +1501,7 @@ describe('USD creditor credit policy', () => {
     const draftOverlay = beginAccountTransition(forkAccountReplicaShell(leftAccount));
     const draftView = accountTransitionView(draftOverlay);
     for (const tx of frameTxs) {
-      const applyRes = await applyAccountTx(draftView, tx, false, 1_010, 0, true, ctx);
+      const applyRes = await applyAccountTx(draftView, tx, false, 1_010, 0, { consensusContext: ctx });
       expect(applyRes.ok).toBe(true);
     }
     const nextReplica = commitAccountTransition(draftOverlay, 'rc10-per-tx').account;

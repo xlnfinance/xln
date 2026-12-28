@@ -2,11 +2,14 @@ import type { AccountReplica, SettlementWorkspace } from '../../../../types/acco
 import type { AccountDraftReplica } from '../../../state/account-state-draft';
 import type { JurisdictionEvent } from '../../../../types/jurisdiction-events';
 import { clearFinalizedSettlementWorkspace } from '../settlement/transition';
+import { hankoOfSide, hasSettlementEvidence } from '../settlement/workspace-views';
 import { buildAccountProofBody } from '../../../../protocol/dispute/proof-builder';
 import { createSettlementDeltaValue } from '../../../settlement/settlement-projection';
 import { commitDeltaDraft } from '../../delta-utils';
 import { assertSettlementTokenId } from '../../../../protocol/settlement/operations';
 import { INT512_MAX, INT512_MIN, UINT256_MAX } from '../../../../protocol/boundary/integer-ranges';
+
+type AccountSettledEvent = Extract<JurisdictionEvent, { type: 'AccountSettled' }>;
 
 const normalizedEntityId = (value: unknown): string => String(value ?? '').trim().toLowerCase();
 
@@ -14,7 +17,7 @@ const assertAccountSettledEvent = (
   account: Readonly<{
     state: Readonly<{ leftEntity: string; rightEntity: string }>;
   }>,
-  event: Extract<JurisdictionEvent, { type: 'AccountSettled' }>,
+  event: AccountSettledEvent,
 ): number => {
   const left = normalizedEntityId(event.data.leftEntity);
   const right = normalizedEntityId(event.data.rightEntity);
@@ -52,8 +55,7 @@ const creditServedRebalance = (
   account.shadow.rebalance.submittedAtByToken.del(tokenId);
 };
 
-const applyAccountSettledEvent = (account: AccountDraftReplica, event: JurisdictionEvent): void => {
-  if (event.type !== 'AccountSettled') return;
+const applyAccountSettledEvent = (account: AccountDraftReplica, event: AccountSettledEvent): void => {
   const { tokenId, collateral, ondelta } = event.data;
   const tokenIdNum = assertSettlementTokenId(tokenId, 'AccountSettled');
   // A custody receipt authenticates balances, not bilateral asset admission.
@@ -92,39 +94,45 @@ const installCounterpartyProof = (account: AccountReplica, proof: PostSettlement
 };
 
 export const hasNonEmptyHanko = (hanko: string | undefined): hanko is string =>
-  Boolean(hanko && hanko !== '0x' && hanko.length > 2);
+  hanko !== undefined && hanko.length > '0x'.length;
 
-/**
- * Read-only view of the counterparty dispute proof that `handleDisputeStart`
- * will use after `adoptPostSettlementProof`.
- */
-export const resolveEffectiveCounterpartyDisputeProof = (
+/** The peer's half of the proof that follows the signed settlement, if it is newer than the stored one. */
+const newerPostSettlementHalf = (
   account: AccountReplica,
-): {
+): Readonly<{ proof: PostSettlementProof; hanko: string }> | undefined => {
+  const proof = account.state.settlementWorkspace?.postSettlementDisputeProof;
+  const hanko = hankoOfSide(proof, !localIsLeft(account));
+  return proof && hasNonEmptyHanko(hanko) && Number(account.counterpartyDisputeProofNonce ?? 0) < proof.nonce
+    ? { proof, hanko }
+    : undefined;
+};
+
+export type HeldPeerDisputeProof = Readonly<{
+  source: 'postSettlement' | 'stored';
   hanko: string | undefined;
   nonce: number | undefined;
   proposerIsLeft: boolean | undefined;
   proofBodyHash: string | undefined;
   disputeHash: string | undefined;
-} => {
-  const proof = account.state.settlementWorkspace?.postSettlementDisputeProof;
-  const hanko = localIsLeft(account) ? proof?.rightHanko : proof?.leftHanko;
-  if (proof && hasNonEmptyHanko(hanko) && Number(account.counterpartyDisputeProofNonce ?? 0) < proof.nonce) {
-    return {
-      hanko,
-      nonce: proof.nonce,
-      proposerIsLeft: proof.proposerIsLeft,
-      proofBodyHash: proof.proofBodyHash,
-      disputeHash: proof.disputeHash,
-    };
-  }
-  return {
+}>;
+
+/**
+ * The dispute proofs that the peer signed for us, the newest first: the one that follows a signed settlement,
+ * if the stored one is older, and the stored one. A dispute starts with the first after `adoptPostSettlementProof`.
+ */
+export const heldPeerDisputeProofs = (
+  account: AccountReplica,
+): readonly [HeldPeerDisputeProof, ...HeldPeerDisputeProof[]] => {
+  const stored: HeldPeerDisputeProof = {
+    source: 'stored',
     hanko: account.counterpartyDisputeProofHanko,
     nonce: account.counterpartyDisputeProofNonce,
     proposerIsLeft: account.counterpartyDisputeProofProposerIsLeft,
     proofBodyHash: account.counterpartyDisputeProofBodyHash,
     disputeHash: account.counterpartyDisputeHash,
   };
+  const newer = newerPostSettlementHalf(account);
+  return newer ? [{ source: 'postSettlement', ...newer.proof, hanko: newer.hanko }, stored] : [stored];
 };
 
 /**
@@ -133,11 +141,8 @@ export const resolveEffectiveCounterpartyDisputeProof = (
  * is valid whether or not the settlement ever runs, so the dispute starts with that one.
  */
 export const adoptPostSettlementProof = (account: AccountReplica): void => {
-  const proof = account.state.settlementWorkspace?.postSettlementDisputeProof;
-  const effective = resolveEffectiveCounterpartyDisputeProof(account);
-  if (proof && hasNonEmptyHanko(effective.hanko) && effective.nonce === proof.nonce && Number(account.counterpartyDisputeProofNonce ?? 0) < proof.nonce) {
-    installCounterpartyProof(account, proof, effective.hanko);
-  }
+  const newer = newerPostSettlementHalf(account);
+  if (newer) installCounterpartyProof(account, newer.proof, newer.hanko);
 };
 
 const activatePostSettlementProof = (
@@ -148,10 +153,7 @@ const activatePostSettlementProof = (
 ): void => {
   const workspace = account.state.settlementWorkspace;
   if (!workspace) return;
-  const isSigned = Boolean(
-    workspace.settlementHash || workspace.leftHanko || workspace.rightHanko || workspace.postSettlementDisputeProof,
-  );
-  if (!isSigned) {
+  if (!hasSettlementEvidence(workspace)) {
     clearFinalizedSettlementWorkspace(account);
     return;
   }
@@ -184,8 +186,8 @@ const activatePostSettlementProof = (
   // and withhold its own half of proof N+1. That is the peer's choice, never a
   // halt here: install the halves that exist. A side left with a proof at or
   // below N then refuses peer frames until one carries a fresh dispute Hanko.
-  const localHanko = weAreLeft ? proof.leftHanko : proof.rightHanko;
-  const counterpartyHanko = weAreLeft ? proof.rightHanko : proof.leftHanko;
+  const localHanko = hankoOfSide(proof, weAreLeft);
+  const counterpartyHanko = hankoOfSide(proof, !weAreLeft);
   const localNonce = Number(account.currentDisputeProofNonce ?? 0);
   const counterpartyNonce = Number(account.counterpartyDisputeProofNonce ?? 0);
   if (localNonce === proof.nonce) {
@@ -245,58 +247,24 @@ export const findSkippedSettlementToken = (
   return workspace.ops.find(op => !settled.some(event => event.data.tokenId === op.tokenId))?.tokenId;
 };
 
-const collectSettledEvents = (
-  account: AccountReplica,
-  events: readonly JurisdictionEvent[],
-): {
-  settledEvents: Extract<JurisdictionEvent, { type: 'AccountSettled' }>[];
-  finalizedNonce: number;
-} | undefined => {
-  const settledEvents = events.filter(
-    (event): event is Extract<JurisdictionEvent, { type: 'AccountSettled' }> => event.type === 'AccountSettled',
-  );
-  if (settledEvents.length === 0) return undefined;
-
-  let previousNonce = account.state.jNonce ?? 0;
-  let finalizedNonce = previousNonce;
-  for (const event of settledEvents) {
-    const nonce = assertAccountSettledEvent(account, event);
-    if (nonce < previousNonce) {
-      throw new Error(`ACCOUNT_SETTLED_NONCE_REGRESSION:${previousNonce}:${nonce}`);
-    }
-    previousNonce = nonce;
-    finalizedNonce = Math.max(finalizedNonce, nonce);
-  }
-  return { settledEvents, finalizedNonce };
-};
-
-const applySettledEventsOnView = (
-  account: AccountDraftReplica,
-  counterpartyId: string,
-  settledEvents: readonly Extract<JurisdictionEvent, { type: 'AccountSettled' }>[],
-  finalizedNonce: number,
-  clauseEvaluatorAddress: string,
-): void => {
-  for (const event of settledEvents) applyAccountSettledEvent(account, event);
-  activatePostSettlementProof(account, counterpartyId, finalizedNonce, clauseEvaluatorAddress);
-  account.state.jNonce = finalizedNonce;
-};
-
+/** Installs what the chain settled and returns how many events named a token this Account never admitted. */
 export const applyFinalizedAccountJEventsOnView = (
   account: AccountDraftReplica,
   counterpartyId: string,
   events: readonly JurisdictionEvent[],
   clauseEvaluatorAddress: string,
 ): number => {
-  const collected = collectSettledEvents(account, events);
-  if (!collected) return 0;
-  const unadmitted = collected.settledEvents.filter(event => !account.state.deltas.has(event.data.tokenId)).length;
-  applySettledEventsOnView(
-    account,
-    counterpartyId,
-    collected.settledEvents,
-    collected.finalizedNonce,
-    clauseEvaluatorAddress,
-  );
+  const settledEvents = events.filter(event => event.type === 'AccountSettled');
+  if (settledEvents.length === 0) return 0;
+  let finalizedNonce = account.state.jNonce ?? 0;
+  for (const event of settledEvents) {
+    const nonce = assertAccountSettledEvent(account, event);
+    if (nonce < finalizedNonce) throw new Error(`ACCOUNT_SETTLED_NONCE_REGRESSION:${finalizedNonce}:${nonce}`);
+    finalizedNonce = nonce;
+  }
+  const unadmitted = settledEvents.filter(event => !account.state.deltas.has(event.data.tokenId)).length;
+  for (const event of settledEvents) applyAccountSettledEvent(account, event);
+  activatePostSettlementProof(account, counterpartyId, finalizedNonce, clauseEvaluatorAddress);
+  account.state.jNonce = finalizedNonce;
   return unadmitted;
 };

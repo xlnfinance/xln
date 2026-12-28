@@ -1,7 +1,15 @@
 import { ethers } from 'ethers';
 import type { JEvent } from '../../jurisdiction/adapter/types';
 
-type ReferenceBytes = { bytes: string; blockNumber: number; logIndex: number };
+type LogPosition = { blockNumber: number; logIndex: number };
+type ReferenceBytes = LogPosition & { bytes: string };
+const isBefore = (left: LogPosition, right: LogPosition): boolean =>
+  left.blockNumber < right.blockNumber || (left.blockNumber === right.blockNumber && left.logIndex < right.logIndex);
+/** The first log that published these bytes owns them. */
+const keepEarliest = (map: Record<string, ReferenceBytes>, key: string, entry: ReferenceBytes): void => {
+  const previous = map[key];
+  if (!previous || isBefore(entry, previous)) map[key] = entry;
+};
 /** Watcher-owned content-addressed evidence; committed with its cursor, never Account state. */
 export type DisputeReferenceState = {
   bodies: Record<string, ReferenceBytes>;
@@ -17,33 +25,19 @@ export const rememberDisputeReference = (state: DisputeReferenceState, event: JE
   const args = event.args;
   const pair = disputePair(args);
   const position = { blockNumber: event.blockNumber, logIndex: Number(event.logIndex) };
-  const retain = (map: Record<string, ReferenceBytes>, key: string, bytes: string) => {
-    const previous = map[key];
-    if (
-      !previous ||
-      previous.blockNumber > position.blockNumber ||
-      (previous.blockNumber === position.blockNumber && previous.logIndex > position.logIndex)
-    ) {
-      map[key] = { ...position, bytes };
-    }
-  };
   if (typeof args['proofbody'] === 'string' && args['proofbody'] !== '0x') {
-    retain(state.bodies, `${pair}:${String(args['proofbodyHash'])}`, args['proofbody']);
+    keepEarliest(state.bodies, `${pair}:${String(args['proofbodyHash'])}`, { ...position, bytes: args['proofbody'] });
   }
   if (event.name !== 'DisputeStarted') return;
   state.startBlocks[pair] = Math.min(state.startBlocks[pair] ?? event.blockNumber, event.blockNumber);
   for (const field of ['starterInitialArguments', 'starterCounterArguments']) {
     const bytes = String(args[field]);
-    retain(state.arguments, `${pair}:${String(args['nonce'])}:${String(args['proofbodyHash'])}:${ethers.keccak256(bytes)}`, bytes);
+    keepEarliest(state.arguments, `${pair}:${String(args['nonce'])}:${String(args['proofbodyHash'])}:${ethers.keccak256(bytes)}`, { ...position, bytes });
   }
 };
 
 export const earlierReferenceBytes = (entry: ReferenceBytes | undefined, event: JEvent): string | undefined =>
-  entry &&
-  (entry.blockNumber < event.blockNumber ||
-    (entry.blockNumber === event.blockNumber && entry.logIndex < Number(event.logIndex)))
-    ? entry.bytes
-    : undefined;
+  entry && isBefore(entry, { blockNumber: event.blockNumber, logIndex: Number(event.logIndex) }) ? entry.bytes : undefined;
 
 /** Cursor publication must never persist bytes from a later, uncommitted scan. */
 export const referencesThrough = (state: DisputeReferenceState, height: number): DisputeReferenceState => ({
@@ -98,12 +92,7 @@ export const mergeDisputeReferences = (
 ): DisputeReferenceState => {
   const result = structuredClone(previous);
   for (const name of ['bodies', 'arguments'] as const) {
-    for (const [key, entry] of Object.entries(next[name])) {
-      const old = result[name][key];
-      if (!old || old.blockNumber > entry.blockNumber || (old.blockNumber === entry.blockNumber && old.logIndex > entry.logIndex)) {
-        result[name][key] = entry;
-      }
-    }
+    for (const [key, entry] of Object.entries(next[name])) keepEarliest(result[name], key, entry);
   }
   for (const [key, block] of Object.entries(next.startBlocks)) {
     result.startBlocks[key] = Math.min(result.startBlocks[key] ?? block, block);

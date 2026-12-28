@@ -62,7 +62,7 @@ const executeSetHubConfig = () => {
   const runtime = createEmptyEnv(null);
   runtime.quietRuntimeLogs = true;
   const input = { policyVersion: 4, rebalanceLiquidityFeeBps: 5n };
-  const policies = (handleSetHubConfigEntityTx(runtime, hub, { type: 'setHubConfig', data: input }).accountTxs ?? [])
+  const policies = (handleSetHubConfigEntityTx(hub, { type: 'setHubConfig', data: input }, runtime).accountTxs ?? [])
     .map(({ tx }) => tx);
   return {
     usdReferenceTokens: LATE_LISTED_ROWS,

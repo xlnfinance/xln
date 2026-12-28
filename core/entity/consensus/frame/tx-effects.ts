@@ -13,24 +13,16 @@ import { applyAccountInput } from '../../../account/consensus';
 import { getEntityAccountForWrite } from '../../state/persistent-account-map';
 import { entityLog } from '../entity-log';
 import type { ApplyEntityTxsInOrderContext } from './application-types';
-import type {
-  SwapCancelEvent,
-  SwapCancelRequestEvent,
-  SwapOfferEvent,
-} from '../../tx/handlers/account';
+import type { ApplyEntityTxResult } from '../../tx/apply';
 import { liveSourceOrderRoute } from '../../tx/j-events-htlc/cross-jurisdiction-helpers';
 import { markProposableAccount } from '../account/canonical-worklist';
 
-const recordAccountChange = (
-  context: ApplyEntityTxsInOrderContext,
-  state: EntityState,
-  accountId: string,
+export const recordAccountChange = (
+  { storageChanges }: ApplyEntityTxsInOrderContext,
+  { entityId }: EntityState,
+  counterpartyId: string,
 ): void => {
-  context.storageChanges.push({
-    family: 'account',
-    entityId: state.entityId,
-    counterpartyId: accountId,
-  });
+  storageChanges.push({ family: 'account', entityId, counterpartyId });
 };
 
 export const shouldSuppressReturnedAccountTx = (
@@ -88,19 +80,15 @@ export const applyLocalAccountEffects = async (
 const collectSwapEvents = (
   context: ApplyEntityTxsInOrderContext,
   state: EntityState,
-  created: SwapOfferEvent[] | undefined,
-  cancelRequests: SwapCancelRequestEvent[] | undefined,
-  cancelled: SwapCancelEvent[] | undefined,
+  { swapOffersCreated, swapCancelRequests, swapOffersCancelled }: ApplyEntityTxResult,
 ): void => {
-  if (created) context.allSwapOffersCreated.push(...created);
-  if (cancelRequests) {
-    for (const cancel of cancelRequests) {
-      const route = liveSourceOrderRoute(state, cancel.accountId, cancel.offerId);
-      if (route && normalizeEntityRef(state.entityId) !== normalizeEntityRef(route.source.counterpartyEntityId)) continue;
-      context.allSwapCancelRequests.push(cancel);
-    }
+  if (swapOffersCreated) context.allSwapOffersCreated.push(...swapOffersCreated);
+  for (const cancel of swapCancelRequests ?? []) {
+    const route = liveSourceOrderRoute(state, cancel.accountId, cancel.offerId);
+    if (route && normalizeEntityRef(state.entityId) !== normalizeEntityRef(route.source.counterpartyEntityId)) continue;
+    context.allSwapCancelRequests.push(cancel);
   }
-  if (cancelled) context.allSwapOffersCancelled.push(...cancelled);
+  if (swapOffersCancelled) context.allSwapOffersCancelled.push(...swapOffersCancelled);
 };
 
 const markTxAccountsProposable = (
@@ -128,30 +116,14 @@ export const applyEntityTxReturnedEffects = async (
   state: EntityState,
   entityTx: EntityTx,
   txProfileStartMs: number,
-  effects: {
-    accountTxs?: Array<{ accountId: string; tx: AccountTx }>;
-    swapOffersCreated?: SwapOfferEvent[];
-    swapCancelRequests?: SwapCancelRequestEvent[];
-    swapOffersCancelled?: SwapCancelEvent[];
-  },
+  result: ApplyEntityTxResult,
 ): Promise<void> => {
-  if (effects.accountTxs?.length) {
-    await applyLocalAccountEffects(context, state, effects.accountTxs);
-  }
-  collectSwapEvents(
-    context,
-    state,
-    effects.swapOffersCreated,
-    effects.swapCancelRequests,
-    effects.swapOffersCancelled,
-  );
+  await applyLocalAccountEffects(context, state, result.accountTxs ?? []);
+  collectSwapEvents(context, state, result);
   markTxAccountsProposable(context, state, entityTx);
-  const elapsedMs = Math.round(getPerfMs() - txProfileStartMs);
-  const profile = context.frameProfileTxTotals.get(entityTx.type) ?? {
-    count: 0,
-    elapsedMs: 0,
-  };
-  profile.count += 1;
-  profile.elapsedMs += elapsedMs;
-  context.frameProfileTxTotals.set(entityTx.type, profile);
+  const { txTotals } = context.profile;
+  const total = txTotals.get(entityTx.type) ?? { count: 0, elapsedMs: 0 };
+  total.count += 1;
+  total.elapsedMs += Math.round(getPerfMs() - txProfileStartMs);
+  txTotals.set(entityTx.type, total);
 };

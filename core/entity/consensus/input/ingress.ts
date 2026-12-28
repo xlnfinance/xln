@@ -5,10 +5,8 @@ import type { EntityInput, EntityReplica } from '../../types';
 import type { EntityRuntimeContext } from '../../runtime-context';
 import { HEAVY_LOGS } from '../../../support/debug-flags';
 import { copyLocalEntityLeaderTimeoutVoteAuthorization } from '../leader';
-import {
-  type ApplyEntityInputContext,
-  type ApplyEntityInputResult,
-} from './types';
+import { hasConsensusEvidence } from './phase-views';
+import { effectFreeResult, type ApplyEntityInputContext, type ApplyEntityInputResult } from './types';
 import {
   getEntityMempoolAdmissionError,
   isSingleSignerEntity,
@@ -23,8 +21,6 @@ export type EntityInputIngress =
   | {
       accepted: true;
       context: ApplyEntityInputContext;
-      entityDisplay: string;
-      quietRuntimeLogs: boolean;
     };
 
 const rejectIngress = (
@@ -32,22 +28,13 @@ const rejectIngress = (
   replica: EntityReplica,
 ): EntityInputIngress => ({
   accepted: false,
-  result: {
-    outcome: { kind: 'rejected', code },
-    newState: replica.state,
-    outputs: [],
-    jOutputs: [],
-    workingReplica: replica,
-    candidateEffects: [],
-    storageChanges: [],
-  },
+  result: effectFreeResult(replica, { kind: 'rejected', code }),
 });
 
 const logEntityInput = (
   env: EntityRuntimeContext,
   input: EntityInput,
   replica: EntityReplica,
-  entityDisplay: string,
   frameHash: string,
 ): void => {
   if (env.quietRuntimeLogs !== true) {
@@ -59,7 +46,7 @@ const logEntityInput = (
     );
     const write = hasActivity ? entityLog.info : entityLog.debug;
     write('input.received', {
-      entity: entityDisplay,
+      entity: input.entityId,
       signer: shortId(replica.signerId),
       ts: env.state.timestamp,
       txs: input.entityTxs?.map(tx => tx.type) ?? [],
@@ -122,11 +109,7 @@ export const prepareEntityInputIngress = (
   const accountInputOnly = Boolean(
     ingressInput.entityTxs?.length &&
     ingressInput.entityTxs.every(tx => tx.type === 'accountInput') &&
-    !ingressInput.proposedFrame &&
-    !ingressInput.bftMessage &&
-    !ingressInput.hashPrecommits &&
-    !ingressInput.jPrefixAttestations &&
-    !ingressInput.leaderTimeoutVote,
+    !hasConsensusEvidence(ingressInput),
   );
   const workingReplica = forkEntityReplicaForInput(replica, accountInputOnly);
   const input = cloneIsolatedEntityInput(ingressInput);
@@ -136,9 +119,8 @@ export const prepareEntityInputIngress = (
       input.leaderTimeoutVote,
     );
   }
-  const entityDisplay = input.entityId;
   const frameHash = input.proposedFrame?.hash?.slice(0, 10) || 'none';
-  logEntityInput(env, input, workingReplica, entityDisplay, frameHash);
+  logEntityInput(env, input, workingReplica, frameHash);
 
   return {
     accepted: true,
@@ -152,13 +134,6 @@ export const prepareEntityInputIngress = (
       storageChanges: [],
       frameHash,
       promoteCandidateState,
-      // The WAL journals one context per committed proposer frame, keyed by
-      // replica and height, for external inputs and for Runtime-derived
-      // account-work / immediate cross-J frames alike. Replay consumes the
-      // exact height-bound context of each frame and never re-materializes.
-      usePersistedReplayContext: true,
     },
-    entityDisplay,
-    quietRuntimeLogs: env.quietRuntimeLogs === true,
   };
 };

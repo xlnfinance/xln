@@ -7,13 +7,13 @@ import {
   getSwapLotScaleForDecimals,
 } from '../../../../../books/swap';
 import { getSwapPairPolicyForDimensions } from '../../../../utils';
-import type { SwapOfferTx } from './admission';
+import type { AccountTx } from '../../../../../types/account';
 
-export type PreparedSwapOfferAmounts = {
-  priceTicks: bigint;
-  effectiveGiveAmount: bigint;
-  effectiveWantAmount: bigint;
-};
+type SwapOfferTx = Extract<AccountTx, { type: 'swap_offer' }>;
+
+type SwapOfferAmountResult =
+  | { ok: true; prepared: { priceTicks: bigint; effectiveGiveAmount: bigint; effectiveWantAmount: bigint } }
+  | { ok: false; message: string };
 
 const resolveSameJurisdictionPrice = (
   tx: SwapOfferTx,
@@ -51,27 +51,6 @@ const resolveSameJurisdictionPrice = (
   return { ok: true, priceTicks: input };
 };
 
-const validatePreparedAmounts = (
-  effectiveGiveAmount: bigint,
-  effectiveWantAmount: bigint,
-): string | null => {
-  if (effectiveGiveAmount < FINANCIAL.MIN_PAYMENT_AMOUNT || effectiveGiveAmount > UINT256_MAX) {
-    return (
-      `Quantized giveAmount out of bounds: ${effectiveGiveAmount} ` +
-      `(min ${FINANCIAL.MIN_PAYMENT_AMOUNT}, max ${UINT256_MAX})`
-    );
-  }
-  if (effectiveWantAmount < FINANCIAL.MIN_PAYMENT_AMOUNT || effectiveWantAmount > UINT256_MAX) {
-    return (
-      `Quantized wantAmount out of bounds: ${effectiveWantAmount} ` +
-      `(min ${FINANCIAL.MIN_PAYMENT_AMOUNT}, max ${UINT256_MAX})`
-    );
-  }
-  return null;
-};
-
-export type SwapOfferAmountResult = { ok: true; prepared: PreparedSwapOfferAmounts } | { ok: false; message: string };
-
 export const prepareSwapOfferAmounts = (tx: SwapOfferTx): SwapOfferAmountResult => {
   const { giveTokenId, wantTokenId, giveAmount, wantAmount, giveTokenDecimals, wantTokenDecimals } = tx.data;
   const givesBase = deriveSide(giveTokenId, wantTokenId) === 1;
@@ -91,7 +70,13 @@ export const prepareSwapOfferAmounts = (tx: SwapOfferTx): SwapOfferAmountResult 
   const baseAmount = (rawBaseAmount / lotScale) * lotScale;
   const quoteAmount = quoteAmountAtPriceForDecimals(baseTokenDecimals, quoteTokenDecimals, baseAmount, priceTicks);
   const [effectiveGiveAmount, effectiveWantAmount] = givesBase ? [baseAmount, quoteAmount] : [quoteAmount, baseAmount];
-  const amountError = validatePreparedAmounts(effectiveGiveAmount, effectiveWantAmount);
-  if (amountError) return { ok: false, message: amountError };
+  for (const [name, amount] of [['giveAmount', effectiveGiveAmount], ['wantAmount', effectiveWantAmount]] as const) {
+    if (amount < FINANCIAL.MIN_PAYMENT_AMOUNT || amount > UINT256_MAX) {
+      return {
+        ok: false,
+        message: `Quantized ${name} out of bounds: ${amount} (min ${FINANCIAL.MIN_PAYMENT_AMOUNT}, max ${UINT256_MAX})`,
+      };
+    }
+  }
   return { ok: true, prepared: { priceTicks, effectiveGiveAmount, effectiveWantAmount } };
 };

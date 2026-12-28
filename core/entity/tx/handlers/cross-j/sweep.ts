@@ -1,10 +1,5 @@
 import { isCrossJOpeningLate } from '../../../../extensions/cross-j/deadlines';
-import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
-import type { EntityAccountInputWork } from '../../../consensus/account/canonical-worklist';
-import type { EntityInput, EntityState } from '../../../types';
-import type { EntityRuntimeContext } from '../../../runtime-context';
-import type { EntityTx } from '../../../../types/entity-tx';
 import {
   armCrossJurisdictionRoute,
   deleteCrossJurisdictionRoute,
@@ -14,8 +9,7 @@ import {
   isUnansweredHubOpening,
   openingAccountWork,
 } from './route-lifetime';
-
-type CrossJurisdictionSweepTx = Extract<EntityTx, { type: 'orderbookSweepCrossJurisdiction' }>;
+import type { EntityTxHandler } from '../../apply';
 
 /**
  * The wake of one order: forget it once it can open no more and nothing here names it. It never closes an order.
@@ -24,14 +18,7 @@ type CrossJurisdictionSweepTx = Extract<EntityTx, { type: 'orderbookSweepCrossJu
  *
  * A permission ends with its day too. The Hub may never present the order, and then no answer would ever tell the person.
  */
-export const handleOrderbookSweepCrossJurisdictionEntityTx = (
-  env: EntityRuntimeContext,
-  entityState: EntityState,
-  entityTx: CrossJurisdictionSweepTx,
-  mutableFrameState = false,
-): { newState: EntityState; outputs: EntityInput[]; accountInputWorks?: readonly EntityAccountInputWork[] } => {
-  const { orderId } = entityTx.data;
-  const newState = prepareEntityTxState(entityState, mutableFrameState);
+export const handleOrderbookSweepCrossJurisdictionEntityTx: EntityTxHandler<'orderbookSweepCrossJurisdiction'> = (newState, { data: { orderId } }, env) => {
   const permission = newState.crossJurisdictionAuthorizations?.get(orderId);
   if (permission) {
     if (isCrossJOpeningLate(permission, newState.timestamp)) {

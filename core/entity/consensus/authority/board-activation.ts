@@ -3,7 +3,7 @@ import type { JurisdictionEvent, JurisdictionEventBlock } from '../../../types/j
 import type { EntityRuntimeContext } from '../../runtime-context';
 import type { ConsensusConfig, EntityBftQC, EntityReplica, EntityState } from '../../types';
 import { LIMITS } from '../../../config/constants';
-import { decodeBoard, encodeBoard, hashBoard } from '../../factory';
+import { decodeBoard, hashBoard } from '../../factory';
 import { getJRangeClaimsProposableBudgetError } from '../../../jurisdiction/machine/range-budget';
 import {
   buildUnsignedJEventRangeAtHeight,
@@ -12,15 +12,12 @@ import {
 import { rejectFailure } from '../../../protocol/errors/failure-taxonomy';
 import { normalizeEntityRef } from '../../../support/boundary-guards';
 import { verifyEntityLeaderCertificate } from '../leader/certificates';
-import { verifyEntityBftQC } from '../leader/bft-votes';
+import { computeAuthorityBoardHash, verifyEntityBftQC } from '../leader/bft-votes';
 
 type BoardActivatedEvent = Extract<JurisdictionEvent, { type: 'BoardActivated' }>;
 type BoardState = Pick<EntityState, 'entityId' | 'height' | 'config'>;
 export type FrameLeaderState = NonNullable<EntityState['leaderState']>;
 export type ActivatedBoard = Readonly<{ config: ConsensusConfig; leaderState: FrameLeaderState }>;
-
-const configHash = (env: EntityRuntimeContext, config: ConsensusConfig): string =>
-  hashBoard(encodeBoard(config, env)).toLowerCase();
 
 const ownActivations = (entityId: string, events: readonly JurisdictionEvent[]): BoardActivatedEvent[] =>
   events.filter((event): event is BoardActivatedEvent =>
@@ -37,7 +34,7 @@ const resolveActivatedBoard = (
   state: BoardState,
   activations: readonly BoardActivatedEvent[],
 ): ConsensusConfig | string => {
-  let expectedPrevious = configHash(env, state.config);
+  let expectedPrevious = computeAuthorityBoardHash(env, state.config);
   for (const { data } of activations) {
     if (data.previousBoardHash.toLowerCase() !== expectedPrevious) return 'BOARD_ACTIVATION_CHAIN_INVALID';
     expectedPrevious = data.newBoardHash.toLowerCase();
@@ -76,7 +73,7 @@ export const getActivatedFrameConfig = (
   const activations = ownActivations(state.entityId, txs.flatMap(tx =>
     tx.type === 'j_event' ? tx.data.blocks.flatMap(block => block.events) : []));
   const target = activations.at(-1);
-  if (!target || target.data.newBoardHash.toLowerCase() === configHash(env, state.config)) return null;
+  if (!target || target.data.newBoardHash.toLowerCase() === computeAuthorityBoardHash(env, state.config)) return null;
   if (txs.length !== 1) {
     throw rejectFailure('BOARD_ACTIVATION_FRAME_SHAPE_INVALID', txs.map(tx => tx.type).join(','));
   }
@@ -97,7 +94,7 @@ export const getLastActivation = (
   const last = [...blocks].reverse().find(block => ownActivations(state.entityId, block.events).length > 0);
   const target = last && ownActivations(state.entityId, last.events).at(-1);
   if (!last || !target) return { height: 0, keepsBoard: true };
-  return { height: last.blockNumber, keepsBoard: target.data.newBoardHash.toLowerCase() === configHash(env, state.config) };
+  return { height: last.blockNumber, keepsBoard: target.data.newBoardHash.toLowerCase() === computeAuthorityBoardHash(env, state.config) };
 };
 
 /** State whose board and first leader certify this frame. */
@@ -162,7 +159,7 @@ const getActivationsAfterFrame = (
   const [first] = observed;
   if (!first) return observed;
   // An invited seat starts from a board that a later event of its own history activated.
-  const current = configHash(env, replica.state.config);
+  const current = computeAuthorityBoardHash(env, replica.state.config);
   return first.event.data.previousBoardHash.toLowerCase() === current
     ? observed
     : observed.slice(observed.findLastIndex(({ event }) => event.data.newBoardHash.toLowerCase() === current) + 1);
@@ -196,7 +193,7 @@ const resolveNextAuthority = (env: EntityRuntimeContext, replica: EntityReplica)
   const reachable = getOpenActivations(replica);
   const held = getHeldQC(replica);
   if (!history || (reachable.length === 0 && !held)) return { replica, activationHeight: null, stalled: false };
-  const currentHash = configHash(env, state.config);
+  const currentHash = computeAuthorityBoardHash(env, state.config);
   const heldHash = held?.boardHash.toLowerCase() ?? currentHash;
   // This seat voted to commit a frame of one board: that frame may exist, so it signs for no other board. While
   // the watcher reads again the activation of that board, the seat signs nothing.
@@ -317,7 +314,18 @@ export const isRestoredLockValid = (env: EntityRuntimeContext, replica: EntityRe
     lock.entityId.toLowerCase() === state.entityId.toLowerCase() &&
     lock.height === state.height + 1 &&
     lock.parentFrameHash === (state.height === 0 ? 'genesis' : state.prevFrameHash) &&
-    (stalled || verifyEntityBftQC(env, config, configHash(env, config), lock, 'prepare'));
+    (stalled || verifyEntityBftQC(env, config, computeAuthorityBoardHash(env, config), lock, 'prepare'));
+};
+
+/** Forget the frame of the open height and every certificate for it. What this seat has voted for is not in it. */
+export const dropOpenRound = (replica: EntityReplica): void => {
+  delete replica.proposal;
+  delete replica.candidate;
+  delete replica.lockedFrame;
+  delete replica.lockedQC;
+  delete replica.pendingPrepareQC;
+  delete replica.commitQC;
+  delete replica.bftRound;
 };
 
 /** The activations that the watcher shows, as one text. A board that was replaced and came back is in it twice. */
@@ -356,13 +364,7 @@ export const recordReplicaJHistory = (
     answers: new Map(),
   };
   if (keepsVote) return;
-  delete replica.proposal;
-  delete replica.candidate;
-  delete replica.lockedFrame;
-  delete replica.lockedQC;
-  delete replica.pendingPrepareQC;
-  delete replica.commitQC;
-  delete replica.bftRound;
+  dropOpenRound(replica);
   delete replica.bftVotedViews;
   delete replica.leaderVotes;
   delete replica.pendingLeaderCertificate;

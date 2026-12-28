@@ -7,7 +7,6 @@ test('wire fit rejects a required prefix longer than the proposal', async () => 
     env: {} as never,
     replica: {} as never,
     proposalTxs: [],
-    usePersistedReplayContext: false,
     requiredPrefixCount: 1,
   })).rejects.toThrow('ENTITY_WIRE_FIT_REQUIRED_PREFIX_INVALID');
 });

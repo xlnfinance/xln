@@ -3,7 +3,8 @@ import { describe, expect, test } from 'bun:test';
 import { applyAccountInput } from '../../../account/consensus';
 import { buildAccountProofBodyFromJurisdictions } from '../../../account/consensus/helpers';
 import {
-  getDisputeHankoRequirementError,
+  getDisputeHankoRequirementError as getRequirementError,
+  type ValidatedCounterpartyDisputeHanko,
   validateCounterpartyDisputeHanko,
 } from '../../../account/consensus/dispute/hanko';
 import { prepareProposalProof } from '../../../account/consensus/proposal/proof';
@@ -24,6 +25,28 @@ const disputeHanko = (nonce: number, proofBodyHash = body) => ({
   proposerIsLeft: true,
 });
 
+const getDisputeHankoRequirementError = (
+  expectedBody: string,
+  peerBody: string | undefined,
+  peerNonce: number | undefined,
+  jNonce: number,
+  received: ValidatedCounterpartyDisputeHanko | undefined,
+  own?: { proofBodyHash: string; nonce: number; proposerIsLeft: boolean },
+  peerProposerIsLeft?: boolean,
+) => {
+  const account = makeAccount(entity('aa'), entity('bb'));
+  account.state.jNonce = jNonce;
+  if (peerBody !== undefined) account.counterpartyDisputeProofBodyHash = peerBody;
+  if (peerNonce !== undefined) account.counterpartyDisputeProofNonce = peerNonce;
+  if (peerProposerIsLeft !== undefined) account.counterpartyDisputeProofProposerIsLeft = peerProposerIsLeft;
+  if (own) {
+    account.currentDisputeProofBodyHash = own.proofBodyHash;
+    account.currentDisputeProofNonce = own.nonce;
+    account.currentDisputeProofProposerIsLeft = own.proposerIsLeft;
+  }
+  return getRequirementError(account, expectedBody, received);
+};
+
 describe('counterparty dispute Hanko monotonicity', () => {
   test.each([5, Number.MAX_SAFE_INTEGER - 1])(
     'restored peer nonce %s governs the next actual proposal',
@@ -32,20 +55,17 @@ describe('counterparty dispute Hanko monotonicity', () => {
       account.counterpartyDisputeProofNonce = nonce;
       const env = createEmptyEnv(`restored-peer-proof-${nonce}`);
       installJurisdictions(env, makeJurisdiction('proof', 31_337, 'dd', 'ee'));
-      const result = await prepareProposalProof(env.state, account, { ...account }, [], () => {});
+      const result = prepareProposalProof(env.state, account, { ...account });
       if (nonce === Number.MAX_SAFE_INTEGER - 1) {
         expect(result).toMatchObject({
           ok: false,
-          result: {
-            ok: false,
-            rejection: { message: `SETTLEMENT_NONCE_EXHAUSTED:${Number.MAX_SAFE_INTEGER}` },
-          },
+          rejection: { message: `SETTLEMENT_NONCE_EXHAUSTED:${Number.MAX_SAFE_INTEGER}` },
         });
         expect(account.currentDisputeHash).toBeUndefined();
       } else {
-        expect(result.ok).toBe(true);
-        if (!result.ok) throw new Error('EXPECTED_FRESH_PROPOSAL_PROOF');
-        expect(result.signedProofNonce).toBe(nonce + 1);
+        if ('ok' in result) throw new Error('EXPECTED_FRESH_PROPOSAL_PROOF');
+        expect(result.hanko).toBeUndefined();
+        expect(result.proofNonce).toBe(nonce + 1);
       }
     },
   );

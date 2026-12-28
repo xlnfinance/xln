@@ -10,7 +10,6 @@ import { verifyAccountSignature } from '../../../account/crypto';
 import { decodeAccountInput } from '../../../account/validation/input-validation';
 import {
   FailureDispositionError,
-  StorageFailureError,
   rejectFailure,
 } from '../../../protocol/errors/failure-taxonomy';
 import type { ConsensusConfig, EntityBftQC, EntityCandidate, EntityLeaderCertificate, EntityLeaderTimeoutVote, EntityReplica, EntityState, HashToSign, EntityFrame } from '../../types';
@@ -23,10 +22,11 @@ import {
   getEntityLeaderState,
   hashEntityLeaderVoteBody,
   leaderVoteCollectionKey,
+  leaderVoteFields,
+  MAX_LEADER_CERT_DEPTH,
   type EntityLeaderStateView,
 } from './index';
 import { calculateQuorumPower } from '../replica-validation';
-import { bindEntityCandidateToFrame } from '../candidate-views';
 import {
   cloneEntityBftQC,
   computeAuthorityBoardHash,
@@ -139,30 +139,16 @@ const getCertificateSignedVotes = (certificate: EntityLeaderCertificate): Map<st
   return new Map(
     Array.from(compact.entries()).map(([signerId, signature]) => [
       signerId,
-      {
-        entityId: certificate.entityId,
-        targetHeight: certificate.targetHeight,
-        previousFrameHash: certificate.previousFrameHash,
-        fromView: certificate.fromView,
-        toView: certificate.toView,
-        previousLeaderId: certificate.previousLeaderId,
-        nextLeaderId: certificate.nextLeaderId,
-        voterId: signerId,
-        signature,
-      },
+      { ...leaderVoteFields(certificate), voterId: signerId, signature },
     ]),
   );
 };
-
-const MAX_LEADER_CERT_DEPTH = 8;
 
 const isRejectDisposition = (error: unknown): error is FailureDispositionError =>
   error instanceof FailureDispositionError && error.disposition === 'reject';
 
 const rethrowNonRejectFailure = (error: unknown): void => {
-  if (error instanceof StorageFailureError || (error instanceof FailureDispositionError && error.disposition !== 'reject')) {
-    throw error;
-  }
+  if (error instanceof FailureDispositionError && error.disposition !== 'reject') throw error;
 };
 
 const verifyCertificatePreparedFrame = (
@@ -215,7 +201,6 @@ export const verifyEntityLeaderCertificate = (
     return false;
   }
   if (proposedLeaderId !== certificate.nextLeaderId || frame.leader.view !== certificate.toView) return false;
-  const validSigners: string[] = [];
   let signedVotes: Map<string, EntityLeaderTimeoutVote>;
   try {
     signedVotes = getCertificateSignedVotes(certificate);
@@ -224,24 +209,20 @@ export const verifyEntityLeaderCertificate = (
     entityLog.warn('leader.certificate_vote_map_rejected', { error: error.message });
     return false;
   }
-  for (const [rawSignerId, vote] of signedVotes) {
-    const signerId = rawSignerId.toLowerCase();
+  for (const [signerId, vote] of signedVotes) {
     if (!state.config.validators.some(validator => validator.toLowerCase() === signerId)) return false;
     if (vote.voterId.toLowerCase() !== signerId) return false;
-    let validVote: boolean;
     try {
-      validVote = leaderVoteCollectionKey(vote) === leaderVoteCollectionKey(certificate)
-        && verifyAccountSignature(env, signerId, hashEntityLeaderVoteBody(vote), vote.signature);
+      if (leaderVoteCollectionKey(vote) !== leaderVoteCollectionKey(certificate)) return false;
+      if (!verifyAccountSignature(env, signerId, hashEntityLeaderVoteBody(vote), vote.signature)) return false;
     } catch (error) {
       rethrowNonRejectFailure(error);
       entityLog.warn('leader.certificate_vote_rejected', { error: error instanceof Error ? error.message : String(error) });
       return false;
     }
-    if (!validVote) return false;
-    validSigners.push(signerId);
   }
   try {
-    if (calculateQuorumPower(state.config, validSigners) < state.config.threshold) return false;
+    if (calculateQuorumPower(state.config, [...signedVotes.keys()]) < state.config.threshold) return false;
   } catch (error) {
     rethrowNonRejectFailure(error);
     entityLog.warn('leader.certificate_power_rejected', { error: error instanceof Error ? error.message : String(error) });
@@ -285,12 +266,7 @@ const assertPreparedFrameShape = (
     try {
       decodeAccountInput(tx.data, 'ENTITY_PREPARED_ACCOUNT_INPUT');
     } catch (error) {
-      if (
-        error instanceof StorageFailureError
-        || (error instanceof FailureDispositionError && error.disposition !== 'reject')
-      ) {
-        throw error;
-      }
+      rethrowNonRejectFailure(error);
       throw new FailureDispositionError(
         'reject',
         'ENTITY_PREPARED_ACCOUNT_INPUT_INVALID',
@@ -391,12 +367,6 @@ export const selectPreparedFrameFromCertificate = (
   certificate: EntityLeaderCertificate,
   depth = 0,
 ): SelectedPreparedEvidence | null => {
-  if (depth > MAX_LEADER_CERT_DEPTH) {
-    throw rejectFailure(
-      'ENTITY_PREPARED_DEPTH_EXCEEDED',
-      `ENTITY_PREPARED_DEPTH_EXCEEDED:${depth}:${MAX_LEADER_CERT_DEPTH}`,
-    );
-  }
   const candidates: SelectedPreparedEvidence[] = [];
   for (const vote of getCertificateSignedVotes(certificate).values()) {
     if (Boolean(vote.highQC) !== Boolean(vote.preparedFrame)) {
@@ -431,30 +401,11 @@ export const verifyEntityRelayCertificate = (
 ): boolean => {
   const relay = frame.leader.relayCertificate;
   if (!relay) return true;
-  if (
-    !verifyEntityLeaderCertificate(env, state, {
-      ...frame,
-      leader: {
-        proposerSignerId: relay.nextLeaderId,
-        view: relay.toView,
-        certificate: relay,
-      },
-    })
-  ) {
-    return false;
-  }
-  try {
-    const selected = selectPreparedFrameFromCertificate(env, state, relay);
-    return selected?.frame.hash === frame.hash && relay.preparedFrameHash === frame.hash;
-  } catch (error) {
-    if (!(error instanceof FailureDispositionError && error.disposition === 'reject')) {
-      throw error;
-    }
-    entityLog.warn('leader.relay_certificate_rejected', {
-      error: error.message,
-    });
-    return false;
-  }
+  // The certificate check already requires a certificate that names a prepared frame to prove exactly this one.
+  return relay.preparedFrameHash === frame.hash && verifyEntityLeaderCertificate(env, state, {
+    ...frame,
+    leader: { proposerSignerId: relay.nextLeaderId, view: relay.toView, certificate: relay },
+  });
 };
 
 export const expectedCommittedLeaderState = (
@@ -472,18 +423,11 @@ export const expectedCommittedLeaderState = (
     : current;
 };
 
+/** The speculative state of this seat, for the one frame that it can commit. */
 export const getValidatorExecutionForFrame = (
-  replica: EntityReplica,
-  frame: EntityFrame,
-): EntityCandidate | undefined => {
-  const execution = replica.candidate;
-  if (
-    !execution ||
-    execution.frameHash !== frame.hash ||
-    execution.height !== frame.height ||
-    execution.state.height !== frame.height
-  ) {
-    return undefined;
-  }
-  return bindEntityCandidateToFrame(execution, frame).candidate;
-};
+  { candidate }: Pick<EntityReplica, 'candidate'>,
+  { hash, height }: Pick<EntityFrame, 'hash' | 'height'>,
+): EntityCandidate | undefined =>
+  candidate?.frameHash === hash && candidate.height === height && candidate.state.height === height
+    ? candidate
+    : undefined;

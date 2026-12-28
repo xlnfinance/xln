@@ -55,12 +55,10 @@ const foldHistoryReserves = async (entityIds: readonly string[], toBlock: number
     for (const event of rawEventToJEvents(raw, ethers.ZeroHash)) {
       for (const state of states.values()) {
         applyReserveUpdatedJEvent({
-          entityState: state,
           newState: state,
-          event,
           blockNumber: log.blockNumber,
           transactionHash: log.transactionHash,
-        } as unknown as FinalizedJEventContext);
+        } as unknown as FinalizedJEventContext, event);
       }
     }
   }
@@ -215,8 +213,8 @@ test('money from the batch of another Entity is a receipt, also beside a deposit
       receipts.push(...reserveReceivedEvents(payeeState, event, block).map(effect => effect.kind === 'runtimeEvent' && effect.data?.['amount']));
       if (event.type !== 'ReserveUpdated') continue;
       applyReserveUpdatedJEvent({
-        entityState: payeeState, newState: payeeState, event, blockNumber: number, transactionHash: event.transactionHash,
-      } as unknown as FinalizedJEventContext);
+        newState: payeeState,  blockNumber: number, transactionHash: event.transactionHash,
+      } as unknown as FinalizedJEventContext, event);
     }
   };
   await mine(batch => batch.reserveToReserve.push({ receivingEntity: payee, tokenId: 1, amount: 50n }));

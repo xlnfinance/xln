@@ -33,22 +33,21 @@ assertNotIncludes(entityTypes, "type: 'cancelSwapOffer';", entityTypesPath);
 
 const applyPath = 'core/entity/tx/apply.ts';
 const apply = readText(applyPath).replace(/\s+/g, ' ');
-assertIncludes(apply, 'placeSwapOffer: (_env, state, tx, options) => handlePlaceSwapOfferRequest', applyPath);
-assertIncludes(apply, 'proposeCancelSwap: (_env, state, tx, options) => handleCancelSwapRequest', applyPath);
+assertIncludes(apply, 'placeSwapOffer: handlePlaceSwapOfferRequest', applyPath);
+assertIncludes(apply, 'proposeCancelSwap: handleCancelSwapRequest', applyPath);
 assertNotIncludes(apply, `${retiredResolve}:`, applyPath);
 assertNotIncludes(apply, 'cancelSwapOffer:', applyPath);
 assertNotIncludes(apply, 'cancelSwap:', applyPath);
 
 const handlerPath = 'core/entity/tx/handlers/payments/swap-requests.ts';
 const handler = readText(handlerPath);
-assertIncludes(handler, "Extract<EntityTx, { type: 'proposeCancelSwap' }>", handlerPath);
-assertIncludes(handler, 'const requireSwapAccount =', handlerPath);
-assertIncludes(handler, 'SWAP_REQUEST_ACCOUNT_MISSING:${action}', handlerPath);
-assertNotIncludes(handler, `Extract<EntityTx, { type: '${retiredResolve}' }>`, handlerPath);
+assertIncludes(handler, "EntityTxHandler<'proposeCancelSwap'>", handlerPath);
+assertIncludes(handler, 'const queueSwapRequest =', handlerPath);
+assertIncludes(handler, "throw refuse('SWAP_REQUEST_ACCOUNT_MISSING', action", handlerPath);
+assertNotIncludes(handler, `EntityTxHandler<'${retiredResolve}'>`, handlerPath);
 assertNotIncludes(handler, "'cancelSwapOffer' | 'cancelSwap' | 'proposeCancelSwap'", handlerPath);
 assertNotIncludes(handler, 'console.error', handlerPath);
 assertNotIncludes(handler, 'return { newState: entityState, outputs: [] };', handlerPath);
-assertIncludes(handler, 'throw rejectFailure(', handlerPath);
 
 const frameApplicationPath = 'core/entity/consensus/frame/application.ts';
 const frameApplication = readText(frameApplicationPath);

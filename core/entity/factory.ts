@@ -218,45 +218,20 @@ export const extractNumberFromEntityId = (entityId: string): number => {
     throw new Error(`FINTECH-SAFETY: Invalid entityId type: ${typeof entityId}`);
   }
 
-  // Check if this is a hex string (0x followed by hex digits)
-  if (entityId.startsWith('0x') && entityId.length === 66) {
-    try {
-      const num = BigInt(entityId);
-
-      // Check if it's a numbered entity (small positive number)
-      if (num > 0n && num < 1000000n) {
-        return Number(num);
-      }
-
-      // For lazy entities: generate deterministic display number from hash
-      // Take last 4 bytes and convert to display number (always positive)
-      const hashSuffix = entityId.slice(-8); // Last 4 bytes as hex
-      const displayNum = parseInt(hashSuffix, 16) % 9000000 + 1000000; // 1M-10M range
-      return displayNum;
-    } catch (error) {
-      throw new Error(`FINTECH-SAFETY: Invalid entityId format: ${entityId} - ${error}`);
-    }
+  const isHex = entityId.startsWith('0x') && entityId.length === 66;
+  if (!isHex && !/^[0-9]+$/.test(entityId)) {
+    throw new Error(`FINTECH-SAFETY: EntityId must be hex or numeric, got: ${entityId}`);
   }
-
-  // Check if this is a numeric string before trying BigInt conversion
-  if (/^[0-9]+$/.test(entityId)) {
-    try {
-      const num = BigInt(entityId);
-
-      // Check if it's a numbered entity (small positive number)
-      if (num > 0n && num < 1000000n) {
-        return Number(num);
-      }
-
-      // Large numeric strings - use modulo for display
-      const displayNum = Number(num % 9000000n + 1000000n);
-      return displayNum;
-    } catch (error) {
-      throw new Error(`FINTECH-SAFETY: Invalid numeric entityId: ${entityId} - ${error}`);
-    }
+  let number: bigint;
+  try {
+    number = BigInt(entityId);
+  } catch (error) {
+    throw new Error(`FINTECH-SAFETY: Invalid entityId format: ${entityId} - ${error}`);
   }
-
-  throw new Error(`FINTECH-SAFETY: EntityId must be hex or numeric, got: ${entityId}`);
+  // A small positive number is a numbered Entity. Any other id gets a display
+  // number of 1M-10M: of a lazy Entity, from the last 4 bytes of its hash.
+  if (number > 0n && number < 1000000n) return Number(number);
+  return Number((isHex ? number & 0xffffffffn : number) % 9000000n + 1000000n);
 };
 
 // 1. LAZY ENTITIES (Free, instant)
@@ -280,8 +255,5 @@ export const createLazyEntity = (
     });
   }
 
-  const executionTimeMs = 0;
-  if (DEBUG) factoryLog.debug('lazy.created', { name, entity: shortId(entityId, 8), executionTimeMs });
-
-  return { config, executionTimeMs };
+  return { config, executionTimeMs: 0 };
 };

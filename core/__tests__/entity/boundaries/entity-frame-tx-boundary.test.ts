@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { validateProposedEntityFrame, assertEstimatedCertifiedEntityFrameWire } from '../../../entity/consensus/frame/validation';
-import { assertEntityFrameTotalByteBudget, createEntityFrameWirePrefixMeter, ENTITY_FRAME_WIRE_EVENT_SLACK_BYTES, measureEntityFrameWireBytes, selectEntityFrameTxByteBudgetWithMeter } from '../../../entity/consensus/frame';
+import { assertEntityFrameTotalByteBudget, createEntityFrameWirePrefixMeter, ENTITY_FRAME_WIRE_EVENT_SLACK_BYTES, measureEntityFrameWireBytes, selectEntityFrameTxsWithinByteBudget } from '../../../entity/consensus/frame';
 import { LIMITS } from '../../../config/constants';
 import { packTransportValue } from '../../../protocol/serialization/binary-codec';
 
@@ -81,7 +81,7 @@ test('Entity frame wire prefix meter is byte-exact for every prefix', () => {
   };
   const measurePrefix = createEntityFrameWirePrefixMeter(txs);
   for (let count = 0; count <= txs.length; count += 1) {
-    expect(measurePrefix(rest, count)).toBe(
+    expect(measurePrefix.forRest(rest)(count)).toBe(
       measureEntityFrameWireBytes({ ...rest, txs: txs.slice(0, count) }),
     );
   }
@@ -231,10 +231,11 @@ test('Entity frame tx selector cuts the FIFO prefix at MAX_ENTITY_FRAME_TXS befo
     type: 'chat' as const,
     data: { from: signerId, message: `m${index}` },
   }));
-  const selected = selectEntityFrameTxByteBudgetWithMeter(txs);
-  expect(selected.txs).toEqual(txs.slice(0, LIMITS.MAX_ENTITY_FRAME_TXS));
-  expect(selected.meter.txBytes(LIMITS.MAX_ENTITY_FRAME_TXS)).toBeGreaterThan(0);
-  expect(() => selected.meter.txBytes(LIMITS.MAX_ENTITY_FRAME_TXS + 1)).toThrow('ENTITY_FRAME_WIRE_PREFIX_COUNT_INVALID');
+  const selected = selectEntityFrameTxsWithinByteBudget(txs);
+  const meter = createEntityFrameWirePrefixMeter(selected);
+  expect(selected).toEqual(txs.slice(0, LIMITS.MAX_ENTITY_FRAME_TXS));
+  expect(meter.txBytes(LIMITS.MAX_ENTITY_FRAME_TXS)).toBeGreaterThan(0);
+  expect(() => meter.txBytes(LIMITS.MAX_ENTITY_FRAME_TXS + 1)).toThrow('ENTITY_FRAME_WIRE_PREFIX_COUNT_INVALID');
 });
 
 test('proposed Entity frame signatures must be compact signature strings before any reader', () => {

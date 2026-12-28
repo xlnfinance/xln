@@ -7,11 +7,10 @@ import type {
   AccountSwapOfferSnapshot,
   AccountTx,
 } from '../../../../types/account';
-import type { EntityCandidateEffect, EntityInput, EntityState } from '../../../types';
+import type { EntityCandidateEffect, EntityOutput, EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
-import type { HandleAccountInputApplied } from '../../../../account/consensus/types';
+import type { AccountCommittedFrame, HandleAccountInputApplied } from '../../../../account/consensus/types';
 import {
-  accountInputAck,
   accountInputProposal,
   accountInputReferenceHeight,
 } from '../../../../account/consensus/flush';
@@ -22,7 +21,7 @@ import { createStructuredLogger, shortId } from '../../../../support/logger';
 import { scheduleHook } from '../../../scheduler';
 import { getRebalanceAccountIds } from '../../../consensus/account/work-index';
 import { putEntityAccountCandidate } from '../../../state/persistent-account-map';
-import type { ApplyEntityTxOptions } from '../../apply';
+import type { EntityTxExecutionOptions } from '../../apply';
 import { refusedAccountIntentEvents } from '../../processing/command-refusal';
 import { buildHubRebalancePolicyTxs } from './lifecycle/admin';
 import { entityTokenUsdAnchors, type EntityTokenUsdAnchors } from '../../../../jurisdiction/machine/jurisdiction-runtime';
@@ -38,6 +37,7 @@ import {
   applyHtlcSecretFollowups,
   applyHtlcTimeoutFollowups,
   applyDirectPaymentForwardFollowups,
+  type HtlcFollowupContext,
 } from './committed-htlc-followups';
 import type { AccountTxTarget } from './orderbook/queue';
 import type {
@@ -53,25 +53,9 @@ type SameJurisdictionSwapOutput = Extract<
   AccountOutput,
   { kind: 'swapOfferUpsert' | 'swapOfferRemove' | 'swapCancelRequest' }
 >;
-type CommittedAccountOutputs = Readonly<{
-  directPaymentForwards: readonly DirectPaymentForward[];
-  sameJurisdictionSwaps: readonly SameJurisdictionSwapOutput[];
-}>;
-type SameJurisdictionSwapCursor = {
-  outputs: readonly SameJurisdictionSwapOutput[];
-  index: number;
-};
-
-type AccountHashToSign = {
-  hash: string;
-  type: 'accountFrame' | 'dispute' | 'settlement';
-  context: string;
-};
-
-type HubRebalanceConfig = NonNullable<EntityState['hubRebalanceConfig']>;
 
 export type CommittedAccountEffects = {
-  outputs: EntityInput[];
+  outputs: EntityOutput[];
   /** Our refusal of the peer's frame. Never the forced response: our own next proposal would replace it. */
   refusal?: AccountInput;
   accountTxs: AccountTxTarget[];
@@ -79,7 +63,7 @@ export type CommittedAccountEffects = {
   swapCancelRequests: SwapCancelRequestEvent[];
   swapOffersCancelled: SwapCancelEvent[];
   candidateEffects: EntityCandidateEffect[];
-  hashesToSign: AccountHashToSign[];
+  hashesToSign: NonNullable<HandleAccountInputApplied['hashesToSign']>;
 };
 
 export type AccountInputFlushWork = Readonly<{
@@ -88,41 +72,25 @@ export type AccountInputFlushWork = Readonly<{
   response?: AccountInput;
 }>;
 
-type CommittedAccountInputContext = {
+/** One Account input on its way through the Entity: its phases change `state` and collect what follows in `effects`. */
+export type AccountInputContext = {
   env: EntityRuntimeContext;
   state: EntityState;
   input: AccountInput;
   account: AccountReplica;
   counterpartyId: string;
   createdAccount: boolean;
-  result: Omit<HandleAccountInputApplied, 'ok'>;
   effects: CommittedAccountEffects;
-  options?: ApplyEntityTxOptions;
-  checkpointProfile(label: string): void;
+  options: EntityTxExecutionOptions;
 };
 
-const buildSameJurisdictionSwapOfferEvent = (
-  counterpartyId: string,
-  offer: AccountSwapOfferSnapshot,
-): SwapOfferEvent => ({
-  offerId: offer.offerId,
-  accountId: counterpartyId,
-  makerIsLeft: offer.makerIsLeft,
-  fromEntity: offer.leftEntity,
-  toEntity: offer.rightEntity,
-  createdHeight: offer.createdHeight,
-  giveTokenId: offer.giveTokenId,
-  giveTokenDecimals: offer.giveTokenDecimals,
-  giveAmount: offer.giveAmount,
-  wantTokenId: offer.wantTokenId,
-  wantTokenDecimals: offer.wantTokenDecimals,
-  wantAmount: offer.wantAmount,
-  maxFee: offer.maxFee,
-  minNetReceive: offer.minNetReceive,
-  priceTicks: offer.priceTicks,
-  ...(offer.timeInForce !== undefined ? { timeInForce: offer.timeInForce } : {}),
-  ...(offer.accountOutputVerified ? { accountOutputVerified: true as const } : {}),
-});
+/** What a committed or withdrawn frame leaves for the parent Entity. */
+export type CommittedAccountResult = Omit<HandleAccountInputApplied, 'ok'>;
+
+const swapOfferEvent = (
+  accountId: string,
+  { leftEntity: fromEntity, rightEntity: toEntity, ...offer }: AccountSwapOfferSnapshot,
+): SwapOfferEvent => ({ ...offer, accountId, fromEntity, toEntity });
 
 export const hubRebalanceTaskAlreadyRanAtTimestamp = (
   state: Pick<EntityState, 'timestamp' | 'crontabState'>,
@@ -131,31 +99,20 @@ export const hubRebalanceTaskAlreadyRanAtTimestamp = (
   return task !== undefined && task.lastRun >= state.timestamp;
 };
 
-const shouldScheduleCommittedAccountWork = (
-  state: EntityState,
-  counterpartyId: string,
-): boolean => {
-  if (!state.hubRebalanceConfig || !state.crontabState) return false;
+const scheduleCommittedAccountWork = (state: EntityState, counterpartyId: string): void => {
+  if (!state.hubRebalanceConfig || !state.crontabState) return;
   // A committed Account frame is not itself rebalance work. Scheduling an
   // immediate hook for every payment/swap creates a second signed Entity frame
   // and WAL commit with no output. The Patricia Account work index is the
   // canonical readiness projection; only a leaf classified as runnable may
   // wake the global rebalance task.
-  if (!getRebalanceAccountIds(state).has(counterpartyId)) return false;
+  if (!getRebalanceAccountIds(state).has(counterpartyId)) return;
   // A wake runs before the remaining Entity transactions in its frame. Those
   // transactions can leave another runnable Account leaf behind, but rearming
   // the same-timestamp kick would create an unbounded one-wake/one-WAL-frame
   // loop. The task has already inspected this logical tick; its canonical
   // periodic deadline owns any remaining work.
-  return !hubRebalanceTaskAlreadyRanAtTimestamp(state);
-};
-
-const scheduleCommittedAccountWork = (
-  state: EntityState,
-  counterpartyId: string,
-): void => {
-  if (!shouldScheduleCommittedAccountWork(state, counterpartyId)) return;
-  if (!state.crontabState) throw new Error('HUB_REBALANCE_CRONTAB_MISSING');
+  if (hubRebalanceTaskAlreadyRanAtTimestamp(state)) return;
   scheduleHook(state.crontabState, {
     id: 'hub-rebalance-kick',
     triggerAt: state.timestamp,
@@ -164,83 +121,43 @@ const scheduleCommittedAccountWork = (
   });
 };
 
-const recordCommittedFrames = (
-  context: CommittedAccountInputContext,
-): void => {
-  const { account, input, result, effects } = context;
-  if ((result.committedFrames?.length ?? 0) > 0) {
-    effects.candidateEffects.push({
-      kind: 'accountFrameCommitted',
-      entityId: account.proofHeader.fromEntity,
-      counterpartyId: input.fromEntityId,
-    });
-  }
-};
-
-const sameJurisdictionSwapOutputOfferId = (
-  output: SameJurisdictionSwapOutput,
-): string => output.kind === 'swapOfferUpsert' ? output.offer.offerId : output.offerId;
-
-const takeSameJurisdictionSwapOutput = (
-  cursor: SameJurisdictionSwapCursor,
+/**
+ * The Account reports one output for each swap transaction of this chain, in the order of the committed frames.
+ * Any other sequence means that the two disagree about the order.
+ */
+const takeSwapOutput = (
+  outputs: Iterator<SameJurisdictionSwapOutput, undefined>,
   offerId: string,
   allowedKinds: readonly SameJurisdictionSwapOutput['kind'][],
 ): SameJurisdictionSwapOutput => {
-  const output = cursor.outputs[cursor.index];
+  const { value: output } = outputs.next();
   if (!output) throw new Error(`ACCOUNT_SWAP_OUTPUT_MISSING:${offerId}`);
   if (!allowedKinds.includes(output.kind)) {
     throw new Error(`ACCOUNT_SWAP_OUTPUT_KIND_MISMATCH:${offerId}:${output.kind}`);
   }
-  const outputOfferId = sameJurisdictionSwapOutputOfferId(output);
-  if (outputOfferId !== offerId) {
-    throw new Error(`ACCOUNT_SWAP_OUTPUT_ID_MISMATCH:${offerId}:${outputOfferId}`);
-  }
-  cursor.index += 1;
+  const outputOfferId = output.kind === 'swapOfferUpsert' ? output.offer.offerId : output.offerId;
+  if (outputOfferId !== offerId) throw new Error(`ACCOUNT_SWAP_OUTPUT_ID_MISMATCH:${offerId}:${outputOfferId}`);
   return output;
 };
 
-const applySameJurisdictionSwapOutput = (
-  context: CommittedAccountInputContext,
-  output: SameJurisdictionSwapOutput,
-): void => {
-  const { counterpartyId, effects } = context;
-  if (output.kind === 'swapOfferUpsert') {
-    effects.swapOffersCreated.push(
-      buildSameJurisdictionSwapOfferEvent(counterpartyId, output.offer),
-    );
-  } else if (output.kind === 'swapOfferRemove') {
-    effects.swapOffersCancelled.push({ offerId: output.offerId, accountId: counterpartyId });
-  } else {
-    effects.swapCancelRequests.push({ offerId: output.offerId, accountId: counterpartyId });
-  }
-};
-
-const consumeSameJurisdictionSwapOutput = (
-  context: CommittedAccountInputContext,
+const recordCommittedSwap = (
+  { counterpartyId: accountId, effects }: AccountInputContext,
   accountTx: AccountTx,
-  cursor: SameJurisdictionSwapCursor,
+  outputs: Iterator<SameJurisdictionSwapOutput, undefined>,
   sameJurisdictionCancel: boolean | undefined,
-): boolean => {
-  let output: SameJurisdictionSwapOutput;
-  if (accountTx.type === 'swap_offer') {
-    output = takeSameJurisdictionSwapOutput(cursor, accountTx.data.offerId, ['swapOfferUpsert']);
-  } else if (accountTx.type === 'swap_resolve') {
-    output = takeSameJurisdictionSwapOutput(
-      cursor,
-      accountTx.data.offerId,
-      ['swapOfferUpsert', 'swapOfferRemove'],
-    );
-  } else if (accountTx.type === 'swap_cancel_request') {
-    if (sameJurisdictionCancel === undefined) {
-      throw new Error(`ACCOUNT_SWAP_CANCEL_SCOPE_MISSING:${accountTx.data.offerId}`);
-    }
-    if (!sameJurisdictionCancel) return false;
-    output = takeSameJurisdictionSwapOutput(cursor, accountTx.data.offerId, ['swapCancelRequest']);
-  } else {
-    return false;
+): void => {
+  if (accountTx.type !== 'swap_offer' && accountTx.type !== 'swap_resolve' && accountTx.type !== 'swap_cancel_request') return;
+  const { offerId } = accountTx.data;
+  if (accountTx.type === 'swap_cancel_request') {
+    if (sameJurisdictionCancel === undefined) throw new Error(`ACCOUNT_SWAP_CANCEL_SCOPE_MISSING:${offerId}`);
+    if (sameJurisdictionCancel) takeSwapOutput(outputs, offerId, ['swapCancelRequest']);
+    effects.swapCancelRequests.push({ offerId, accountId });
+    return;
   }
-  applySameJurisdictionSwapOutput(context, output);
-  return true;
+  const output = takeSwapOutput(outputs, offerId,
+    accountTx.type === 'swap_offer' ? ['swapOfferUpsert'] : ['swapOfferUpsert', 'swapOfferRemove']);
+  if (output.kind === 'swapOfferUpsert') effects.swapOffersCreated.push(swapOfferEvent(accountId, output.offer));
+  else effects.swapOffersCancelled.push({ offerId, accountId });
 };
 
 const finalSwapCancelScope = (
@@ -280,96 +197,40 @@ export const classifyCommittedSwapCancels = (
   return sameJurisdictionByIndex;
 };
 
-const applyCommittedFrameTransactions = async (
-  context: CommittedAccountInputContext,
-  swapCursor: SameJurisdictionSwapCursor,
-): Promise<void> => {
-  const { env, state, input, account, counterpartyId, result, effects, options } = context;
-  const bookIntentSlot = options?.bookIntentSlot;
-  const consumedPreparedHtlcBindings = new Set<string>();
-  const committedAccountTxs = (result.committedFrames ?? [])
-    .flatMap(({ frame }) => frame.accountTxs ?? []);
-  const sameJurisdictionCancels = classifyCommittedSwapCancels(account, committedAccountTxs);
-  let committedAccountTxIndex = 0;
-  for (const { frame, proposerIsLeft, committedViaNewFrame } of result.committedFrames ?? []) {
+const applyCommittedFrameTransactions = (
+  context: AccountInputContext,
+  committedFrames: readonly AccountCommittedFrame[],
+  swapOutputs: readonly SameJurisdictionSwapOutput[],
+  htlc: HtlcFollowupContext,
+): void => {
+  const { env, state, account, counterpartyId, effects, options } = context;
+  const sameJurisdictionCancels = classifyCommittedSwapCancels(
+    account, committedFrames.flatMap(({ frame }) => frame.accountTxs),
+  );
+  const outputs = swapOutputs.values();
+  let index = 0;
+  for (const { frame, proposerIsLeft, committedViaNewFrame } of committedFrames) {
     if (!committedViaNewFrame && state.orderbookExt && account.state.swapOffers.size > 0) {
-      options?.acknowledgedBookFrames?.set(counterpartyId, frame.stateHash);
+      options.acknowledgedBookFrames?.set(counterpartyId, frame.stateHash);
     }
     applyCommittedAccountFrameFollowups(
-      state,
-      counterpartyId,
-      frame,
-      proposerIsLeft,
-      effects.accountTxs,
-      env,
-      effects.candidateEffects,
-      bookIntentSlot,
+      state, counterpartyId, frame, proposerIsLeft, effects.accountTxs, env, effects.candidateEffects, options.bookIntentSlot,
     );
-    for (const accountTx of frame.accountTxs ?? []) {
-      const settlement = await processCommittedSettlementTransitionFollowup(
-        account,
-        accountTx,
-        frame,
-        proposerIsLeft,
-        counterpartyId,
-        state,
-        env,
-      );
-      effects.outputs.push(...settlement.outputs);
-      effects.accountTxs.push(...settlement.accountTxs);
-      effects.hashesToSign.push(...settlement.hashesToSign);
-      const crossJurisdictionHandled = applyCommittedCrossJurisdictionAccountTxFollowup(
-        state,
-        counterpartyId,
-        accountTx,
-        effects.outputs,
-        frame.timestamp,
-        effects.swapOffersCreated,
-        effects.accountTxs,
-        effects.candidateEffects,
-      );
-      if (!crossJurisdictionHandled) {
-        await applyCommittedHtlcLockFollowup(
-          {
-            env,
-            state: context.state,
-            newState: state,
-            input,
-            account: account,
-            outputs: effects.outputs,
-            accountTxs: effects.accountTxs,
-            candidateEffects: effects.candidateEffects,
-            ...(bookIntentSlot ? { bookIntentSlot } : {}),
-            ...(options?.infraContext ? { infraContext: options.infraContext } : {}),
-            ...(options?.preparedHtlcEntriesByBinding
-              ? { preparedHtlcEntriesByBinding: options.preparedHtlcEntriesByBinding }
-              : {}),
-            consumedPreparedHtlcBindings,
-          },
-          accountTx,
-          frame,
-          proposerIsLeft,
-          committedViaNewFrame,
-        );
-      }
-      if (!consumeSameJurisdictionSwapOutput(
-        context,
-        accountTx,
-        swapCursor,
-        sameJurisdictionCancels[committedAccountTxIndex],
-      ) && accountTx.type === 'swap_cancel_request') {
-        effects.swapCancelRequests.push({ offerId: accountTx.data.offerId, accountId: counterpartyId });
-      }
-      committedAccountTxIndex += 1;
+    for (const accountTx of frame.accountTxs) {
+      processCommittedSettlementTransitionFollowup(account, accountTx, frame, proposerIsLeft, counterpartyId, state, env);
+      applyCommittedCrossJurisdictionAccountTxFollowup(state, counterpartyId, accountTx, frame.timestamp, effects);
+      applyCommittedHtlcLockFollowup(htlc, accountTx, frame, proposerIsLeft, committedViaNewFrame);
+      recordCommittedSwap(context, accountTx, outputs, sameJurisdictionCancels[index]);
+      index += 1;
     }
   }
-  const unconsumed = swapCursor.outputs.length - swapCursor.index;
+  const unconsumed = [...outputs].length;
   if (unconsumed !== 0) throw new Error(`ACCOUNT_SWAP_OUTPUT_UNCONSUMED:${unconsumed}`);
 };
 
 export const buildInitialHubPolicyTargets = (
   counterpartyId: string,
-  config: HubRebalanceConfig,
+  config: NonNullable<EntityState['hubRebalanceConfig']>,
   committedInboundGenesis: Pick<AccountFrame, 'accountTxs'>,
   anchorOf: EntityTokenUsdAnchors,
 ): AccountTxTarget[] => {
@@ -383,91 +244,10 @@ export const buildInitialHubPolicyTargets = (
     .map(tx => ({ accountId: counterpartyId, tx }));
 };
 
-const queueInitialHubPolicies = (
-  context: CommittedAccountInputContext,
-  committedInboundGenesis: AccountFrame | undefined,
-): void => {
-  const { state, counterpartyId, createdAccount, effects } = context;
-  if (!createdAccount || !committedInboundGenesis || !state.hubRebalanceConfig) return;
-  effects.accountTxs.push(...buildInitialHubPolicyTargets(
-    counterpartyId,
-    state.hubRebalanceConfig,
-    committedInboundGenesis,
-    entityTokenUsdAnchors(state.config.jurisdiction),
-  ));
-};
-
-const applyCommittedHtlcFollowups = (
-  context: CommittedAccountInputContext,
-  directPaymentForwards: readonly DirectPaymentForward[],
-): void => {
-  const { env, state, input, account, result, effects } = context;
-  const bookIntentSlot = context.options?.bookIntentSlot;
-  const followupContext = {
-    env,
-    state: context.state,
-    newState: state,
-    input,
-    account: account,
-    outputs: effects.outputs,
-    accountTxs: effects.accountTxs,
-    candidateEffects: effects.candidateEffects,
-    ...(bookIntentSlot ? { bookIntentSlot } : {}),
-  };
-  applyDirectPaymentForwardFollowups(followupContext, directPaymentForwards);
-  applyHtlcTimeoutFollowups(followupContext, result.timedOutHashlocks ?? []);
-  applyHtlcSecretFollowups(followupContext, result.revealedSecrets ?? []);
-};
-
-const collectCommittedAccountOutputs = (
-  effects: CommittedAccountEffects,
-  outputs: readonly AccountOutput[],
-): CommittedAccountOutputs => {
-  const directPaymentForwards: DirectPaymentForward[] = [];
-  const sameJurisdictionSwaps: SameJurisdictionSwapOutput[] = [];
-  for (const output of outputs) {
-    switch (output.kind) {
-      case 'directPaymentForward':
-        directPaymentForwards.push(output);
-        break;
-      case 'swapOfferUpsert':
-      case 'swapOfferRemove':
-      case 'swapCancelRequest':
-        sameJurisdictionSwaps.push(output);
-        break;
-      case 'runtimeEvent':
-      case 'debug':
-        effects.candidateEffects.push(output);
-        break;
-      default: {
-        const unhandled: never = output;
-        throw new Error(`ACCOUNT_OUTPUT_UNHANDLED:${String(unhandled)}`);
-      }
-    }
-  }
-  return { directPaymentForwards, sameJurisdictionSwaps };
-};
-
-const logCommittedSwapEffects = (effects: CommittedAccountEffects): void => {
-  if (effects.swapOffersCreated.length > 0) {
-    accountHandlerLog.debug('swap.offers_committed', { count: effects.swapOffersCreated.length });
-  }
-  if (effects.swapCancelRequests.length > 0) {
-    accountHandlerLog.debug('swap.cancel_requests_committed', {
-      count: effects.swapCancelRequests.length,
-    });
-  }
-  if (effects.swapOffersCancelled.length > 0) {
-    accountHandlerLog.debug('swap.offers_cancelled_committed', {
-      count: effects.swapOffersCancelled.length,
-    });
-  }
-};
-
 const applyRefusedAccountIntentFollowups = (
   state: EntityState,
   counterpartyId: string,
-  result: Omit<HandleAccountInputApplied, 'ok'>,
+  result: CommittedAccountResult,
   effects: CommittedAccountEffects,
 ): void => {
   effects.candidateEffects.push(...refusedAccountIntentEvents(state.entityId, counterpartyId, result));
@@ -487,14 +267,18 @@ const applyRefusedAccountIntentFollowups = (
   }
 };
 
-export const applyCommittedAccountInput = async (
-  context: CommittedAccountInputContext,
-): Promise<AccountInputFlushWork | undefined> => {
-  const { env, state, input, account, counterpartyId, createdAccount, result, effects } = context;
-  const accountOutputs = collectCommittedAccountOutputs(
-    effects,
-    result.candidateEffects ?? [],
-  );
+export const applyCommittedAccountInput = (
+  context: AccountInputContext,
+  result: CommittedAccountResult,
+): AccountInputFlushWork | undefined => {
+  const { env, state, input, account, counterpartyId, createdAccount, effects, options } = context;
+  const directPaymentForwards: DirectPaymentForward[] = [];
+  const swapOutputs: SameJurisdictionSwapOutput[] = [];
+  for (const output of result.candidateEffects ?? []) {
+    if (output.kind === 'directPaymentForward') directPaymentForwards.push(output);
+    else if (output.kind === 'runtimeEvent' || output.kind === 'debug') effects.candidateEffects.push(output);
+    else swapOutputs.push(output);
+  }
   addMessages(state, result.events);
   emitScopedEvents(
     env,
@@ -510,35 +294,52 @@ export const applyCommittedAccountInput = async (
     state.entityId,
   );
   effects.hashesToSign.push(...(result.hashesToSign ?? []));
-  recordCommittedFrames(context);
+  if ((result.committedFrames?.length ?? 0) > 0) {
+    effects.candidateEffects.push({
+      kind: 'accountFrameCommitted',
+      entityId: account.proofHeader.fromEntity,
+      counterpartyId: input.fromEntityId,
+    });
+  }
 
   const committedFrames = result.committedFrames ?? [];
-  const committedInboundGenesis = committedFrames.find(
-    ({ frame, committedViaNewFrame }) => frame.height === 1 && committedViaNewFrame,
-  )?.frame;
+  const genesis = createdAccount
+    ? committedFrames.find(({ frame, committedViaNewFrame }) => frame.height === 1 && committedViaNewFrame)?.frame
+    : undefined;
   if (createdAccount) {
-    if (!committedInboundGenesis) {
-      throw new Error(`ACCOUNT_GENESIS_COMMIT_REQUIRED:${counterpartyId}`);
-    }
+    if (!genesis) throw new Error(`ACCOUNT_GENESIS_COMMIT_REQUIRED:${counterpartyId}`);
     putEntityAccountCandidate(state.accounts, counterpartyId, account);
     accountHandlerLog.debug('machine.created', { counterparty: shortId(counterpartyId) });
   }
 
   // Release refused lending_disburse facility reserves before evaluating any
   // bundled transactions in the next committed frame of this same input.
-  if (result.failedLendingDisbursements && result.failedLendingDisbursements.length > 0) {
+  if (result.failedLendingDisbursements?.length) {
     applyRejectedLendingDraws(state, account, result.failedLendingDisbursements);
   }
-  await applyCommittedFrameTransactions(context, {
-    outputs: accountOutputs.sameJurisdictionSwaps,
-    index: 0,
-  });
-  queueInitialHubPolicies(context, committedInboundGenesis);
-  applyCommittedHtlcFollowups(context, accountOutputs.directPaymentForwards);
+  const { bookIntentSlot, infraContext, preparedHtlcEntriesByBinding } = options;
+  const htlc: HtlcFollowupContext = {
+    env,
+    newState: state,
+    input,
+    accountTxs: effects.accountTxs,
+    candidateEffects: effects.candidateEffects,
+    bookIntentSlot,
+    ...(infraContext ? { infraContext } : {}),
+    ...(preparedHtlcEntriesByBinding ? { preparedHtlcEntriesByBinding } : {}),
+    consumedPreparedHtlcBindings: new Set(),
+  };
+  applyCommittedFrameTransactions(context, committedFrames, swapOutputs, htlc);
+  if (genesis && state.hubRebalanceConfig) {
+    effects.accountTxs.push(...buildInitialHubPolicyTargets(
+      counterpartyId, state.hubRebalanceConfig, genesis, entityTokenUsdAnchors(state.config.jurisdiction),
+    ));
+  }
+  applyDirectPaymentForwardFollowups(htlc, directPaymentForwards);
+  applyHtlcTimeoutFollowups(htlc, result.timedOutHashlocks ?? []);
+  applyHtlcSecretFollowups(htlc, result.revealedSecrets ?? []);
   applyRefusedAccountIntentFollowups(state, counterpartyId, result, effects);
   scheduleCommittedAccountWork(state, counterpartyId);
-  context.checkpointProfile('committedFollowups');
-  logCommittedSwapEffects(effects);
 
   if (result.response?.kind === 'dispute') {
     effects.refusal = result.response;
@@ -549,21 +350,12 @@ export const applyCommittedAccountInput = async (
       ? { force: true, response: cloneIsolatedAccountInput(account.pendingAccountInput) }
       : { force: false };
   }
-  if (!result.response) {
-    // Only the input that ends our pending frame (the pure ACK that commits it,
-    // or the refusal that withdraws it) may clear a previous forced response in
-    // this Entity batch. Exact repeated ACKs preserve it; otherwise a duplicate
-    // frame can lose the required re-answer and deadlock the bilateral lane.
-    const endedOurPending = result.pendingFrameWithdrawn
-      || (result.committedFrames ?? []).some(frame => !frame.committedViaNewFrame);
-    return endedOurPending ? { force: false } : undefined;
-  }
-  accountHandlerLog.debug('response.deferred_to_entity_flush', {
-    from: shortId(state.entityId),
-    to: shortId(result.response.toEntityId),
-    height: accountInputReferenceHeight(result.response),
-    prevHanko: Boolean(accountInputAck(result.response)),
-  });
-  context.checkpointProfile('responseDeferred');
-  return { force: true, response: result.response };
+  if (result.response) return { force: true, response: result.response };
+  // Only the input that ends our pending frame (the pure ACK that commits it,
+  // or the refusal that withdraws it) may clear a previous forced response in
+  // this Entity batch. Exact repeated ACKs preserve it; otherwise a duplicate
+  // frame can lose the required re-answer and deadlock the bilateral lane.
+  const endedOurPending = result.pendingFrameWithdrawn
+    || committedFrames.some(frame => !frame.committedViaNewFrame);
+  return endedOurPending ? { force: false } : undefined;
 };

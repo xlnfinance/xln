@@ -106,29 +106,22 @@ export const prioritizeEntityConsensusInputs = <T extends EntityConsensusInput>(
   hasVerifiedCommit: EntityCommitPriorityPredicate = () => false,
 ): T[] => {
   const result = [...inputs];
-  const positionsByRound = new Map<string, number[]>();
-  result.forEach((input, index) => {
+  const rounds = new Map<string, Array<{ position: number; input: T; priority: number }>>();
+  inputs.forEach((input, position) => {
     const order = consensusInputOrder(input, hasVerifiedCommit);
     if (!order) return;
     const key = `${input.entityId.trim().toLowerCase()}:` +
       `${input.signerId.trim().toLowerCase()}:${order.targetHeight}`;
-    const positions = positionsByRound.get(key) ?? [];
-    positions.push(index);
-    positionsByRound.set(key, positions);
+    const round = rounds.get(key) ?? [];
+    round.push({ position, input, priority: order.priority });
+    rounds.set(key, round);
   });
-  for (const positions of positionsByRound.values()) {
-    if (positions.length < 2) continue;
-    const ordered = positions
-      .flatMap((position, stableIndex) => {
-        const input = result[position];
-        const order = input ? consensusInputOrder(input, hasVerifiedCommit) : null;
-        return input && order ? [{ input, stableIndex, priority: order.priority }] : [];
-      })
-      .sort((left, right) => left.priority - right.priority || left.stableIndex - right.stableIndex)
-      .map(entry => entry.input);
-    positions.forEach((position, index) => {
-      const nextInput = ordered[index];
-      if (nextInput !== undefined) result[position] = nextInput;
+  for (const round of rounds.values()) {
+    // The sort is stable: equal priorities keep the order of arrival.
+    const ordered = [...round].sort((left, right) => left.priority - right.priority);
+    round.forEach(({ position }, index) => {
+      const next = ordered[index];
+      if (next) result[position] = next.input;
     });
   }
   return result;
@@ -175,29 +168,29 @@ export const entityInputMergeKey = (input: EntityConsensusInput): string => {
     const q = msg.qc;
     return `${base}:bft-qc:${q.phase}:${q.height}:${q.view}:${q.frameHash.toLowerCase()}`;
   }
-  if (!vote && input.hashPrecommits && input.hashPrecommits.size > 0) {
+  if (vote) {
+    // Each timeout vote is its own signed consensus message. Collapsing several
+    // voters into the target replica's route key drops quorum evidence before
+    // Entity consensus can validate it.
+    return `${base}:leader:${vote.targetHeight}:${vote.voterId.toLowerCase()}:${hashEntityLeaderVoteBody(vote)}`;
+  }
+  if (input.hashPrecommits && input.hashPrecommits.size > 0) {
     const reference = input.hashPrecommitFrame;
     if (!reference) throw new Error('ENTITY_INPUT_PRECOMMIT_FRAME_REFERENCE_MISSING');
     return `${base}:precommit:${reference.height}:${reference.frameHash.toLowerCase()}`;
   }
-  if (!vote) {
-    // `from` is the authenticated runtime provenance used by ingress policy.
-    // Combining transaction envelopes from different runtimes erases that
-    // provenance and can make one sender appear to have authored another
-    // sender's cross-j output. Local inputs still share the same empty-origin
-    // lane and retain the normal same-frame merge behavior.
-    // A source pull may depend on a target ACK for a sibling Entity in this
-    // same Runtime batch. Keep that consumer in a separate Entity frame so the
-    // producer can commit and its trusted local event can run first.
-    const causalLane = hasCrossJurisdictionSourcePullProposal(input) ? ':cross-j-source-consumer' : '';
-    return input.entityTxs?.length
-      ? `${base}:tx-origin:${String(input.from || '').trim().toLowerCase()}${causalLane}`
-      : base;
-  }
-  // Each timeout vote is its own signed consensus message. Collapsing several
-  // voters into the target replica's route key drops quorum evidence before
-  // Entity consensus can validate it.
-  return `${base}:leader:${vote.targetHeight}:${vote.voterId.toLowerCase()}:${hashEntityLeaderVoteBody(vote)}`;
+  // `from` is the authenticated runtime provenance used by ingress policy.
+  // Combining transaction envelopes from different runtimes erases that
+  // provenance and can make one sender appear to have authored another
+  // sender's cross-j output. Local inputs still share the same empty-origin
+  // lane and retain the normal same-frame merge behavior.
+  // A source pull may depend on a target ACK for a sibling Entity in this
+  // same Runtime batch. Keep that consumer in a separate Entity frame so the
+  // producer can commit and its trusted local event can run first.
+  const causalLane = hasCrossJurisdictionSourcePullProposal(input) ? ':cross-j-source-consumer' : '';
+  return input.entityTxs?.length
+    ? `${base}:tx-origin:${String(input.from || '').trim().toLowerCase()}${causalLane}`
+    : base;
 };
 
 const mergePrecommitBundles = (
@@ -237,11 +230,7 @@ const isExactTransactionReplay = (
 ): boolean => {
   const existingAtomic = existing.atomicCrossJurisdictionPair;
   const incomingAtomic = incoming.atomicCrossJurisdictionPair;
-  if (Boolean(existingAtomic) !== Boolean(incomingAtomic)) return false;
-  if (existingAtomic && incomingAtomic && (
-    existingAtomic.phase !== incomingAtomic.phase ||
-    existingAtomic.pairKey !== incomingAtomic.pairKey
-  )) return false;
+  if (existingAtomic?.phase !== incomingAtomic?.phase || existingAtomic?.pairKey !== incomingAtomic?.pairKey) return false;
   // Exact at-least-once delivery is one input, not two transactions. Keep the
   // authenticated provenance and source Runtime frame in the identity so two
   // independently certified effects can never collapse merely because their
@@ -271,31 +260,9 @@ const applyCausalEntityInputOrder = (
   return prioritizeEntityConsensusInputs([...ready, ...sourcePullConsumers], hasVerifiedCommit);
 };
 
-const matchingConsensusEvidence = (
-  existing: EntityConsensusInput,
-  input: EntityConsensusInput,
-): boolean => {
-  if (input.leaderTimeoutVote || existing.leaderTimeoutVote) {
-    if (safeStringify(input.leaderTimeoutVote) !== safeStringify(existing.leaderTimeoutVote)) {
-      return false;
-    }
-  }
-  if (input.bftMessage || existing.bftMessage) {
-    if (safeStringify(input.bftMessage) !== safeStringify(existing.bftMessage)) {
-      return false;
-    }
-  }
-
-  if (input.jPrefixAttestations || existing.jPrefixAttestations) {
-    if (
-      safeStringify(input.jPrefixAttestations) !==
-      safeStringify(existing.jPrefixAttestations)
-    ) {
-      return false;
-    }
-  }
-  return true;
-};
+const matchingConsensusEvidence = (existing: EntityConsensusInput, input: EntityConsensusInput): boolean =>
+  (['leaderTimeoutVote', 'bftMessage', 'jPrefixAttestations'] as const).every(lane =>
+    existing[lane] === input[lane] || safeStringify(existing[lane]) === safeStringify(input[lane]));
 
 export const mergeEntityInputs = (
   inputs: EntityConsensusInput[],

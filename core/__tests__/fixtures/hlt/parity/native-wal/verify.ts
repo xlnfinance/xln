@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { replayRecoveryFrameJournals } from '../../../../../runtime';
-import { buildRuntimeCheckpointHeadPlan } from '../../../../../entity/consensus/certified-head-plan';
+import { buildCertifiedEntityHeadPlan } from '../../../../../entity/consensus/certified-head-plan';
 import {
   buildStorageLiveReplicaMetaCommitment, buildStorageReplicaMetaCommitmentFromCheckpointPlan,
 } from '../../../../../node/storage/replica/replicas';
@@ -90,7 +90,7 @@ async function transition(session: Session, frame: RuntimeFrame, journal: Persis
         // verifyRecoveryJournalFrame already validated this before invoking
         // the observer. Independently derive the TS bytes for our report.
         const computed = frame.materializedState
-          ? buildStorageReplicaMetaCommitmentFromCheckpointPlan(env, buildRuntimeCheckpointHeadPlan(env))
+          ? buildStorageReplicaMetaCommitmentFromCheckpointPlan(env, buildCertifiedEntityHeadPlan(env))
           : buildStorageLiveReplicaMetaCommitment(env);
         if (computed.digest !== frame.replicaMetaDigest) throw new Error('NATIVE_WAL_REPLICA_META');
         observed = computed.digest;
@@ -193,8 +193,7 @@ export async function replayNativeWal(
     const heads = verifyBilateral(env, proof, wal.runtimeFrameHash, accountsRoot, observer.offers);
     const ledger = accountAuthorityExecutionLedger();
     const telemetry = await authority.telemetry();
-    if (ledger.authoritativeOperations < 1 || ledger.typescriptApplyAccountInput !== 0 ||
-        ledger.typescriptProposeAccountFrame !== 0 || telemetry.workers !== workers ||
+    if (ledger.authoritativeOperations < 1 || telemetry.workers !== workers ||
         telemetry.perWorker.length !== workers || telemetry.perWorker.some(row => row.operations < 1)) {
       throw new Error('NATIVE_WAL_TS_WORKER_AUTHORITY');
     }

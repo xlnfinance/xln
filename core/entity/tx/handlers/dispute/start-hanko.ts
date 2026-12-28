@@ -1,13 +1,12 @@
-import { haltRuntimeFailure } from "../../../../protocol/errors/failure-taxonomy";
+import { halt } from '../../processing/failures';
 
 import type { AccountReplica } from '../../../../types/account';
 import type { EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
 import { addMessage } from '../../../frame-events';
 import { createDisputeProofHashWithNonce } from '../../../../protocol/dispute/proof-builder';
-import { buildAccountProofBodyFromJurisdictions } from '../../../../account/consensus/helpers';
-import { verifyHankoForHash, verifyHankoForHashSync } from '../../../../hanko/signing';
-import { hasNonEmptyHanko, resolveEffectiveCounterpartyDisputeProof } from '../../../../account/tx/handlers/j-events/finality';
+import { verifyHankoForHashSync } from '../../../../hanko/signing';
+import { hasNonEmptyHanko, heldPeerDisputeProofs, type HeldPeerDisputeProof } from '../../../../account/tx/handlers/j-events/finality';
 import {
   getCertifiedBoardNodeStore,
   resolveObserverCertifiedBoardHash,
@@ -19,55 +18,19 @@ import type { StartEvidence } from './start-evidence';
 
 export type DisputeHankoFreshness = 'no_domain' | 'current' | 'grace' | 'stale';
 
+/** A dispute proof as its signer bound it: this nonce, this priority, this body. */
+export type CompleteDisputeProof = { hanko: string; nonce: number; proposerIsLeft: boolean; proofBodyHash: string };
+
 export type UsableCounterpartyProofResult =
-  | Readonly<{
-      usable: true;
-      source: 'postSettlement' | 'stored';
-      freshness: DisputeHankoFreshness;
-      hanko: string;
-      nonce: number | undefined;
-      proposerIsLeft: boolean | undefined;
-      proofBodyHash: string | undefined;
-      disputeHash: string | undefined;
-    }>
-  | Readonly<{
-      usable: false;
-      freshness: DisputeHankoFreshness | 'missing';
-      explicitEmpty: boolean;
-    }>;
+  | Readonly<{ usable: true; source: HeldPeerDisputeProof['source'] }>
+  | Readonly<{ usable: false; freshness: DisputeHankoFreshness | 'missing' }>;
 
-const isCompleteDisputeProofAboveJNonce = (
-  candidate: { nonce: number | undefined; proposerIsLeft: boolean | undefined; proofBodyHash: string | undefined },
-  jNonce: number,
-): boolean =>
-  typeof candidate.nonce === 'number'
-  && Number.isSafeInteger(candidate.nonce)
-  && candidate.nonce > jNonce
-  && Boolean(candidate.proofBodyHash)
-  && typeof candidate.proposerIsLeft === 'boolean';
-
-const evalDisputeCandidateFreshness = (
-  sourceState: EntityState,
-  account: AccountReplica,
-  counterpartyId: string,
-  env: EntityRuntimeContext,
-  jNonce: number,
-  candidate: { hanko: string; nonce: number | undefined; proposerIsLeft: boolean | undefined; proofBodyHash: string | undefined },
-  allowBareMarker: boolean,
-): DisputeHankoFreshness => {
-  if (allowBareMarker && candidate.proofBodyHash === undefined && candidate.nonce === undefined) return 'current';
-  if (!isCompleteDisputeProofAboveJNonce(candidate, jNonce)) return 'stale';
-  return checkDisputeProofHankoFreshnessSync(
-    sourceState,
-    account,
-    counterpartyId,
-    candidate.nonce as number,
-    candidate.proposerIsLeft as boolean,
-    candidate.proofBodyHash as string,
-    candidate.hanko,
-    env,
-  );
-};
+const isCompleteAboveJNonce = (proof: HeldPeerDisputeProof, jNonce: number): proof is HeldPeerDisputeProof & CompleteDisputeProof =>
+  hasNonEmptyHanko(proof.hanko)
+  && Number.isSafeInteger(proof.nonce)
+  && Number(proof.nonce) > jNonce
+  && Boolean(proof.proofBodyHash)
+  && typeof proof.proposerIsLeft === 'boolean';
 
 /**
  * Selects the highest-nonce counterparty dispute proof eligible for `prepareDispute`,
@@ -76,76 +39,46 @@ const evalDisputeCandidateFreshness = (
  * to the stored proof (`N`) only when `N` is a complete proof strictly above `jNonce`.
  */
 export const resolveUsableCounterpartyDisputeProof = (
-  sourceState: EntityState,
+  state: EntityState,
   account: AccountReplica,
   counterpartyId: string,
   env: EntityRuntimeContext,
 ): UsableCounterpartyProofResult => {
   const jNonce = Number(account.state.jNonce ?? 0);
-  const effective = resolveEffectiveCounterpartyDisputeProof(account);
-  const localIsLeft = account.proofHeader.fromEntity.toLowerCase() === account.state.leftEntity.toLowerCase();
-  const post = account.state.settlementWorkspace?.postSettlementDisputeProof;
-  const postHanko = localIsLeft ? post?.rightHanko : post?.leftHanko;
-  const storedHanko = account.counterpartyDisputeProofHanko;
-
-  if (!hasNonEmptyHanko(effective.hanko)) {
-    const explicitEmpty = (storedHanko !== undefined && !hasNonEmptyHanko(storedHanko))
-      || (postHanko !== undefined && !hasNonEmptyHanko(postHanko));
-    return { usable: false, freshness: 'missing', explicitEmpty };
+  const held = heldPeerDisputeProofs(account);
+  const [newest] = held;
+  if (!hasNonEmptyHanko(newest.hanko)) return { usable: false, freshness: 'missing' };
+  const isBareMarker = newest.source === 'stored' && newest.proofBodyHash === undefined && newest.nonce === undefined;
+  if (isBareMarker) return { usable: true, source: 'stored' };
+  let freshness: DisputeHankoFreshness = 'stale';
+  for (const proof of held) {
+    if (!isCompleteAboveJNonce(proof, jNonce)) continue;
+    freshness = disputeProofFreshness(state, account, counterpartyId, proof, env);
+    if (isUsableFreshness(freshness)) return { usable: true, source: proof.source };
   }
+  return { usable: false, freshness };
+};
 
-  const effectiveIsPost = Boolean(
-    post
-    && hasNonEmptyHanko(postHanko)
-    && Number(account.counterpartyDisputeProofNonce ?? 0) < post.nonce
-    && effective.nonce === post.nonce
-    && effective.hanko === postHanko,
-  );
-  const effectiveFreshness = evalDisputeCandidateFreshness(
-    sourceState, account, counterpartyId, env, jNonce,
-    { hanko: effective.hanko, nonce: effective.nonce, proposerIsLeft: effective.proposerIsLeft, proofBodyHash: effective.proofBodyHash },
-    !effectiveIsPost,
-  );
-  if (effectiveFreshness === 'current' || effectiveFreshness === 'grace') {
-    return {
-      usable: true,
-      source: effectiveIsPost ? 'postSettlement' : 'stored',
-      freshness: effectiveFreshness,
-      hanko: effective.hanko,
-      nonce: effective.nonce,
-      proposerIsLeft: effective.proposerIsLeft,
-      proofBodyHash: effective.proofBodyHash,
-      disputeHash: effective.disputeHash,
-    };
-  }
+export const isUsableFreshness = (freshness: DisputeHankoFreshness): boolean =>
+  freshness === 'current' || freshness === 'grace';
 
-  // Only when an un-adopted post-settlement proof is expired/no_domain may we use
-  // the stored proof, and only if it is complete and strictly above jNonce.
-  const storedNonce = account.counterpartyDisputeProofNonce;
-  const storedCandidate = {
-    hanko: storedHanko ?? '',
-    nonce: storedNonce,
-    proposerIsLeft: account.counterpartyDisputeProofProposerIsLeft,
-    proofBodyHash: account.counterpartyDisputeProofBodyHash,
-  };
-  if (effectiveIsPost && hasNonEmptyHanko(storedHanko) && isCompleteDisputeProofAboveJNonce(storedCandidate, jNonce)) {
-    const storedFreshness = evalDisputeCandidateFreshness(sourceState, account, counterpartyId, env, jNonce, storedCandidate, false);
-    if (storedFreshness === 'current' || storedFreshness === 'grace') {
-      return {
-        usable: true,
-        source: 'stored',
-        freshness: storedFreshness,
-        hanko: storedHanko,
-        nonce: storedNonce,
-        proposerIsLeft: account.counterpartyDisputeProofProposerIsLeft,
-        proofBodyHash: account.counterpartyDisputeProofBodyHash,
-        disputeHash: account.counterpartyDisputeHash,
-      };
-    }
-    return { usable: false, freshness: storedFreshness, explicitEmpty: false };
-  }
-
-  return { usable: false, freshness: effectiveFreshness, explicitEmpty: false };
+/** Who signed this proof by the boards our jurisdiction certified, or null while it has no Depository. */
+const verifyPeerDisputeHanko = (
+  state: EntityState,
+  account: AccountReplica,
+  counterpartyId: string,
+  { hanko, nonce, proposerIsLeft, proofBodyHash }: CompleteDisputeProof,
+  env: EntityRuntimeContext,
+): { disputeHash: string; verification: ReturnType<typeof verifyHankoForHashSync> } | null => {
+  const domain = resolveDepositoryHankoDomain(state);
+  if (!domain) return null;
+  const disputeHash = createDisputeProofHashWithNonce(account.state, proofBodyHash, domain, nonce, proposerIsLeft);
+  const boardHash = resolveObserverCertifiedBoardHash(state, getCertifiedBoardNodeStore(env), counterpartyId);
+  const verification = verifyHankoForHashSync(hanko, disputeHash, counterpartyId, env, {
+    ...(boardHash ? { registeredBoardHash: boardHash } : {}),
+    observerState: state,
+  });
+  return { disputeHash, verification };
 };
 
 /**
@@ -153,43 +86,23 @@ export const resolveUsableCounterpartyDisputeProof = (
  * Distinguishes current board from retired board inside 7-day grace so
  * counter-dispute routing avoids time-of-check vs time-of-mining expiry races.
  */
-export const checkDisputeProofHankoFreshnessSync = (
-  sourceState: EntityState,
+export const disputeProofFreshness = (
+  state: EntityState,
   account: AccountReplica,
   counterpartyId: string,
-  signedNonce: number,
-  proposerIsLeft: boolean,
-  proofBodyHash: string,
-  counterpartyHanko: string,
+  proof: CompleteDisputeProof,
   env: EntityRuntimeContext,
 ): DisputeHankoFreshness => {
-  const domain = resolveDepositoryHankoDomain(sourceState);
-  if (!domain) return 'no_domain';
-  const disputeHash = createDisputeProofHashWithNonce(
-    account.state,
-    proofBodyHash,
-    domain,
-    signedNonce,
-    proposerIsLeft,
-  );
-  const boardHash = resolveObserverCertifiedBoardHash(
-    sourceState,
-    getCertifiedBoardNodeStore(env),
-    counterpartyId,
-  );
-  const verification = verifyHankoForHashSync(
-    counterpartyHanko,
-    disputeHash,
-    counterpartyId,
-    env,
-    {
-      ...(boardHash ? { registeredBoardHash: boardHash } : {}),
-      observerState: sourceState,
-    },
-  );
-  if (!verification.valid) return 'stale';
-  return verification.usedPreviousBoard === true ? 'grace' : 'current';
+  const checked = verifyPeerDisputeHanko(state, account, counterpartyId, proof, env);
+  if (!checked) return 'no_domain';
+  if (!checked.verification.valid) return 'stale';
+  return checked.verification.usedPreviousBoard === true ? 'grace' : 'current';
 };
+
+type SelectedProof = Pick<
+  FinalProofSelection,
+  'shouldUseCounterProof' | 'finalNonce' | 'proposerIsLeft' | 'finalProofbody' | 'finalProofbodyHash' | 'finalizeSig'
+>;
 
 /**
  * Shared route classification for `j-events`, `dispute-deadline-hook`, and `finalize`.
@@ -201,13 +114,10 @@ export const checkDisputeProofHankoFreshnessSync = (
  * and `'no_domain'` proofs stay blocked.
  */
 export const classifyCounterProofRoute = (
-  sourceState: EntityState,
+  state: EntityState,
   account: AccountReplica,
   counterpartyId: string,
-  selection: Pick<
-    FinalProofSelection,
-    'shouldUseCounterProof' | 'finalNonce' | 'proposerIsLeft' | 'finalProofbody' | 'finalProofbodyHash' | 'finalizeSig'
-  >,
+  selection: SelectedProof,
   env: EntityRuntimeContext,
   clauseEvaluator: string,
 ): Readonly<{
@@ -218,16 +128,12 @@ export const classifyCounterProofRoute = (
 }> => {
   const awaitsReveal = proofBodyAwaitsReveals(selection.finalProofbody, clauseEvaluator);
   const freshness = selection.shouldUseCounterProof
-    ? checkDisputeProofHankoFreshnessSync(
-        sourceState,
-        account,
-        counterpartyId,
-        selection.finalNonce,
-        selection.proposerIsLeft,
-        selection.finalProofbodyHash,
-        selection.finalizeSig,
-        env,
-      )
+    ? disputeProofFreshness(state, account, counterpartyId, {
+        nonce: selection.finalNonce,
+        proposerIsLeft: selection.proposerIsLeft,
+        proofBodyHash: selection.finalProofbodyHash,
+        hanko: selection.finalizeSig,
+      }, env)
     : 'current';
   return {
     awaitsReveal,
@@ -238,77 +144,40 @@ export const classifyCounterProofRoute = (
   };
 };
 
-export const verifyStartHanko = async (
-  sourceState: EntityState,
+export const verifyStartHanko = (
   state: EntityState,
   account: AccountReplica,
   counterpartyId: string,
   evidence: StartEvidence,
   env: EntityRuntimeContext,
-): Promise<boolean> => {
-  const domain = resolveDepositoryHankoDomain(sourceState);
-  if (!domain) {
+): boolean => {
+  const { counterpartyHanko: hanko, signedNonce: nonce, proposerIsLeft, proofBodyHash, storedDisputeHash } = evidence;
+  const checked = verifyPeerDisputeHanko(state, account, counterpartyId, { hanko, nonce, proposerIsLeft, proofBodyHash }, env);
+  if (!checked) {
     addMessage(state, '❌ disputeStart blocked: missing jurisdiction depository address');
     return false;
   }
-  const disputeHash = createDisputeProofHashWithNonce(
-    account.state,
-    evidence.proofBodyHash,
-    domain,
-    evidence.signedNonce,
-    evidence.proposerIsLeft,
-  );
-  if (
-    evidence.storedDisputeHash?.startsWith('0x') &&
-    evidence.storedDisputeHash.toLowerCase() !== disputeHash.toLowerCase()
-  ) {
-    throw haltRuntimeFailure("DISPUTE_STORED_HASH_MISMATCH", `DISPUTE_STORED_HASH_MISMATCH:${counterpartyId}:` +
-      `${evidence.storedDisputeHash}:${disputeHash}`);
+  const { disputeHash, verification } = checked;
+  if (storedDisputeHash?.startsWith('0x') && storedDisputeHash.toLowerCase() !== disputeHash.toLowerCase()) {
+    throw halt('DISPUTE_STORED_HASH_MISMATCH', counterpartyId, storedDisputeHash, disputeHash);
   }
-  const boardHash = resolveObserverCertifiedBoardHash(
-    sourceState,
-    getCertifiedBoardNodeStore(env),
-    counterpartyId,
-  );
-  const verification = await verifyHankoForHash(
-    evidence.counterpartyHanko,
-    disputeHash,
-    counterpartyId,
-    env,
-    {
-      ...(boardHash ? { registeredBoardHash: boardHash } : {}),
-      observerState: sourceState,
-    },
-  );
   if (verification.valid) return true;
-  const currentProof = buildAccountProofBodyFromJurisdictions(env.state, account);
   addMessage(
     state,
     `❌ Counterparty dispute proof invalid for current account snapshot; ` +
-    `nonce=${evidence.signedNonce} onChain=${evidence.jNonce} source=${evidence.nonceSource}`,
+    `nonce=${nonce} onChain=${evidence.jNonce} source=counterpartyHanko`,
   );
   disputeLog.error('start.preflight_failed', {
-    entityId: sourceState.entityId,
+    entityId: state.entityId,
     counterpartyEntityId: counterpartyId,
-    signedNonce: evidence.signedNonce,
-    nonceSource: evidence.nonceSource,
+    signedNonce: nonce,
     jNonce: evidence.jNonce,
-    proofHeaderNonce: account.proofHeader.nextProofNonce,
-    counterpartyDisputeProofNonce: account.counterpartyDisputeProofNonce,
-    storedProofBodyHash: evidence.proofBodyHash,
-    storedDisputeHash: evidence.storedDisputeHash,
-    currentProofBodyHash: currentProof.proofBodyHash,
-    storedHashMatchesCurrent: evidence.proofBodyHash === currentProof.proofBodyHash,
-    pendingFrameHeight: account.pendingFrame?.height ?? null,
-    currentFrameHeight: account.currentFrame?.height ?? null,
-    currentHeight: account.currentHeight,
-    lockCount: account.state.locks?.size ?? 0,
-    swapOfferCount: account.state.swapOffers?.size ?? 0,
-    disputeHashSource: evidence.storedDisputeHash ? 'stored+recomputed' : 'recomputed',
+    proofBodyHash,
+    storedDisputeHash,
     disputeHash,
-    depositoryAddress: domain.depositoryAddress,
+    currentHeight: account.currentHeight,
+    pendingFrameHeight: account.pendingFrame?.height ?? null,
     recoveredEntityId: verification.entityId,
-    hankoBytes: Math.max(evidence.counterpartyHanko.length - 2, 0) / 2,
   });
   return false;
 };

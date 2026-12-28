@@ -77,7 +77,7 @@ const commitHubRejection = async (hub: string, peer: string, rejection: unknown)
     tokenId: 1, collateral: 0n, ondelta: 0n, offdelta: 0n, leftCreditLimit: 0n, rightCreditLimit: 0n,
     leftHold: hubIsLeft ? 0n : 10n, rightHold: hubIsLeft ? 10n : 0n,
   }]]);
-  const draft = { locks: beginAccountCollectionOverlay(locks).view, deltas: beginAccountCollectionOverlay(deltas).view };
+  const draft = { locks: beginAccountCollectionOverlay(locks), deltas: beginAccountCollectionOverlay(deltas) };
   const result = await handleHtlcResolve(draft as never, rejection as never, hubIsLeft, 1, 1);
   if (!result.ok || result.outcome !== 'htlc_error') throw new Error('HUB_REJECTION_DID_NOT_COMMIT');
   expect(result.senderIsLeft).toBe(!hubIsLeft);
@@ -99,7 +99,7 @@ describe('same-frame incoming HTLC followup', () => {
       tokenId: 1, collateral: 0n, ondelta: 0n, offdelta: 0n,
       leftCreditLimit: 0n, rightCreditLimit: 0n, leftHold: 10n, rightHold: 0n,
     }]]);
-    const draft = () => ({ locks: beginAccountCollectionOverlay(locks).view, deltas: beginAccountCollectionOverlay(deltas).view });
+    const draft = () => ({ locks: beginAccountCollectionOverlay(locks), deltas: beginAccountCollectionOverlay(deltas) });
     const rejected = draft();
     const wrong = await handleHtlcResolve(rejected as never,
       { type: 'htlc_resolve', data: { lockId: hashlock, outcome: 'secret', secret: id('8') } }, false, 1, 1);
@@ -203,7 +203,7 @@ describe('same-frame incoming HTLC followup', () => {
     expect(fixture.accountTxs).toEqual([{
       accountId: id('1'), tx: { type: 'htlc_resolve', data: { lockId: hashlock, outcome: 'error', reason: 'insufficient_capacity' } },
     }]);
-    await expect(applyLock(fixture)).rejects.toThrow('HTLC_PREPARED_CONTEXT_REUSED');
+    expect(() => applyLock(fixture)).toThrow('HTLC_PREPARED_CONTEXT_REUSED');
     expect(fixture.accountTxs).toHaveLength(1);
   });
 

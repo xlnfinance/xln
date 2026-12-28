@@ -1,5 +1,3 @@
-import { haltRuntimeFailure } from '../../../../../protocol/errors/failure-taxonomy';
-
 import type { EntityState } from '../../../../types';
 import { type BookState, type OrderbookExtState } from '../../../../../books/swap';
 import { createStructuredLogger } from '../../../../../support/logger';
@@ -76,6 +74,7 @@ const processSameAccountOrderbookOffers = (
  *   hash-ledger pull close settles both legs at the final ratio
  * - cross-chain partial fills keep the existing book row alive; terminal fills
  *   and explicit cancels remove it permanently
+ * - cross-chain orders settle through fill notices and pull clearing
  * - never refresh/repair a book row from route data; admitted cross routes may
  *   only validate existing row metadata and produce fill progress
  *
@@ -103,14 +102,6 @@ export function processOrderbookSwaps(
   // Pair books stay hot within this pass so same-tick offers see each other's exact fills.
   // The book is a deterministic projection of Account offers and admitted cross routes, not a second owner of order lifecycle.
   const bookCache = new Map<string, BookState>();
-  // Cross-j orders settle through fill notices and pull clearing. The book
-  // row is never refreshed from route data: the admitted route must match it exactly.
-  const rejectInvalidCrossOffer = (accountId: string, offerId: string, reason: string): never => {
-    throw haltRuntimeFailure(
-      'ORDERBOOK_LIVE_PROJECTION_REJECT',
-      `ORDERBOOK_LIVE_PROJECTION_REJECT: account=${accountId} offer=${offerId} reason=${reason}`,
-    );
-  };
   processCrossJurisdictionOrderbookOffers({
     hubState,
     ext,
@@ -118,7 +109,6 @@ export function processOrderbookSwaps(
     bookCache,
     bookUpdates,
     crossJurisdictionFills,
-    rejectInvalidCrossOffer,
   });
   processSameAccountOrderbookOffers(
     {

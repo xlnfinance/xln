@@ -6,6 +6,7 @@ import {
   validateObject,
   validateString,
 } from '../../protocol/boundary/validation-primitives';
+import { validateCounter } from '../integer-validation';
 import { validateProposedEntityFrame } from '../consensus/frame/validation';
 
 export const validateReplicaJHistory = (
@@ -15,15 +16,8 @@ export const validateReplicaJHistory = (
   if (value === undefined) return;
   const history = validateObject(value, `${context}.jHistory`);
   validateString(history['jurisdictionRef'], `${context}.jHistory.jurisdictionRef`);
-  const scanned = validateNumber(
-    history['scannedThroughHeight'],
-    `${context}.jHistory.scannedThroughHeight`,
-  );
-  if (!Number.isSafeInteger(scanned) || scanned < 0) {
-    throw new FinancialDataCorruptionError(
-      `${context}.jHistory.scannedThroughHeight must be non-negative`,
-    );
-  }
+  const scannedField = `${context}.jHistory.scannedThroughHeight`;
+  validateCounter(history['scannedThroughHeight'], scannedField, 0, `${scannedField} must be non-negative`);
   validateString(history['tipBlockHash'], `${context}.jHistory.tipBlockHash`);
   const eventBlocks = validateMapInstance(
     history['eventBlocks'],

@@ -90,7 +90,7 @@ const applyWakeWithSecretAck = async (fixture: Awaited<ReturnType<typeof wakeWit
   try {
     const { newState, candidateEffects } = await runAccountAuthorityEntityStage(env, authority ? {
       ownerEntityId: user.id, ownerSignerId: user.signer, provider: authority.provider,
-      occurrence: { kind: 'runtime-input', inputIndex: 0 }, deferProposal: false,
+      occurrence: { kind: 'runtime-input', inputIndex: 0 },
     } : null, () => applyEntityFrameWithMaterializedTestInfraContext(env, state, txs, dueAt));
     expect(newState.accounts.get(hub.id)?.state.locks.has(HASHLOCK)).toBe(false);
     expect(newState.paybook.entries.has(HASHLOCK)).toBe(false);
@@ -164,7 +164,6 @@ describe('TS Account worker genuine HTLC proposal rejection', () => {
       ownerSignerId: signerId,
       unsupportedEntityTxTypes: [],
       occurrence: { kind: 'runtime-input' as const, inputIndex: 0 },
-      deferProposal: false,
     };
     const inbound = authority.provider.executeAccountInboundBatch;
     const outbound = authority.provider.executeAccountOutboundBatch;
@@ -297,7 +296,7 @@ describe('TS worker cross-j opening cohort', () => {
       inboundEntity: accountId, outboundEntity: downstream, pendingFee: 1n, createdTimestamp: state.timestamp });
     const authority = new TsAccountWorkerAuthority(env, 1);
     const common = { ownerEntityId: state.entityId, ownerSignerId: signerId,
-      unsupportedEntityTxTypes: [], occurrence: { kind: 'runtime-input' as const, inputIndex: 0 }, deferProposal: false };
+      unsupportedEntityTxTypes: [], occurrence: { kind: 'runtime-input' as const, inputIndex: 0 } };
     try {
       await authority.provider.executeAccountInboundBatch({ ...common,
         expectedAccountsRoot: state.accounts.rootHash(), entityState: state, entityContext: undefined, requests: [] });
@@ -328,8 +327,7 @@ describe('TS worker cross-j opening cohort', () => {
         const { env, state, account, signerId, txs, accountId } = fixture;
         const authority = new TsAccountWorkerAuthority(env, workers);
         const common = { ownerEntityId: state.entityId, ownerSignerId: signerId,
-          unsupportedEntityTxTypes: [], occurrence: { kind: 'runtime-input' as const, inputIndex: 0 },
-          deferProposal: false };
+          unsupportedEntityTxTypes: [], occurrence: { kind: 'runtime-input' as const, inputIndex: 0 } };
         try {
           await authority.provider.executeAccountInboundBatch({ ...common,
             expectedAccountsRoot: state.accounts.rootHash(), entityState: state,
@@ -417,7 +415,6 @@ describe('W0 vs W1 vs W4 authority parity on failed HTLC continuations', () => {
               ownerSignerId: signerId,
               provider: authority.provider,
               occurrence: { kind: 'runtime-input', inputIndex: 0 },
-              deferProposal: false,
             }
           : null,
         () => applyEntityFrameWithMaterializedTestInfraContext(env, state, entityTxs, timestamp),
@@ -655,7 +652,6 @@ describe('W0 vs W1 vs W4 authority parity on failed HTLC continuations', () => {
       const common = {
         ownerEntityId: f.state.entityId, ownerSignerId: f.signerId,
         unsupportedEntityTxTypes: [], occurrence: { kind: 'runtime-input' as const, inputIndex: 0 },
-        deferProposal: false,
       };
       try {
         await authority.provider.executeAccountInboundBatch({
@@ -723,7 +719,6 @@ describe('W0 vs W1 vs W4 authority parity on failed HTLC continuations', () => {
       const common = {
         ownerEntityId: f.state.entityId, ownerSignerId: f.signerId,
         unsupportedEntityTxTypes: [], occurrence: { kind: 'runtime-input' as const, inputIndex: 0 },
-        deferProposal: false,
       };
       try {
         await authority.provider.executeAccountInboundBatch({

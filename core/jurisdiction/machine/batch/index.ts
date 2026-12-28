@@ -225,7 +225,6 @@ export {
   getOpenOutgoingDebtTotals,
   simulateDraftBatchReserveAvailability,
   simulateReserveSequence,
-  type LockedOwnControlConfig,
 } from './reserve-simulation';
 export type { DraftBatchReserveIssue } from './reserve-simulation';
 

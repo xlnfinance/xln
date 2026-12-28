@@ -80,8 +80,7 @@ const signedResolveInput = async (): Promise<Readonly<{
     proposerIsLeft,
     TIMESTAMP,
     0,
-    false,
-    context,
+    { consensusContext: context },
   );
   if (!locked.ok) throw new Error(`COMMITTED_HTLC_FIXTURE_LOCK_REJECTED:${locked.rejection.message}`);
   proposerAccount.currentFrame.accountStateRoot = computeAccountStateRoot(proposerAccount.state);

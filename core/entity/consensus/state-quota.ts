@@ -106,23 +106,18 @@ export const classifyEntityConsensusStateQuotaTransition = (
   });
 };
 
-type ConsumptionSizeLog = Readonly<{
-  warning: boolean;
-  details: Record<string, string>;
-}>;
-
-export const prepareCommittedEntitySizeLog = (
+export const logCommittedEntitySize = (
   env: EntityRuntimeContext,
   preState: EntityState,
   postState: EntityState,
-): ConsumptionSizeLog | null => {
+): void => {
   const configuredWarningBytes = env.runtimeConfig?.entityConsensusStateWarningBytes;
   // This is telemetry, not a consensus or storage limit. Serializing the full
   // pre/post Entity projection every 100 frames added an O(total state) pause
   // to the hot path. Operators that need this diagnostic opt in with an exact
   // warning threshold; normal operation relies on incremental graph/storage
   // byte accounting instead of rebuilding a debug blob.
-  if (configuredWarningBytes === undefined) return null;
+  if (configuredWarningBytes === undefined) return;
   const before = measureEntityConsensusStateBytes(preState);
   const after = measureEntityConsensusStateBytes(postState);
   const assessment = classifyEntityConsensusStateQuotaTransition(
@@ -130,20 +125,13 @@ export const prepareCommittedEntitySizeLog = (
     after.totalBytes,
     { warningBytes: configuredWarningBytes },
   );
-  return {
-    warning: assessment.classification !== 'within',
-    details: {
-      entity: shortId(postState.entityId),
-      totalBytes: after.totalBytes.toString(),
-      warningBytes: assessment.warningBytes.toString(),
-      overageBytes: assessment.overageBytes.toString(),
-      classification: assessment.classification,
-    },
+  const details = {
+    entity: shortId(postState.entityId),
+    totalBytes: after.totalBytes.toString(),
+    warningBytes: assessment.warningBytes.toString(),
+    overageBytes: assessment.overageBytes.toString(),
+    classification: assessment.classification,
   };
-};
-
-export const emitCommittedEntitySizeLog = (entry: ConsumptionSizeLog | null): void => {
-  if (!entry) return;
-  if (entry.warning) entityLog.warn('state.size_warning', entry.details);
-  else entityLog.debug('state.size', entry.details);
+  if (assessment.classification === 'within') entityLog.debug('state.size', details);
+  else entityLog.warn('state.size_warning', details);
 };

@@ -71,7 +71,6 @@ test('Runtime close releases its own Account workers, also after a failed start,
     ownerSignerId: signer,
     unsupportedEntityTxTypes: [],
     occurrence: { kind: 'runtime-input' as const, inputIndex: 0 },
-    deferProposal: false,
   };
   const execute = (executor = authority, entityState = state) => executor.provider.executeAccountInboundBatch({
     ...common,

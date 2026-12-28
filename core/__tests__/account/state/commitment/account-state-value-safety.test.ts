@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
+import { encodeAccountStateValueOracle } from '../../../helpers/account-state-value-oracle';
 
 import {
   encodeAccountStateValue,
-  encodeAccountStateValueOracle,
 } from '../../../../account/commitment/account-state-value';
 
 describe('canonical account RLP state-value safety (Board 6.4)', () => {

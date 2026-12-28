@@ -1,8 +1,9 @@
+import { bytesToHex, concatBytes } from '@noble/hashes/utils.js';
 import { ethers } from 'ethers';
 import { hexToBytes } from '../support/bytes/hex-bytes';
 import { FailureDispositionError } from '../protocol/errors/failure-taxonomy';
 
-import { decodeHankoAbi, encodeHankoAbi, type HankoAbiClaim } from './abi';
+import { decodeHankoAbi, encodeHankoAbi, HANKO_LIMITS } from './abi';
 import type {
   HankoEnvelope,
   HankoEnvelopeInput,
@@ -35,24 +36,9 @@ import { countOp } from '../support/performance/op-counters';
 const decodedEnvelopes = new RecencyMemo<string, HankoEnvelope>(8_192, MEMO_GENERATION_BYTES);
 const recoveredSignatures = new RecencyMemo<string, readonly HankoRecoveredSignature[]>(8_192);
 
-const freezeClaim = (claim: HankoWireClaim): HankoWireClaim => {
-  Object.freeze(claim.entityIndexes);
-  Object.freeze(claim.weights);
-  return Object.freeze(claim);
-};
-// Exact HankoVerifier.sol resource limits. Off-chain consensus must reject a
-// proof which the jurisdiction can never verify; otherwise peers can certify
-// an Account state whose only enforcement evidence is permanently unmineable.
+// The byte limit of HankoVerifier.sol; its count limits are HANKO_LIMITS.
 export const HANKO_MAX_BYTES = 64 * 1024;
-const HANKO_MAX_ENTITIES = 256;
-const HANKO_MAX_CLAIMS = 64;
-const HANKO_MAX_MEMBERS_PER_CLAIM = 256;
-const HANKO_MAX_TOTAL_MEMBERS = 1024;
-// Contract (ERC-1271) members per proof; each costs one capped STATICCALL.
-const HANKO_MAX_MEMBER_SIGNATURES = 8;
-const SECP256K1_HALF_ORDER = BigInt(
-  '0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0',
-);
+const SECP256K1_HALF_ORDER = hexToBytes('0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0');
 
 export class HankoValidationError extends FailureDispositionError {
   constructor(message: string) {
@@ -65,18 +51,18 @@ export function invalidHanko(message: string): never {
   throw new HankoValidationError(message);
 }
 
-// The regexes admit exactly the strings ethers.hexlify/isHexString accept
-// here, so lowercasing the validated input is the same normalisation without
-// a bytes round-trip (hexlify(string) parses to bytes and re-formats).
-const asHex = (value: string, label: string): HankoHex => {
+const assertHex = (value: string, label: string): void => {
   if (typeof value !== 'string' || !/^0x(?:[0-9a-fA-F]{2})*$/.test(value)) invalidHanko(`HANKO_${label}_HEX_INVALID`);
-  return value.toLowerCase() as HankoHex;
 };
 
 export const asHankoBytes32 = (value: string, label: string): HankoHex => {
   if (typeof value !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(value)) invalidHanko(`HANKO_${label}_BYTES32_INVALID`);
   return value.toLowerCase() as HankoHex;
 };
+
+/** A signer address in the entity id slot of a board. */
+export const addressEntityId = (address: string | Uint8Array): HankoHex =>
+  ethers.zeroPadValue(address, 32).toLowerCase() as HankoHex;
 
 const assertUint256 = (value: bigint, label: string): void => {
   if (typeof value !== 'bigint' || value < 0n || value > ethers.MaxUint256) {
@@ -90,23 +76,20 @@ const assertUint32 = (value: bigint, label: string): void => {
   }
 };
 
-const encodeClaim = (claim: HankoWireClaim, index: number): HankoAbiClaim => {
-  const entityId = asHankoBytes32(claim.entityId, `CLAIM_${index}_ENTITY_ID`);
+const assertWireClaim = (claim: HankoWireClaim, index: number): void => {
+  asHankoBytes32(claim.entityId, `CLAIM_${index}_ENTITY_ID`);
   claim.entityIndexes.forEach((value, member) => assertUint256(value, `CLAIM_${index}_INDEX_${member}`));
   claim.weights.forEach((value, member) => assertUint256(value, `CLAIM_${index}_WEIGHT_${member}`));
   assertUint256(claim.threshold, `CLAIM_${index}_THRESHOLD`);
   assertUint32(claim.boardChangeDelay, `CLAIM_${index}_BOARD_CHANGE_DELAY`);
   assertUint32(claim.controlChangeDelay, `CLAIM_${index}_CONTROL_CHANGE_DELAY`);
   assertUint32(claim.dividendChangeDelay, `CLAIM_${index}_DIVIDEND_CHANGE_DELAY`);
-  return [
-    entityId,
-    claim.entityIndexes,
-    claim.weights,
-    claim.threshold,
-    claim.boardChangeDelay,
-    claim.controlChangeDelay,
-    claim.dividendChangeDelay,
-  ];
+};
+
+/** Bits of the last recovery byte that belong to no signature must be zero. */
+const assertRecoveryPadding = (signatures: number, lastByte: number): void => {
+  const usedBits = signatures % 8;
+  if (usedBits !== 0 && (lastByte >> usedBits) !== 0) invalidHanko('HANKO_PACKED_SIGNATURE_PADDING_NONZERO');
 };
 
 const assertContractHankoShape = (envelope: HankoEnvelope): void => {
@@ -114,95 +97,38 @@ const assertContractHankoShape = (envelope: HankoEnvelope): void => {
     envelope.memberSignatures.length !== 0
     && envelope.memberSignatures.length !== envelope.placeholders.length
   ) invalidHanko('HANKO_MEMBER_SIGNATURES_INVALID');
-  let memberCount = 0;
-  for (const signature of envelope.memberSignatures) {
-    if (signature.length > 2) memberCount += 1;
-  }
-  if (memberCount > HANKO_MAX_MEMBER_SIGNATURES) invalidHanko('HANKO_PROOF_TOO_LARGE');
-  const packedBytes = (envelope.packedSignatures.length - 2) / 2;
-  const signatures = signatureCount(packedBytes);
-  if (signatures > 0) {
-    const usedBits = signatures % 8;
-    if (usedBits !== 0) {
-      const lastByte = Number.parseInt(envelope.packedSignatures.slice(-2), 16);
-      if ((lastByte >> usedBits) !== 0) {
-        invalidHanko('HANKO_PACKED_SIGNATURE_PADDING_NONZERO');
-      }
-    }
-  }
+  const memberCount = envelope.memberSignatures.filter(signature => signature.length > 2).length;
+  if (memberCount > HANKO_LIMITS.memberSignatures) invalidHanko('HANKO_PROOF_TOO_LARGE');
+  const signatures = signatureCount((envelope.packedSignatures.length - 2) / 2);
+  assertRecoveryPadding(signatures, Number.parseInt(envelope.packedSignatures.slice(-2), 16));
   if (envelope.claims.length === 0) invalidHanko('HANKO_CLAIM_REQUIRED');
   const totalEntities = envelope.placeholders.length + signatures + envelope.claims.length;
-  if (
-    envelope.claims.length > HANKO_MAX_CLAIMS
-    || totalEntities > HANKO_MAX_ENTITIES
-    || envelope.placeholders.length > HANKO_MAX_ENTITIES
-    || signatures > HANKO_MAX_ENTITIES
-  ) invalidHanko('HANKO_PROOF_TOO_LARGE');
+  if (envelope.claims.length > HANKO_LIMITS.claims || totalEntities > HANKO_LIMITS.entities) {
+    invalidHanko('HANKO_PROOF_TOO_LARGE');
+  }
   let totalMembers = 0;
   for (const [index, claim] of envelope.claims.entries()) {
     const members = claim.entityIndexes.length;
     if (
       members === 0
       || members !== claim.weights.length
-      || members > HANKO_MAX_MEMBERS_PER_CLAIM
+      || members > HANKO_LIMITS.membersPerClaim
     ) invalidHanko(`HANKO_CLAIM_SHAPE_INVALID:${index}`);
     totalMembers += members;
-    if (totalMembers > HANKO_MAX_TOTAL_MEMBERS) invalidHanko('HANKO_PROOF_TOO_LARGE');
+    if (totalMembers > HANKO_LIMITS.totalMembers) invalidHanko('HANKO_PROOF_TOO_LARGE');
   }
 };
 
 export const encodeHankoEnvelope = (input: HankoEnvelopeInput): HankoString => {
-  const envelope: HankoEnvelope = {
-    placeholders: input.placeholders,
-    packedSignatures: input.packedSignatures,
-    claims: input.claims,
-    memberSignatures: input.memberSignatures ?? [],
-  };
+  const envelope: HankoEnvelope = { ...input, memberSignatures: input.memberSignatures ?? [] };
   assertContractHankoShape(envelope);
-  const encoded = encodeHankoAbi([
-    envelope.placeholders.map((value, index) => asHankoBytes32(value, `PLACEHOLDER_${index}`)),
-    asHex(envelope.packedSignatures, 'PACKED_SIGNATURES'),
-    envelope.claims.map(encodeClaim),
-    envelope.memberSignatures.map((value, index) => asHex(value, `MEMBER_SIGNATURE_${index}`)),
-  ]);
+  envelope.placeholders.forEach((value, index) => asHankoBytes32(value, `PLACEHOLDER_${index}`));
+  assertHex(envelope.packedSignatures, 'PACKED_SIGNATURES');
+  envelope.claims.forEach(assertWireClaim);
+  envelope.memberSignatures.forEach((value, index) => assertHex(value, `MEMBER_SIGNATURE_${index}`));
+  const encoded = encodeHankoAbi(envelope);
   if ((encoded.length - 2) / 2 > HANKO_MAX_BYTES) invalidHanko('HANKO_PROOF_TOO_LARGE');
-  return encoded as HankoString;
-};
-
-const requireAbiArray = (value: unknown, label: string): readonly unknown[] => {
-  if (!Array.isArray(value)) invalidHanko(`HANKO_${label}_ARRAY_INVALID`);
-  return value;
-};
-
-const requireAbiBigInt = (value: unknown, label: string): bigint => {
-  if (typeof value !== 'bigint') invalidHanko(`HANKO_${label}_BIGINT_INVALID`);
-  return value;
-};
-
-const requireAbiString = (value: unknown, label: string): string => {
-  if (typeof value !== 'string') invalidHanko(`HANKO_${label}_STRING_INVALID`);
-  return value;
-};
-
-const decodeClaim = (value: unknown, index: number): HankoWireClaim => {
-  const claim = requireAbiArray(value, `CLAIM_${index}`);
-  if (claim.length !== 7) invalidHanko(`HANKO_CLAIM_${index}_LENGTH_INVALID`);
-  const indexes = requireAbiArray(claim[1], `CLAIM_${index}_INDEXES`)
-    .map((entry, member) => requireAbiBigInt(entry, `CLAIM_${index}_INDEX_${member}`));
-  const weights = requireAbiArray(claim[2], `CLAIM_${index}_WEIGHTS`)
-    .map((entry, member) => requireAbiBigInt(entry, `CLAIM_${index}_WEIGHT_${member}`));
-  return {
-    entityId: asHankoBytes32(
-      requireAbiString(claim[0], `CLAIM_${index}_ENTITY_ID`),
-      `CLAIM_${index}_ENTITY_ID`,
-    ),
-    entityIndexes: indexes,
-    weights,
-    threshold: requireAbiBigInt(claim[3], `CLAIM_${index}_THRESHOLD`),
-    boardChangeDelay: requireAbiBigInt(claim[4], `CLAIM_${index}_BOARD_CHANGE_DELAY`),
-    controlChangeDelay: requireAbiBigInt(claim[5], `CLAIM_${index}_CONTROL_CHANGE_DELAY`),
-    dividendChangeDelay: requireAbiBigInt(claim[6], `CLAIM_${index}_DIVIDEND_CHANGE_DELAY`),
-  };
+  return encoded;
 };
 
 export const decodeHankoEnvelope = (encoded: HankoString): HankoEnvelope => {
@@ -223,29 +149,25 @@ const decodeHankoEnvelopeUncached = (encoded: HankoString): HankoEnvelope => {
   if ((encoded.length - 2) / 2 > HANKO_MAX_BYTES) {
     invalidHanko('HANKO_PROOF_TOO_LARGE');
   }
-  let tuple: readonly unknown[];
+  let envelope: HankoEnvelope;
   try {
-    tuple = decodeHankoAbi(encoded);
+    envelope = decodeHankoAbi(encoded);
   } catch (error) {
     invalidHanko(`HANKO_ABI_DECODE_INVALID:${error instanceof Error ? error.message : String(error)}`);
   }
-  if (tuple.length !== 4) invalidHanko('HANKO_ENVELOPE_LENGTH_INVALID');
-  const placeholders = requireAbiArray(tuple[0], 'PLACEHOLDERS');
-  const packedSignatures = tuple[1];
-  const claims = requireAbiArray(tuple[2], 'CLAIMS');
-  const memberSignatures = requireAbiArray(tuple[3], 'MEMBER_SIGNATURES');
-  const envelope: HankoEnvelope = {
-    placeholders: Object.freeze(placeholders.map((value, index) =>
-      asHankoBytes32(requireAbiString(value, `PLACEHOLDER_${index}`), `PLACEHOLDER_${index}`))),
-    packedSignatures: asHex(requireAbiString(packedSignatures, 'PACKED_SIGNATURES'), 'PACKED_SIGNATURES'),
-    claims: Object.freeze(claims.map((claim, index) => freezeClaim(decodeClaim(claim, index)))),
-    memberSignatures: Object.freeze(memberSignatures.map((value, index) =>
-      asHex(requireAbiString(value, `MEMBER_SIGNATURE_${index}`), `MEMBER_SIGNATURE_${index}`))),
-  };
-  assertContractHankoShape(envelope);
+  // Encoding checks the contract limits, then this text must be the canonical one.
   if (encodeHankoEnvelope(envelope).toLowerCase() !== encoded) {
     invalidHanko('HANKO_ABI_NON_CANONICAL');
   }
+  // The memo shares one envelope between all its readers.
+  for (const claim of envelope.claims) {
+    Object.freeze(claim.entityIndexes);
+    Object.freeze(claim.weights);
+    Object.freeze(claim);
+  }
+  Object.freeze(envelope.placeholders);
+  Object.freeze(envelope.claims);
+  Object.freeze(envelope.memberSignatures);
   return Object.freeze(envelope);
 };
 
@@ -259,25 +181,16 @@ const signatureCount = (byteLength: number): number => {
   return candidate;
 };
 
-const SECP256K1_HALF_ORDER_BYTES = hexToBytes(`0x${SECP256K1_HALF_ORDER.toString(16).padStart(64, '0')}`);
-const HEX_BYTE_TEXT = Array.from({ length: 256 }, (_, value) => value.toString(16).padStart(2, '0'));
-const bytesToLowerHex = (bytes: Uint8Array): string => {
-  let output = '0x';
-  for (let index = 0; index < bytes.length; index += 1) output += HEX_BYTE_TEXT[bytes[index] ?? 0];
-  return output;
-};
+const isZeroScalar = (bytes: Uint8Array, offset: number): boolean =>
+  bytes.subarray(offset, offset + 32).every(byte => byte === 0);
 
-/** Unsigned big-endian compare of two 32-byte scalars, no BigInt round trip. */
-const compareScalarBytes = (bytes: Uint8Array, offset: number, reference: Uint8Array): number => {
-  for (let index = 0; index < 32; index += 1) {
-    const difference = (bytes[offset + index] ?? 0) - (reference[index] ?? 0);
-    if (difference !== 0) return difference;
+/** Non-zero s in the lower half of the curve order, compared as big-endian bytes without a BigInt. */
+export const hasCanonicalS = (signature: Uint8Array): boolean => {
+  if (isZeroScalar(signature, 32)) return false;
+  for (const [index, limit] of SECP256K1_HALF_ORDER.entries()) {
+    const difference = (signature[32 + index] ?? 0) - limit;
+    if (difference !== 0) return difference < 0;
   }
-  return 0;
-};
-
-const isZeroScalar = (bytes: Uint8Array, offset: number): boolean => {
-  for (let index = 0; index < 32; index += 1) if (bytes[offset + index] !== 0) return false;
   return true;
 };
 
@@ -287,11 +200,7 @@ const assertCanonicalSignature = (signature: Uint8Array, index: number): void =>
   if (signature.length !== 65) invalidHanko(`HANKO_SIGNATURE_LENGTH_INVALID:${index}`);
   const recovery = signature[64];
   if (recovery !== 27 && recovery !== 28) invalidHanko(`HANKO_SIGNATURE_RECOVERY_INVALID:${index}`);
-  if (
-    isZeroScalar(signature, 0)
-    || isZeroScalar(signature, 32)
-    || compareScalarBytes(signature, 32, SECP256K1_HALF_ORDER_BYTES) > 0
-  ) {
+  if (isZeroScalar(signature, 0) || !hasCanonicalS(signature)) {
     invalidHanko(`HANKO_SIGNATURE_NON_CANONICAL:${index}`);
   }
 };
@@ -299,47 +208,34 @@ const assertCanonicalSignature = (signature: Uint8Array, index: number): void =>
 export const packHankoSignatures = (signatures: readonly Uint8Array[]): HankoHex => {
   if (signatures.length === 0) return '0x';
   signatures.forEach(assertCanonicalSignature);
-  const recoveryBits = new Uint8Array(Math.ceil(signatures.length / 8));
-  const packed = new Uint8Array(signatures.length * 64 + recoveryBits.length);
+  const recoveryOffset = signatures.length * 64;
+  const packed = new Uint8Array(recoveryOffset + Math.ceil(signatures.length / 8));
   signatures.forEach((signature, index) => {
     packed.set(signature.subarray(0, 64), index * 64);
-    if (signature[64] === 28) {
-      const byteIndex = Math.floor(index / 8);
-      const current = recoveryBits[byteIndex];
-      if (current === undefined) throw new Error(`HANKO_RECOVERY_BIT_INDEX_INVALID:${byteIndex}`);
-      recoveryBits[byteIndex] = current | (1 << (index % 8));
-    }
+    const recoveryByte = recoveryOffset + (index >> 3);
+    if (signature[64] === 28) packed[recoveryByte] = (packed[recoveryByte] ?? 0) | (1 << (index % 8));
   });
-  packed.set(recoveryBits, signatures.length * 64);
-  return bytesToLowerHex(packed) as HankoHex;
+  return `0x${bytesToHex(packed)}`;
 };
 
 // Verification consumes bytes. Convert to text only at the public boundary.
 const unpackSignatureBytes = (packed: string): Uint8Array[] => {
-  const bytes = hexToBytes(asHex(packed, 'PACKED_SIGNATURES'));
+  assertHex(packed, 'PACKED_SIGNATURES');
+  const bytes = hexToBytes(packed);
   const count = signatureCount(bytes.length);
-  if (count === 0) return [];
-  const recoveryOffset = count * 64;
-  const usedBits = count % 8;
-  const finalRecoveryByte = bytes.at(-1);
-  if (finalRecoveryByte === undefined) invalidHanko('HANKO_PACKED_SIGNATURE_BYTES_MISSING');
-  if (usedBits !== 0 && (finalRecoveryByte >> usedBits) !== 0) {
-    invalidHanko('HANKO_PACKED_SIGNATURE_PADDING_NONZERO');
-  }
+  assertRecoveryPadding(count, bytes.at(-1) ?? 0);
   return Array.from({ length: count }, (_, index) => {
-    const recoveryByte = bytes[recoveryOffset + Math.floor(index / 8)];
-    if (recoveryByte === undefined) invalidHanko(`HANKO_RECOVERY_BYTE_MISSING:${index}`);
-    const recovery = ((recoveryByte >> (index % 8)) & 1) === 0 ? 27 : 28;
+    const recoveryByte = bytes[count * 64 + (index >> 3)] ?? 0;
     const signature = new Uint8Array(65);
     signature.set(bytes.subarray(index * 64, (index + 1) * 64), 0);
-    signature[64] = recovery;
+    signature[64] = 27 + ((recoveryByte >> (index % 8)) & 1);
     assertCanonicalSignature(signature, index);
     return signature;
   });
 };
 
 export const unpackHankoSignatures = (packed: string): readonly HankoHex[] =>
-  unpackSignatureBytes(packed).map(signature => bytesToLowerHex(signature) as HankoHex);
+  unpackSignatureBytes(packed).map((signature): HankoHex => `0x${bytesToHex(signature)}`);
 
 export const recoverHankoSignatures = (
   digest: string,
@@ -355,22 +251,14 @@ const recoverHankoSignaturesUncached = (
   digest: string,
   packed: string,
 ): readonly HankoRecoveredSignature[] => {
-  const canonicalDigest = asHankoBytes32(digest, 'DIGEST');
-  const digestBytes = hexToBytes(canonicalDigest);
+  const digestBytes = hexToBytes(asHankoBytes32(digest, 'DIGEST'));
   const signerIds = new Set<string>();
   return Object.freeze(unpackSignatureBytes(packed).map((signature, index) => {
-    const recovery = signature[64];
-    const address = recovery === 27 || recovery === 28
-      ? recoverAddressFromDigestSignature(
-          digestBytes,
-          signature.slice(0, 64),
-          recovery - 27,
-        )
-      : null;
+    const address = recoverAddressFromDigestSignature(digestBytes, signature.slice(0, 64), Number(signature[64]) - 27);
     if (!address) {
       invalidHanko(`HANKO_SIGNATURE_RECOVERY_FAILED:${index}`);
     }
-    const signerEntityId = ethers.zeroPadValue(address, 32).toLowerCase() as HankoHex;
+    const signerEntityId = addressEntityId(address);
     if (signerIds.has(signerEntityId)) invalidHanko(`HANKO_DUPLICATE_SIGNER:${signerEntityId}`);
     signerIds.add(signerEntityId);
     return Object.freeze({ signerEntityId });
@@ -430,7 +318,7 @@ export const primeRecoveredHankoSignatures = async (
       const offset = (plan.first + index) * ECDSA_RECOVER_RESULT_BYTES;
       const address = addresses.subarray(offset, offset + ECDSA_RECOVER_RESULT_BYTES);
       if (address.every(byte => byte === 0)) valid = false;
-      const signerEntityId = ethers.zeroPadValue(address, 32).toLowerCase() as HankoHex;
+      const signerEntityId = addressEntityId(address);
       if (signerIds.has(signerEntityId)) valid = false;
       signerIds.add(signerEntityId);
       return Object.freeze({ signerEntityId });
@@ -443,29 +331,19 @@ export const primeRecoveredHankoSignatures = async (
   return primed;
 };
 
-const signAndPackHankoDigest = (
-  digest: string,
-  privateKeys: readonly Uint8Array[],
-): HankoHex => {
-  const digestBytes = ethers.getBytes(asHankoBytes32(digest, 'DIGEST'));
-  return packHankoSignatures(privateKeys.map((privateKey) => {
-    const signed = signDigestBytesWithPrivateKey(privateKey, digestBytes);
-    return ethers.getBytes(ethers.concat([
-      signed.signature,
-      Uint8Array.of(27 + signed.recovery),
-    ]));
-  }));
+/** Exact r || s || 27/28 signature that a packed envelope carries. */
+export const signHankoDigest = (digest: string, privateKey: Uint8Array): Uint8Array => {
+  const signed = signDigestBytesWithPrivateKey(privateKey, hexToBytes(asHankoBytes32(digest, 'DIGEST')));
+  return concatBytes(signed.signature, Uint8Array.of(27 + signed.recovery));
 };
 
-export const encodeSignedHanko = (input: Readonly<{
+export const encodeSignedHanko = ({ digest, privateKeys, ...envelope }: Readonly<{
   digest: string;
   privateKeys: readonly Uint8Array[];
   placeholders: HankoEnvelope['placeholders'];
   claims: HankoEnvelope['claims'];
   memberSignatures?: HankoEnvelope['memberSignatures'];
 }>): HankoString => encodeHankoEnvelope({
-  placeholders: input.placeholders,
-  packedSignatures: signAndPackHankoDigest(input.digest, input.privateKeys),
-  claims: input.claims,
-  memberSignatures: input.memberSignatures ?? [],
+  ...envelope,
+  packedSignatures: packHankoSignatures(privateKeys.map(privateKey => signHankoDigest(digest, privateKey))),
 });

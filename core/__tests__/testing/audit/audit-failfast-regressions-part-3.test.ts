@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { createServer } from 'node:net';
 import { ensureJAdapter, stopManagedScenarioAnvil } from '../../../scenarios/harness/boot';
 import { createJAdapter } from '../../../jurisdiction/adapter';
@@ -8,8 +9,8 @@ import { describe, expect, spyOn, test } from 'bun:test';
 import { computeAccountStateRoot } from '../../../account/commitment/state-root';
 import { deriveSignerKeySync, registerSignerKey, signAccountFrame } from '../../../account/crypto';
 import { applyAccountTx } from '../../../account/tx/apply';
-import { checkAutoRebalance, handleRequestCollateral } from '../../../account/tx/handlers/rebalance/request-collateral';
-import { resolveAutoRebalanceFeePolicy, runPostFrameAutoRebalanceCheck } from '../../../account/consensus/helpers';
+import { checkAutoRebalance, handleRequestCollateral, resolveAutoRebalanceFeePolicy } from '../../../account/tx/handlers/rebalance/request-collateral';
+import { runPostFrameAutoRebalanceCheck } from '../../../account/consensus/helpers';
 import { LIMITS } from '../../../config/constants';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { isLeftEntity } from '../../../entity/id';
@@ -418,14 +419,10 @@ describe('audit fail-fast regressions', () => {
       entityNonce: 1,
     };
 
-    const result = await handleJAbortSentBatch(
-      state,
-      {
+    const result = await handleJAbortSentBatch(createEntityFrameCandidateState(state), {
         type: 'j_abort_sent_batch',
         data: { reason: 'submit_failed:E5()', requeueToCurrent: true },
-      },
-      createEmptyEnv('abort-stale-finalize'),
-    );
+      }, createEmptyEnv('abort-stale-finalize'));
 
     expect(result.newState.jBatchState?.sentBatch).toBeUndefined();
     expect(result.newState.jBatchState?.batch.disputeFinalizations.length).toBe(0);
@@ -479,17 +476,13 @@ describe('audit fail-fast regressions', () => {
       },
     };
 
-    const result = await handleJAbortSentBatch(
-      state,
-      {
+    const result = await handleJAbortSentBatch(createEntityFrameCandidateState(state), {
         type: 'j_abort_sent_batch',
         data: {
           reason: 'submit_failed',
           requeueToCurrent: true,
         },
-      },
-      createEmptyEnv('abort-finalize-regression'),
-    );
+      }, createEmptyEnv('abort-finalize-regression'));
 
     expect(result.newState.jBatchState?.sentBatch).toBeUndefined();
     expect(result.newState.jBatchState?.batch.disputeFinalizations).toHaveLength(1);
@@ -1053,7 +1046,7 @@ describe('audit fail-fast regressions', () => {
     return env;
   };
   const policyTokenIds = (env: ReturnType<typeof createEmptyEnv>, state: EntityState): number[] =>
-    (handleSetHubConfigEntityTx(env, state, { type: 'setHubConfig', data: { policyVersion: 4, rebalanceLiquidityFeeBps: 5n } })
+    (handleSetHubConfigEntityTx(createEntityFrameCandidateState(state), { type: 'setHubConfig', data: { policyVersion: 4, rebalanceLiquidityFeeBps: 5n } }, env)
       .accountTxs ?? []).map(({ tx }) => (tx.type === 'rebalance_policy' ? tx.data.tokenId : -1));
   const PRODUCTION_ROWS = [{ asset: 'USDT' as const, tokenId: 1, address: USDT_CONTRACT }];
   const hubAndUser = (seed: string) => [`0x${seed.repeat(32)}`, `0x${'f6'.repeat(32)}`] as const;
@@ -1072,10 +1065,7 @@ describe('audit fail-fast regressions', () => {
     const real = validatorEnv('symbol-real', [listing(1, 'USDT', 6, USDT_CONTRACT)]);
     // rpc-reads.ts readOptionalDisplayMetadata: symbol() reverted on this node.
     const placeholder = validatorEnv('symbol-placeholder', [listing(1, 'TKN-1', 6, USDT_CONTRACT)]);
-    const txsOf = (env: ReturnType<typeof createEmptyEnv>) => handleSetHubConfigEntityTx(
-      env, makeAnchoredHubState(hubId, userId, PRODUCTION_ROWS),
-      { type: 'setHubConfig', data: { policyVersion: 4, rebalanceLiquidityFeeBps: 5n } },
-    ).accountTxs;
+    const txsOf = (env: ReturnType<typeof createEmptyEnv>) => handleSetHubConfigEntityTx(createEntityFrameCandidateState(makeAnchoredHubState(hubId, userId, PRODUCTION_ROWS)), { type: 'setHubConfig', data: { policyVersion: 4, rebalanceLiquidityFeeBps: 5n } }, env).accountTxs;
     expect(txsOf(placeholder)).toEqual(txsOf(real));
     expect(txsOf(placeholder)?.map(({ tx }) => tx)).toEqual([{
       type: 'rebalance_policy',
@@ -1095,10 +1085,7 @@ describe('audit fail-fast regressions', () => {
     const [hubId, userId] = hubAndUser('24');
     const behind = validatorEnv('behind', [listing(1, 'USDT', 6, USDT_CONTRACT)]);
     const ahead = validatorEnv('ahead', [listing(1, 'USDT', 6, USDT_CONTRACT), listing(2, 'WETH', 18, STRANGER_CONTRACT)]);
-    const run = (env: ReturnType<typeof createEmptyEnv>) => handleSetHubConfigEntityTx(
-      env, makeAnchoredHubState(hubId, userId, PRODUCTION_ROWS),
-      { type: 'setHubConfig', data: { policyVersion: 4, rebalanceLiquidityFeeBps: 5n } },
-    );
+    const run = (env: ReturnType<typeof createEmptyEnv>) => handleSetHubConfigEntityTx(createEntityFrameCandidateState(makeAnchoredHubState(hubId, userId, PRODUCTION_ROWS)), { type: 'setHubConfig', data: { policyVersion: 4, rebalanceLiquidityFeeBps: 5n } }, env);
     const [a, b] = [run(behind), run(ahead)];
     expect(a.accountTxs).toEqual(b.accountTxs);
     expect(a.newState.hubRebalanceConfig).toEqual(b.newState.hubRebalanceConfig);
@@ -1124,13 +1111,13 @@ describe('audit fail-fast regressions', () => {
     const userId = `0x${'f6'.repeat(32)}`;
     const state = makeAnchoredHubState(hubId, userId, catalogUsdReferenceTokens);
 
-    const result = handleSetHubConfigEntityTx(env, state, {
+    const result = handleSetHubConfigEntityTx(createEntityFrameCandidateState(state), {
       type: 'setHubConfig',
       data: {
         policyVersion: 4,
         rebalanceLiquidityFeeBps: 5n,
       },
-    });
+    }, env);
 
     expect(result.accountTxs?.map(({ tx }) => tx)).toEqual([
       {
@@ -1144,16 +1131,16 @@ describe('audit fail-fast regressions', () => {
     ]);
     expect(result.outputs).toHaveLength(1);
     expect(() =>
-      handleSetHubConfigEntityTx(env, result.newState, {
+      handleSetHubConfigEntityTx(createEntityFrameCandidateState(result.newState), {
         type: 'setHubConfig',
         data: { policyVersion: 4, rebalanceLiquidityFeeBps: 6n },
-      }),
+      }, env),
     ).toThrow('HUB_REBALANCE_POLICY_EQUIVOCATION:version=4');
     expect(() =>
-      handleSetHubConfigEntityTx(env, result.newState, {
+      handleSetHubConfigEntityTx(createEntityFrameCandidateState(result.newState), {
         type: 'setHubConfig',
         data: { policyVersion: 3, rebalanceLiquidityFeeBps: 5n },
-      }),
+      }, env),
     ).toThrow('HUB_REBALANCE_POLICY_VERSION_STALE:3<4');
   });
 
@@ -1284,7 +1271,7 @@ describe('audit fail-fast regressions', () => {
     });
     state.accounts.set(hubId, account);
 
-    const result = handleSetRebalancePolicyEntityTx(env, state, {
+    const result = handleSetRebalancePolicyEntityTx(createEntityFrameCandidateState(state), {
       type: 'setRebalancePolicy',
       data: {
         counterpartyEntityId: hubId,
@@ -1293,7 +1280,7 @@ describe('audit fail-fast regressions', () => {
         hardLimit: 10_000n * usd,
         maxAcceptableFee: 20n * usd,
       },
-    });
+    }, env);
 
     expect(result.newState.accounts.get(hubId)?.shadow.rebalance.policy.get(1)?.r2cRequestSoftLimit).toBe(500n * usd);
     expect(result.accountTxs).toHaveLength(1);
@@ -1306,10 +1293,10 @@ describe('audit fail-fast regressions', () => {
   test('a rebalance policy with impossible amounts is refused before the Account is looked up, as Rust does', () => {
     const state = makeEntityState(`0x${'11'.repeat(32)}`);
     const setPolicy = (r2cRequestSoftLimit: bigint, hardLimit: bigint, maxAcceptableFee: bigint) =>
-      handleSetRebalancePolicyEntityTx(createEmptyEnv('rebalance-policy-missing-account'), state, {
+      handleSetRebalancePolicyEntityTx(createEntityFrameCandidateState(state), {
         type: 'setRebalancePolicy',
         data: { counterpartyEntityId: `0x${'ff'.repeat(32)}`, tokenId: 1, r2cRequestSoftLimit, hardLimit, maxAcceptableFee },
-      });
+      }, createEmptyEnv('rebalance-policy-missing-account'));
 
     expect(() => setPolicy(-1n, 2n, 0n)).toThrow('REBALANCE_POLICY_INVALID');
     expect(() => setPolicy(2n, 1n, 0n)).toThrow('REBALANCE_POLICY_INVALID');

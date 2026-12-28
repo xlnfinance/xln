@@ -14,10 +14,7 @@ import {
 } from './state';
 import type { AccountTxTarget } from '../../entity/tx/handlers/account/orderbook/queue';
 import { settleLendingPayment } from '../../protocol/dispute/lending-covenant';
-import {
-  applyLendingClosePayout,
-  applyLendingCloseRequest,
-} from './lifecycle';
+import { applyLendingClosePayout, applyLendingCloseRequest, requireOwnRequest } from './lifecycle';
 
 export type LendingFollowupContext = {
   state: EntityState;
@@ -35,13 +32,8 @@ function applyLendingFund(
   context: LendingFollowupContext,
   tx: Extract<AccountTx, { type: 'lending_fund' }>,
 ): void {
-  const { lending, hubEntityId, counterpartyId, proposer, now } = context;
-  if (
-    proposer !== tx.data.lenderEntityId ||
-    proposer !== counterpartyId
-  ) {
-    throw new Error(`LENDING_FUND_PROPOSER_MISMATCH:${tx.data.positionId}`);
-  }
+  const { lending, hubEntityId, proposer, now } = context;
+  requireOwnRequest(context, tx.data.lenderEntityId, `LENDING_FUND_PROPOSER_MISMATCH:${tx.data.positionId}`);
   if (lending.savings.has(tx.data.positionId)) {
     throw new Error(`LENDING_POSITION_ALREADY_EXISTS:${tx.data.positionId}`);
   }
@@ -60,20 +52,16 @@ function applyLendingFund(
   });
 }
 
+/** Books the loan and queues its disbursement, or returns why the bank declines. */
 function applyLendingBorrow(
   context: LendingFollowupContext,
   tx: Extract<AccountTx, { type: 'lending_borrow_request' }>,
-): { status: 'opening' } | { status: 'declined'; reason: string } {
-  const { lending, hubEntityId, counterpartyId, proposer, now, accountTxs } = context;
-  if (
-    proposer !== tx.data.borrowerEntityId ||
-    proposer !== counterpartyId
-  ) {
-    throw new Error(`LENDING_BORROW_PROPOSER_MISMATCH:${tx.data.requestId}`);
-  }
-  if (now >= tx.data.expiresAt) return { status: 'declined', reason: 'borrower authorization expired' };
+): string | undefined {
+  const { lending, hubEntityId, proposer, now, accountTxs } = context;
+  requireOwnRequest(context, tx.data.borrowerEntityId, `LENDING_BORROW_PROPOSER_MISMATCH:${tx.data.requestId}`);
+  if (now >= tx.data.expiresAt) return 'borrower authorization expired';
   const authorized = approvedLendingDraw(context.state, context.account, proposer, tx.data, now);
-  if (!authorized.ok) return { status: 'declined', reason: authorized.reason };
+  if (!authorized.ok) return authorized.reason;
   // The bank's signed facility authorizes its own credit exposure. Depositors
   // are creditors of the bank, never counterparties or funding slots of a draw.
   // Actual disbursement still passes the canonical Account payment/risk checks.
@@ -117,7 +105,7 @@ function applyLendingBorrow(
     hubEntityId, borrowerEntityId: proposer, tokenId: tx.data.tokenId, amount: tx.data.amount,
     termId: tx.data.termId, interestBps: authorized.interestBps,
   } } });
-  return { status: 'opening' };
+  return undefined;
 }
 
 function applyLendingDisburse(
@@ -144,13 +132,8 @@ function applyLendingRepay(
   context: LendingFollowupContext,
   tx: Extract<AccountTx, { type: 'lending_repay' }>,
 ): void {
-  const { lending, counterpartyId, proposer } = context;
-  if (
-    proposer !== tx.data.borrowerEntityId ||
-    proposer !== counterpartyId
-  ) {
-    throw new Error(`LENDING_REPAY_PROPOSER_MISMATCH:${tx.data.loanId}`);
-  }
+  const { lending, proposer } = context;
+  requireOwnRequest(context, tx.data.borrowerEntityId, `LENDING_REPAY_PROPOSER_MISMATCH:${tx.data.loanId}`);
   const loan = lending.loans.get(tx.data.loanId);
   if (!loan || (loan.status !== 'active' && loan.status !== 'defaulted')) {
     throw new Error(`LENDING_REPAY_LOAN_NOT_REPAYABLE:${tx.data.loanId}`);
@@ -178,7 +161,7 @@ function applyLendingRepay(
 
 export function applyCommittedLendingFollowup(
   state: EntityState,
-  counterpartyIdRaw: string,
+  counterpartyId: string,
   tx: AccountTx,
   frame: AccountFrame,
   proposerIsLeft: boolean,
@@ -189,9 +172,8 @@ export function applyCommittedLendingFollowup(
   if (!('hubEntityId' in tx.data) || tx.data.hubEntityId !== hubEntityId) {
     return;
   }
-  const counterpartyId = counterpartyIdRaw;
   const account = state.accounts.get(counterpartyId);
-  if (!account) throw new Error(`LENDING_ACCOUNT_MISSING:${counterpartyIdRaw}`);
+  if (!account) throw new Error(`LENDING_ACCOUNT_MISSING:${counterpartyId}`);
   const context: LendingFollowupContext = {
     state,
     account,
@@ -216,10 +198,10 @@ export function applyCommittedLendingFollowup(
     return;
   }
   if (tx.type === 'lending_borrow_request') {
-    const result = applyLendingBorrow(context, tx);
-    if (result.status === 'declined') {
-      putDeclinedLoanRequest(context.lending, tx.data, context.now, result.reason);
-      addMessage(state, `Lending request ${tx.data.requestId} declined: ${result.reason}`);
+    const declined = applyLendingBorrow(context, tx);
+    if (declined !== undefined) {
+      putDeclinedLoanRequest(context.lending, tx.data, context.now, declined);
+      addMessage(state, `Lending request ${tx.data.requestId} declined: ${declined}`);
     }
     return;
   }

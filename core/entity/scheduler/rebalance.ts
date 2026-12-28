@@ -1,20 +1,16 @@
 import { LIMITS } from '../../config/constants';
 import { asTokenId } from '../../protocol/units';
-import type { AccountReplica, SettlementOp } from '../../types/account';
+import type { AccountReplica, AccountTx, SettlementOp } from '../../types/account';
 import type { EntityInput, EntityState } from '../types';
 import type { EntityRuntimeContext } from '../runtime-context';
 import type { EntityTx } from '../../types/entity-tx';
 import { isLeftEntity } from '../id';
 import { getEntityLeaderState } from '../consensus/leader';
-import { accountMempoolHeadroom } from '../../account/input/mempool';
+import { accountMempoolHeadroom, uncommittedAccountTxs } from '../../account/input/mempool';
 import { deriveDelta } from '../../account/utils';
-import { normalizeRebalanceMatchingStrategy } from '../../extensions/rebalance/policy';
+import { normalizeRebalanceMatchingStrategy, type RebalanceMatchingStrategy } from '../../extensions/rebalance/policy';
 import { entityTokenUsdAnchors, type EntityTokenUsdAnchors } from '../../jurisdiction/machine/jurisdiction-runtime';
-import {
-  assertNoTokenlessHubRawOverrides,
-  getDefaultRebalancePolicy,
-} from '../../account/config/defaults';
-import { createStructuredLogger, shortId } from '../../support/logger';
+import { assertNoTokenlessHubRawOverrides } from '../../account/config/defaults';
 import {
   batchAddReserveToCollateral,
   cloneJBatch,
@@ -33,16 +29,21 @@ import type {
 } from './types';
 import { getRebalanceAccountIds } from '../consensus/account/work-index';
 import { getEntityAccountForWrite } from '../state/persistent-account-map';
+import { excessCollateral, isExecutableWithdrawal } from '../account/account-work-flags';
 import { applyEntityAccountEnvelopeUpdate } from '../account-envelope-update';
-
-const crontabLog = createStructuredLogger('entity.crontab');
 
 /** Above the normal 12-block finality of Ethereum, so a batch that is only waiting for its blocks is left alone. */
 export const SENT_BATCH_STALE_MS = 300_000;
 const HUB_MAX_R2C_PER_TICK = 10;
 const HUB_MAX_C2R_PER_TICK = 10;
 
-type RebalanceDebug = (payload: Record<string, unknown>) => void;
+/** Tells what a tick found or did. Steps: 2 the Accounts, 3 the broadcast. */
+type RebalanceDebug = (
+  status: 'ok' | 'blocked' | 'error',
+  event: string,
+  fields: Record<string, unknown>,
+  step?: 2 | 3,
+) => void;
 
 type RequestRefund = {
   counterpartyId: string;
@@ -56,18 +57,17 @@ type RequestRefund = {
 type RebalanceScan = {
   state: EntityState;
   anchorOf: EntityTokenUsdAnchors;
-  strategy: ReturnType<typeof normalizeRebalanceMatchingStrategy>;
+  strategy: RebalanceMatchingStrategy;
   hubId: string;
   debug: RebalanceDebug;
   warn: (message: string) => void;
   refund: (refund: RequestRefund) => void;
-  stagedAccountTxs?: (accountId: string) => readonly import('../../types/account').AccountTx[];
+  stagedAccountTxs?: (accountId: string) => readonly AccountTx[];
 };
 
 type RebalanceRun = RebalanceScan & {
   env: EntityRuntimeContext;
   execution: CrontabExecutionContext;
-  outputs: EntityInput[];
   localEntityTxs: EntityTx[];
   signerId: string;
   now: number;
@@ -89,8 +89,16 @@ type C2RPlan = {
 
 const compareBigDesc = (left: bigint, right: bigint): number =>
   left === right ? 0 : left > right ? -1 : 1;
-const compareBigAsc = (left: bigint, right: bigint): number =>
-  left === right ? 0 : left < right ? -1 : 1;
+
+type TargetOrder = (left: R2CTarget, right: R2CTarget) => number;
+const largestFirst: TargetOrder = (left, right) => compareBigDesc(left.amount, right.amount);
+const oldestFirst: TargetOrder = (left, right) => left.requestedAt - right.requestedAt;
+
+const TARGET_ORDER: Record<RebalanceMatchingStrategy, TargetOrder> = {
+  amount: (left, right) => largestFirst(left, right) || oldestFirst(left, right),
+  fee: (left, right) => compareBigDesc(left.feePaidUpfront, right.feePaidUpfront) || largestFirst(left, right),
+  time: (left, right) => oldestFirst(left, right) || largestFirst(left, right),
+};
 
 const createRebalanceScan = (
   state: EntityState,
@@ -113,10 +121,10 @@ const createRebalanceRun = (
   execution: CrontabExecutionContext,
 ): RebalanceRun => {
   const hubId = state.entityId;
-  const debug: RebalanceDebug = payload => {
+  const debug: RebalanceDebug = (status, event, fields, step = 2) => {
     (execution.candidateEffects ??= []).push({
       kind: 'debug',
-      payload: { level: 'info', code: 'REB_STEP', hubId, ...payload },
+      payload: { level: 'info', code: 'REB_STEP', hubId, step, status, event, ...fields },
     });
   };
   const now = state.timestamp;
@@ -129,7 +137,6 @@ const createRebalanceRun = (
     stagedAccountTxs: accountId => env.accountAuthorityEntityStage?.stagedAccountTxs(accountId) ?? [],
     env,
     execution,
-    outputs: [],
     localEntityTxs: [],
     // A deterministic self-output targets the committed Entity leader. Looking
     // at Runtime replicas or private keys here would make validator replay
@@ -148,8 +155,7 @@ const rebalanceAccounts = (state: EntityState): Array<[string, AccountReplica]> 
   });
 
 const hasQueuedRefund = (account: AccountReplica, tokenId: number): boolean =>
-  [...account.mempool, ...(account.pendingFrame?.accountTxs ?? [])]
-    .some(tx => tx.type === 'rebalance_refund' && tx.data.requestTokenId === tokenId);
+  uncommittedAccountTxs(account).some(tx => tx.type === 'rebalance_refund' && tx.data.requestTokenId === tokenId);
 
 /**
  * docs/rebalance.md 3.2: a hub that cannot lock the money in time gives the whole prepaid fee back.
@@ -190,32 +196,21 @@ const queueDueRefund = (
       data: { requestId, requestTokenId: asTokenId(tokenId), amount, reason: 'timeout' },
     },
   });
-  debug({
-    step: 2,
-    status: 'ok',
-    event: 'request_refund_queued',
-    counterpartyId,
-    tokenId,
-    requestId,
-    amount: String(amount),
-  });
+  debug('ok', 'request_refund_queued', { counterpartyId, tokenId, requestId, amount: String(amount) });
 };
 
-const validateR2CRequestPolicy = (
+const evaluateR2CRequest = (
   run: RebalanceScan,
   account: AccountReplica,
   counterpartyId: string,
   tokenId: number,
-): { requestedAt: number; feePaidUpfront: bigint } | null => {
-  const feeState = account.state.requestedRebalanceFeeState?.get(tokenId);
-  if (!feeState) {
-    throw new Error(`REBALANCE_REQUEST_FEE_STATE_MISSING:${counterpartyId}:${tokenId}`);
-  }
+  requestedAmount: bigint,
+): R2CTarget | null => {
+  if (requestedAmount <= 0n) return null;
+  const feeState = account.state.requestedRebalanceFeeState.get(tokenId);
+  if (!feeState) throw new Error(`REBALANCE_REQUEST_FEE_STATE_MISSING:${counterpartyId}:${tokenId}`);
   if (feeState.refund) {
-    run.debug({
-      step: 2,
-      status: 'blocked',
-      event: 'request_refund_in_progress',
+    run.debug('blocked', 'request_refund_in_progress', {
       counterpartyId,
       tokenId,
       requestId: feeState.requestId,
@@ -223,14 +218,13 @@ const validateR2CRequestPolicy = (
     });
     return null;
   }
-  const submittedAt = account.shadow.rebalance.submittedAtByToken.get(tokenId) ?? 0;
   // This is an exact-once latch, not a lease. Timeout-based redrafting can
   // spend the same request twice after the J transaction succeeds but before
   // the bilateral AccountSettled claim arrives. An aborted batch moves to
   // recoveryBatches, and queueRebalanceBroadcast sends the same operations
   // again; only finalized Account state or an explicit drop clears this
   // marker and permits a new economic operation.
-  if (submittedAt > 0) return null;
+  if ((account.shadow.rebalance.submittedAtByToken.get(tokenId) ?? 0) > 0) return null;
   // A refund on its way ends this request, so a deposit now would be a gift.
   if (hasQueuedRefund(account, tokenId)) return null;
   // INVARIANT: the hub deposits collateral on its own only for an anchored
@@ -240,72 +234,31 @@ const validateR2CRequestPolicy = (
       `⏸️ R→C request pending (token has no reference rate, manual action required): ` +
       `token=${tokenId} cp=${counterpartyId.slice(-4)}`,
     );
-    run.debug({
-      step: 2,
-      status: 'blocked',
-      event: 'token_metadata_unavailable_manual',
-      counterpartyId,
-      tokenId,
-    });
+    run.debug('blocked', 'token_metadata_unavailable_manual', { counterpartyId, tokenId });
     return null;
   }
-  // Account admission already certified the price and transferred this fee.
-  // Repricing a paid request after a hub announcement strands the customer's
-  // old-terms request, including one submitted before the notice expired.
-  return { requestedAt: feeState.requestedAt, feePaidUpfront: feeState.feePaidUpfront };
-};
-
-const evaluateR2CRequest = (
-  run: RebalanceScan,
-  account: AccountReplica,
-  counterpartyId: string,
-  tokenId: number,
-  requestedAmountRaw: bigint,
-): R2CTarget | null => {
-  if (requestedAmountRaw <= 0n) return null;
-  const request = validateR2CRequestPolicy(
-    run,
-    account,
-    counterpartyId,
-    tokenId,
-  );
-  if (!request) return null;
   const delta = account.state.deltas.get(tokenId);
   if (!delta) {
-    run.warn(
-      `⚠️ R→C request ignored (missing delta): token=${tokenId} cp=${counterpartyId.slice(-4)}`,
-    );
-    run.debug({
-      step: 2,
-      status: 'error',
-      event: 'request_missing_delta',
-      counterpartyId,
-      tokenId,
-    });
+    run.warn(`⚠️ R→C request ignored (missing delta): token=${tokenId} cp=${counterpartyId.slice(-4)}`);
+    run.debug('error', 'request_missing_delta', { counterpartyId, tokenId });
     return null;
   }
-  const uncollateralized =
-    deriveDelta(delta, !isLeftEntity(run.hubId, counterpartyId)).outPeerCredit;
+  const uncollateralized = deriveDelta(delta, !isLeftEntity(run.hubId, counterpartyId)).outPeerCredit;
   if (uncollateralized <= 0n) {
     // A local crontab tick cannot clear bilateral request state. Only an
     // explicit Account transition may change both peers' committed root.
-    run.debug({
-      step: 2,
-      status: 'blocked',
-      event: 'request_waiting_bilateral_resolution',
-      counterpartyId,
-      tokenId,
-    });
+    run.debug('blocked', 'request_waiting_bilateral_resolution', { counterpartyId, tokenId });
     return null;
   }
-  const requestedAmount =
-    requestedAmountRaw > uncollateralized ? uncollateralized : requestedAmountRaw;
   return {
     counterpartyId,
     tokenId,
-    amount: requestedAmount,
-    requestedAt: request.requestedAt,
-    feePaidUpfront: request.feePaidUpfront,
+    amount: requestedAmount > uncollateralized ? uncollateralized : requestedAmount,
+    // Account admission already certified the price and transferred this fee.
+    // Repricing a paid request after a hub announcement strands the customer's
+    // old-terms request, including one submitted before the notice expired.
+    requestedAt: feeState.requestedAt,
+    feePaidUpfront: feeState.feePaidUpfront,
   };
 };
 
@@ -321,10 +274,7 @@ const fundR2CTarget = (
       `⚠️ R→C request pending but skipped (zero reserve): token=${target.tokenId} ` +
       `cp=${target.counterpartyId.slice(-4)} requested=${target.amount}`,
     );
-    run.debug({
-      step: 2,
-      status: 'blocked',
-      event: 'hub_reserve_zero',
+    run.debug('blocked', 'hub_reserve_zero', {
       counterpartyId: target.counterpartyId,
       tokenId: target.tokenId,
       requestedAmount: String(target.amount),
@@ -340,46 +290,23 @@ const fundR2CTarget = (
 const collectR2CTargets = (run: RebalanceScan): R2CTarget[] => {
   const targets: R2CTarget[] = [];
   for (const [counterpartyId, account] of rebalanceAccounts(run.state)) {
-    for (const [tokenId, amount] of account.state.requestedRebalance ?? []) {
-      const target = evaluateR2CRequest(
-        run,
-        account,
-        counterpartyId,
-        tokenId,
-        amount,
-      );
+    for (const [tokenId, amount] of account.state.requestedRebalance) {
+      const target = evaluateR2CRequest(run, account, counterpartyId, tokenId, amount);
       if (target) targets.push(target);
     }
   }
   if (targets.length === 0) return targets;
-  if (run.strategy === 'amount') {
-    targets.sort((left, right) =>
-      compareBigDesc(left.amount, right.amount) ||
-      compareBigAsc(BigInt(left.requestedAt), BigInt(right.requestedAt)));
-  } else if (run.strategy === 'fee') {
-    targets.sort((left, right) =>
-      compareBigDesc(left.feePaidUpfront, right.feePaidUpfront) ||
-      compareBigDesc(left.amount, right.amount));
-  } else {
-    targets.sort((left, right) =>
-      compareBigAsc(BigInt(left.requestedAt), BigInt(right.requestedAt)) ||
-      compareBigDesc(left.amount, right.amount));
-  }
+  targets.sort(TARGET_ORDER[run.strategy]);
   const { entityId, reserves, jBatchState, outDebtsByToken } = run.state;
   const effectiveReserves = draftFreeReserves(entityId, reserves, jBatchState?.batch, outDebtsByToken);
   const funded: R2CTarget[] = [];
-  let scanned = 0;
   for (const requested of targets) {
-    if (funded.length >= HUB_MAX_R2C_PER_TICK) break;
+    if (funded.length >= HUB_MAX_R2C_PER_TICK) {
+      run.warn(`⚠️ Hub rebalance: capped R→C targets this tick ${HUB_MAX_R2C_PER_TICK}/${targets.length}`);
+      break;
+    }
     const target = fundR2CTarget(run, requested, effectiveReserves);
-    scanned += 1;
     if (target) funded.push(target);
-  }
-  if (scanned < targets.length) {
-    run.warn(
-      `⚠️ Hub rebalance: capped R→C targets this tick ` +
-      `${HUB_MAX_R2C_PER_TICK}/${targets.length}`,
-    );
   }
   return funded;
 };
@@ -420,19 +347,7 @@ const queueR2CTargets = (
     }
     return { queued: 0, waitsForRoom: false };
   }
-  for (const target of targets) {
-    const account = run.state.accounts.get(target.counterpartyId);
-    if (!account?.state.requestedRebalanceFeeState?.has(target.tokenId)) {
-      throw new Error(
-        `REBALANCE_TARGET_STATE_CHANGED:${target.counterpartyId}:${target.tokenId}`,
-      );
-    }
-  }
-  const candidate = {
-    ...current,
-    batch: cloneJBatch(current.batch),
-  };
-
+  const candidate = { ...current, batch: cloneJBatch(current.batch) };
   // Build the R→C draft away from live Entity state: a malformed target must reject this Entity frame.
   const queued: R2CTarget[] = [];
   let waitsForRoom = false;
@@ -463,17 +378,7 @@ const queueR2CTargets = (
       submittedAt: run.now,
     });
     run.execution.accountChanges.add(target.counterpartyId);
-    crontabLog.debug('rebalance.r2c.batch_add', {
-      hub: shortId(run.hubId, 8),
-      counterparty: shortId(target.counterpartyId),
-      tokenId: target.tokenId,
-      amount: target.amount.toString(),
-      requestedAt: target.requestedAt,
-    });
-    run.debug({
-      step: 2,
-      status: 'ok',
-      event: 'batch_add',
+    run.debug('ok', 'batch_add', {
       counterpartyId: target.counterpartyId,
       tokenId: target.tokenId,
       amount: String(target.amount),
@@ -495,44 +400,16 @@ const collectC2RAccountWork = (
   const hubIsLeft = isLeftEntity(run.hubId, counterpartyId);
   const workspace = account.state.settlementWorkspace;
   if (workspace) {
-    const executable =
-      canTouchBatch &&
-      // The signed intent executes its settlement together with what depends on it.
-      !run.state.settlementContinuations?.has(counterpartyId) &&
-      workspace.lastModifiedByLeft === hubIsLeft &&
-      workspace.ops.length > 0 &&
-      workspace.ops.every(op => op.type === 'c2r') &&
-      workspace.executorIsLeft === hubIsLeft &&
-      workspace.status === 'ready_to_submit' &&
-      Boolean(hubIsLeft ? workspace.rightHanko : workspace.leftHanko);
+    // The signed intent executes its settlement together with what depends on it.
+    const executable = canTouchBatch && !run.state.settlementContinuations?.has(counterpartyId) &&
+      isExecutableWithdrawal(workspace, hubIsLeft);
     return { executable };
   }
 
   const ops: SettlementOp[] = [];
   let totalAmount = 0n;
-  for (const [rawTokenId, delta] of account.state.deltas) {
-    const tokenId = asTokenId(rawTokenId);
-    if ((account.state.requestedRebalance.get(tokenId) ?? 0n) > 0n) continue;
-    const derived = deriveDelta(delta, hubIsLeft);
-    if (derived.outTotalHold === undefined) {
-      throw new Error(
-        `deriveDelta missing outTotalHold for token ${String(tokenId)} on ${counterpartyId}`,
-      );
-    }
-    const free =
-      derived.outCollateral > derived.outTotalHold
-        ? derived.outCollateral - derived.outTotalHold
-        : 0n;
-    // INVARIANT: the soft limit is a USD amount, so only an anchored token can
-    // exceed it. Collateral of an unanchored token stays where it was put.
-    const anchor = run.anchorOf(tokenId);
-    if (anchor.kind !== 'anchored') continue;
-    const softLimit = getDefaultRebalancePolicy(anchor).r2cRequestSoftLimit;
-    if (free <= softLimit) continue;
-    run.debug({
-      step: 2,
-      status: 'ok',
-      event: 'c2r_withdraw_overcollateralized',
+  for (const { tokenId, free, softLimit, derived } of excessCollateral(account, hubIsLeft, run.anchorOf)) {
+    run.debug('ok', 'c2r_withdraw_overcollateralized', {
       counterpartyId,
       tokenId,
       outCollateral: String(derived.outCollateral),
@@ -544,12 +421,7 @@ const collectC2RAccountWork = (
     ops.push({ type: 'c2r', tokenId, amount: free });
     totalAmount += free;
   }
-  return {
-    executable: false,
-    ...(ops.length > 0 && totalAmount > 0n
-      ? { plan: { counterpartyId, ops, totalAmount } }
-      : {}),
-  };
+  return ops.length > 0 ? { executable: false, plan: { counterpartyId, ops, totalAmount } } : { executable: false };
 };
 
 const collectC2RWork = (
@@ -599,34 +471,15 @@ const queueC2RWork = (
         memo: 'auto-c2r-rebalance',
       },
     });
-    crontabLog.debug('rebalance.c2r.propose_queued', {
-      counterparty: shortId(plan.counterpartyId),
-      ops: plan.ops.length,
-      amount: plan.totalAmount.toString(),
-    });
-    run.debug({
-      step: 2,
-      status: 'ok',
-      event: 'c2r_settle_propose_queued',
+    run.debug('ok', 'c2r_settle_propose_queued', {
       counterpartyId: plan.counterpartyId,
       ops: plan.ops.length,
       amount: String(plan.totalAmount),
     });
   }
   for (const counterpartyId of executable) {
-    run.localEntityTxs.push({
-      type: 'settle_execute',
-      data: { counterpartyEntityId: counterpartyId },
-    });
-    crontabLog.debug('rebalance.c2r.execute_queued', {
-      counterparty: shortId(counterpartyId),
-    });
-    run.debug({
-      step: 2,
-      status: 'ok',
-      event: 'c2r_settle_execute_queued',
-      counterpartyId,
-    });
+    run.localEntityTxs.push({ type: 'settle_execute', data: { counterpartyEntityId: counterpartyId } });
+    run.debug('ok', 'c2r_settle_execute_queued', { counterpartyId });
   }
 };
 
@@ -644,27 +497,11 @@ const queueRebalanceBroadcast = (
   const hasBatchWork = queuedR2C > 0 || queuedC2RExec > 0 || recovered > 0 || waitsForRoom;
   if (!hasBatchWork) return;
   const sentPending = Boolean(run.state.jBatchState?.sentBatch);
-  const shouldBroadcast =
-    canTouchBatch &&
-    !sentPending &&
-    !run.execution.manualBroadcastInInput;
-  if (shouldBroadcast) {
+  if (canTouchBatch && !sentPending && !run.execution.manualBroadcastInInput) {
     // Not an automatic send: that one takes no deposit. It sends the whole draft, so an operation that an operator of
     // this Hub added and has not signed leaves with it. Accepted for release 3.
     run.localEntityTxs.push({ type: 'j_broadcast', data: {} });
-    crontabLog.debug('rebalance.broadcast_queued', {
-      hub: shortId(run.hubId, 8),
-      sentPending,
-      queuedR2C,
-      queuedC2RExec,
-    });
-    run.debug({
-      step: 3,
-      status: 'ok',
-      event: 'j_broadcast_queued',
-      queuedCount: queuedR2C + queuedC2RExec,
-      sentBatchPending: sentPending,
-    });
+    run.debug('ok', 'j_broadcast_queued', { queuedCount: queuedR2C + queuedC2RExec, sentBatchPending: sentPending }, 3);
     return;
   }
   console.warn(
@@ -675,13 +512,7 @@ const queueRebalanceBroadcast = (
     `sentPending=${sentPending} canTouchBatch=${canTouchBatch} ` +
     `queuedR2C=${queuedR2C} queuedC2RExec=${queuedC2RExec}`,
   );
-  run.debug({
-    step: 3,
-    status: 'blocked',
-    event: 'j_broadcast_skipped',
-    queuedCount: queuedR2C + queuedC2RExec,
-    sentBatchPending: sentPending,
-  });
+  run.debug('blocked', 'j_broadcast_skipped', { queuedCount: queuedR2C + queuedC2RExec, sentBatchPending: sentPending }, 3);
 };
 
 /**
@@ -752,12 +583,7 @@ export async function hubRebalanceHandler(
   queueRebalanceBroadcast(
     run, canTouchBatch, r2c.queued, c2r.executable.length, r2c.waitsForRoom || c2r.waitsForRoom,
   );
-  if (run.localEntityTxs.length > 0) {
-    run.outputs.push({
-      entityId: replica.entityId,
-      signerId: run.signerId,
-      entityTxs: run.localEntityTxs,
-    });
-  }
-  return run.outputs;
+  return run.localEntityTxs.length > 0
+    ? [{ entityId: replica.entityId, signerId: run.signerId, entityTxs: run.localEntityTxs }]
+    : [];
 }

@@ -39,6 +39,13 @@ async function scanQr(source: Locator, target: Locator) {
   await expect(upload).toHaveCount(0);
 }
 
+async function createFromList(page: Page) {
+  await page.getByTestId('entity-switcher-trigger').click();
+  await page.getByTestId('entity-switcher-create').click();
+  await expect(page.getByTestId('entity-switcher-create')).toBeHidden();
+  await expect(page.getByTestId('formation-name')).toBeVisible();
+}
+
 const parseMoney = (text: string): number => Number(text.replace(/[^0-9.\-−]/g, '').replace('−', '-'));
 const goHome = (page: Page) => page.getByTestId('nav-home').locator('visible=true').first().click();
 
@@ -74,6 +81,11 @@ test(
       await page.getByTestId('formation-request').click();
       const requestQr = page.getByAltText('Board request');
       await expect(requestQr).toBeVisible();
+      // The co-signer signs exactly this request, so a new press of the entry must not replace it.
+      const request = await requestQr.getAttribute('src');
+      await createFromList(page);
+      await expect(page.getByTestId('formation-name')).toHaveValue(name);
+      expect(await requestQr.getAttribute('src')).toBe(request);
 
       await openOwnership(phone);
       await phone.getByTestId('entity-formation').locator(':scope > summary').click();
@@ -94,6 +106,11 @@ test(
       const entityId = await registeredId(page);
       await expect(page.getByTestId('formation-pending')).toContainText('Waiting for quorum', { timeout: 15_000 });
       await page.getByTestId('formation-open').click();
+
+      await flowStep('Ask for one more entity: the registered board does not come back as a draft.');
+      await createFromList(page);
+      await expect(page.getByTestId('formation-name')).toHaveValue('');
+      await expect(page.getByTestId('formation-cosigner')).toHaveCount(0);
 
       await flowStep('Connect Phone device to the 2-of-2 board so both hold full replicated state.');
       await page.getByTestId('board-device-connect').click();

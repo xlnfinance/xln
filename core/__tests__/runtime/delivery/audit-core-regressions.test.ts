@@ -129,7 +129,7 @@ describe('core audit regression guards', () => {
     account.state.jNonce = 0;
 
     const duplicateProposal: AccountInput = {
-      kind: 'frame',
+      kind: 'ack_frame',
       fromEntityId: BOB,
       toEntityId: ALICE,
       domain: account.state.domain,
@@ -152,15 +152,10 @@ describe('core audit regression guards', () => {
       verifyHanko: async () => ({ valid: false }),
     };
 
-    const result = await buildDuplicateCommittedAckFrame(
-      account,
-      duplicateProposal,
-      [],
-      1,
-      committedFrame,
-      securityContext,
-    );
-    expect(result).not.toBeNull();
+    const result = await buildDuplicateCommittedAckFrame({
+      account, input: duplicateProposal, events: [], securityContext,
+    });
+    expect(result).toBeDefined();
     expect(result?.ok).toBe(false);
     if (!result || result.ok) throw new Error('TEST_EXPECTED_REJECTION');
     expect(result.disposition).toBe('rejected');

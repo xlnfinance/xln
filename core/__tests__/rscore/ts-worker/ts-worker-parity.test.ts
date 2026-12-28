@@ -135,7 +135,7 @@ const parityAccount = (accountId: string, disputePeer = false, owner = OWNER): A
     replaceLocalDisputeDraft(account, {
       hash: createDisputeProofHashWithNonce(account.state, proofBodyHash, account.state.domain, 5, false),
       proofBodyHash,
-      nonce: 5,
+      proofNonce: 5,
       proposerIsLeft: false,
     });
     account.proofHeader.nextProofNonce = 6;
@@ -530,8 +530,19 @@ describe('TS Account worker engine parity with canonical sequential transitions'
     const digestHex = `0x${'77'.repeat(32)}`;
     // The prefilter must admit even two empty ABI claim bodies. Actual Hanko
     // validation below still requires signed, populated claims.
-    const empty = [parentEntityId, [], [], 0n, 0n, 0n, 0n] as const;
-    expect(encodeHankoAbi([[], '0x', [empty, empty], []]).length).toBe(MIN_MULTI_CLAIM_HEX_LENGTH);
+    const empty = {
+      entityId: parentEntityId as `0x${string}`,
+      entityIndexes: [],
+      weights: [],
+      threshold: 0n,
+      boardChangeDelay: 0n,
+      controlChangeDelay: 0n,
+      dividendChangeDelay: 0n,
+    };
+    const twoEmptyClaims = encodeHankoAbi({
+      placeholders: [], packedSignatures: '0x', claims: [empty, empty], memberSignatures: [],
+    });
+    expect(twoEmptyClaims.length).toBe(MIN_MULTI_CLAIM_HEX_LENGTH);
     const nestedHanko = encodeSignedHanko({
       digest: digestHex,
       privateKeys: [ethers.getBytes(childKey)],
@@ -827,7 +838,6 @@ describe('TS Account worker engine parity with canonical sequential transitions'
         ownerSignerId,
         unsupportedEntityTxTypes: [],
         occurrence: { kind: 'runtime-input' as const, inputIndex },
-        deferProposal: false,
       };
       const parentRoot = state.accounts.rootHash();
       await authority.provider.executeAccountInboundBatch({
@@ -1570,7 +1580,6 @@ describe('TS Account worker engine parity with canonical sequential transitions'
           ownerSignerId: valB.signerId,
           provider: authority.provider,
           occurrence: { kind: 'runtime-input', inputIndex: occurrenceIndex++ },
-          deferProposal: false,
         },
         () => applyEntityInput(valB.env, valB.replica, input),
       );

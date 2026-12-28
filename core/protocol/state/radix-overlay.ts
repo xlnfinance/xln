@@ -4,32 +4,20 @@
  * prepare() path-copies only; `.hash` / `.root` / `.nodeChanges` seal lazily.
  * Human-audit importance: 100/100 — this replaces hidden machine cloning.
  */
+import { bytesToHex, compareBytes } from '../../support/bytes/hex-bytes';
 import {
   PersistentRadixValueMap,
   type PersistentRadixNodeChanges,
 } from './persistent-radix-value-map';
+import type { OwnedRadixKey } from './persistent-radix-value-ops';
 
-import { compareBytes } from './persistent-radix-value-ops';
+type OverlayMutation<K, V> = OwnedRadixKey<K> & (
+  | Readonly<{ kind: 'put'; value: V }>
+  | Readonly<{ kind: 'delete' }>
+);
 
-const RADIX_OVERLAY_VIEW = Symbol('RADIX_OVERLAY_VIEW');
-const RADIX_OVERLAY_OWNER = Symbol('RADIX_OVERLAY_OWNER');
-
-type OverlayLifecycle = 'active' | 'prepared' | 'discarded';
-type OverlayPut<K, V> = Readonly<{
-  kind: 'put';
-  key: K;
-  keyBytes: Uint8Array;
-  value: V;
-}>;
-type OverlayDelete<K> = Readonly<{
-  kind: 'delete';
-  key: K;
-  keyBytes: Uint8Array;
-}>;
-type OverlayMutation<K, V> = OverlayPut<K, V> | OverlayDelete<K>;
-
+/** Handler-facing: it cannot prepare or discard the overlay it writes to. */
 export interface RadixOverlayView<K, V> {
-  readonly [RADIX_OVERLAY_VIEW]: true;
   readonly size: number;
   get(key: K): V | undefined;
   has(key: K): boolean;
@@ -42,148 +30,156 @@ export interface RadixOverlayView<K, V> {
   entriesWithPrefix(prefixBytes: Uint8Array): IterableIterator<readonly [K, V]>;
 }
 
-export interface RadixOverlayOwner<K, V> {
-  readonly [RADIX_OVERLAY_OWNER]: true;
-  readonly view: RadixOverlayView<K, V>;
-}
-
 export type PreparedRadixOverlay<K, V> = Readonly<{
   values: PersistentRadixValueMap<K, V>;
   readonly nodeChanges: PersistentRadixNodeChanges<K, V>;
 }>;
 
-const startsWithBytes = (value: Uint8Array, prefix: Uint8Array): boolean => {
-  if (prefix.length > value.length) return false;
-  for (let index = 0; index < prefix.length; index += 1) {
-    if (value[index] !== prefix[index]) return false;
-  }
-  return true;
-};
+const startsWithBytes = (value: Uint8Array, prefix: Uint8Array): boolean =>
+  prefix.length <= value.length && prefix.every((byte, index) => value[index] === byte);
 
-const HEX_BYTE = Array.from({ length: 256 }, (_, value) => value.toString(16).padStart(2, '0'));
-const keyIdentity = (bytes: Uint8Array): string => {
-  if (bytes.length === 0) throw new Error('RADIX_OVERLAY_KEY_EMPTY');
-  let output = '';
-  for (const byte of bytes) output += HEX_BYTE[byte] ?? '';
-  return output;
-};
-
-class RadixOverlayTransaction<K, V> implements RadixOverlayOwner<K, V> {
-  readonly [RADIX_OVERLAY_OWNER] = true as const;
-  readonly view: RadixOverlayView<K, V>;
+/** The owner's side of one overlay; handlers receive only `view`. */
+export class RadixOverlayOwner<K, V> implements RadixOverlayView<K, V> {
   readonly #base: PersistentRadixValueMap<K, V>;
-  #mutations: Map<string, OverlayMutation<K, V>> | null = null;
-  #describedKeys: Map<string | number, Readonly<{ id: string; key: K; keyBytes: Uint8Array }>> | null = null;
-  #lifecycle: OverlayLifecycle = 'active';
+  readonly #mutations = new Map<string, OverlayMutation<K, V>>();
+  readonly #describedKeys = new Map<K, OwnedRadixKey<K> & Readonly<{ id: string }>>();
+  #lifecycle: 'active' | 'prepared' | 'discarded' = 'active';
   #reset = false;
 
   constructor(base: PersistentRadixValueMap<K, V>) {
     this.#base = base;
-    this.view = new RadixOverlayReadWriteView(this);
   }
 
-  hasMutations(): boolean {
-    return this.#mutations !== null && this.#mutations.size > 0;
-  }
+  get view(): RadixOverlayView<K, V> { return this; }
 
-  #ensureMutations(): Map<string, OverlayMutation<K, V>> {
-    if (this.#mutations === null) this.#mutations = new Map();
-    return this.#mutations;
-  }
-
-  #ensureDescribedKeys(): Map<string | number, Readonly<{ id: string; key: K; keyBytes: Uint8Array }>> {
-    if (this.#describedKeys === null) this.#describedKeys = new Map();
-    return this.#describedKeys;
-  }
-
-  requireActive(): void {
+  #requireActive(): void {
     if (this.#lifecycle !== 'active') {
       throw new Error(`RADIX_OVERLAY_NOT_ACTIVE:${this.#lifecycle}`);
     }
   }
 
-  describeKey(key: K): Readonly<{ id: string; key: K; keyBytes: Uint8Array }> {
-    const cache = this.#ensureDescribedKeys();
-    if (typeof key === 'number' || typeof key === 'string') {
-      const cached = cache.get(key);
-      if (cached) return cached;
-    }
-    const prepared = this.#base.prepareKey(key);
-    const described = {
-      id: keyIdentity(prepared.keyBytes),
-      key: prepared.key,
-      keyBytes: prepared.keyBytes,
-    };
-    if (typeof key === 'number' || typeof key === 'string') cache.set(key, described);
+  #describeKey(key: K): OwnedRadixKey<K> & Readonly<{ id: string }> {
+    const cached = this.#describedKeys.get(key);
+    if (cached) return cached;
+    const owned = this.#base.prepareKey(key);
+    const described = { ...owned, id: bytesToHex(owned.keyBytes) };
+    // An object key may be mutated by its caller, so only primitives are remembered.
+    if (typeof key === 'number' || typeof key === 'string') this.#describedKeys.set(key, described);
     return described;
   }
 
-  sortedMutations(prefix?: Uint8Array): readonly OverlayMutation<K, V>[] {
-    if (this.#mutations === null || this.#mutations.size === 0) return [];
-    return [...this.#mutations.values()]
-      .filter(mutation => prefix === undefined || startsWithBytes(mutation.keyBytes, prefix))
-      .sort((left, right) => compareBytes(left.keyBytes, right.keyBytes));
-  }
-
-  mutations(): Iterable<OverlayMutation<K, V>> {
-    return this.#mutations === null ? [] : this.#mutations.values();
-  }
-
-  readEntry(key: K): readonly [K, V] | undefined {
-    if (this.#mutations === null || this.#mutations.size === 0) {
-      return this.#reset ? undefined : this.#base.getEntry(key);
+  #readEntry(key: K): readonly [K, V] | undefined {
+    this.#requireActive();
+    if (this.#mutations.size > 0) {
+      const mutation = this.#mutations.get(this.#describeKey(key).id);
+      if (mutation) return mutation.kind === 'put' ? [mutation.key, mutation.value] : undefined;
     }
-    const described = this.describeKey(key);
-    const mutation = this.#mutations.get(described.id);
-    if (mutation) return mutation.kind === 'put' ? [mutation.key, mutation.value] : undefined;
-    return this.#reset ? undefined : this.#base.getEntry(described.key);
+    return this.#reset ? undefined : this.#base.getEntry(key);
   }
 
-  baseSize(): number { return this.#reset ? 0 : this.#base.size; }
-  baseHas(key: K): boolean { return !this.#reset && this.#base.has(key); }
-  baseEntries(): IterableIterator<readonly [K, V]> {
-    return this.#reset ? [][Symbol.iterator]() : this.#base.entries();
+  get size(): number {
+    this.#requireActive();
+    if (this.#reset) return [...this.#mutations.values()].filter(({ kind }) => kind === 'put').length;
+    let { size } = this.#base;
+    for (const { kind, key } of this.#mutations.values()) {
+      if (this.#base.has(key) !== (kind === 'put')) size += kind === 'put' ? 1 : -1;
+    }
+    return size;
   }
-  baseEntriesWithPrefix(prefix: Uint8Array): IterableIterator<readonly [K, V]> {
-    return this.#reset ? [][Symbol.iterator]() : this.#base.entriesWithPrefix(prefix);
+
+  get(key: K): V | undefined {
+    return this.#readEntry(key)?.[1];
+  }
+
+  has(key: K): boolean {
+    return this.#readEntry(key) !== undefined;
+  }
+
+  edit(key: K, update: (previous: V) => V): void {
+    const entry = this.#readEntry(key);
+    if (!entry) throw new Error('RADIX_OVERLAY_EDIT_MISSING');
+    const previous = entry[1];
+    const next = update(previous);
+    if (typeof next === 'object' && next !== null && Object.is(next, previous)) {
+      throw new Error('RADIX_OVERLAY_EDIT_ALIAS');
+    }
+    this.put(key, next);
   }
 
   put(key: K, value: V): void {
-    const described = this.describeKey(key);
-    this.#ensureMutations().set(described.id, {
-      kind: 'put',
-      key: described.key,
-      keyBytes: described.keyBytes,
-      // Own/hash at fold, not on every coalesced write. A 1000-tx swap frame
-      // overwrites the same two delta keys repeatedly; sealing each put made
-      // the overlay O(txs) copies of values the fold already owns once.
-      value,
-    });
+    this.#requireActive();
+    const { id, key: owned, keyBytes } = this.#describeKey(key);
+    // Own/hash at fold, not on every coalesced write. A 1000-tx swap frame
+    // overwrites the same two delta keys repeatedly; sealing each put made
+    // the overlay O(txs) copies of values the fold already owns once.
+    this.#mutations.set(id, { kind: 'put', key: owned, keyBytes, value });
   }
 
-  del(key: K): void {
-    const described = this.describeKey(key);
-    this.#ensureMutations().set(described.id, {
-      kind: 'delete',
-      key: described.key,
-      keyBytes: described.keyBytes,
-    });
+  del(key: K): boolean {
+    const existed = this.has(key);
+    const { id, key: owned, keyBytes } = this.#describeKey(key);
+    this.#mutations.set(id, { kind: 'delete', key: owned, keyBytes });
+    return existed;
   }
 
   reset(): void {
-    this.requireActive();
+    this.#requireActive();
     this.#reset = true;
-    this.#mutations?.clear();
+    this.#mutations.clear();
+  }
+
+  entries(): IterableIterator<readonly [K, V]> {
+    return this.#mergeEntries();
+  }
+
+  entriesWithPrefix(prefixBytes: Uint8Array): IterableIterator<readonly [K, V]> {
+    if (prefixBytes.length === 0) throw new Error('RADIX_OVERLAY_PREFIX_EMPTY');
+    return this.#mergeEntries(prefixBytes);
+  }
+
+  /** Base and written entries in one canonical byte order; a write hides the base entry of the same key. */
+  *#mergeEntries(prefix?: Uint8Array): IterableIterator<readonly [K, V]> {
+    this.#requireActive();
+    const dirty = [...this.#mutations.values()]
+      .filter(({ keyBytes }) => prefix === undefined || startsWithBytes(keyBytes, prefix))
+      .sort((left, right) => compareBytes(left.keyBytes, right.keyBytes));
+    let next = 0;
+    for (const entry of this.#baseEntries(prefix)) {
+      let hidden = false;
+      while (!hidden) {
+        const mutation = dirty[next];
+        if (!mutation) break;
+        const order = compareBytes(this.#describeKey(entry[0]).keyBytes, mutation.keyBytes);
+        if (order < 0) break;
+        next += 1;
+        hidden = order === 0;
+        if (mutation.kind === 'put') {
+          yield [mutation.key, mutation.value];
+          this.#requireActive();
+        }
+      }
+      if (hidden) continue;
+      yield entry;
+      this.#requireActive();
+    }
+    for (const mutation of dirty.slice(next)) {
+      if (mutation.kind !== 'put') continue;
+      yield [mutation.key, mutation.value];
+      this.#requireActive();
+    }
+  }
+
+  #baseEntries(prefix: Uint8Array | undefined): Iterable<readonly [K, V]> {
+    if (this.#reset) return [];
+    return prefix === undefined ? this.#base.entries() : this.#base.entriesWithPrefix(prefix);
   }
 
   prepare(): PreparedRadixOverlay<K, V> {
-    this.requireActive();
+    this.#requireActive();
     const base = this.#base;
     // An overlay that never wrote republishes its base by identity: no fold,
     // and identity-keyed root memos downstream keep hitting.
-    const values = !this.#reset && (this.#mutations === null || this.#mutations.size === 0)
-      ? base
-      : base.foldPreparedMutations(this.sortedMutations(), this.#reset);
+    const values = base.foldMutations(this.#mutations.values(), this.#reset);
     this.#lifecycle = 'prepared';
     return Object.freeze({
       values,
@@ -203,143 +199,13 @@ class RadixOverlayTransaction<K, V> implements RadixOverlayOwner<K, V> {
   }
 }
 
-class RadixOverlayReadWriteView<K, V> implements RadixOverlayView<K, V> {
-  readonly [RADIX_OVERLAY_VIEW] = true as const;
-  readonly #tx: RadixOverlayTransaction<K, V>;
-
-  constructor(tx: RadixOverlayTransaction<K, V>) {
-    this.#tx = tx;
-  }
-
-  get size(): number {
-    this.#tx.requireActive();
-    let size = this.#tx.baseSize();
-    if (!this.#tx.hasMutations()) return size;
-    for (const mutation of this.#tx.mutations()) {
-      const existed = this.#tx.baseHas(mutation.key);
-      if (mutation.kind === 'delete' && existed) size -= 1;
-      if (mutation.kind === 'put' && !existed) size += 1;
-    }
-    return size;
-  }
-
-  get(key: K): V | undefined {
-    this.#tx.requireActive();
-    return this.#tx.readEntry(key)?.[1];
-  }
-
-  has(key: K): boolean {
-    this.#tx.requireActive();
-    return this.#tx.readEntry(key) !== undefined;
-  }
-
-  edit(key: K, update: (previous: V) => V): void {
-    this.#tx.requireActive();
-    const entry = this.#tx.readEntry(key);
-    if (!entry) throw new Error('RADIX_OVERLAY_EDIT_MISSING');
-    const previous = entry[1];
-    const next = update(previous);
-    if (typeof next === 'object' && next !== null && Object.is(next, previous)) {
-      throw new Error('RADIX_OVERLAY_EDIT_ALIAS');
-    }
-    this.put(key, next);
-  }
-
-  put(key: K, value: V): void {
-    this.#tx.requireActive();
-    this.#tx.put(key, value);
-  }
-
-  del(key: K): boolean {
-    this.#tx.requireActive();
-    const existed = this.has(key);
-    this.#tx.del(key);
-    return existed;
-  }
-
-  reset(): void {
-    this.#tx.reset();
-  }
-
-  entries(): IterableIterator<readonly [K, V]> {
-    return this.mergeEntries();
-  }
-
-  entriesWithPrefix(prefixBytes: Uint8Array): IterableIterator<readonly [K, V]> {
-    if (prefixBytes.length === 0) throw new Error('RADIX_OVERLAY_PREFIX_EMPTY');
-    return this.mergeEntries(prefixBytes);
-  }
-
-  *mergeEntries(prefix?: Uint8Array): IterableIterator<readonly [K, V]> {
-    this.#tx.requireActive();
-    const base = prefix === undefined
-      ? this.#tx.baseEntries()
-      : this.#tx.baseEntriesWithPrefix(prefix);
-    if (!this.#tx.hasMutations()) {
-      for (const entry of base) {
-        this.#tx.requireActive();
-        yield entry;
-      }
-      return;
-    }
-    const dirty = this.#tx.sortedMutations(prefix);
-    let baseEntry = base.next();
-    let dirtyIndex = 0;
-    while (!baseEntry.done || dirtyIndex < dirty.length) {
-      this.#tx.requireActive();
-      const mutation = dirty[dirtyIndex];
-      if (baseEntry.done) {
-        if (mutation?.kind === 'put') yield [mutation.key, mutation.value];
-        dirtyIndex += 1;
-        continue;
-      }
-      const [baseKey, baseValue] = baseEntry.value;
-      if (!mutation) {
-        yield [baseKey, baseValue];
-        baseEntry = base.next();
-        continue;
-      }
-      const baseBytes = this.#tx.describeKey(baseKey).keyBytes;
-      const order = compareBytes(baseBytes, mutation.keyBytes);
-      if (order < 0) {
-        yield [baseKey, baseValue];
-        baseEntry = base.next();
-      } else if (order > 0) {
-        if (mutation.kind === 'put') yield [mutation.key, mutation.value];
-        dirtyIndex += 1;
-      } else {
-        if (mutation.kind === 'put') yield [mutation.key, mutation.value];
-        dirtyIndex += 1;
-        baseEntry = base.next();
-      }
-    }
-  }
-}
-
-const requireTransaction = <K, V>(
-  owner: RadixOverlayOwner<K, V>,
-): RadixOverlayTransaction<K, V> => {
-  if (!(owner instanceof RadixOverlayTransaction)) {
-    throw new Error('RADIX_OVERLAY_OWNER_INVALID');
-  }
-  return owner;
-};
-
 export const beginRadixOverlay = <K, V>(
   base: PersistentRadixValueMap<K, V>,
-): RadixOverlayOwner<K, V> => new RadixOverlayTransaction(base);
+): RadixOverlayOwner<K, V> => new RadixOverlayOwner(base);
 
 /** Machine-only owner operation. Layer barrels must not export this to handlers. */
-export const prepareRadixOverlay = <K, V>(
-  owner: RadixOverlayOwner<K, V>,
-): PreparedRadixOverlay<K, V> => {
-  const tx = requireTransaction(owner);
-  return tx.prepare();
-};
-
+export const prepareRadixOverlay = <K, V>(owner: RadixOverlayOwner<K, V>): PreparedRadixOverlay<K, V> =>
+  owner.prepare();
 
 /** Machine-only owner operation. Discard is a consume, not an idempotent cleanup. */
-export const discardRadixOverlay = <K, V>(owner: RadixOverlayOwner<K, V>): void => {
-  const tx = requireTransaction(owner);
-  tx.discard();
-};
+export const discardRadixOverlay = <K, V>(owner: RadixOverlayOwner<K, V>): void => owner.discard();

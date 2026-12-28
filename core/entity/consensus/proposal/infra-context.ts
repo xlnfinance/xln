@@ -31,7 +31,6 @@ type ProposerInfraContext = EntityRuntimeContext & {
   };
 };
 
-type InfraProfile = import('../../profile').Profile;
 
 type OnlineObservation = Readonly<{
   observed: Map<string, boolean>;
@@ -146,30 +145,6 @@ const createOnlineObservation = (
   };
 };
 
-const selectInfraProfiles = (
-  entityId: string,
-  htlcTxs: readonly EntityTx[],
-  getProfile: (entityId: string) => InfraProfile | undefined,
-  allProfiles: readonly InfraProfile[],
-): { profiles: InfraProfile[]; routeEntityIds: Set<string>; needsRouteResolution: boolean } => {
-  const routeEntityIds = new Set(htlcTxs.flatMap(tx =>
-    tx.type === 'htlcPayment' ? tx.data.route.map(value => String(value).toLowerCase()) : []));
-  const needsRouteResolution = htlcTxs.some(
-    tx => tx.type === 'htlcPayment' && tx.data.route.length === 0,
-  );
-  const originatedPeerIds = new Set<string>([entityId, ...routeEntityIds]);
-  return {
-    routeEntityIds,
-    needsRouteResolution,
-    profiles: needsRouteResolution
-      ? [...allProfiles]
-      : [...originatedPeerIds].flatMap(id => {
-          const profile = getProfile(id);
-          return profile ? [profile] : [];
-        }),
-  };
-};
-
 const requestMissingProfiles = (
   env: EntityRuntimeContext,
   entityId: string,
@@ -199,11 +174,12 @@ const materializeFreshEntityInfraContext = async (
   const getProfiles = gossip?.getProfiles?.bind(gossip);
   const getProfile = gossip?.getProfile?.bind(gossip);
   if (needsHtlcInfra && (!getProfiles || !getProfile)) throw new Error('ENTITY_INFRA_GOSSIP_UNAVAILABLE');
-  const needsRouteResolution = htlcTxs.some(
-    tx => tx.type === 'htlcPayment' && tx.data.route.length === 0,
-  );
-  const allProfiles = needsRouteResolution && getProfiles ? getProfiles() : [];
-  const selected = selectInfraProfiles(entityId, htlcTxs, getProfile ?? (() => undefined), allProfiles);
+  const routeEntityIds = new Set(htlcTxs.flatMap(tx =>
+    tx.type === 'htlcPayment' ? tx.data.route.map(value => String(value).toLowerCase()) : []));
+  const needsRouteResolution = htlcTxs.some(tx => tx.type === 'htlcPayment' && tx.data.route.length === 0);
+  const profiles = needsRouteResolution
+    ? [...getProfiles?.() ?? []]
+    : [...new Set([entityId, ...routeEntityIds])].flatMap(id => getProfile?.(id) ?? []);
   const observeOnlineEntityIds = env.infrastructure?.observeOnlineEntityIds;
   if (needsHtlcInfra && !observeOnlineEntityIds) {
     throw new Error('ENTITY_INFRA_LIVENESS_OBSERVER_UNAVAILABLE');
@@ -212,8 +188,8 @@ const materializeFreshEntityInfraContext = async (
     id => getProfile?.(id) !== undefined,
     observeOnlineEntityIds ?? (() => new Set()),
   );
-  const graph = (env as ProposerInfraContext).gossip?.getNetworkGraph?.();
-  if (selected.needsRouteResolution && !graph) throw new Error('ENTITY_INFRA_ROUTE_RESOLVER_UNAVAILABLE');
+  const graph = gossip?.getNetworkGraph?.();
+  if (needsRouteResolution && !graph) throw new Error('ENTITY_INFRA_ROUTE_RESOLVER_UNAVAILABLE');
   const resolveRoute = async (
     tx: Extract<EntityTx, { type: 'htlcPayment' }>,
   ): Promise<readonly string[]> => {
@@ -230,22 +206,20 @@ const materializeFreshEntityInfraContext = async (
         entityEncryptionPublicKey: replica.state.entityEncryptionPublicKey,
         entityEncryptionPrivateKey: requireEntityEncryptionPrivateKey(env, entityId),
         isEntityOnline: online.isOnline,
-        profiles: selected.profiles,
-        parentFrameHash: getPrevFrameHash(replica.state),
-        height: replica.state.height + 1,
+        profiles,
         resolveRoute,
       }))
     : { version: 1 as const, entries: [], originated: [] };
   for (const originated of htlc.originated) {
-    for (const routeEntityId of originated.route) selected.routeEntityIds.add(routeEntityId);
+    for (const routeEntityId of originated.route) routeEntityIds.add(routeEntityId);
     online.isOnline(originated.nextHopEntityId);
   }
   requestMissingProfiles(env, entityId, online.missing);
-  const gossipProfiles = selected.profiles
-    .filter(profile => selected.routeEntityIds.has(profile.entityId.toLowerCase()))
+  const gossipProfiles = profiles
+    .filter(profile => routeEntityIds.has(profile.entityId.toLowerCase()))
     .sort((left, right) => compareStableText(left.entityId, right.entityId));
   if (
-    gossipProfiles.length !== selected.routeEntityIds.size ||
+    gossipProfiles.length !== routeEntityIds.size ||
     new Set(gossipProfiles.map(profile => profile.entityId)).size !== gossipProfiles.length
   ) throw new Error('ENTITY_INFRA_PROFILE_SET_INCOMPLETE');
   const peerAssertions = [...online.observed]

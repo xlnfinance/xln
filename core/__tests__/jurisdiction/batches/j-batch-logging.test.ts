@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { expect, test } from 'bun:test';
 import { readEntityFrameEventMessages } from '../../../entity/frame-events';
 import { readFileSync } from 'node:fs';
@@ -54,7 +55,7 @@ test('entity j-batch operation handler state transitions are unchanged', async (
     type: 'r2r',
     data: { toEntityId: counterpartyId, tokenId: 1, amount: 10n },
   } satisfies EntityTx;
-  const r2rResult = await handleR2R(makeEntityState(), r2rTx);
+  const r2rResult = await handleR2R(createEntityFrameCandidateState(makeEntityState()), r2rTx);
   expect(r2rResult.newState.jBatchState?.batch.reserveToReserve).toEqual([{
     receivingEntity: counterpartyId,
     tokenId: 1,
@@ -62,12 +63,12 @@ test('entity j-batch operation handler state transitions are unchanged', async (
   }]);
 
   const mintTx = { type: 'mintReserves', data: { tokenId: 1, amount: 5n } } satisfies EntityTx;
-  const mintResult = await handleMintReserves(makeEntityState(), mintTx, {} as RuntimeReplica);
+  const mintResult = await handleMintReserves(createEntityFrameCandidateState(makeEntityState()), mintTx, {} as RuntimeReplica);
   expect(mintResult.jOutputs).toEqual([]);
   expect(readEntityFrameEventMessages(mintResult.newState).at(-1)).toContain('Jurisdiction unavailable for mint');
   // Rust refuses a negative mint while it decodes the command, so no event may be signed for one here.
   const negativeMint = { type: 'mintReserves', data: { tokenId: 1, amount: -1n } } satisfies EntityTx;
-  await expect(handleMintReserves(makeEntityState(), negativeMint, {} as RuntimeReplica))
+  await expect((async () => handleMintReserves(createEntityFrameCandidateState(makeEntityState()), negativeMint, {} as RuntimeReplica))())
     .rejects.toThrow('MINT_RESERVES_AMOUNT_NEGATIVE:-1');
 });
 
@@ -104,7 +105,7 @@ test('r2r admission treats open debt as senior to reserve', async () => {
     data: { toEntityId: counterpartyId, tokenId: 1, amount: 60n },
   } satisfies EntityTx;
 
-  await expect(handleR2R(state, tx)).rejects.toThrow(
+  await expect((async () => handleR2R(createEntityFrameCandidateState(state), tx))()).rejects.toThrow(
     'Insufficient spendable reserve: have 50, need 60 token 1',
   );
 });
@@ -135,10 +136,10 @@ test('a funded transfer reports the invalidated debt slot instead of a fictitiou
     leftEntity: entityId, rightEntity: counterpartyId, diffs: [], nonce: 1, sig: '0x1234',
     forgiveDebts: [{ leftIsDebtor: true, tokenId: 1, debtIndex: 0, createdSeq: 1n }],
   });
-  await expect(handleR2R(state, {
+  await expect((async () => handleR2R(createEntityFrameCandidateState(state), {
     type: 'r2r',
     data: { toEntityId: counterpartyId, tokenId: 1, amount: 100n },
-  })).rejects.toThrow('Settlement 0 cannot forgive debt 0 for token 1');
+  }))()).rejects.toThrow('Settlement 0 cannot forgive debt 0 for token 1');
   expect(state.jBatchState.batch.reserveToReserve).toEqual([]);
   expect(state.reserves.get(1)).toBe(500n);
 });

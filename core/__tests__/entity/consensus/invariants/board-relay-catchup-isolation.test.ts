@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { replayCommitFrame } from '../../../../entity/consensus/commit/catch-up';
+import { replayReceivedFrame } from '../../../../entity/consensus/frame/replay';
 import { hasVerifiedEntityCommitPrecertificate } from '../../../../entity/consensus/commit/precheck';
 import { selectPreparedFrameFromCertificate, verifyEntityLeaderCertificate, verifyEntityRelayCertificate } from '../../../../entity/consensus/leader/certificates';
 import { handleLeaderTimeoutVote } from '../../../../entity/consensus/leader/timeout-input';
@@ -78,7 +78,7 @@ const makeBoardReplica = (
   return { env, replica, config };
 };
 
-test('replayCommitFrame rejects invalid shape, but halts on untyped local bugs during certified commit replay (Neon F9 / Opus P2-2)', async () => {
+test('replayReceivedFrame rejects invalid shape, but halts on untyped local bugs during certified commit replay (Neon F9 / Opus P2-2)', async () => {
   const entityId = `0x${'11'.repeat(32)}`;
   const signer = makeSigner();
   const { env, replica } = makeBoardReplica(entityId, signer, [signer.id], 1n);
@@ -103,15 +103,13 @@ test('replayCommitFrame rejects invalid shape, but halts on untyped local bugs d
     collectedSigs: new Map(),
     hashesToSign: [],
   } as EntityFrame;
-  const shapeRes = await replayCommitFrame(
+  const shapeRes = await replayReceivedFrame(
     { env, workingReplica: replica, entityInput: { entityId, signerId: signer.id }, entityOutbox: [] } as never,
     badShapeFrame,
-    { skipJRangeCheck: true },
+    'COMMIT',
   );
-  expect(shapeRes.kind).toBe('result');
-  if (shapeRes.kind === 'result') {
-    expect(shapeRes.result.outcome).toEqual({ kind: 'rejected', code: 'COMMIT_FRAME_INPUT_REJECTED' });
-  }
+  if (!('result' in shapeRes)) throw new Error('TEST_MALFORMED_COMMIT_FRAME_ACCEPTED');
+  expect(shapeRes.result.outcome).toEqual({ kind: 'rejected', code: 'COMMIT_FRAME_INPUT_REJECTED' });
 
   // Plain-throwing nested tx inside a shape-valid certified commit must propagate (fail-stop),
   // never silently reject so a 1-of-2 seat cannot fork the certified height.
@@ -130,10 +128,10 @@ test('replayCommitFrame rejects invalid shape, but halts on untyped local bugs d
     txs: nestedTxs as never,
     hash: createEntityFrameHashFromStateRoot('genesis', 1, 1_000, nestedTxs as never, [], entityId, `0x${'00'.repeat(32)}`, `0x${'00'.repeat(32)}`, entityContext),
   } as EntityFrame;
-  await expect(replayCommitFrame(
+  await expect(replayReceivedFrame(
     { env, workingReplica: replica, entityInput: { entityId, signerId: signer.id }, entityOutbox: [] } as never,
     nestedFrame,
-    { skipJRangeCheck: true },
+    'COMMIT',
   )).rejects.toThrow('RUNTIME_OUTPUT_PROTOCOL_INVALID');
 });
 
@@ -320,26 +318,33 @@ test('selectPreparedFrameFromCertificate rejects bad participants/context before
   expect(() => selectPreparedFrameFromCertificate(env, replica.state, poisonTimeoutCert)).toThrow(storageErr);
   expect(entityContextReads).toBe(1);
 
-  // 6c. Opus R7 P3-2: handleLeaderTimeoutVote itself rethrows StorageFailureError raised from
-  // selectPreparedFrameFromCertificate -> validatePreparedFrameEvidence -> computeAuthorityBoardHash
-  // (never swallows it as LEADER_TIMEOUT_EVIDENCE_INVALID).
-  let runtimeSeedReads = 0;
-  const poisonEnv = new Proxy(env, {
-    get(target, prop, receiver) {
-      if (prop === 'runtimeSeed') {
-        runtimeSeedReads += 1;
-        throw storageErr;
-      }
-      return Reflect.get(target, prop, receiver);
+  // 6c. Opus R7 P3-2: handleLeaderTimeoutVote itself rethrows a StorageFailureError raised while it judges the
+  // evidence (never swallows it as LEADER_TIMEOUT_EVIDENCE_INVALID). Hashing the vote reads the prepared frame
+  // first; the failure starts only after those reads, so it cannot come from the signature check.
+  let preparedReads = 0;
+  let failAfter = Number.POSITIVE_INFINITY;
+  const lateFrame = { ...signedTimeoutVote.preparedFrame } as EntityFrame;
+  const { entityContext: lateContext } = lateFrame;
+  Object.defineProperty(lateFrame, 'entityContext', {
+    enumerable: true,
+    get() {
+      preparedReads += 1;
+      if (preparedReads > failAfter) throw storageErr;
+      return lateContext;
     },
   });
+  const lateVote = { ...signedTimeoutVote, preparedFrame: lateFrame };
+  hashEntityLeaderVoteBody(lateVote);
+  failAfter = preparedReads;
+  expect(failAfter).toBeGreaterThan(0);
+  preparedReads = 0;
   await expect(handleLeaderTimeoutVote({
-    env: poisonEnv,
+    env,
     workingReplica: replica,
-    entityInput: { entityId, signerId: v2.id, leaderTimeoutVote: signedTimeoutVote },
+    entityInput: { entityId, signerId: v2.id, leaderTimeoutVote: lateVote },
     entityOutbox: [],
   } as never)).rejects.toBe(storageErr);
-  expect(runtimeSeedReads).toBe(1);
+  expect(preparedReads).toBe(failAfter + 1);
 
   // 7. R4 (Opus P3-3 / Astra P3-1): resolvePreparedFrameForRelay returns null (no proposal, pre-existing
   // lockedFrame untouched) when lockedQC conflicts — using valid raw-digest signatures!

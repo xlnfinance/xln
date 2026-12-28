@@ -44,12 +44,11 @@ const projectedRisk = (
     }
   }
   const projected = deriveDelta(delta, isLeft, movement);
-  const limit = isLeft ? delta.leftCreditLimit : delta.rightCreditLimit;
   // Funding and its principal claim cancel. Only the new promised coupon adds
   // liability; own money, also the unsecured part, absorbs it before accepted
   // unsecured risk. So a coupon fits exactly when the admission below accepts it.
   const ownMoney = projected.outCollateral + projected.outPeerCredit;
-  return { debt: projected.inOwnCredit, couponCapacity: limit + ownMoney - projected.inOwnCredit };
+  return { debt: projected.inOwnCredit, couponCapacity: view.ownCreditLimit + ownMoney - projected.inOwnCredit };
 };
 
 const effectiveDeltasWithSubmittedSettlement = (account: AccountReplica): Map<number, Delta> => {
@@ -91,8 +90,8 @@ export const accountBaseOutCapacity = (
 
 /**
  * Total counterparty `wantTokenId` obligation for a resting swap offer after a
- * `swap_resolve` fill, using the exact remainder requantization of
- * `applySwapResolveRemainder` (`remainder.ts:75-87`). Clamped `>= offer.wantAmount`
+ * `swap_resolve` fill, using the exact remainder requantization of its
+ * handler. Clamped `>= offer.wantAmount`
  * so uncommitted cancellations or dust releases never free room early, while
  * partial GTC ask fills with price improvement (`filledWant + remainingWant > wantAmount`)
  * reserve the full surplus before the orderbook publishes the match.

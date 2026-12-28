@@ -1,4 +1,4 @@
-import type { EntityInput, EntityLeaderTimeoutVote } from '../../types';
+import type { EntityInput } from '../../types';
 
 export const ENTITY_INPUT_FIELD_PHASE = {
   entityId: 'identity',
@@ -17,34 +17,24 @@ export const ENTITY_INPUT_FIELD_PHASE = {
   'identity' | 'routing' | 'transactions' | 'proposal' | 'precommit' | 'j_prefix' | 'leader_timeout' | 'bft'
 >;
 
-export type EntityLeaderTimeoutInput = EntityInput & {
-  leaderTimeoutVote: EntityLeaderTimeoutVote;
-  entityTxs?: never;
-  proposedFrame?: never;
-  hashPrecommitFrame?: never;
-  hashPrecommits?: never;
-  jPrefixAttestations?: never;
-  bftMessage?: never;
-};
+const CONSENSUS_FIELDS = [
+  'proposedFrame',
+  'hashPrecommitFrame',
+  'hashPrecommits',
+  'jPrefixAttestations',
+  'leaderTimeoutVote',
+  'bftMessage',
+] as const satisfies readonly (keyof EntityInput)[];
 
-export const isEntityLeaderTimeoutInput = (
-  input: EntityInput,
-): input is EntityLeaderTimeoutInput => input.leaderTimeoutVote !== undefined
-  && input.entityTxs === undefined
-  && input.proposedFrame === undefined
-  && input.hashPrecommitFrame === undefined
-  && input.hashPrecommits === undefined
-  && input.jPrefixAttestations === undefined
-  && input.bftMessage === undefined;
+/** Does the input carry more than transactions and a wake? */
+export const hasConsensusEvidence = (input: Partial<EntityInput>): boolean =>
+  CONSENSUS_FIELDS.some(field => input[field] !== undefined);
 
-const isStandaloneBftMessageInput = (input: EntityInput): boolean =>
-  input.bftMessage !== undefined
-  && input.entityTxs === undefined
-  && input.proposedFrame === undefined
-  && input.hashPrecommitFrame === undefined
-  && input.hashPrecommits === undefined
-  && input.jPrefixAttestations === undefined
-  && input.leaderTimeoutVote === undefined;
+const carriesOnly = (input: EntityInput, lane: (typeof CONSENSUS_FIELDS)[number]): boolean =>
+  input[lane] !== undefined && input.entityTxs === undefined &&
+  CONSENSUS_FIELDS.every(field => field === lane || input[field] === undefined);
+
+export const isEntityLeaderTimeoutInput = (input: EntityInput): boolean => carriesOnly(input, 'leaderTimeoutVote');
 
 export const getEntityInputPhaseCombinationError = (
   input: EntityInput,
@@ -52,7 +42,7 @@ export const getEntityInputPhaseCombinationError = (
   if (input.leaderTimeoutVote && !isEntityLeaderTimeoutInput(input)) {
     return 'ENTITY_INPUT_LEADER_TIMEOUT_LANE_MIXED';
   }
-  if (input.bftMessage && !isStandaloneBftMessageInput(input)) {
+  if (input.bftMessage && !carriesOnly(input, 'bftMessage')) {
     return 'ENTITY_INPUT_BFT_MESSAGE_LANE_MIXED';
   }
   if ((input.hashPrecommitFrame === undefined) !== (input.hashPrecommits === undefined)) {

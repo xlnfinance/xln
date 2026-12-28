@@ -155,6 +155,7 @@ export const summarizeLendingState = (
   const lending: LendingState = state.lending ?? { savings: new Map(), loans: new Map() };
   const userEntityId = String(filter?.userEntityId || '').toLowerCase();
   const tokenId = filter?.tokenId;
+  const ofToken = (value: { tokenId: number }): boolean => tokenId === undefined || value.tokenId === tokenId;
   // The Account receipt and bank allocation commit in the same Entity frame.
   // Read their current state; no second durable receipt or Account-history scan.
   const requestedLoan = filter?.requestId ? [...lending.loans.values()].find(loan =>
@@ -162,7 +163,7 @@ export const summarizeLendingState = (
   const requestStatus = !filter?.requestId ? null : requestedLoan?.status ??
     (state.accounts.get(userEntityId)?.state.lendingIntents?.get(`borrow:${filter.requestId}`) === 'borrow' ? 'not-funded' : 'unseen');
   const savings = Array.from(lending.savings.values())
-    .filter(position => tokenId === undefined || position.tokenId === tokenId)
+    .filter(ofToken)
     .filter(position => !userEntityId || position.lenderEntityId.toLowerCase() === userEntityId)
     .toSorted((left, right) => right.updatedAt - left.updatedAt || compareStableText(left.positionId, right.positionId))
     .map(position => {
@@ -175,18 +176,20 @@ export const summarizeLendingState = (
         rateExpiresAt: claim ? claim.openedAt + claim.termMs : null };
     });
   const loans = Array.from(lending.loans.values())
-    .filter(loan => tokenId === undefined || loan.tokenId === tokenId)
+    .filter(ofToken)
     .filter(loan => !userEntityId || loan.borrowerEntityId.toLowerCase() === userEntityId)
     .sort((left, right) => right.updatedAt - left.updatedAt || compareStableText(left.loanId, right.loanId))
     .map(loan => loan.status === 'active' || loan.status === 'defaulted'
       ? { ...loan, repaymentAmount: loan.repaidAmount + lendingLoanRepaymentAmount(loan, state.timestamp) } : loan);
-  const requests = [...lending.requests?.values() ?? []].filter(value => value.borrowerEntityId === userEntityId && (tokenId === undefined || value.tokenId === tokenId));
+  const requests = [...lending.requests?.values() ?? []].filter(
+    value => value.borrowerEntityId === userEntityId && ofToken(value),
+  );
   return {
     requestStatus,
     savings,
     loans,
-    terms: [...lending.terms?.values() ?? []].filter(value => tokenId === undefined || value.tokenId === tokenId),
-    facilities: [...lending.facilities?.values() ?? []].filter(value => value.borrowerEntityId === userEntityId && (tokenId === undefined || value.tokenId === tokenId)),
+    terms: [...lending.terms?.values() ?? []].filter(ofToken),
+    facilities: [...lending.facilities?.values() ?? []].filter(value => value.borrowerEntityId === userEntityId && ofToken(value)),
     ...(requests.length === 0 ? {} : { requests }),
     totalsByToken: principalTotals(lending, tokenId),
   };

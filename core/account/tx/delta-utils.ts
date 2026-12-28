@@ -2,6 +2,7 @@ import type { AccountState, Delta, HtlcLock } from '../../types/account';
 import type { AccountDraftState } from '../state/account-state-draft';
 import { TOKENS } from '../../config/constants';
 import { INT512_MAX, INT512_MIN } from '../../protocol/boundary/integer-ranges';
+import { deriveDelta } from '../utils';
 import { deriveTransferOffdeltaChange } from '../../protocol/transform/delta-movement';
 import {
   ACCOUNT_DELTA_ERROR_CODES,
@@ -54,4 +55,22 @@ export const getOffdeltaRepresentationError = (
   if (change?.addedLock) include(change.addedLock);
   const outside = lower < INT512_MIN ? lower : upper > INT512_MAX ? upper : null;
   return outside === null ? undefined : `Offdelta outside int512: ${outside}`;
+};
+
+/** Pays `amount` from one side of the Account to the other, or says why it cannot. */
+export const payAcrossDelta = (
+  account: AccountDraftState,
+  tokenId: number,
+  payerIsLeft: boolean,
+  amount: bigint,
+  insufficient: (available: bigint) => string,
+): string | undefined => {
+  const delta = createDeltaDraft(account, tokenId);
+  const available = deriveDelta(delta, payerIsLeft).outCapacity;
+  if (amount > available) return insufficient(available);
+  delta.offdelta += deriveTransferOffdeltaChange(payerIsLeft, amount);
+  const error = getOffdeltaRepresentationError(account, delta);
+  if (error) return error;
+  commitDeltaDraft(account, delta);
+  return undefined;
 };

@@ -28,19 +28,19 @@ export const handleRebalancePolicy = (
   const { tokenId, policyVersion, baseFee, liquidityFeeBps, gasFee } = tx.data;
   const noticePeriodSeconds = tx.data.noticePeriodSeconds ?? DEFAULT_TERM_NOTICE_SECONDS;
   if (!validTermNoticeSeconds(noticePeriodSeconds)) {
-    return accountTxValidationRejected('rebalance_policy: invalid notice period', []);
+    return accountTxValidationRejected('rebalance_policy: invalid notice period');
   }
   if (!Number.isSafeInteger(tokenId) || tokenId <= 0 || tokenId > TOKENS.MAX_TOKEN_ID) {
-    return accountTxValidationRejected(`rebalance_policy: invalid tokenId ${tokenId}`, []);
+    return accountTxValidationRejected(`rebalance_policy: invalid tokenId ${tokenId}`);
   }
   if (!Number.isSafeInteger(policyVersion) || policyVersion <= 0) {
-    return accountTxValidationRejected(`rebalance_policy: invalid policyVersion ${policyVersion}`, []);
+    return accountTxValidationRejected(`rebalance_policy: invalid policyVersion ${policyVersion}`);
   }
   if (typeof baseFee !== 'bigint' || typeof liquidityFeeBps !== 'bigint' || typeof gasFee !== 'bigint') {
-    return accountTxValidationRejected(`rebalance_policy: invalid fee types for token ${tokenId}`, []);
+    return accountTxValidationRejected(`rebalance_policy: invalid fee types for token ${tokenId}`);
   }
   if (!Number.isSafeInteger(committedTimestamp) || committedTimestamp <= 0) {
-    return accountTxValidationRejected(`rebalance_policy: invalid committed timestamp ${committedTimestamp}`, []);
+    return accountTxValidationRejected(`rebalance_policy: invalid committed timestamp ${committedTimestamp}`);
   }
   // The peer chooses both fees. Unbounded bigints committed here reached the
   // Account leaf encoder as ACCOUNT_STATE_LEAF_TOO_LARGE and halted the commit;
@@ -53,10 +53,10 @@ export const handleRebalancePolicy = (
     gasFee < 0n ||
     gasFee > UINT256_MAX
   ) {
-    return accountTxValidationRejected(`rebalance_policy: invalid fee terms for token ${tokenId}`, []);
+    return accountTxValidationRejected(`rebalance_policy: invalid fee terms for token ${tokenId}`);
   }
   if (!account.deltas.has(tokenId)) {
-    return accountTxValidationRejected(`rebalance_policy: no delta for token ${tokenId}`, []);
+    return accountTxValidationRejected(`rebalance_policy: no delta for token ${tokenId}`);
   }
 
   const side = byLeft ? 'left' : 'right';
@@ -68,7 +68,6 @@ export const handleRebalancePolicy = (
     if (!sameTerms(current, tx.data)) {
       return accountTxValidationRejected(
         `REBALANCE_POLICY_EQUIVOCATION: side=${side} token=${tokenId} version=${policyVersion}`,
-        [],
       );
     }
     return accountTxApplied([`rebalance_policy: exact v${policyVersion} retry`]);
@@ -80,7 +79,6 @@ export const handleRebalancePolicy = (
   if (current && committedTimestamp < current.updatedAt) {
     return accountTxValidationRejected(
       `REBALANCE_POLICY_TIMESTAMP_REGRESSION: side=${side} token=${tokenId} version=${policyVersion}`,
-      [],
     );
   }
   const next = announcedRebalancePolicy(current, {
@@ -92,7 +90,7 @@ export const handleRebalancePolicy = (
     noticePeriodSeconds,
   });
   if (!Number.isSafeInteger(next.effectiveAt))
-    return accountTxValidationRejected('rebalance_policy: invalid effectiveAt', []);
+    return accountTxValidationRejected('rebalance_policy: invalid effectiveAt');
   account.rebalanceFeePolicies.put(tokenId, {
     ...account.rebalanceFeePolicies.get(tokenId),
     [side]: next,

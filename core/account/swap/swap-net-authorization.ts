@@ -68,21 +68,9 @@ export const deriveSwapNetAuthorization = (
     rejectSwapNetAuthorization('SWAP_NET_AUTH_BPS_INVALID');
   }
   const maxFee = (wantAmount * BigInt(bps)) / 10_000n;
-  const authorization = { maxFee, minNetReceive: wantAmount - maxFee };
-  if (authorization.maxFee >= wantAmount || authorization.minNetReceive <= 0n) {
-    rejectSwapNetAuthorization('SWAP_NET_AUTH_MAX_FEE_INVALID');
-  }
-  assertOfferAuthorization({ giveAmount: 1n, wantAmount, ...authorization });
-  return authorization;
+  if (maxFee >= wantAmount) rejectSwapNetAuthorization('SWAP_NET_AUTH_MAX_FEE_INVALID');
+  return { maxFee, minNetReceive: wantAmount - maxFee };
 };
-
-const proRataAuthorization = (
-  offer: SwapNetAuthorizedOffer,
-  giveAmount: bigint,
-): SwapNetAuthorization => ({
-  maxFee: (offer.maxFee * giveAmount) / offer.giveAmount,
-  minNetReceive: ceilDivide(offer.minNetReceive * giveAmount, offer.giveAmount),
-});
 
 const fillAuthorization = (
   offer: SwapNetAuthorizedOffer,
@@ -105,6 +93,12 @@ const fillAuthorization = (
   };
 };
 
+const assertFilledGive = (offer: SwapNetAuthorizedOffer, filledGive: bigint): void => {
+  if (typeof filledGive !== 'bigint' || filledGive < 0n || filledGive > offer.giveAmount) {
+    rejectSwapNetAuthorization('SWAP_NET_AUTH_FILL_GIVE_INVALID');
+  }
+};
+
 export const deriveSwapFillPolicyFee = (
   offer: Readonly<{ giveAmount: bigint; wantAmount: bigint }>,
   filledGive: bigint,
@@ -115,9 +109,7 @@ export const deriveSwapFillPolicyFee = (
   const policy = deriveSwapNetAuthorization(offer.wantAmount, bps);
   const authorizedPolicy = { ...offer, ...policy };
   assertOfferAuthorization(authorizedPolicy);
-  if (typeof filledGive !== 'bigint' || filledGive < 0n || filledGive > offer.giveAmount) {
-    rejectSwapNetAuthorization('SWAP_NET_AUTH_FILL_GIVE_INVALID');
-  }
+  assertFilledGive(authorizedPolicy, filledGive);
   if (typeof filledWant !== 'bigint' || filledWant < 0n) {
     rejectSwapNetAuthorization('SWAP_NET_AUTH_FILL_WANT_INVALID');
   }
@@ -132,9 +124,7 @@ export const assertSwapNetAuthorization = (
   closesRemainder: boolean,
 ): void => {
   assertOfferAuthorization(offer);
-  if (typeof filledGive !== 'bigint' || filledGive < 0n || filledGive > offer.giveAmount) {
-    rejectSwapNetAuthorization('SWAP_NET_AUTH_FILL_GIVE_INVALID');
-  }
+  assertFilledGive(offer, filledGive);
   if (
     typeof filledWant !== 'bigint' ||
     typeof fee !== 'bigint' ||
@@ -161,7 +151,7 @@ export const requantizeSwapNetAuthorization = (
   if (nextGiveAmount <= 0n || nextGiveAmount > offer.giveAmount || nextWantAmount <= 0n) {
     rejectSwapNetAuthorization('SWAP_NET_AUTH_REMAINDER_INVALID');
   }
-  const removed = proRataAuthorization(offer, offer.giveAmount - nextGiveAmount);
+  const removed = fillAuthorization(offer, offer.giveAmount - nextGiveAmount, 0n, false);
   const minNetReceive = offer.minNetReceive - removed.minNetReceive;
   const rawMaxFee = offer.maxFee - removed.maxFee;
   const maxAllowedFee = nextWantAmount > minNetReceive ? nextWantAmount - minNetReceive : 0n;

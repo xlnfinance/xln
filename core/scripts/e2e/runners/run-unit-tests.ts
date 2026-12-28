@@ -46,6 +46,8 @@ const ROOT_SUBPROCESS_TEST_FILES = [
   'operations/qa/changed.test.ts',
   'orchestrator/process/node-runtime-quiesce.test.ts',
   'orchestrator/http/orchestrator-proxy-security.test.ts',
+  // Explorer p99 has a 50 ms wall-clock budget. Measure before CPU saturation.
+  'storage/operations/storage-merkle-explorer-scale.test.ts',
   'testing/runner/e2e-managed-process.test.ts',
   'operations/health/prod-startup-wiring-part-2.test.ts',
   'testing/qa/playwright-target-discovery.test.ts',
@@ -211,11 +213,20 @@ if (!explicitTargets) {
     if (rustExitCode !== 0) process.exit(rustExitCode);
     process.env['XLN_RSCORE_REQUIRE_BINARY'] = '1';
   }
-  const discoveryExitCode = await runTests(
-    ['test', ...ROOT_SUBPROCESS_TEST_FILES.map(file => `./core/__tests__/${file}`), './' + CHECKOUT_TEST_FILE, ...passthrough],
-    ROOT,
-  );
+  const discovery = [...ROOT_SUBPROCESS_TEST_FILES.map(file => `core/__tests__/${file}`), CHECKOUT_TEST_FILE];
+  const report = resolve(ROOT, '.logs/unit-tests/discovery.junit.xml');
+  const args = ['test', ...discovery.map(file => './' + file), ...passthrough];
+  if (!passthrough.length) {
+    mkdirSync(dirname(report), { recursive: true });
+    rmSync(report, { force: true });
+    args.push('--reporter=junit', `--reporter-outfile=${report}`);
+  }
+  const discoveryExitCode = await runTests(args, ROOT);
   if (discoveryExitCode !== 0) process.exit(discoveryExitCode);
+  if (!passthrough.length) {
+    const ran = assertEveryUnitTestFileRanOnce(discovery, readFileSync(report, 'utf8'));
+    console.log(`[unit-tests] sequential run: ${ran.tests} tests in ${ran.files} files, each file run exactly once`);
+  }
   const workerExitCode = await runTests(['test', ...workerFiles.map(file => './' + file), ...passthrough], ROOT);
   if (workerExitCode !== 0) process.exit(workerExitCode);
 }

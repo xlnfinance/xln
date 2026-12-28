@@ -32,7 +32,7 @@ import {
 
 const resolveWithBooks = (state: EntityReplica['state'], tx: Parameters<typeof handleResolveHtlcLockEntityTx>[1]) => {
   const program = createBookIntentProgram();
-  const result = handleResolveHtlcLockEntityTx(state, tx, false, program.openSlot());
+  const result = handleResolveHtlcLockEntityTx(createEntityFrameCandidateState(state), tx, {} as never, { bookIntentSlot: program.openSlot() });
   applyBookIntentProgram(result.newState, program);
   return result;
 };
@@ -908,7 +908,8 @@ describe('htlc event contract and dispute tail', () => {
           secret,
         },
       };
-      expect(() => resolveWithBooks(replica.state, resolve)).toThrow(
+      const bookIntentSlot = createBookIntentProgram().openSlot();
+      expect(() => handleResolveHtlcLockEntityTx(replica.state, resolve, {} as never, { bookIntentSlot })).toThrow(
         `HTLC_RESOLVE_LOCK_MISSING:${counterpartyId}:${hashlock}`,
       );
       expect([...replica.state.paybook.entries]).toEqual(beforeEntries);

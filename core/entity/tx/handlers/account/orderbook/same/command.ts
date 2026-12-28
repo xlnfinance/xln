@@ -4,12 +4,13 @@ import {
   getSwapExactQuoteLotMultipleAtPriceForDimensions,
   OrderbookCapacityError,
   resumeCrossedBook,
+  type ApplyCommandOptions,
 } from '../../../../../../books/swap';
 import { createStructuredLogger, shortId, shortOrder } from '../../../../../../support/logger';
 import {
-  classifySameBookMaker,
-  containSamePairFailure,
   cancelSameOffer,
+  sameMakerOptions,
+  samePairFailure,
   type SameOrderbookPass,
 } from './pass';
 import type { PreparedSameOffer } from './offer-types';
@@ -24,14 +25,28 @@ const rejectFullBook = (
     pair: offer.bookKey,
     maxOrders: offer.book.params.maxOrders,
     offer: shortOrder(offer.offer.offerId, 8),
-    account: shortId(offer.accountId, 8),
+    account: shortId(offer.offer.accountId, 8),
   });
   if (cancelSameOffer(pass, offer.offer, `book-full:${offer.book.params.maxOrders}`)) {
     orderbookSameLog.debug('resolve.queued_cancel_full_book', {
       offer: shortOrder(offer.offer.offerId, 8),
-      account: shortId(offer.accountId, 8),
+      account: shortId(offer.offer.accountId, 8),
     });
   }
+};
+
+const matchOptions = (
+  pass: SameOrderbookPass,
+  { bookKey, baseTokenDecimals, quoteTokenDecimals }: PreparedSameOffer,
+): ApplyCommandOptions => {
+  // The resolves that this one command causes also take slots of the Account mempool.
+  const pending: CommandPendingResolves = { dryRun: new Map(), committed: new Map(), committedStarted: false };
+  return {
+    ...sameMakerOptions(pass, bookKey, () => pending.committedStarted ? pending.committed : pending.dryRun),
+    admitMatch: sameMatchCapacity(pass, pending),
+    executionQtyMultipleAtPrice: priceTicks =>
+      getSwapExactQuoteLotMultipleAtPriceForDimensions(baseTokenDecimals, quoteTokenDecimals, priceTicks),
+  };
 };
 
 export const applySameOfferCommand = (
@@ -45,14 +60,8 @@ export const applySameOfferCommand = (
     price: offer.priceTicks.toString(),
     qty: offer.qtyLots.toString(),
   });
-  const pendingResolves: CommandPendingResolves = {
-    dryRun: new Map(),
-    committed: new Map(),
-    committedStarted: false,
-  };
-  const activePending = () => pendingResolves.committedStarted ? pendingResolves.committed : pendingResolves.dryRun;
   try {
-    const result = applyCommand(
+    return applyCommand(
       // applyCommand returns a dirty-branch child overlay. The caller keeps it
       // only after every paired Account resolve passes fee authorization.
       offer.book,
@@ -66,31 +75,11 @@ export const applySameOfferCommand = (
         priceTicks: offer.priceTicks,
         qtyLots: offer.qtyLots,
       },
-      {
-        suspendedOrderIds: pass.suspendedSameOrderIds,
-        admitMatch: sameMatchCapacity(pass, pendingResolves),
-        makerDisposition: maker => classifySameBookMaker(pass, offer.bookKey, maker, activePending()),
-        executionQtyMultipleAtPrice: (priceTicks) =>
-          getSwapExactQuoteLotMultipleAtPriceForDimensions(
-            offer.baseTokenDecimals,
-            offer.quoteTokenDecimals,
-            priceTicks,
-          ),
-      },
+      matchOptions(pass, offer),
     );
-    return result;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (error instanceof OrderbookCapacityError) {
-      rejectFullBook(pass, offer);
-    } else {
-      containSamePairFailure(
-        offer.bookKey,
-        offer.accountId,
-        offer.offer.offerId,
-        message,
-      );
-    }
+    if (!(error instanceof OrderbookCapacityError)) throw samePairFailure(offer.bookKey, offer.offer, error);
+    rejectFullBook(pass, offer);
     return null;
   }
 };
@@ -99,31 +88,9 @@ export const resumeCrossedSameBook = (
   pass: SameOrderbookPass,
   offer: PreparedSameOffer,
 ): ReturnType<typeof resumeCrossedBook> => {
-  const pendingResolves: CommandPendingResolves = {
-    dryRun: new Map(),
-    committed: new Map(),
-    committedStarted: false,
-  };
-  const activePending = () => pendingResolves.committedStarted ? pendingResolves.committed : pendingResolves.dryRun;
   try {
-    return resumeCrossedBook(offer.book, {
-      suspendedOrderIds: pass.suspendedSameOrderIds,
-      admitMatch: sameMatchCapacity(pass, pendingResolves),
-      makerDisposition: maker => classifySameBookMaker(pass, offer.bookKey, maker, activePending()),
-      executionQtyMultipleAtPrice: (priceTicks) =>
-        getSwapExactQuoteLotMultipleAtPriceForDimensions(
-          offer.baseTokenDecimals,
-          offer.quoteTokenDecimals,
-          priceTicks,
-        ),
-    });
+    return resumeCrossedBook(offer.book, matchOptions(pass, offer));
   } catch (error) {
-    containSamePairFailure(
-      offer.bookKey,
-      offer.accountId,
-      offer.offer.offerId,
-      error instanceof Error ? error.message : String(error),
-    );
-    return null;
+    throw samePairFailure(offer.bookKey, offer.offer, error);
   }
 };

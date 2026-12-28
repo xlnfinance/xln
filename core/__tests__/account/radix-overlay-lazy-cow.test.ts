@@ -15,12 +15,12 @@ const makeStringMap = () => PersistentAccountStateMap.empty<string, string>('loc
 test('untouched overlay preserves base identity, reads without folding, and enforces lifecycle', () => {
   const base = makeStringMap().updated('a', '1').updated('b', '2');
   const owner = beginAccountCollectionOverlay(base);
-  expect(isAccountCollectionDraft(owner.view)).toBe(true);
-  expect(owner.view.size).toBe(2);
-  expect(owner.view.get('a')).toBe('1');
-  expect(owner.view.has('b')).toBe(true);
-  expect(owner.view.has('missing')).toBe(false);
-  expect([...owner.view.entries()]).toEqual([['a', '1'], ['b', '2']]);
+  expect(isAccountCollectionDraft(owner)).toBe(true);
+  expect(owner.size).toBe(2);
+  expect(owner.get('a')).toBe('1');
+  expect(owner.has('b')).toBe(true);
+  expect(owner.has('missing')).toBe(false);
+  expect([...owner.entries()]).toEqual([['a', '1'], ['b', '2']]);
 
   const radixOwner = beginRadixOverlay(base.radixValuesForOverlay());
   expect([
@@ -29,32 +29,32 @@ test('untouched overlay preserves base identity, reads without folding, and enfo
   discardRadixOverlay(radixOwner);
 
   const prepared = prepareAccountCollectionOverlay(owner);
-  expect(prepared.values).toBe(base);
-  expect(() => owner.view.get('a')).toThrow('RADIX_OVERLAY_NOT_ACTIVE:prepared');
-  expect(() => owner.view.put('c', '3')).toThrow('RADIX_OVERLAY_NOT_ACTIVE:prepared');
+  expect(prepared).toBe(base);
+  expect(() => owner.get('a')).toThrow('RADIX_OVERLAY_NOT_ACTIVE:prepared');
+  expect(() => owner.put('c', '3')).toThrow('RADIX_OVERLAY_NOT_ACTIVE:prepared');
 
   const discarded = beginAccountCollectionOverlay(base);
   discardAccountCollectionOverlay(discarded);
-  expect(() => discarded.view.size).toThrow('RADIX_OVERLAY_NOT_ACTIVE:discarded');
-  expect(() => discarded.view.del('a')).toThrow('RADIX_OVERLAY_NOT_ACTIVE:discarded');
+  expect(() => discarded.size).toThrow('RADIX_OVERLAY_NOT_ACTIVE:discarded');
+  expect(() => discarded.del('a')).toThrow('RADIX_OVERLAY_NOT_ACTIVE:discarded');
 });
 
 test('put -> del -> put and put -> reset -> put isolate base and match exact values', () => {
   const base = makeStringMap().updated('a', '1').updated('b', '2');
   const owner = beginAccountCollectionOverlay(base);
-  owner.view.put('c', '3');
-  expect(owner.view.del('a')).toBe(true);
-  owner.view.put('a', '10');
-  expect(owner.view.size).toBe(3);
+  owner.put('c', '3');
+  expect(owner.del('a')).toBe(true);
+  owner.put('a', '10');
+  expect(owner.size).toBe(3);
   expect(base.get('a')).toBe('1');
   expect(base.has('c')).toBe(false);
 
-  owner.view.reset();
-  expect(owner.view.size).toBe(0);
-  expect([...owner.view.entries()]).toEqual([]);
-  owner.view.put('z', '99');
+  owner.reset();
+  expect(owner.size).toBe(0);
+  expect([...owner.entries()]).toEqual([]);
+  owner.put('z', '99');
   const prepared = prepareAccountCollectionOverlay(owner);
-  expect([...prepared.values.entries()]).toEqual([['z', '99']]);
+  expect([...prepared.entries()]).toEqual([['z', '99']]);
   expect([...base.entries()]).toEqual([['a', '1'], ['b', '2']]);
 });
 

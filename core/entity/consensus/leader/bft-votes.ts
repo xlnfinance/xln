@@ -6,7 +6,6 @@ import {
   rejectUndefinedValues,
   rejectUnexpectedKeys,
   validateMapInstance,
-  validateNumber,
   validateObject,
   validateString,
 } from '../../../protocol/boundary/validation-primitives';
@@ -15,8 +14,9 @@ import { compareStableText } from '../../../protocol/serialization';
 import { encodeCanonicalConsensusBytes } from '../../../protocol/serialization/binary-codec';
 import { encodeBoard, hashBoard } from '../../factory';
 import type { EntityRuntimeContext } from '../../runtime-context';
-import type { EntityBftMessage, EntityBftPhase, EntityBftQC, EntityBftRoundState, EntityBftVote, EntityBftVoteBody, EntityBftVotedViews, BoardConsensusBounds, ConsensusConfig, EntityFrame, EntityState } from '../../types';
+import type { EntityBftMessage, EntityBftPhase, EntityBftQC, EntityBftVote, EntityBftVoteBody, EntityBftVotedViews, BoardConsensusBounds, ConsensusConfig, EntityFrame, EntityState } from '../../types';
 import { calculateQuorumPower, isSingleSignerBoard } from '../config-validation';
+import { validateNonNegativeInteger, validateStringFields } from '../field-validation';
 import { normalizeEntityRef } from '../../../support/boundary-guards';
 
 /** Exact BFT safety (`2t > W + f`) and crash liveness (`W - t`) bounds for a weighted board. */
@@ -65,6 +65,29 @@ export const buildEntityBftVoteBody = (
   view,
   frameHash: normalizeEntityRef(frameHash),
 });
+
+/** A relayed frame keeps its bytes, and counts for the view and the leader that relay it. */
+export const effectiveProposalView = (frame: EntityFrame): number =>
+  frame.leader.relayCertificate?.preparedFrameHash === frame.hash
+    ? frame.leader.relayCertificate.toView
+    : frame.leader.view;
+
+export const effectiveProposalPrepareSigner = (frame: EntityFrame): string =>
+  normalizeEntityRef(
+    frame.leader.relayCertificate?.preparedFrameHash === frame.hash
+      ? frame.leader.relayCertificate.nextLeaderId
+      : frame.leader.proposerSignerId,
+  );
+
+/** What a seat signs when it votes for this frame in one view. */
+export const buildFrameVoteBody = (
+  phase: EntityBftPhase,
+  entityId: string,
+  boardHash: string,
+  frame: Pick<EntityFrame, 'parentFrameHash' | 'height' | 'hash'>,
+  view: number,
+): EntityBftVoteBody =>
+  buildEntityBftVoteBody(phase, entityId, boardHash, frame.parentFrameHash, frame.height, view, frame.hash);
 
 const canonicalBftVoteFields = (body: EntityBftVoteBody): EntityBftVoteBody =>
   buildEntityBftVoteBody(
@@ -131,22 +154,14 @@ export const verifyEntityBftQC = (
   if (expectedPhase && qc.phase !== expectedPhase) return false;
   if (normalizeEntityRef(qc.boardHash) !== normalizeEntityRef(expectedBoardHash)) return false;
   if (!(qc.votes instanceof Map) || qc.votes.size === 0) return false;
-  const digest = hashEntityBftVoteBody(qc);
-  const signers: string[] = [];
-  const seen = new Set<string>();
-  for (const [rawSignerId, signature] of qc.votes) {
-    const signerId = normalizeEntityRef(rawSignerId);
-    if (seen.has(signerId) || !signature) return false;
-    seen.add(signerId);
-    if (!config.validators.some(validator => normalizeEntityRef(validator) === signerId)) return false;
-    if (!verifyAccountSignature(env, signerId, digest, signature)) return false;
-    signers.push(signerId);
-  }
   try {
-    return calculateQuorumPower(config, signers) >= config.threshold;
+    if (calculateQuorumPower(config, [...qc.votes.keys()]) < config.threshold) return false;
   } catch {
-    return false;
+    return false; // A signer without a seat, or one that is counted twice.
   }
+  const digest = hashEntityBftVoteBody(qc);
+  return [...qc.votes].every(([signerId, signature]) =>
+    !!signature && verifyAccountSignature(env, normalizeEntityRef(signerId), digest, signature));
 };
 
 /**
@@ -184,14 +199,9 @@ const validateBftBodyShape = (value: unknown, context: string): Record<string, u
   if (phase !== 'prepare' && phase !== 'commit') {
     throw new FinancialDataCorruptionError(`${context}.phase must be prepare or commit`);
   }
-  for (const field of ['entityId', 'boardHash', 'parentFrameHash', 'frameHash'] as const) {
-    validateString(body[field], `${context}.${field}`);
-  }
+  validateStringFields(body, ['entityId', 'boardHash', 'parentFrameHash', 'frameHash'], context);
   for (const field of ['height', 'view'] as const) {
-    const num = validateNumber(body[field], `${context}.${field}`);
-    if (!Number.isSafeInteger(num) || num < 0) {
-      throw new FinancialDataCorruptionError(`${context}.${field} must be a non-negative safe integer`);
-    }
+    validateNonNegativeInteger(body[field], `${context}.${field}`);
   }
   return body;
 };
@@ -325,15 +335,6 @@ export const cloneEntityBftMessage = (message: EntityBftMessage): EntityBftMessa
   // Nothing changes a certified frame or a packed state, so an answer shares both.
   return { ...message };
 };
-
-export const cloneEntityBftRoundState = (round: EntityBftRoundState): EntityBftRoundState => ({
-  ...round,
-  prepareVotes: new Map(round.prepareVotes),
-  commitVotes: new Map(round.commitVotes),
-  ...(round.prepareQC ? { prepareQC: cloneEntityBftQC(round.prepareQC) } : {}),
-  ...(round.commitQC ? { commitQC: cloneEntityBftQC(round.commitQC) } : {}),
-  ...(round.bufferedVotes ? { bufferedVotes: round.bufferedVotes.map(cloneEntityBftVote) } : {}),
-});
 
 export const cloneEntityBftVotedViews = (voted: EntityBftVotedViews): EntityBftVotedViews => ({
   height: voted.height,

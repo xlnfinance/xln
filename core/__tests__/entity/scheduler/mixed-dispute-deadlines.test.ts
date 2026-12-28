@@ -70,11 +70,11 @@ async function runMixedWake(queuedStarts: number, hookAt = 1000, ackAt = 1000, {
     entityNonce: 1, firstSubmittedAt: 1, lastSubmittedAt: 1, submitAttempts: 1,
   };
   const book = createBookIntentProgram().openSlot();
-  const result = await handleScheduledWakeEntityTx(env, state, {
+  const result = await handleScheduledWakeEntityTx(state, {
     type: 'scheduledWake', data: { version: 1, proposerSignerId: signer,
       dueAt: Math.min(hookAt, ackAt), jobs: [{ kind: 'hook', id: ackAt < hookAt ? `htlc-secret-ack:${hashlock}` : `dispute-deadline:${pullPeer}`, dueAt: Math.min(hookAt, ackAt) },
         ...finalize ? [{ kind: 'hook' as const, id: `dispute-deadline:${finalizePeer}${held ? awaitedReveals.heldJobSuffix : ''}`, dueAt: hookAt }] : []] },
-  }, false, book);
+  }, env, { bookIntentSlot: book, manualBroadcastInInput: false });
   const peers = result.approvedEntityTxs?.flatMap(tx => tx.type === 'prepareDispute' ? [tx.data.counterpartyEntityId] : []) ?? [];
   return { peers, txTypes: result.approvedEntityTxs?.map(tx => tx.type) ?? [],
     finalizeAgainAt: state.crontabState.hooks.get(`dispute-deadline:${finalizePeer}`)?.triggerAt,
@@ -183,10 +183,7 @@ test('admitDisputeFinalize re-arms dispute-deadline when readinessIssues block f
     observedBlockNumber: 1,
   };
 
-  expect(admitDisputeFinalize(env, state, {
-    type: 'disputeFinalize',
-    data: { counterpartyEntityId: finalizePeer },
-  })).toBeNull();
+  expect(admitDisputeFinalize(env, state, finalizePeer)).toBeNull();
   const hook = state.crontabState.hooks.get(`dispute-deadline:${finalizePeer.toLowerCase()}`);
   expect(hook?.triggerAt).toBe(11_000);
 });

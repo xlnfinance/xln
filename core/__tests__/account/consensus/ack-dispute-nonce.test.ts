@@ -281,7 +281,7 @@ test('a stronger proof of the same state that we already signed is sent again', 
   const { proofBodyHash, proofNonce } = frame.proposal.disputeHanko!;
   // RIGHT refused an earlier copy: it signed the committed state, which has the same body, once more.
   const hash = createDisputeProofHashWithNonce(right.state, proofBodyHash, right.state.domain, proofNonce + 1, true);
-  replaceLocalDisputeDraft(right, { hash, nonce: proofNonce + 1, proofBodyHash, proposerIsLeft: true });
+  replaceLocalDisputeDraft(right, { hash, proofNonce: proofNonce + 1, proofBodyHash, proposerIsLeft: true });
   right.currentDisputeProofHanko = ACK_HANKO;
   const applied = await applyAccountInput(rightCtx, right, frame);
   if (!applied.ok || applied.response?.kind !== 'ack') throw new Error('TEST_ACK_MISSING');
@@ -326,7 +326,7 @@ test.each(['LEFT', 'RIGHT'].flatMap(side => used.flatMap(by => chain.map(nonce =
     if (by === 'our refusal') {
       rank += 1;
       replaceLocalDisputeDraft(own, {
-        nonce: rank, proofBodyHash: signed.proofBodyHash, proposerIsLeft: peerIsLeft,
+        proofNonce: rank, proofBodyHash: signed.proofBodyHash, proposerIsLeft: peerIsLeft,
         hash: createDisputeProofHashWithNonce(own.state, signed.proofBodyHash, own.state.domain, rank, peerIsLeft),
       });
       own.currentDisputeProofHanko = ACK_HANKO;

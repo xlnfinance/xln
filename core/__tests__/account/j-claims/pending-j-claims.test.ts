@@ -55,7 +55,7 @@ const reload = (account: AccountReplica): AccountReplica => {
 
 const apply = (account: AccountReplica, tx: AccountJClaimTx, byLeft: boolean) => {
   const transition = beginAccountTransition(account);
-  const result = handleJEventClaim(accountTransitionView(transition), tx, byLeft, LEFT, [], env.state);
+  const result = handleJEventClaim(accountTransitionView(transition), tx, byLeft, LEFT, env.state);
   return { result, account: reload(result.ok ? commitAccountTransition(transition).account : account) };
 };
 

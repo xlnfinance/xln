@@ -78,41 +78,21 @@ export const encodeInt512 = (value: bigint): Int512 => {
   return { high: integer >> WORD_BITS, low: integer & UINT256_MAX };
 };
 
-export const decodeInt512 = (value: unknown): bigint => {
-  const [high, low] = tupleValues(value, ['high', 'low'], 'Int512');
-  return (
-    (requireRange(high, INT256_MIN, INT256_MAX, 'Int512.high') << WORD_BITS) +
-    requireRange(low, 0n, UINT256_MAX, 'Int512.low')
-  );
-};
+const decodeWords = (
+  value: unknown, label: string, names: readonly string[], highMinimum: bigint, highMaximum: bigint,
+): bigint => tupleValues(value, names, label).reduce<bigint>((total, word, index) => (total << WORD_BITS)
+  + requireRange(word, index === 0 ? highMinimum : 0n, index === 0 ? highMaximum : UINT256_MAX, `${label}.${names[index]}`), 0n);
+
+export const decodeInt512 = (value: unknown): bigint =>
+  decodeWords(value, 'Int512', ['high', 'low'], INT256_MIN, INT256_MAX);
+export const decodeInt768 = (value: unknown): bigint =>
+  decodeWords(value, 'Int768', ['high', 'middle', 'low'], INT256_MIN, INT256_MAX);
+export const decodeUint512 = (value: unknown): bigint =>
+  decodeWords(value, 'Uint512', ['high', 'low'], 0n, UINT256_MAX);
+export const decodeUint768 = (value: unknown): bigint =>
+  decodeWords(value, 'Uint768', ['high', 'middle', 'low'], 0n, UINT256_MAX);
 
 export const encodeInt768 = (value: bigint): Int768 => {
   const integer = requireRange(value, INT768_MIN, INT768_MAX, 'Int768');
   return { high: integer >> 512n, middle: (integer >> WORD_BITS) & UINT256_MAX, low: integer & UINT256_MAX };
-};
-
-export const decodeInt768 = (value: unknown): bigint => {
-  const [high, middle, low] = tupleValues(value, ['high', 'middle', 'low'], 'Int768');
-  return (
-    (requireRange(high, INT256_MIN, INT256_MAX, 'Int768.high') << 512n) +
-    (requireRange(middle, 0n, UINT256_MAX, 'Int768.middle') << WORD_BITS) +
-    requireRange(low, 0n, UINT256_MAX, 'Int768.low')
-  );
-};
-
-export const decodeUint512 = (value: unknown): bigint => {
-  const [high, low] = tupleValues(value, ['high', 'low'], 'Uint512');
-  return (
-    (requireRange(high, 0n, UINT256_MAX, 'Uint512.high') << WORD_BITS) +
-    requireRange(low, 0n, UINT256_MAX, 'Uint512.low')
-  );
-};
-
-export const decodeUint768 = (value: unknown): bigint => {
-  const [high, middle, low] = tupleValues(value, ['high', 'middle', 'low'], 'Uint768');
-  return (
-    (requireRange(high, 0n, UINT256_MAX, 'Uint768.high') << 512n) +
-    (requireRange(middle, 0n, UINT256_MAX, 'Uint768.middle') << WORD_BITS) +
-    requireRange(low, 0n, UINT256_MAX, 'Uint768.low')
-  );
 };

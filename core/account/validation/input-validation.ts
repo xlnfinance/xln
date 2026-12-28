@@ -71,69 +71,51 @@ const decodeDisputeHanko = (value: unknown, code: string): AccountDisputeHanko =
   };
 };
 
+/** Both Hankos are attached after the hash they sign exists, so an unfinished local input lacks them. */
+const decodeHankos = (
+  record: Record<string, unknown>,
+  code: string,
+): Pick<AccountAckFrame, 'frameHanko' | 'disputeHanko'> => ({
+  ...(record['frameHanko'] === undefined
+    ? {}
+    : { frameHanko: requireHanko(record['frameHanko'], `${code}_FRAME_HANKO`) }),
+  ...(record['disputeHanko'] === undefined
+    ? {}
+    : { disputeHanko: decodeDisputeHanko(record['disputeHanko'], `${code}_DISPUTE_HANKO`) }),
+});
+
+const decodeAckFields = (ack: Record<string, unknown>, code: string): AccountAckFrame => ({
+  height: requireBoundaryInteger(ack['height'], `${code}_HEIGHT`, 1),
+  frameHash: requireLowerHex(ack['frameHash'], 32, `${code}_FRAME_HASH`),
+  ...decodeHankos(ack, code),
+});
+
 const decodeAckFrame = (value: unknown, code: string): AccountAckFrame => {
   const ack = requireBoundaryRecord(value, code);
-  requireExactBoundaryKeys(
-    ack,
-    ['height', 'frameHash'],
-    ['frameHanko', 'disputeHanko'],
-    `${code}_FIELDS`,
-  );
-  const frameHanko = ack['frameHanko'];
-  return {
-    height: requireBoundaryInteger(ack['height'], `${code}_HEIGHT`, 1),
-    frameHash: requireLowerHex(ack['frameHash'], 32, `${code}_FRAME_HASH`),
-    ...(frameHanko === undefined ? {} : { frameHanko: requireHanko(frameHanko, `${code}_FRAME_HANKO`) }),
-    ...(ack['disputeHanko'] === undefined
-      ? {}
-      : { disputeHanko: decodeDisputeHanko(ack['disputeHanko'], `${code}_DISPUTE_HANKO`) }),
-  };
+  requireExactBoundaryKeys(ack, ['height', 'frameHash'], ['frameHanko', 'disputeHanko'], `${code}_FIELDS`);
+  return decodeAckFields(ack, code);
 };
 
 const decodeFrameProposal = (value: unknown, code: string): AccountFrameProposal => {
   const proposal = requireBoundaryRecord(value, code);
-  requireExactBoundaryKeys(
-    proposal,
-    ['frame'],
-    ['frameHanko', 'disputeHanko'],
-    `${code}_FIELDS`,
-  );
-  const frameHanko = proposal['frameHanko'];
+  requireExactBoundaryKeys(proposal, ['frame'], ['frameHanko', 'disputeHanko'], `${code}_FIELDS`);
   const frame = decodeAccountFrame(proposal['frame'], `${code}_FRAME`);
   // Height 0 is the empty Account of a store; nobody proposes it.
   if (frame.height === 0) throw new Error(`${code}_FRAME_HEIGHT`);
-  return {
-    frame,
-    ...(frameHanko === undefined ? {} : { frameHanko: requireHanko(frameHanko, `${code}_FRAME_HANKO`) }),
-    ...(proposal['disputeHanko'] === undefined
-      ? {}
-      : { disputeHanko: decodeDisputeHanko(proposal['disputeHanko'], `${code}_DISPUTE_HANKO`) }),
-  };
+  return { frame, ...decodeHankos(proposal, code) };
 };
 
 const decodeBoardHankoRefresh = (value: unknown, code: string): AccountBoardHankoRefresh => {
-  const boardHankoRefresh = requireBoundaryRecord(value, code);
+  const refresh = requireBoundaryRecord(value, code);
   requireExactBoundaryKeys(
-    boardHankoRefresh,
+    refresh,
     ['height', 'frameHash', 'boardEpoch'],
     ['frameHanko', 'disputeHanko'],
     `${code}_FIELDS`,
   );
-  const ack = decodeAckFrame(
-    {
-      height: boardHankoRefresh['height'],
-      frameHash: boardHankoRefresh['frameHash'],
-      ...(boardHankoRefresh['frameHanko'] === undefined ? {} : { frameHanko: boardHankoRefresh['frameHanko'] }),
-      ...(boardHankoRefresh['disputeHanko'] === undefined ? {} : { disputeHanko: boardHankoRefresh['disputeHanko'] }),
-    },
-    `${code}_ACK`,
-  );
   return {
-    ...ack,
-    boardEpoch: requireBoundaryInteger(
-      boardHankoRefresh['boardEpoch'],
-      `${code}_BOARD_EPOCH`,
-    ),
+    ...decodeAckFields(refresh, `${code}_ACK`),
+    boardEpoch: requireBoundaryInteger(refresh['boardEpoch'], `${code}_BOARD_EPOCH`),
   };
 };
 
@@ -148,32 +130,27 @@ const decodeBoardHankoRefresh = (value: unknown, code: string): AccountBoardHank
 export const decodeAccountInput = (value: unknown, code: string): AccountInput => {
   const input = requireBoundaryRecord(value, code);
   const kind = requireString(input['kind'], `${code}_KIND`);
-  const baseKeys = ['kind', 'fromEntityId', 'toEntityId', 'domain', 'disputeConfig'] as const;
-  const optionalBaseKeys = ['watchSeed'] as const;
-  const fromEntityId = requireLowerHex(input['fromEntityId'], 32, `${code}_FROM_ENTITY_ID`);
-  const toEntityId = requireLowerHex(input['toEntityId'], 32, `${code}_TO_ENTITY_ID`);
-  const domain = decodeAccountDomain(input['domain'], `${code}_DOMAIN`);
-  const disputeConfig = decodeAccountDisputeConfig(input['disputeConfig'], `${code}_DISPUTE_CONFIG`);
   const watchSeed = input['watchSeed'];
   const base = {
-    fromEntityId,
-    toEntityId,
-    domain,
-    disputeConfig,
+    fromEntityId: requireLowerHex(input['fromEntityId'], 32, `${code}_FROM_ENTITY_ID`),
+    toEntityId: requireLowerHex(input['toEntityId'], 32, `${code}_TO_ENTITY_ID`),
+    domain: decodeAccountDomain(input['domain'], `${code}_DOMAIN`),
+    disputeConfig: decodeAccountDisputeConfig(input['disputeConfig'], `${code}_DISPUTE_CONFIG`),
     ...(watchSeed === undefined ? {} : { watchSeed: requireLowerHex(watchSeed, 32, `${code}_WATCH_SEED`) }),
   };
+  const requireKeys = (payload: string, ...optional: string[]): void => requireExactBoundaryKeys(
+    input,
+    ['kind', 'fromEntityId', 'toEntityId', 'domain', 'disputeConfig', payload],
+    ['watchSeed', ...optional],
+    `${code}_FIELDS`,
+  );
 
   switch (kind) {
     case 'ack':
-      requireExactBoundaryKeys(input, [...baseKeys, 'ack'], optionalBaseKeys, `${code}_FIELDS`);
+      requireKeys('ack');
       return { ...base, kind, ack: decodeAckFrame(input['ack'], `${code}_ACK`) };
     case 'ack_frame': {
-      requireExactBoundaryKeys(
-        input,
-        [...baseKeys, 'proposal'],
-        [...optionalBaseKeys, 'ack', 'openingRefusal'],
-        `${code}_FIELDS`,
-      );
+      requireKeys('proposal', 'ack', 'openingRefusal');
       const ack = input['ack'] === undefined ? undefined : decodeAckFrame(input['ack'], `${code}_ACK`);
       const proposal = decodeFrameProposal(input['proposal'], `${code}_PROPOSAL`);
       return {
@@ -187,19 +164,10 @@ export const decodeAccountInput = (value: unknown, code: string): AccountInput =
       };
     }
     case 'dispute':
-      requireExactBoundaryKeys(
-        input,
-        [...baseKeys, 'disputeHanko'],
-        optionalBaseKeys,
-        `${code}_FIELDS`,
-      );
-      return {
-        ...base,
-        kind,
-        disputeHanko: decodeDisputeHanko(input['disputeHanko'], `${code}_DISPUTE_HANKO`),
-      };
+      requireKeys('disputeHanko');
+      return { ...base, kind, disputeHanko: decodeDisputeHanko(input['disputeHanko'], `${code}_DISPUTE_HANKO`) };
     case 'board_hanko_refresh':
-      requireExactBoundaryKeys(input, [...baseKeys, 'boardHankoRefresh'], optionalBaseKeys, `${code}_FIELDS`);
+      requireKeys('boardHankoRefresh');
       return { ...base, kind, boardHankoRefresh: decodeBoardHankoRefresh(input['boardHankoRefresh'], `${code}_BOARD_HANKO_REFRESH`) };
     case 'txs':
       throw new Error(`${code}_LOCAL_INPUT_FORBIDDEN`);

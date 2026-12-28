@@ -4,8 +4,8 @@ import { normalizeEntityRef } from '../../../../../../support/boundary-guards';
 import type { EntityState } from '../../../../../types';
 import { getBestAsk, getBestBid, type OrderbookExtState } from '../../../../../../books/swap';
 import { swapKey } from '../../../../../../books/swap/swap-execution';
-import { haltRuntimeFailure } from '../../../../../../protocol/errors/failure-taxonomy';
-import { resolveStoredOfferEntityRefs, type SwapOfferEvent } from '../offers';
+import { halt } from '../../../../processing/failures';
+import type { SwapOfferEvent } from '../offers';
 import { outboundDebit } from './pass';
 
 const pendingDebits = (account: AccountReplica): Set<number | 'all'> => {
@@ -32,7 +32,7 @@ const collectCrossedOrder = (
     const book = ext.books.get(pair);
     const order = book?.orders.get(orderId);
     if (!book || !order) {
-      throw haltRuntimeFailure('ORDERBOOK_CACHE_MISMATCH', `ORDERBOOK_CACHE_MISMATCH: pair=${pair} order=${orderId}`);
+      throw halt('ORDERBOOK_CACHE_MISMATCH', ` pair=${pair} order=${orderId}`);
     }
     let top = quotes.get(pair);
     if (!top) {
@@ -126,29 +126,13 @@ export const releasedDeferredSameOffers = (
     if (effectiveHeadroom <= 0) continue;
     if (current.status !== undefined && current.status !== 'active') continue;
     const resolving = collectResolvingOfferIds(current, staged);
-    const refs = resolveStoredOfferEntityRefs(current.state);
+    const { leftEntity: fromEntity, rightEntity: toEntity } = current.state;
+    if (!fromEntity || !toEntity) throw halt('ORDERBOOK_ACCOUNT_ENDPOINTS_MISSING');
     for (const [offerId, offer] of current.state.swapOffers) {
       if (!previous.state.swapOffers.has(offerId) || resolving.has(offerId)) continue;
-      const makerEntityId = offer.makerIsLeft ? refs.fromEntity : refs.toEntity;
-      if (normalizeEntityRef(makerEntityId) === hubEntity) continue;
+      if (normalizeEntityRef(offer.makerIsLeft ? fromEntity : toEntity) === hubEntity) continue;
       if (ext.orderPairs.has(swapKey(id, offerId))) continue;
-      released.push({
-        offerId,
-        fromEntity: refs.fromEntity,
-        toEntity: refs.toEntity,
-        makerIsLeft: offer.makerIsLeft,
-        createdHeight: offer.createdHeight,
-        giveTokenId: offer.giveTokenId,
-        giveTokenDecimals: offer.giveTokenDecimals,
-        giveAmount: offer.giveAmount,
-        wantTokenId: offer.wantTokenId,
-        wantTokenDecimals: offer.wantTokenDecimals,
-        wantAmount: offer.wantAmount,
-        maxFee: offer.maxFee,
-        minNetReceive: offer.minNetReceive,
-        priceTicks: offer.priceTicks,
-        timeInForce: offer.timeInForce,
-      });
+      released.push({ ...offer, offerId, fromEntity, toEntity });
     }
   }
   return released;

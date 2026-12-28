@@ -4,12 +4,11 @@ import type { EntityState } from '../../entity/types';
 import type { AccountTxTarget } from '../../entity/tx/handlers/account/orderbook/queue';
 import { accountLendingRisk } from '../../account/validation/lending-risk';
 import { lendingCovenantHash, lendingMaximumAmount, renewDemandSavings } from '../../protocol/dispute/lending-covenant';
+import { compareStableText } from '../../protocol/serialization';
 import { demandSavingsClaim } from './state';
 import { lendingTermsKey } from './policy';
 
 const RENEW_BEFORE_MS = 24 * 60 * 60 * 1000;
-
-const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /** Derive both wakeup and admission from the same Account-owned claim. No
  * persisted rate queue/checkpoint, no history scan, and no renewal above risk.
@@ -62,7 +61,7 @@ export const demandSavingsRenewals = (
   // Sort deterministically by (triggerAt, positionId) before claiming the single
   // due slot per Account so live Map insertion order and sorted checkpoint restores
   // always emit the exact same lending_rate proposal.
-  candidates.sort((a, b) => (a.triggerAt - b.triggerAt) || compareText(a.positionId, b.positionId));
+  candidates.sort((a, b) => (a.triggerAt - b.triggerAt) || compareStableText(a.positionId, b.positionId));
   const work: Array<AccountTxTarget & { triggerAt: number }> = [];
   const accounts = new Set<string>();
   for (const { positionId: _positionId, ...item } of candidates) {

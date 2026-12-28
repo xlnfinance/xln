@@ -554,7 +554,7 @@ describe('multi-jurisdiction entity binding', () => {
           },
         },
       },
-    } as never);
+    } as never, { mutableFrameState: true });
 
     expect(readEntityFrameEventMessages(result.newState).some((message) => message.includes('ACCOUNT_INPUT_DOMAIN_MISMATCH'))).toBe(true);
     expect(result.newState.accounts.has(entityA.toLowerCase())).toBe(false);
@@ -594,7 +594,7 @@ describe('multi-jurisdiction entity binding', () => {
           },
         },
       },
-    } as never);
+    } as never, { mutableFrameState: true });
 
     expect(readEntityFrameEventMessages(result.newState).some((message) => message.includes('ACCOUNT_SYNC_REQUIRED'))).toBe(true);
     expect(result.newState.accounts.has(entityB.toLowerCase())).toBe(false);

@@ -1,4 +1,4 @@
-import { haltRuntimeFailure } from '../../../../../../protocol/errors/failure-taxonomy';
+import { halt } from '../../../../processing/failures';
 
 import {
   type BookOrderState,
@@ -11,12 +11,12 @@ import {
 } from '../../../../../../books/swap';
 import { createStructuredLogger, shortId, shortOrder } from '../../../../../../support/logger';
 import { swapKey, type SameJurisdictionWorkingOrderbookOffer } from '../../../../../../books/swap/swap-execution';
-import { createEmptyPairBook, deriveSameOrderbookMaterialization, evaluateSameOrderbookPriceBand } from '../helpers';
+import { createEmptyPairBook, deriveSameOrderbookMaterialization, evaluateSameOrderbookPriceBand, workingBook } from '../helpers';
 import { hasQueuedSwapResolveForEntityState } from '../queue';
 import {
   cancelSameOffer,
-  classifySameBookMaker,
   remainingSameAccountHeadroom,
+  sameMakerOptions,
   sweepSamePairOutOfBandOffers,
   type SameOrderbookPass,
 } from './pass';
@@ -66,7 +66,7 @@ export const materializeSameOffer = (
     return null;
   }
   const order = materialized.order;
-  const committedDimensions = pass.ext.pairDimensions.get(order.pairId);
+  const committedDimensions = pass.ext.pairDimensions.get(order.bookKey);
   if (committedDimensions && !equalSwapPairDimensions(committedDimensions, order)) {
     orderbookSameLog.debug('offer.reject_pair_decimals', {
       offer: shortOrder(offer.offerId, 8),
@@ -75,22 +75,7 @@ export const materializeSameOffer = (
     cancelSameOffer(pass, offer, 'pair-decimals-mismatch');
     return null;
   }
-  const candidate = {
-    offer,
-    accountId,
-    resting: Boolean(existing),
-    bookKey: order.pairId,
-    baseTokenDecimals: order.baseTokenDecimals,
-    quoteTokenDecimals: order.quoteTokenDecimals,
-    side: order.side,
-    priceTicks: order.priceTicks,
-    qtyLots: order.qtyLots,
-    makerId: order.makerId,
-    namespacedOrderId: order.namespacedOrderId,
-    pairPolicy: order.pairPolicy,
-    hasExplicitPairPolicy: order.hasExplicitPairPolicy,
-    bucketWidthTicks: order.bucketWidthTicks,
-  };
+  const candidate = { ...order, offer, resting: Boolean(existing) };
   if (existing) assertIdenticalRestingOrder(existing, candidate);
   return candidate;
 };
@@ -100,33 +85,19 @@ export const openSweptSameBook = (
   pass: SameOrderbookPass,
   offer: Pick<MaterializedSameOffer, 'bookKey' | 'bucketWidthTicks' | 'pairPolicy' | 'hasExplicitPairPolicy'>,
 ): Pick<PreparedSameOffer, 'book' | 'bestBid' | 'bestAsk'> => {
-  let book = pass.bookCache.get(offer.bookKey);
-  if (!book) {
-    const committed = pass.ext.books.get(offer.bookKey);
-    book = committed ? forkBookState(committed) : undefined;
-    if (book) pass.bookCache.set(offer.bookKey, book);
-  }
-  book = book ?? forkBookState(createEmptyPairBook(offer.bucketWidthTicks));
+  let book = workingBook(pass.bookCache, pass.ext, offer.bookKey);
+  if (book) pass.bookCache.set(offer.bookKey, book);
+  else book = forkBookState(createEmptyPairBook(offer.bucketWidthTicks));
   if (!pass.sweptPairs.has(offer.bookKey)) {
     pass.sweptPairs.add(offer.bookKey);
-    const { book: swept, removed } = sweepSamePairOutOfBandOffers(
-      pass,
-      offer.bookKey,
-      offer.pairPolicy,
-      offer.hasExplicitPairPolicy,
-      book,
-    );
-    if (removed > 0) {
+    const swept = sweepSamePairOutOfBandOffers(pass, offer, book);
+    if (swept) {
       book = swept;
       pass.bookCache.set(offer.bookKey, book);
       pass.bookUpdates.push({ pairId: offer.bookKey, book });
     }
   }
-  const makerOptions = {
-    suspendedOrderIds: pass.suspendedSameOrderIds,
-    makerDisposition: (order: Parameters<typeof classifySameBookMaker>[2]) =>
-      classifySameBookMaker(pass, offer.bookKey, order),
-  };
+  const makerOptions = sameMakerOptions(pass, offer.bookKey);
   return {
     book,
     bestBid: getBestBid(book, makerOptions),
@@ -137,9 +108,8 @@ export const openSweptSameBook = (
 export const prepareSameOffer = (pass: SameOrderbookPass, offer: SameOfferCandidate): PreparedSameOffer | null => {
   const opened = openSweptSameBook(pass, offer);
   // Sweeping an older out-of-band order of the same Account may have consumed its last headroom slot.
-  if (pass.hubState.accounts.has(offer.accountId) && remainingSameAccountHeadroom(pass, offer.accountId) <= 0) {
-    return null;
-  }
+  const { accountId } = offer.offer;
+  if (pass.hubState.accounts.has(accountId) && remainingSameAccountHeadroom(pass, accountId) <= 0) return null;
   const prepared = { ...offer, ...opened };
   // A sweep can retire this row. Never recreate it or change its FIFO position on an ACK.
   if (offer.resting) return opened.book.orders.has(offer.namespacedOrderId) ? prepared : null;
@@ -147,7 +117,7 @@ export const prepareSameOffer = (pass: SameOrderbookPass, offer: SameOfferCandid
   if (band.rejectReason) {
     orderbookSameLog.debug('offer.reject_price_band', {
       offer: shortOrder(offer.offer.offerId, 8),
-      account: shortId(offer.accountId, 8),
+      account: shortId(offer.offer.accountId, 8),
       reason: band.rejectReason,
       message: band.rejectMessage,
     });
@@ -157,15 +127,11 @@ export const prepareSameOffer = (pass: SameOrderbookPass, offer: SameOfferCandid
   if (band.warnMessage) {
     orderbookSameLog.debug('offer.price_band_warning', {
       offer: shortOrder(offer.offer.offerId, 8),
-      account: shortId(offer.accountId, 8),
+      account: shortId(offer.offer.accountId, 8),
       message: band.warnMessage,
     });
   }
-  pass.orderbookOfferMeta.set(offer.namespacedOrderId, {
-    ...offer.offer,
-    accountId: offer.accountId,
-    priceTicks: offer.priceTicks,
-  });
+  pass.orderbookOfferMeta.set(offer.namespacedOrderId, offer.offer);
   return prepared;
 };
 
@@ -178,20 +144,17 @@ const assertIdenticalRestingOrder = (existing: BookOrderState, prepared: Materia
   ) {
     orderbookSameLog.debug('order.cache_mismatch', {
       offer: shortOrder(prepared.offer.offerId, 8),
-      account: shortId(prepared.accountId, 8),
+      account: shortId(prepared.offer.accountId, 8),
       storedPrice: existing.priceTicks.toString(),
       canonicalPrice: prepared.priceTicks.toString(),
       storedQty: existing.qtyLots.toString(),
       canonicalQty: prepared.qtyLots.toString(),
     });
-    throw haltRuntimeFailure(
-      'ORDERBOOK_CACHE_MISMATCH',
-      `ORDERBOOK_CACHE_MISMATCH: pair=${prepared.bookKey} ` + `order=${prepared.namespacedOrderId}`,
-    );
+    throw halt('ORDERBOOK_CACHE_MISMATCH', ` pair=${prepared.bookKey} order=${prepared.namespacedOrderId}`);
   }
   orderbookSameLog.debug('order.resting', {
     offer: shortOrder(prepared.offer.offerId, 8),
-    account: shortId(prepared.accountId, 8),
+    account: shortId(prepared.offer.accountId, 8),
     price: prepared.priceTicks.toString(),
     qty: prepared.qtyLots.toString(),
   });

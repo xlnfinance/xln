@@ -146,10 +146,10 @@ const buildStand = async (chain: LocalChain, seed: string, release: () => void) 
   const keepState = (owner = hub, peer = person): JBatch['disputeStarts'][number] => {
     const { state } = recoveryReplica(owner);
     const own = account(owner, peer);
-    const proof = loadStartProof(state, state, own, peer.id, owner.env.state);
+    const proof = loadStartProof(state, own, peer.id, owner.env.state);
     if (!proof) throw new Error('EVIL_HUB_STATE_UNSIGNED');
     return {
-      counterentity: peer.id, nonce: resolveStoredDisputeStartNonce(own, proof.proofBodyHash).signedNonce,
+      counterentity: peer.id, nonce: resolveStoredDisputeStartNonce(own, proof.proofBodyHash),
       proposerIsLeft: proof.proposerIsLeft, proofbodyHash: proof.proofBodyHash, initialProofbody: proof.initialProofbody,
       watchSeed: String(proof.initialProofbody.watchSeed), sig: proof.counterpartyHanko,
       starterInitialArguments: '0x', starterCounterArguments: '0x', starterCounterProofbodyHash: ZeroHash,

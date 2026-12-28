@@ -5,21 +5,12 @@ import type { BookIntentSlotWriter } from '../../entity/books/book-intents';
 
 export const HTLC_SECRET_ACK_TIMEOUT_MS = 120_000;
 
-const assertCanonicalPaymentId = (lock: HtlcLock): void => {
-  if (lock.lockId.toLowerCase() !== lock.hashlock.toLowerCase()) {
-    throw new Error(`PAYBOOK_LOCK_ID_MUST_EQUAL_HASHLOCK:${lock.lockId}:${lock.hashlock}`);
-  }
-};
-
-const assertEndpoint = (
-  actual: string | undefined,
-  expected: string,
+const readPaybookEntry = (
+  state: EntityState,
   hashlock: string,
-): void => {
-  if (actual && actual.toLowerCase() !== expected.toLowerCase()) {
-    throw new Error(`PAYBOOK_ENTITY_CONFLICT:${hashlock}`);
-  }
-};
+  bookIntentSlot: BookIntentSlotWriter | undefined,
+): PaybookEntry | undefined =>
+  bookIntentSlot ? bookIntentSlot.getPaybookEntry(state, hashlock) : state.paybook.entries.get(hashlock);
 
 /** Refunding an inbound routed lock must not race a hidden downstream reveal. */
 export function inboundPaymentTimeoutError(
@@ -28,7 +19,7 @@ export function inboundPaymentTimeoutError(
   hashlock: string,
   bookIntentSlot?: BookIntentSlotWriter,
 ): string | undefined {
-  const route = bookIntentSlot ? bookIntentSlot.getPaybookEntry(state, hashlock) : state.paybook.entries.get(hashlock);
+  const route = readPaybookEntry(state, hashlock, bookIntentSlot);
   if (route?.inboundEntity?.toLowerCase() !== counterpartyId.toLowerCase()) return undefined;
   if (route.secret) return `HTLC_INBOUND_TIMEOUT_SECRET_KNOWN:${hashlock}`;
   const outbound = route.outboundEntity ? state.accounts.get(route.outboundEntity) : undefined;
@@ -60,7 +51,7 @@ export function paymentTimeoutHoldReason(
   hashlock: string,
   bookIntentSlot?: BookIntentSlotWriter,
 ): string | undefined {
-  const route = bookIntentSlot ? bookIntentSlot.getPaybookEntry(state, hashlock) : state.paybook.entries.get(hashlock);
+  const route = readPaybookEntry(state, hashlock, bookIntentSlot);
   return route?.outboundEntity?.toLowerCase() === counterpartyId.toLowerCase()
     ? `HTLC_SENT_TIMEOUT_AWAITING_PEER_CANCEL:${hashlock}`
     : inboundPaymentTimeoutError(state, counterpartyId, hashlock, bookIntentSlot);
@@ -73,10 +64,12 @@ export function persistVerifiedPaymentSecret(
   secret: string,
   bookIntentSlot: BookIntentSlotWriter,
 ): PaybookEntry {
-  assertCanonicalPaymentId(lock);
+  if (lock.lockId.toLowerCase() !== lock.hashlock.toLowerCase()) {
+    throw new Error(`PAYBOOK_LOCK_ID_MUST_EQUAL_HASHLOCK:${lock.lockId}:${lock.hashlock}`);
+  }
   secret = secret.toLowerCase();
   const existing = bookIntentSlot.getPaybookEntry(state, lock.hashlock);
-  const entry = existing
+  const entry: PaybookEntry | undefined = existing
     ? bookIntentSlot.getPaybookEntryForWrite(state, lock.hashlock)
     : {
         hashlock: lock.hashlock,
@@ -85,7 +78,7 @@ export function persistVerifiedPaymentSecret(
         createdTimestamp: state.timestamp,
       };
   if (!entry) throw new Error(`PAYBOOK_ENTRY_WRITE_MISSING:${lock.hashlock}`);
-  if (entry.secret && entry.secret.toLowerCase() !== secret.toLowerCase()) {
+  if (entry.secret && entry.secret.toLowerCase() !== secret) {
     throw new Error(`PAYBOOK_SECRET_CONFLICT:${lock.hashlock}`);
   }
   if (entry.tokenId !== undefined && entry.tokenId !== lock.tokenId) {
@@ -102,14 +95,13 @@ export function persistVerifiedPaymentSecret(
   if (!localSentLock && entry.amount !== undefined && entry.amount !== lock.amount) {
     throw new Error(`PAYBOOK_AMOUNT_CONFLICT:${lock.hashlock}`);
   }
-  assertEndpoint(
-    localSentLock ? entry.outboundEntity : entry.inboundEntity,
-    counterpartyId,
-    lock.hashlock,
-  );
-  Object.assign(entry, localSentLock
-    ? { secret, outboundEntity: counterpartyId }
-    : { secret, inboundEntity: counterpartyId });
+  const endpoint = localSentLock ? 'outboundEntity' : 'inboundEntity';
+  const known = entry[endpoint];
+  if (known && known.toLowerCase() !== counterpartyId.toLowerCase()) {
+    throw new Error(`PAYBOOK_ENTITY_CONFLICT:${lock.hashlock}`);
+  }
+  entry.secret = secret;
+  entry[endpoint] = counterpartyId;
   if (!existing) bookIntentSlot.putPaybookEntry(state, lock.hashlock, entry);
   return entry;
 }
@@ -132,8 +124,6 @@ export function programPaymentTermination(
   hashlock: string,
   bookIntentSlot: BookIntentSlotWriter,
 ): void {
-  const entry = bookIntentSlot.getPaybookEntry(state, hashlock);
-  if (!entry) return;
   bookIntentSlot.deletePaybookEntry(state, hashlock);
 }
 
@@ -142,8 +132,7 @@ export function terminatePayment(
   state: EntityState,
   hashlock: string,
 ): void {
-  if (!state.paybook.entries.has(hashlock)) return;
-  state.paybook.entries.delete(hashlock);
+  if (state.paybook.entries.has(hashlock)) state.paybook.entries.delete(hashlock);
 }
 
 export const htlcFailedEvent = (

@@ -1,4 +1,4 @@
-import { asTokenId } from '../../protocol/units';
+import { asTokenId, type TokenId } from '../../protocol/units';
 import { getDefaultRebalancePolicy } from '../../account/config/defaults';
 import { hasTokenUsdRate, requireCatalogAnchor } from '../../jurisdiction/machine/config/usd-reference-rate';
 import type { EntityTokenUsdAnchors } from '../../jurisdiction/machine/jurisdiction-runtime';
@@ -6,7 +6,7 @@ import { openAccountProposal } from '../../account/consensus/dispute/policy';
 import { hasQueuedWork } from '../../account/consensus/held-forward';
 import { hasPendingSettlementTransition } from '../../account/tx/handlers/settlement/transition';
 import { deriveDelta } from '../../account/utils';
-import type { AccountReplica } from '../../types/account';
+import type { AccountReplica, DerivedDelta, SettlementWorkspace } from '../../types/account';
 import { isLeftEntity } from '../id';
 
 export const ACCOUNT_WORK_QUEUED = 1 as const;
@@ -23,6 +23,42 @@ export type AccountWorkMask = number & { readonly __brand: 'AccountWorkMask' };
 const catalogSlotAnchor: EntityTokenUsdAnchors = tokenId =>
   hasTokenUsdRate(tokenId) ? requireCatalogAnchor(tokenId) : { kind: 'unanchored', tokenId };
 
+/** The settlement that waits only for this side to put it on chain, and that only withdraws collateral. */
+export const isExecutableWithdrawal = (workspace: SettlementWorkspace, ownerIsLeft: boolean): boolean =>
+  workspace.status === 'ready_to_submit' &&
+  workspace.lastModifiedByLeft === ownerIsLeft &&
+  workspace.executorIsLeft === ownerIsLeft &&
+  workspace.ops.length > 0 &&
+  workspace.ops.every(op => op.type === 'c2r') &&
+  Boolean(ownerIsLeft ? workspace.rightHanko : workspace.leftHanko);
+
+type ExcessCollateral = Readonly<{ tokenId: TokenId; free: bigint; softLimit: bigint; derived: DerivedDelta }>;
+
+/** Own collateral that no hold needs, per token, where it exceeds the soft limit of that token. */
+export const excessCollateral = (
+  account: AccountReplica,
+  ownerIsLeft: boolean,
+  anchorOf: EntityTokenUsdAnchors,
+): ExcessCollateral[] => {
+  const excess: ExcessCollateral[] = [];
+  for (const [rawTokenId, delta] of account.state.deltas) {
+    const tokenId = asTokenId(rawTokenId);
+    if ((account.state.requestedRebalance.get(tokenId) ?? 0n) > 0n) continue;
+    const derived = deriveDelta(delta, ownerIsLeft);
+    const free = derived.outCollateral - derived.outTotalHold;
+    // Most Account rows have no withdrawable collateral. Avoid both registry
+    // lookup and policy construction for that overwhelmingly common hot path.
+    if (free <= 0n) continue;
+    // INVARIANT: the soft limit is a USD amount, so only an anchored token can
+    // exceed it. Collateral of an unanchored token stays where it was put.
+    const anchor = anchorOf(tokenId);
+    if (anchor.kind !== 'anchored') continue;
+    const softLimit = getDefaultRebalancePolicy(anchor).r2cRequestSoftLimit;
+    if (free > softLimit) excess.push({ tokenId, free, softLimit, derived });
+  }
+  return excess;
+};
+
 const hasWithdrawalWork = (
   ownerEntityId: string,
   counterpartyId: string,
@@ -31,29 +67,9 @@ const hasWithdrawalWork = (
   if (account.pendingFrame || hasPendingSettlementTransition(account)) return false;
   const workspace = account.state.settlementWorkspace;
   const ownerIsLeft = isLeftEntity(ownerEntityId, counterpartyId);
-  if (workspace) {
-    return workspace.status === 'ready_to_submit' &&
-      workspace.lastModifiedByLeft === ownerIsLeft &&
-      workspace.executorIsLeft === ownerIsLeft &&
-      workspace.ops.length > 0 &&
-      workspace.ops.every(op => op.type === 'c2r') &&
-      Boolean(ownerIsLeft ? workspace.rightHanko : workspace.leftHanko);
-  }
-  for (const [rawTokenId, delta] of account.state.deltas) {
-    const tokenId = asTokenId(rawTokenId);
-    if ((account.state.requestedRebalance.get(tokenId) ?? 0n) > 0n) continue;
-    const derived = deriveDelta(delta, ownerIsLeft);
-    const availableCollateral = derived.outCollateral - derived.outTotalHold;
-    // Most Account rows have no withdrawable collateral. Avoid both registry
-    // lookup and policy construction for that overwhelmingly common hot path.
-    if (availableCollateral <= 0n) continue;
-    // INVARIANT: only an anchored token has a USD soft limit to exceed. The
-    // hub never withdraws collateral of an unanchored token on its own.
-    const anchor = catalogSlotAnchor(tokenId);
-    if (anchor.kind !== 'anchored') continue;
-    if (availableCollateral > getDefaultRebalancePolicy(anchor).r2cRequestSoftLimit) return true;
-  }
-  return false;
+  return workspace
+    ? isExecutableWithdrawal(workspace, ownerIsLeft)
+    : excessCollateral(account, ownerIsLeft, catalogSlotAnchor).length > 0;
 };
 
 /**

@@ -2,7 +2,6 @@ import { decodeAccountInput } from '../../account/validation/input-validation';
 import type { EntityTx } from '../../types/entity-tx';
 import { assertEntityProposalAction } from '../auth/authorization';
 import { getRuntimeOutputEnvelopeError } from '../consensus/output/envelope';
-import { validateConsensusConfig } from '../consensus/config-validation';
 import { normalizeSignedEntityCommand } from '../command/command-codec';
 import type { ProposalAction } from '../types';
 import { requireKnownEntityTxType } from '../tx/processing/catalog';
@@ -15,29 +14,36 @@ import {
   requireString,
   validateStorageSafeValue,
 } from '../../protocol/boundary-validation';
-import {
-  isSimpleEntityTxType,
-  validateSimpleEntityTxData,
-} from './simple';
-import { validateCrossJurisdictionRouteEntityTx } from './cross-j-route';
 import { assertCrossJurisdictionSwapRoute } from '../../extensions/cross-j/route-shape';
+import { ENTITY_TX_CROSS_J_SCHEMAS } from './cross-j-schemas';
+import { validateEntityTxDataFields } from './fields';
+import { ENTITY_TX_OPERATION_SCHEMAS } from './operation-schemas';
+import { ENTITY_TX_PAYMENT_SCHEMAS } from './payment-schemas';
 
 const ENTITY_TX_NESTING_LIMIT = 16;
+
+type DataRecord = Record<string, unknown>;
+type DataValidator = (data: DataRecord, code: string, depth: number) => void;
+
+const requireFields = (
+  data: DataRecord,
+  required: readonly string[],
+  code: string,
+  optional: readonly string[] = [],
+): void => requireExactBoundaryKeys(data, required, optional, `${code}_FIELDS`);
 
 const validateNestedTxs = (value: unknown, code: string, depth: number): void => {
   if (depth > ENTITY_TX_NESTING_LIMIT) throw new Error(`${code}_NESTING_LIMIT`);
   requireArray(value, code).forEach((tx, index) =>
-    validateEntityTxRecord(tx, `${code}_${index}`, depth));
+    assertEntityTxRecord(tx, `${code}_${index}`, depth));
 };
 
-const validateEntityCommand = (value: unknown, code: string, depth: number): void => {
-  const command = normalizeSignedEntityCommand(value);
-  validateNestedTxs(command.txs, `${code}_TXS`, depth + 1);
+const validateEntityCommand: DataValidator = (data, code, depth) => {
+  validateNestedTxs(normalizeSignedEntityCommand(data).txs, `${code}_TXS`, depth + 1);
 };
 
-const validateProposal = (value: unknown, code: string, depth: number): void => {
-  const data = requireBoundaryRecord(value, code);
-  requireExactBoundaryKeys(data, ['action', 'proposer'], [], `${code}_FIELDS`);
+const validateProposal: DataValidator = (data, code, depth) => {
+  requireFields(data, ['action', 'proposer'], code);
   requireString(data['proposer'], `${code}_PROPOSER`);
   const action: ProposalAction = assertEntityProposalAction(data['action']);
   if (action.type === 'entity_transaction') {
@@ -45,14 +51,8 @@ const validateProposal = (value: unknown, code: string, depth: number): void => 
   }
 };
 
-const validateRuntimeOutput = (value: unknown, code: string, depth: number): void => {
-  const data = requireBoundaryRecord(value, code);
-  requireExactBoundaryKeys(
-    data,
-    ['protocol', 'sourceEntityId', 'sourceSignerId', 'targetEntityId', 'entityTxs'],
-    [],
-    `${code}_FIELDS`,
-  );
+const validateRuntimeOutput: DataValidator = (data, code, depth) => {
+  requireFields(data, ['protocol', 'sourceEntityId', 'sourceSignerId', 'targetEntityId', 'entityTxs'], code);
   if (data['protocol'] !== 'cross-j') throw new Error(`${code}_PROTOCOL`);
   requireString(data['sourceEntityId'], `${code}_SOURCE`);
   requireString(data['sourceSignerId'], `${code}_SOURCE_SIGNER`);
@@ -62,15 +62,14 @@ const validateRuntimeOutput = (value: unknown, code: string, depth: number): voi
   if (envelopeError) throw new Error(`${code}_${envelopeError}`);
 };
 
-const validateScheduledWake = (value: unknown, code: string): void => {
-  const data = requireBoundaryRecord(value, code);
-  requireExactBoundaryKeys(data, ['version', 'proposerSignerId', 'dueAt', 'jobs'], [], `${code}_FIELDS`);
+const validateScheduledWake: DataValidator = (data, code) => {
+  requireFields(data, ['version', 'proposerSignerId', 'dueAt', 'jobs'], code);
   if (data['version'] !== 1) throw new Error(`${code}_VERSION`);
   requireString(data['proposerSignerId'], `${code}_PROPOSER`);
   requireBoundaryInteger(data['dueAt'], `${code}_DUE_AT`);
   requireArray(data['jobs'], `${code}_JOBS`).forEach((raw, index) => {
     const job = requireBoundaryRecord(raw, `${code}_JOB_${index}`);
-    requireExactBoundaryKeys(job, ['kind', 'id', 'dueAt'], [], `${code}_JOB_${index}_FIELDS`);
+    requireFields(job, ['kind', 'id', 'dueAt'], `${code}_JOB_${index}`);
     if (job['kind'] !== 'hook' && job['kind'] !== 'task') {
       throw new Error(`${code}_JOB_${index}_KIND`);
     }
@@ -79,9 +78,8 @@ const validateScheduledWake = (value: unknown, code: string): void => {
   });
 };
 
-const validateProposeAccountsNow = (value: unknown, code: string): void => {
-  const data = requireBoundaryRecord(value, code);
-  requireExactBoundaryKeys(data, ['version', 'proposerSignerId', 'counterparties'], [], `${code}_FIELDS`);
+const validateProposeAccountsNow: DataValidator = (data, code) => {
+  requireFields(data, ['version', 'proposerSignerId', 'counterparties'], code);
   if (data['version'] !== 1) throw new Error(`${code}_VERSION`);
   requireString(data['proposerSignerId'], `${code}_PROPOSER`);
   requireArray(data['counterparties'], `${code}_COUNTERPARTIES`).forEach((raw, index) => {
@@ -89,17 +87,10 @@ const validateProposeAccountsNow = (value: unknown, code: string): void => {
   });
 };
 
-const validateProposedBoard = (value: unknown, code: string): void => {
-  const board = requireBoundaryRecord(value, code);
-  requireExactBoundaryKeys(board, ['threshold', 'validators', 'shares'], [], `${code}_FIELDS`);
-  validateConsensusConfig({ mode: 'proposer-based', ...board }, code);
-};
-
 const HTLC_PAYMENT_FIELDS = ['amount', 'deliveryMode', 'maxSenderDebit', 'route', 'targetEntityId', 'tokenId'] as const;
 
-const validatePreparedHtlcPayment = (value: unknown, code: string): void => {
-  const data = requireBoundaryRecord(value, code);
-  requireExactBoundaryKeys(data, HTLC_PAYMENT_FIELDS, ['description', 'hashlock', 'startedAtMs'], `${code}_FIELDS`);
+const validatePreparedHtlcPayment: DataValidator = (data, code) => {
+  requireFields(data, HTLC_PAYMENT_FIELDS, code, ['description', 'hashlock', 'startedAtMs']);
   requireBigInt(data['maxSenderDebit'], `${code}_MAX_SENDER_DEBIT`, 1n);
   requireBigInt(data['amount'], `${code}_AMOUNT`, 1n);
   requireBoundaryInteger(data['tokenId'], `${code}_TOKEN_ID`);
@@ -112,44 +103,32 @@ const validatePreparedHtlcPayment = (value: unknown, code: string): void => {
   if (data['startedAtMs'] !== undefined) requireBoundaryInteger(data['startedAtMs'], `${code}_STARTED_AT`);
 };
 
-const validateSimpleIdentityTx = (type: string, value: unknown, code: string): boolean => {
-  const data = requireBoundaryRecord(value, code);
-  if (type === 'chat') {
-    requireExactBoundaryKeys(data, ['from', 'message'], [], `${code}_FIELDS`);
-    requireString(data['from'], `${code}_FROM`);
-    if (typeof data['message'] !== 'string') throw new Error(`${code}_MESSAGE`);
-    return true;
-  }
-  if (type === 'vote') {
-    requireExactBoundaryKeys(data, ['proposalId', 'voter', 'choice'], ['comment'], `${code}_FIELDS`);
-    requireString(data['proposalId'], `${code}_PROPOSAL`);
-    requireString(data['voter'], `${code}_VOTER`);
-    if (data['choice'] !== 'yes' && data['choice'] !== 'no' && data['choice'] !== 'abstain') {
-      throw new Error(`${code}_CHOICE`);
-    }
-    if (data['comment'] !== undefined && (typeof data['comment'] !== 'string' || data['comment'].length > 280)) {
-      throw new Error(`${code}_COMMENT`);
-    }
-    return true;
-  }
-  return false;
+const validateChat: DataValidator = (data, code) => {
+  requireFields(data, ['from', 'message'], code);
+  requireString(data['from'], `${code}_FROM`);
+  if (typeof data['message'] !== 'string') throw new Error(`${code}_MESSAGE`);
 };
 
-const validateCrossJMaterialization = (value: unknown, code: string): void => {
-  const data = requireBoundaryRecord(value, code);
-  requireExactBoundaryKeys(data, ['proposerSignerId', 'route'], [], `${code}_FIELDS`);
+const validateVote: DataValidator = (data, code) => {
+  requireFields(data, ['proposalId', 'voter', 'choice'], code, ['comment']);
+  requireString(data['proposalId'], `${code}_PROPOSAL`);
+  requireString(data['voter'], `${code}_VOTER`);
+  if (data['choice'] !== 'yes' && data['choice'] !== 'no' && data['choice'] !== 'abstain') {
+    throw new Error(`${code}_CHOICE`);
+  }
+  if (data['comment'] !== undefined && (typeof data['comment'] !== 'string' || data['comment'].length > 280)) {
+    throw new Error(`${code}_COMMENT`);
+  }
+};
+
+const validateCrossJMaterialization: DataValidator = (data, code) => {
+  requireFields(data, ['proposerSignerId', 'route'], code);
   requireString(data['proposerSignerId'], `${code}_PROPOSER_SIGNER`);
   assertCrossJurisdictionSwapRoute(data['route'], `${code}_ROUTE`);
 };
 
-const validateCrossJClearMaterialization = (value: unknown, code: string): void => {
-  const data = requireBoundaryRecord(value, code);
-  requireExactBoundaryKeys(
-    data,
-    ['proposerSignerId', 'orderId', 'binary'],
-    [],
-    `${code}_FIELDS`,
-  );
+const validateCrossJClearMaterialization: DataValidator = (data, code) => {
+  requireFields(data, ['proposerSignerId', 'orderId', 'binary'], code);
   requireString(data['proposerSignerId'], `${code}_PROPOSER_SIGNER`);
   requireString(data['orderId'], `${code}_ORDER_ID`);
   requireString(data['binary'], `${code}_BINARY`);
@@ -162,30 +141,24 @@ const J_ANCHOR_BOARD_RECORD_KEYS = [
   'source',
 ] as const;
 
-const validateJAnchor = (value: unknown, code: string): void => {
-  const data = requireBoundaryRecord(value, code);
-  requireExactBoundaryKeys(data, [
+const validateJAnchor: DataValidator = (data, code) => {
+  requireFields(data, [
     'from', 'jurisdictionRef', 'baseHeight', 'anchorHeight', 'anchorBlockHash', 'stateRoot',
     'provenValuesRoot', 'signature', 'values',
-  ], [], `${code}_FIELDS`);
+  ], code);
   for (const field of ['from', 'jurisdictionRef', 'anchorBlockHash', 'stateRoot', 'provenValuesRoot', 'signature']) {
     requireString(data[field], `${code}_${field.toUpperCase()}`);
   }
   requireBoundaryInteger(data['baseHeight'], `${code}_BASE_HEIGHT`);
   requireBoundaryInteger(data['anchorHeight'], `${code}_ANCHOR_HEIGHT`);
   const values = requireBoundaryRecord(data['values'], `${code}_VALUES`);
-  requireExactBoundaryKeys(
-    values,
-    ['tokenCount', 'boardRecords', 'reserves', 'batchNonce', 'actionNonce'],
-    [],
-    `${code}_VALUES_FIELDS`,
-  );
+  requireFields(values, ['tokenCount', 'boardRecords', 'reserves', 'batchNonce', 'actionNonce'], `${code}_VALUES`);
   requireBigInt(values['tokenCount'], `${code}_TOKEN_COUNT`, 0n);
   requireBigInt(values['batchNonce'], `${code}_BATCH_NONCE`, 0n);
   if (values['actionNonce'] !== null) requireBigInt(values['actionNonce'], `${code}_ACTION_NONCE`, 0n);
   requireArray(values['boardRecords'], `${code}_BOARD_RECORDS`).forEach((entry, index) => {
     const record = requireBoundaryRecord(entry, `${code}_BOARD_RECORD_${index}`);
-    requireExactBoundaryKeys(record, J_ANCHOR_BOARD_RECORD_KEYS, [], `${code}_BOARD_RECORD_${index}_FIELDS`);
+    requireFields(record, J_ANCHOR_BOARD_RECORD_KEYS, `${code}_BOARD_RECORD_${index}`);
     for (const field of ['stackKey', 'entityId', 'boardHash', 'previousBoardHash', 'previousBoardHash2', 'source']) {
       requireString(record[field], `${code}_BOARD_RECORD_${index}_${field.toUpperCase()}`);
     }
@@ -201,52 +174,52 @@ const validateJAnchor = (value: unknown, code: string): void => {
   }
 };
 
-function assertEntityTxRecord(
-  value: unknown,
-  code: string,
-  depth: number,
-): asserts value is EntityTx {
+const ENTITY_TX_SCHEMAS = {
+  ...ENTITY_TX_PAYMENT_SCHEMAS,
+  ...ENTITY_TX_CROSS_J_SCHEMAS,
+  ...ENTITY_TX_OPERATION_SCHEMAS,
+};
+type SchemaTxType = keyof typeof ENTITY_TX_SCHEMAS;
+
+/** What a table of fields cannot say: nested transactions, nested records and codes of their own. */
+const SPECIAL_VALIDATORS: Readonly<Record<Exclude<EntityTx['type'], SchemaTxType>, DataValidator>> = {
+  accountInput: (data, code) => void decodeAccountInput(data, code),
+  chat: validateChat,
+  entityCommand: validateEntityCommand,
+  htlcPayment: validatePreparedHtlcPayment,
+  j_anchor: validateJAnchor,
+  materializeCrossJurisdictionClear: validateCrossJClearMaterialization,
+  materializeCrossJurisdictionSwap: validateCrossJMaterialization,
+  propose: validateProposal,
+  proposeAccountsNow: validateProposeAccountsNow,
+  runtimeOutput: validateRuntimeOutput,
+  scheduledWake: validateScheduledWake,
+  vote: validateVote,
+};
+
+const hasSchema = (type: EntityTx['type']): type is SchemaTxType => Object.hasOwn(ENTITY_TX_SCHEMAS, type);
+
+function assertEntityTxRecord(value: unknown, code: string, depth: number): asserts value is EntityTx {
   if (depth > ENTITY_TX_NESTING_LIMIT) throw new Error(`${code}_NESTING_LIMIT`);
   const tx = requireBoundaryRecord(value, code);
-  requireExactBoundaryKeys(tx, ['type', 'data'], [], `${code}_FIELDS`);
+  requireFields(tx, ['type', 'data'], code);
   const type = requireKnownEntityTxType(tx, code);
-  requireBoundaryRecord(tx['data'], `${code}_DATA`);
-  if (type === 'entityCommand') validateEntityCommand(tx['data'], `${code}_DATA`, depth);
-  else if (type === 'j_anchor') validateJAnchor(tx['data'], `${code}_DATA`);
-  else if (type === 'propose') validateProposal(tx['data'], `${code}_DATA`, depth);
-  else if (type === 'runtimeOutput') validateRuntimeOutput(tx['data'], `${code}_DATA`, depth);
-  else if (type === 'scheduledWake') validateScheduledWake(tx['data'], `${code}_DATA`);
-  else if (type === 'proposeAccountsNow') validateProposeAccountsNow(tx['data'], `${code}_DATA`);
-  else if (type === 'htlcPayment') validatePreparedHtlcPayment(tx['data'], `${code}_DATA`);
-  else if (type === 'accountInput') decodeAccountInput(tx['data'], `${code}_DATA`);
-  else if (type === 'materializeCrossJurisdictionClear') validateCrossJClearMaterialization(tx['data'], `${code}_DATA`);
-  else if (type === 'materializeCrossJurisdictionSwap') validateCrossJMaterialization(tx['data'], `${code}_DATA`);
-  else if (type === 'chat' || type === 'vote') validateSimpleIdentityTx(type, tx['data'], `${code}_DATA`);
-  else if (isSimpleEntityTxType(type)) {
-    validateSimpleEntityTxData(type, tx['data'], `${code}_DATA`);
-    if (type === 'entityRegistryProposeControlBoard') {
-      validateProposedBoard((tx['data'] as Record<string, unknown>)['board'], `${code}_DATA_BOARD`);
-    }
-    validateCrossJurisdictionRouteEntityTx(type, tx['data'], `${code}_DATA`);
-  }
-  else {
-    const unhandledType: never = type;
-    throw new Error(`${code}_TYPE_UNHANDLED:${String(unhandledType)}`);
-  }
+  const dataCode = `${code}_DATA`;
+  const data = requireBoundaryRecord(tx['data'], dataCode);
+  if (hasSchema(type)) validateEntityTxDataFields(data, ENTITY_TX_SCHEMAS[type], dataCode);
+  else SPECIAL_VALIDATORS[type](data, dataCode, depth);
 }
-
-const validateEntityTxRecord = (value: unknown, code: string, depth: number): EntityTx => {
-  assertEntityTxRecord(value, code, depth);
-  return value;
-};
 
 export const validateEntityTx = (value: unknown, code: string): EntityTx => {
   validateStorageSafeValue(value, code);
-  return validateEntityTxRecord(value, code, 0);
+  assertEntityTxRecord(value, code, 0);
+  return value;
 };
 
 export const validateEntityTxs = (value: unknown, code: string): EntityTx[] => {
   validateStorageSafeValue(value, code);
-  return requireArray(value, code).map((tx, index) =>
-    validateEntityTxRecord(tx, `${code}_${index}`, 0));
+  return requireArray(value, code).map((tx, index) => {
+    assertEntityTxRecord(tx, `${code}_${index}`, 0);
+    return tx;
+  });
 };

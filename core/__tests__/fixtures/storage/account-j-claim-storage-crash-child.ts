@@ -127,7 +127,7 @@ await processRuntime(env, []);
 
 const replica = Array.from(env.state.eReplicas.values()).find((candidate) => candidate.entityId === entityId);
 if (!replica) throw new Error('ACCOUNT_J_CRASH_REPLICA_MISSING');
-const opened = await handleOpenAccountEntityTx(replica.state, {
+const opened = await handleOpenAccountEntityTx(createEntityFrameCandidateState(replica.state), {
   type: 'openAccount',
   data: {
     targetEntityId: counterpartyId,
@@ -135,13 +135,13 @@ const opened = await handleOpenAccountEntityTx(replica.state, {
     disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
     watchSeed: `0x${'33'.repeat(32)}`,
   },
-}, createAccountConsensusContext(env));
+}, {} as never, { candidateEffects: [], accountConsensusContext: createAccountConsensusContext(env) });
 replica.state = commitEntityFrameCandidateState(opened.newState);
 const counterpartyReplica = Array.from(env.state.eReplicas.values()).find((candidate) => (
   candidate.entityId === counterpartyId
 ));
 if (!counterpartyReplica) throw new Error('ACCOUNT_J_CRASH_COUNTERPARTY_REPLICA_MISSING');
-const counterpartyOpened = await handleOpenAccountEntityTx(counterpartyReplica.state, {
+const counterpartyOpened = await handleOpenAccountEntityTx(createEntityFrameCandidateState(counterpartyReplica.state), {
   type: 'openAccount',
   data: {
     targetEntityId: entityId,
@@ -149,7 +149,7 @@ const counterpartyOpened = await handleOpenAccountEntityTx(counterpartyReplica.s
     disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
     watchSeed: `0x${'33'.repeat(32)}`,
   },
-}, createAccountConsensusContext(env));
+}, {} as never, { candidateEffects: [], accountConsensusContext: createAccountConsensusContext(env) });
 counterpartyReplica.state = commitEntityFrameCandidateState(counterpartyOpened.newState);
 env.runtimeConfig = { ...env.runtimeConfig, storage: { enabled: true, ...storageConfig } };
 

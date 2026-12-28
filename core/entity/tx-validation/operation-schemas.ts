@@ -1,3 +1,8 @@
+import { decodeLendingBankTerms } from '../../books/lend/policy';
+import { requireRefusalReason } from '../../books/lend/requests';
+import { requireBigInt, requireBoundaryInteger, requireBoundaryRecord, requireExactBoundaryKeys } from '../../protocol/boundary-validation';
+import type { EntityTx } from '../../types/entity-tx';
+import { validateConsensusConfig } from '../consensus/config-validation';
 import type { EntityTxDataSchema } from './fields';
 
 export const ENTITY_TX_OPERATION_SCHEMAS = {
@@ -50,6 +55,11 @@ export const ENTITY_TX_OPERATION_SCHEMAS = {
   entityRegistryProposeControlBoard: {
     required: { targetEntityId: 'string', board: 'record', actionNonce: 'bigint' },
     optional: { supporterVotes: 'array', authority: 'string' },
+    refine: (data, code) => {
+      const board = requireBoundaryRecord(data['board'], `${code}_BOARD`);
+      requireExactBoundaryKeys(board, ['threshold', 'validators', 'shares'], [], `${code}_BOARD_FIELDS`);
+      validateConsensusConfig({ mode: 'proposer-based', ...board }, `${code}_BOARD`);
+    },
   },
   entityRegistryActivateBoard: { required: { targetEntityId: 'string' } },
   setObservers: { required: { observers: 'observers' } },
@@ -77,6 +87,7 @@ export const ENTITY_TX_OPERATION_SCHEMAS = {
       savingsInterestBps: 'integer', loanInterestBps: 'integer', loanLateMs: 'integer', expiresAt: 'integer',
     },
     literals: { termId: ['1h', '1d', '1m', 'demand'] },
+    refine: data => void decodeLendingBankTerms(data),
   },
   lendingApprove: {
     required: {
@@ -84,8 +95,16 @@ export const ENTITY_TX_OPERATION_SCHEMAS = {
     },
     optional: { expectedJNonce: 'integer' },
     literals: { termId: ['1h', '1d', '1m'] },
+    refine: data => {
+      requireBigInt(data['maxPrincipal'], 'LENDING_FACILITY_AMOUNT_INVALID', 0n);
+      if (!/^0x[0-9a-f]{64}$/.test(String(data['borrowerEntityId']))) throw new Error('LENDING_FACILITY_BORROWER_INVALID');
+      requireBoundaryInteger(data['tokenId'], 'LENDING_POLICY_TOKEN_INVALID', 1);
+    },
   },
-  lendingRefuse: { required: { borrowerEntityId: 'string', requestId: 'string', reason: 'string' } },
+  lendingRefuse: {
+    required: { borrowerEntityId: 'string', requestId: 'string', reason: 'string' },
+    refine: data => void requireRefusalReason(data['reason']),
+  },
   lendingBorrow: {
     required: {
       requestId: 'string', hubEntityId: 'string', tokenId: 'tokenId',
@@ -164,4 +183,4 @@ export const ENTITY_TX_OPERATION_SCHEMAS = {
     required: { counterpartyEntityId: 'entityId' },
     optional: { reason: 'string' },
   },
-} as const satisfies Readonly<Record<string, EntityTxDataSchema>>;
+} as const satisfies Partial<Record<EntityTx['type'], EntityTxDataSchema>>;

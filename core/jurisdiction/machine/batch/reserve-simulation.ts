@@ -31,7 +31,7 @@ export interface DraftBatchReserveIssue {
   unrepaidDeficit: bigint;
 }
 
-export type LockedOwnControlConfig = Readonly<{
+type LockedOwnControlConfig = Readonly<{
   tokenIds: ReadonlySet<number>;
   treasuryEntityId: string;
 }>;

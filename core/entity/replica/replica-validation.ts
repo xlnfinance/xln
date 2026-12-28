@@ -7,6 +7,7 @@ import {
   validateString,
 } from '../../protocol/boundary/validation-primitives';
 import { requireBoundaryInteger, requireExactBoundaryKeys } from '../../protocol/boundary-validation';
+import { validateCounter } from '../integer-validation';
 import type { EntityReplica } from '../types';
 import {
   validateEntityLeaderCertificate,
@@ -30,10 +31,10 @@ import { validateEntityState } from '../state/state-validation';
 
 const assertExactFields = (
   value: Record<string, unknown>,
-  allowed: ReadonlySet<string>,
+  allowed: readonly string[],
   context: string,
 ): void => {
-  const unexpected = Object.keys(value).filter((field) => !allowed.has(field));
+  const unexpected = Object.keys(value).filter((field) => !allowed.includes(field));
   if (unexpected.length > 0) {
     throw new FinancialDataCorruptionError(
       `${context} contains unexpected fields: ${unexpected.sort().join(',')}`,
@@ -49,15 +50,8 @@ const validateEntityCandidate = (
   if (value === undefined) return;
   const candidate = validateObject(value, `${context}.candidate`);
   validateString(candidate['frameHash'], `${context}.candidate.frameHash`);
-  const height = validateNumber(
-    candidate['height'],
-    `${context}.candidate.height`,
-  );
-  if (!Number.isSafeInteger(height) || height <= 0) {
-    throw new FinancialDataCorruptionError(
-      `${context}.candidate.height must be a positive safe integer`,
-    );
-  }
+  const heightField = `${context}.candidate.height`;
+  const height = validateCounter(candidate['height'], heightField, 1, `${heightField} must be a positive safe integer`);
   const state = validateEntityState(
     candidate['state'],
     `${context}.candidate.state`,
@@ -82,14 +76,14 @@ const validateEntityCandidate = (
     if (family === 'account') {
       assertExactFields(
         change,
-        new Set(['family', 'entityId', 'counterpartyId']),
+        ['family', 'entityId', 'counterpartyId'],
         item,
       );
       validateString(change['counterpartyId'], `${item}.counterpartyId`);
     } else if (family === 'book') {
       assertExactFields(
         change,
-        new Set(['family', 'entityId', 'pairId', 'deleted']),
+        ['family', 'entityId', 'pairId', 'deleted'],
         item,
       );
       validateString(change['pairId'], `${item}.pairId`);
@@ -97,7 +91,7 @@ const validateEntityCandidate = (
         throw new FinancialDataCorruptionError(`${item}.deleted must be boolean`);
       }
     } else if (family === 'entity') {
-      assertExactFields(change, new Set(['family', 'entityId']), item);
+      assertExactFields(change, ['family', 'entityId'], item);
     } else {
       throw new FinancialDataCorruptionError(`${item}.family is invalid`);
     }
@@ -123,25 +117,17 @@ const validatePosition = (value: unknown, context: string): void => {
 
 const validateEntityBftVotedViews = (value: unknown, context: string): void => {
   const voted = validateObject(value, context);
-  assertExactFields(voted, new Set(['height', 'prepare', 'commit', 'incomplete']), context);
-  const height = validateNumber(voted['height'], `${context}.height`);
-  if (!Number.isSafeInteger(height) || height < 1) {
-    throw new FinancialDataCorruptionError(`${context}.height must be a positive safe integer`);
-  }
+  assertExactFields(voted, ['height', 'prepare', 'commit', 'incomplete'], context);
+  validateCounter(voted['height'], `${context}.height`, 1, `${context}.height must be a positive safe integer`);
   if (voted['incomplete'] !== undefined && voted['incomplete'] !== true) {
     throw new FinancialDataCorruptionError(`${context}.incomplete must be true or absent`);
   }
   for (const phase of ['prepare', 'commit'] as const) {
     const map = validateMapInstance(voted[phase], `${context}.${phase}`);
     for (const [view, frameHash] of map) {
-      const viewNum = validateNumber(view, `${context}.${phase}.view`);
-      if (!Number.isSafeInteger(viewNum) || viewNum < 0) {
-        throw new FinancialDataCorruptionError(`${context}.${phase}.view must be non-negative safe integer`);
-      }
-      const hash = validateString(frameHash, `${context}.${phase}[${viewNum}]`);
-      if (hash.length === 0) {
-        throw new FinancialDataCorruptionError(`${context}.${phase}[${viewNum}] must be non-empty`);
-      }
+      const field = `${context}.${phase}.view`;
+      const viewNum = validateCounter(view, field, 0, `${field} must be non-negative safe integer`);
+      validateString(frameHash, `${context}.${phase}[${viewNum}]`);
     }
   }
 };
@@ -198,7 +184,7 @@ const validateLeaderConsensus = (
     );
     assertExactFields(
       localTimeout,
-      new Set(['targetHeight', 'toView']),
+      ['targetHeight', 'toView'],
       `${context}.localLeaderTimeoutView`,
     );
     const targetHeight = validateNumber(
@@ -223,15 +209,8 @@ const validateLeaderConsensus = (
   }
   if (replica['memberSync'] !== undefined) validateMemberSync(replica['memberSync'], `${context}.memberSync`);
   if (replica['lastConsensusProgressAt'] === undefined) return;
-  const progressAt = validateNumber(
-    replica['lastConsensusProgressAt'],
-    `${context}.lastConsensusProgressAt`,
-  );
-  if (!Number.isSafeInteger(progressAt) || progressAt < 0) {
-    throw new FinancialDataCorruptionError(
-      `${context}.lastConsensusProgressAt must be non-negative`,
-    );
-  }
+  const progressField = `${context}.lastConsensusProgressAt`;
+  validateCounter(replica['lastConsensusProgressAt'], progressField, 0, `${progressField} must be non-negative`);
 };
 
 const validateJPrefixRound = (value: unknown, context: string): void => {
@@ -239,14 +218,14 @@ const validateJPrefixRound = (value: unknown, context: string): void => {
   const round = validateObject(value, `${context}.jPrefixRound`);
   assertExactFields(
     round,
-    new Set([
+    [
       'targetEntityHeight',
       'parentFrameHash',
       'jurisdictionRef',
       'baseHeight',
       'attestations',
       'certificate',
-    ]),
+    ],
     `${context}.jPrefixRound`,
   );
   validateNumber(
@@ -281,10 +260,11 @@ const validateJPrefixRound = (value: unknown, context: string): void => {
   }
 };
 
-function assertEntityReplicaCoordination(
+/** What a validator keeps beside its Entity State and its frames. */
+export const assertEntityReplicaCoordination = (
   replica: Record<string, unknown>,
   context: string,
-): void {
+): void => {
   validateString(replica['signerId'], `${context}.signerId`);
   if (typeof replica['isProposer'] !== 'boolean') {
     throw new FinancialDataCorruptionError(`${context}.isProposer must be boolean`);
@@ -303,16 +283,13 @@ function assertEntityReplicaCoordination(
       `${context}.entityRegistryActionSubmitState`,
     );
   }
-}
+};
 
-type EntityReplicaMetadata = EntityReplica;
-
-function assertEntityReplicaMetadata(
+function assertEntityReplica(
   replica: Record<string, unknown>,
   context: string,
-): asserts replica is Record<string, unknown> & EntityReplicaMetadata {
+): asserts replica is Record<string, unknown> & EntityReplica {
   const entityId = validateString(replica['entityId'], `${context}.entityId`);
-  validateString(replica['signerId'], `${context}.signerId`);
   const state = validateEntityState(replica['state'], `${context}.state`);
   if (state.entityId !== entityId) {
     throw new FinancialDataCorruptionError(
@@ -321,9 +298,6 @@ function assertEntityReplicaMetadata(
     );
   }
   validateArray(replica['mempool'], `${context}.mempool`);
-  if (typeof replica['isProposer'] !== 'boolean') {
-    throw new FinancialDataCorruptionError(`${context}.isProposer must be boolean`);
-  }
   if (replica['proposal'] !== undefined) {
     validateProposedEntityFrame(replica['proposal'], `${context}.proposal`);
   }
@@ -334,13 +308,6 @@ function assertEntityReplicaMetadata(
   assertEntityReplicaCoordination(replica, context);
 }
 
-function assertEntityReplica(
-  replica: Record<string, unknown>,
-  context: string,
-): asserts replica is Record<string, unknown> & EntityReplica {
-  assertEntityReplicaMetadata(replica, context);
-}
-
 export const validateEntityReplica = (
   value: unknown,
   context = 'EntityReplica',
@@ -349,5 +316,3 @@ export const validateEntityReplica = (
   assertEntityReplica(replica, context);
   return replica;
 };
-
-export { assertEntityReplicaCoordination };

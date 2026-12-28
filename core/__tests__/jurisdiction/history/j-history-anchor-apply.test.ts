@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { describe, expect, test } from 'bun:test';
 import { ethers } from 'ethers';
 
@@ -18,7 +19,7 @@ import {
   isEntityProtocolTx,
   isIndividualEntityCommandTx,
 } from '../../../entity/auth/authorization';
-import { assertEntityCommandTxs } from '../../../entity/command/command-codec';
+import { hashEntityCommandTxs } from '../../../entity/command/command-codec';
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 import { getJEventJurisdictionRef } from '../../../jurisdiction/machine/event-observation';
@@ -142,15 +143,7 @@ const admit = (provenValuesRoot: string) => {
 const apply = (values: JHistoryAnchorValues, claimRoot = storageRoot(carriedValues()), state = genesisState()) => {
   const env = {} as EntityRuntimeContext;
   const { validated, signature } = admit(claimRoot);
-  const run = () => applyJHistoryAnchor({
-    entityState: genesisState(),
-    state,
-    env,
-    validated,
-    signature,
-    values,
-    recomputeValuesRoot: (after, tokenCount) => buildEntityProvenValuesFromFold(after, jurisdiction, tokenCount).root,
-  });
+  const run = () => applyJHistoryAnchor(state, env, validated, signature, values);
   return { env, validated, run };
 };
 
@@ -254,7 +247,7 @@ describe('j_anchor Entity transaction', () => {
     const env = { quietRuntimeLogs: true } as EntityRuntimeContext;
     const before = validatorState();
     const data = signedTx(carriedValues());
-    const after = applyJAnchor(before, data, env);
+    const after = applyJAnchor(createEntityFrameCandidateState(before), data, env);
     expect(before.jHistoryFinality).toBeUndefined();
     expect(buildEntityProvenValuesFromFold(after, jurisdiction, 3n).root).toBe(storageRoot(carriedValues()));
     expect(after.jHistoryFinality).toMatchObject({ finalizedThroughHeight: anchorHeight, proposerSignerId: proposerId });
@@ -264,9 +257,9 @@ describe('j_anchor Entity transaction', () => {
     expect(getCertifiedBoardNodeStore(env).size).toBe(cached);
     // Authentication precedes the no-op: a forged redelivery still halts.
     const forged = signedTx(carriedValues(), anchorHeight, new ethers.Wallet(ethers.keccak256(ethers.toUtf8Bytes('x'))));
-    halts(() => applyJAnchor(after, { ...forged, from: proposerId }, env), 'J_ANCHOR_PROPOSER_SIGNATURE_INVALID');
+    halts(() => applyJAnchor(createEntityFrameCandidateState(after), { ...forged, from: proposerId }, env), 'J_ANCHOR_PROPOSER_SIGNATURE_INVALID');
     // A different, higher anchor over existing finality is never a second start.
-    halts(() => applyJAnchor(after, signedTx(carriedValues(), anchorHeight + 1), env), 'J_ANCHOR_FINALITY_EXISTS');
+    halts(() => applyJAnchor(createEntityFrameCandidateState(after), signedTx(carriedValues(), anchorHeight + 1), env), 'J_ANCHOR_FINALITY_EXISTS');
   });
 
   test('travels the protocol lane like j_event, never a user command or collective action', () => {
@@ -276,7 +269,7 @@ describe('j_anchor Entity transaction', () => {
     expect(isEntityProtocolTx(tx)).toBe(true);
     expect(isIndividualEntityCommandTx(tx)).toBe(false);
     expect(isCollectiveEntityActionTx(tx)).toBe(false);
-    expect(() => assertEntityCommandTxs([tx])).toThrow('ENTITY_COMMAND_PROTOCOL_TX_FORBIDDEN:j_anchor');
+    expect(() => hashEntityCommandTxs([tx])).toThrow('ENTITY_COMMAND_PROTOCOL_TX_FORBIDDEN:j_anchor');
     expect(() => buildEntityTransactionProposalAction([tx])).toThrow('ENTITY_COLLECTIVE_ACTION_TX_FORBIDDEN:j_anchor');
   });
 
@@ -288,7 +281,7 @@ describe('j_anchor Entity transaction', () => {
     // Same bytes as the independently signed claim (deterministic secp256k1).
     expect(tx).toEqual({ type: 'j_anchor', data: signedTx(carriedValues()) });
     expect(validateEntityTx(tx, 'TX').type).toBe('j_anchor');
-    const after = applyJAnchor(validatorState(), tx.data, env);
+    const after = applyJAnchor(createEntityFrameCandidateState(validatorState()), tx.data, env);
     expect(after.jHistoryFinality?.finalizedThroughHeight).toBe(anchorHeight);
     expect(buildEntityProvenValuesFromFold(after, jurisdiction, 3n).root).toBe(storageRoot(carriedValues()));
     // A runtime without the proposer key cannot produce the claim at all.
@@ -300,7 +293,7 @@ describe('j_anchor Entity transaction', () => {
     registerSignerKey(stranger, outsider.address, ethers.getBytes(outsider.privateKey));
     const foreign = buildJAnchorTx(stranger, validatorState(), outsider.address, header, carriedValues());
     halts(
-      () => applyJAnchor(validatorState(), { ...foreign.data, from: proposerId }, env),
+      () => applyJAnchor(createEntityFrameCandidateState(validatorState()), { ...foreign.data, from: proposerId }, env),
       'J_ANCHOR_PROPOSER_SIGNATURE_INVALID',
     );
   });
@@ -308,9 +301,9 @@ describe('j_anchor Entity transaction', () => {
   test('halts on a non-proposer sender or carried values off the signed root', () => {
     const env = { quietRuntimeLogs: true } as EntityRuntimeContext;
     const outsider = new ethers.Wallet(ethers.keccak256(ethers.toUtf8Bytes('outsider')));
-    halts(() => applyJAnchor(validatorState(), signedTx(carriedValues(), anchorHeight, outsider), env), 'J_ANCHOR_NOT_ACTIVE_PROPOSER');
+    halts(() => applyJAnchor(createEntityFrameCandidateState(validatorState()), signedTx(carriedValues(), anchorHeight, outsider), env), 'J_ANCHOR_NOT_ACTIVE_PROPOSER');
     const tampered = { ...carriedValues(), reserves: new Map([[1, 501n]]) };
-    halts(() => applyJAnchor(validatorState(), signedTx(tampered), env), 'J_ANCHOR_VALUES_ROOT_MISMATCH');
+    halts(() => applyJAnchor(createEntityFrameCandidateState(validatorState()), signedTx(tampered), env), 'J_ANCHOR_VALUES_ROOT_MISMATCH');
     expect(getCertifiedBoardNodeStore(env).size).toBe(0);
   });
 });

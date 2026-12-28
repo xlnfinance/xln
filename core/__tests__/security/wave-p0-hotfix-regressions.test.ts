@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../entity/state-clone';
 import { expect, test } from 'bun:test';
 import {
   buildPreparedCrossJurisdictionRoute,
@@ -89,10 +90,10 @@ test('Target Hub rejects over-cap registration before queuing cross_pull_lock wi
   env.runtimeSeed = 'target-usd-cap-seed';
   installJurisdictions(env, eth, base);
 
-  const res = handleRegisterCrossJurisdictionSwapEntityTx(env, state, {
+  const res = handleRegisterCrossJurisdictionSwapEntityTx(createEntityFrameCandidateState(state), {
     type: 'registerCrossJurisdictionSwap',
     data: { route: { ...prepared, status: 'resting' } },
-  });
+  }, env);
   expect(res.accountTxs).toBeUndefined();
   expect(res.newState.crossJurisdictionSwaps?.get(raw.orderId)?.status).toBe('cancelled');
   expect(res.newState.crossJurisdictionSwaps?.get(raw.orderId)?.openingRefusal).toBe('above-limit');

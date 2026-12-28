@@ -37,7 +37,7 @@ export const executeJClearPendingVectors = async () => {
       state.jBatchState.recoveryBatches = [pending === 'empty-recovery' ? createEmptyBatch() : draft()];
     const before = safeStringify(state.jBatchState);
     try {
-      await handleJClearBatch(state, { type: 'j_clear_batch', data: {} }, createEmptyEnv('clear-parity'), true);
+      await handleJClearBatch(state, { type: 'j_clear_batch', data: {} }, createEmptyEnv('clear-parity'));
       throw new Error('Expected J_CLEAR_BATCH_PENDING');
     } catch (error) {
       if (!(error instanceof FailureDispositionError)) throw error;

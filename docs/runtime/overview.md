@@ -27,7 +27,7 @@ that drives them. Read the cascade before the services around it.
 10. `core/entity/consensus/frame/application.ts` — replay a candidate.
 11. `core/account/consensus/index.ts` — the Account entry point.
 12. `core/account/tx/apply.ts` — validate one Account transaction.
-13. `core/account/tx/mutation.ts` — mutate Account-owned financial state.
+13. `core/account/tx/handlers/` — mutate Account-owned financial state.
 
 ### 3. Certification and failure
 

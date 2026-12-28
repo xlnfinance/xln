@@ -3,10 +3,7 @@ import type {
   ScheduledHook,
 } from './types';
 import { createStructuredLogger, shortHash } from '../../support/logger';
-import {
-  EntityCollectionCandidateMap,
-  PersistentEntityCollectionMap,
-} from '../state/persistent-collection-map';
+import { PersistentEntityCollectionMap } from '../state/persistent-collection-map';
 
 const crontabLog = createStructuredLogger('entity.crontab');
 
@@ -27,6 +24,15 @@ export const scheduleHook = (
   });
 };
 
+const disputeDeadlineHookId = (accountId: string): string => `dispute-deadline:${accountId.toLowerCase()}`;
+
+/** Look at the dispute of this Account again at that time. */
+export const scheduleDisputeDeadline = (state: CrontabState, accountId: string, triggerAt: number): void =>
+  scheduleHook(state, { id: disputeDeadlineHookId(accountId), triggerAt, type: 'dispute_deadline', data: { accountId } });
+
+export const cancelDisputeDeadline = (state: CrontabState, accountId: string): void =>
+  cancelHook(state, disputeDeadlineHookId(accountId));
+
 export const cancelHook = (
   state: CrontabState,
   hookId: string,
@@ -34,11 +40,7 @@ export const cancelHook = (
   const existed = state.hooks.has(hookId);
   if (state.hooks instanceof PersistentEntityCollectionMap) {
     state.hooks = state.hooks.removed(hookId);
-  } else if (state.hooks instanceof EntityCollectionCandidateMap) {
-    state.hooks.delete(hookId);
   } else {
-    // Plain maps are accepted only at construction/test boundaries. A frame
-    // candidate replaces them with a typed Patricia overlay before commit.
     state.hooks.delete(hookId);
   }
   if (existed) {

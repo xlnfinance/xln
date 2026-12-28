@@ -281,7 +281,7 @@ describe('EntityRegistry action flow', () => {
     const nextBoardHash = hashBoard(encodedBoard).toLowerCase();
     installRegisteredTarget(fixture, targetEntityId);
 
-    const result = await handleEntityRegistryProposeControlBoard(fixture.state, {
+    const result = await handleEntityRegistryProposeControlBoard(createEntityFrameCandidateState(fixture.state), {
       type: 'entityRegistryProposeControlBoard',
       data: {
         targetEntityId,
@@ -324,7 +324,7 @@ describe('EntityRegistry action flow', () => {
       type: 'entityRegistryAction',
     })]);
 
-    await expect(handleEntityRegistryProposeControlBoard(fixture.state, {
+    await expect((async () => handleEntityRegistryProposeControlBoard(createEntityFrameCandidateState(fixture.state), {
       type: 'entityRegistryProposeControlBoard',
       data: {
         targetEntityId,
@@ -335,26 +335,26 @@ describe('EntityRegistry action flow', () => {
           hankoSignature: `0x${'11'.repeat(65)}`,
         }],
       },
-    }, fixture.env)).rejects.toThrow('CONTROL_BOARD_PROPOSAL_SUPPORTER_DUPLICATE');
-    await expect(handleEntityRegistryProposeControlBoard(fixture.state, {
+    }, fixture.env))()).rejects.toThrow('CONTROL_BOARD_PROPOSAL_SUPPORTER_DUPLICATE');
+    await expect((async () => handleEntityRegistryProposeControlBoard(createEntityFrameCandidateState(fixture.state), {
       type: 'entityRegistryProposeControlBoard',
       data: {
         targetEntityId: numberedEntityId(99n),
         board,
         actionNonce: 7n,
       },
-    }, fixture.env)).rejects.toThrow('CONTROL_BOARD_PROPOSAL_TARGET_AUTHORITY_MISSING');
-    await expect(handleEntityRegistryProposeControlBoard(fixture.state, {
+    }, fixture.env))()).rejects.toThrow('CONTROL_BOARD_PROPOSAL_TARGET_AUTHORITY_MISSING');
+    await expect((async () => handleEntityRegistryProposeControlBoard(createEntityFrameCandidateState(fixture.state), {
       type: 'entityRegistryProposeControlBoard',
       data: {
         targetEntityId,
         board,
         actionNonce: 0n,
       },
-    }, fixture.env)).rejects.toThrow('CONTROL_BOARD_PROPOSAL_NONCE_INVALID');
+    }, fixture.env))()).rejects.toThrow('CONTROL_BOARD_PROPOSAL_NONCE_INVALID');
 
     const companyMember = numberedEntityId(5n);
-    await expect(handleEntityRegistryProposeControlBoard(fixture.state, {
+    await expect((async () => handleEntityRegistryProposeControlBoard(createEntityFrameCandidateState(fixture.state), {
       type: 'entityRegistryProposeControlBoard',
       data: {
         targetEntityId,
@@ -365,9 +365,9 @@ describe('EntityRegistry action flow', () => {
         },
         actionNonce: 7n,
       },
-    }, fixture.env)).rejects.toThrow('CONTROL_BOARD_PROPOSAL_BOARD_INVALID');
+    }, fixture.env))()).rejects.toThrow('CONTROL_BOARD_PROPOSAL_BOARD_INVALID');
 
-    const selfBoard = await handleEntityRegistryProposeControlBoard(fixture.state, {
+    const selfBoard = await handleEntityRegistryProposeControlBoard(createEntityFrameCandidateState(fixture.state), {
       type: 'entityRegistryProposeControlBoard',
       data: {
         targetEntityId: fixture.state.entityId,
@@ -392,7 +392,7 @@ describe('EntityRegistry action flow', () => {
     }).toLowerCase();
     expect(selfBoardJTx.data.authority).toBe(0);
     expect(selfBoardJTx.data.proposalHash).toBe(expectedBoardHash);
-    await expect(handleEntityRegistryProposeControlBoard(fixture.state, {
+    await expect((async () => handleEntityRegistryProposeControlBoard(createEntityFrameCandidateState(fixture.state), {
       type: 'entityRegistryProposeControlBoard',
       data: {
         targetEntityId,
@@ -400,7 +400,7 @@ describe('EntityRegistry action flow', () => {
         actionNonce: 8n,
         authority: 'board',
       },
-    }, fixture.env)).rejects.toThrow('CONTROL_BOARD_PROPOSAL_BOARD_TARGET_MISMATCH');
+    }, fixture.env))()).rejects.toThrow('CONTROL_BOARD_PROPOSAL_BOARD_TARGET_MISMATCH');
   });
 
   test('a person who holds most of the CONTROL shares proposes a board as a company does', async () => {
@@ -410,7 +410,7 @@ describe('EntityRegistry action flow', () => {
     installRegisteredTarget(fixture, targetEntityId);
     // The id of a personal wallet is the hash of its board, so the registry has no record of it.
     const person = { ...state, entityId: generateLazyEntityId([signerId], 1n).toLowerCase() };
-    const { jOutputs } = await handleEntityRegistryProposeControlBoard(person, {
+    const { jOutputs } = await handleEntityRegistryProposeControlBoard(createEntityFrameCandidateState(person), {
       type: 'entityRegistryProposeControlBoard',
       data: { targetEntityId, board: { threshold: 1n, validators: [signerId], shares: { [signerId]: 1n } }, actionNonce: 1n },
     }, env);
@@ -655,6 +655,10 @@ describe('EntityRegistry action flow', () => {
     const wrongVariant = { ...structuredClone(jTx), type: 'entityRegistryReleaseControlShares' as const };
     expect(() => assertEntityRegistryActionJTxBinding(wrongVariant, trusted))
       .toThrow('ENTITY_REGISTRY_ACTION_KIND_MISMATCH');
+    for (const type of ['batch', 'toString']) {
+      expect(() => assertEntityRegistryActionJTxBinding({ ...structuredClone(jTx), type } as never, trusted))
+        .toThrow('ENTITY_REGISTRY_ACTION_JTX_TYPE_INVALID');
+    }
     expect(() => assertEntityRegistryActionJTxBinding(jTx, { ...trusted, chainId: 1 }))
       .toThrow('ENTITY_REGISTRY_ACTION_INTENT_INVALID');
     expect(() => assertEntityRegistryActionJTxBinding(jTx, {
@@ -676,14 +680,14 @@ describe('EntityRegistry action flow', () => {
       confirmedNonce: (1n << 256n) - 1n,
       generation: 1,
     };
-    expect(() => handleEntityRegistryTransfer(fixture.state, transferTx(), fixture.env))
+    expect(() => handleEntityRegistryTransfer(createEntityFrameCandidateState(fixture.state), transferTx(), fixture.env))
       .toThrow('ENTITY_REGISTRY_ACTION_NONCE_EXHAUSTED');
     fixture.state.entityRegistryActionState = {
       version: 1,
       confirmedNonce: 1n,
       generation: Number.MAX_SAFE_INTEGER,
     };
-    expect(() => handleEntityRegistryTransfer(fixture.state, transferTx(), fixture.env))
+    expect(() => handleEntityRegistryTransfer(createEntityFrameCandidateState(fixture.state), transferTx(), fixture.env))
       .toThrow('ENTITY_REGISTRY_ACTION_GENERATION_EXHAUSTED');
   });
 
@@ -1085,7 +1089,7 @@ describe('EntityRegistry action flow', () => {
       actionHash: pending.actionHash,
       actionKind: 0,
     }, 15);
-    const next = handleEntityRegistryTransfer(fixture.replica.state, transferTx(12n), fixture.env);
+    const next = handleEntityRegistryTransfer(createEntityFrameCandidateState(fixture.replica.state), transferTx(12n), fixture.env);
     fixture.replica.state = next.newState;
     fixture.replica.entityRegistryActionSubmitState = {
       jurisdictionName: 'EntityRegistryActions',
@@ -1245,11 +1249,7 @@ describe('EntityRegistry action flow', () => {
     const entityId = hashBoard(encodeBoard(config, proposerEnv)).toLowerCase();
     const proposerState = baseState(entityId, config, proposerEnv.state.timestamp);
     installCertifiedBoardAuthority(proposerEnv, proposerState);
-    const result = handleEntityRegistryTransfer(
-      proposerState,
-      transferTx(),
-      proposerEnv,
-    );
+    const result = handleEntityRegistryTransfer(createEntityFrameCandidateState(proposerState), transferTx(), proposerEnv);
     const intent = requireActionJTx(result.jOutputs[0]?.jTxs[0]).data.intent;
     const signatures = signers.map((signerId, index) => {
       const verifierEnv = createEmptyEnv(`${seed}:validator:${index}`);
@@ -1494,14 +1494,10 @@ describe('EntityRegistry action flow', () => {
       const state = baseState(entityId, config, env.state.timestamp);
       installCertifiedBoardAuthority(env, state);
       const dividendTokenId = BigInt(entityNumber) | (1n << 255n);
-      const result = handleEntityRegistryTransfer(
-        state,
-        {
+      const result = handleEntityRegistryTransfer(createEntityFrameCandidateState(state), {
           type: 'entityRegistryTransfer',
           data: { to: address('b1'), tokenId: dividendTokenId, amount: 5n },
-        },
-        env,
-      );
+        }, env);
       const jTx = requireActionJTx(result.jOutputs[0]?.jTxs[0]);
       jTx.data.hankoSignature = buildSingleSignerHanko(
         entityId,

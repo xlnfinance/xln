@@ -1,14 +1,18 @@
 import { decodeInt512, encodeInt512 } from '../../../../protocol/crypto/abi-money';
-import { haltRuntimeFailure } from '../../../../protocol/errors/failure-taxonomy';
+import { halt } from '../../processing/failures';
 
 import type { AccountReplica } from '../../../../types/account';
 import type { EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
 import type { ProofBodyStruct } from '../../../../../jurisdictions/typechain-types/Depository.sol/Depository';
 import { isUsableContractAddress } from '../../../../jurisdiction/machine/contract-address';
-import { createEmptyBatch, type JBatch, type OptionalDisputeArgumentWarning } from '../../../../jurisdiction/machine/batch';
+import { createEmptyBatch, initJBatch, type JBatch, type OptionalDisputeArgumentWarning } from '../../../../jurisdiction/machine/batch';
 import { hashHtlcSecret } from '../../../../protocol/htlc/utils';
-import { type DepositoryHankoDomain } from '../../../../protocol/dispute/proof-builder';
+import type { DepositoryHankoDomain } from '../../../../protocol/dispute/proof-builder';
+import { toUnixMs, toUnixS, unixSToUnixMsClamped, type UnixMs } from '../../../../protocol/units';
+import { applyEntityAccountEnvelopeUpdate } from '../../../account-envelope-update';
+import { addMessage } from '../../../frame-events';
+import { scheduleDisputeDeadline } from '../../../scheduler/hook-state';
 import { createStructuredLogger, shortId } from '../../../../support/logger';
 
 export const disputeLog = createStructuredLogger('entity.dispute');
@@ -64,47 +68,23 @@ const isProofBodyStruct = (value: unknown): value is ProofBodyStruct => {
   );
 };
 
-const requireProofBodyStruct = (
-  value: unknown,
-  entityId: string,
-  counterpartyEntityId: string,
-  source: string,
-): ProofBodyStruct => {
-  if (!isProofBodyStruct(value)) {
-    throw haltRuntimeFailure(
-      'DISPUTE_FINALIZE_PROOFBODY_INVALID',
-      `DISPUTE_FINALIZE_PROOFBODY_INVALID: entity=${entityId} counterparty=${counterpartyEntityId} source=${source}`,
-    );
-  }
-  return value;
-};
-
 const toBigIntStrict = (value: unknown, label: string): bigint => {
   if (typeof value === 'bigint') return value;
   if (typeof value === 'number' && Number.isInteger(value)) return BigInt(value);
   if (typeof value === 'string' && /^-?\d+$/.test(value)) return BigInt(value);
-  throw haltRuntimeFailure(
-    'DISPUTE_FINALIZE_PROOFBODY_VALUE_INVALID',
-    `DISPUTE_FINALIZE_PROOFBODY_VALUE_INVALID:${label}`,
-  );
+  throw halt('DISPUTE_FINALIZE_PROOFBODY_VALUE_INVALID', label);
 };
 
 const requireBytesLike = (value: unknown, label: string): string => {
   if (typeof value !== 'string' || !value.startsWith('0x')) {
-    throw haltRuntimeFailure(
-      'DISPUTE_FINALIZE_PROOFBODY_BYTES_INVALID',
-      `DISPUTE_FINALIZE_PROOFBODY_BYTES_INVALID:${label}`,
-    );
+    throw halt('DISPUTE_FINALIZE_PROOFBODY_BYTES_INVALID', label);
   }
   return value;
 };
 
 const requireAddressLike = (value: unknown, label: string): string => {
   if (!isUsableContractAddress(value)) {
-    throw haltRuntimeFailure(
-      'DISPUTE_FINALIZE_PROOFBODY_ADDRESS_INVALID',
-      `DISPUTE_FINALIZE_PROOFBODY_ADDRESS_INVALID:${label}`,
-    );
+    throw halt('DISPUTE_FINALIZE_PROOFBODY_ADDRESS_INVALID', label);
   }
   return value;
 };
@@ -112,28 +92,24 @@ const requireAddressLike = (value: unknown, label: string): string => {
 const requireResponseSeconds = (value: unknown, label: string): bigint => {
   const seconds = toBigIntStrict(value, label);
   if (seconds < 0n || seconds > 0xffff_ffffn) {
-    throw haltRuntimeFailure(
-      'DISPUTE_FINALIZE_PROOFBODY_RESPONSE_SECONDS_INVALID',
-      `DISPUTE_FINALIZE_PROOFBODY_RESPONSE_SECONDS_INVALID:${label}`,
-    );
+    throw halt('DISPUTE_FINALIZE_PROOFBODY_RESPONSE_SECONDS_INVALID', label);
   }
   return seconds;
 };
 
 export const canonicalizeProofBodyStruct = (
-  value: unknown,
+  proofBody: unknown,
   entityId: string,
   counterpartyEntityId: string,
   source: string,
 ): ProofBodyStruct => {
-  const proofBody = requireProofBodyStruct(value, entityId, counterpartyEntityId, source);
+  if (!isProofBodyStruct(proofBody)) {
+    throw halt('DISPUTE_FINALIZE_PROOFBODY_INVALID', ` entity=${entityId} counterparty=${counterpartyEntityId} source=${source}`);
+  }
   const leftResponseSeconds = requireResponseSeconds(proofBody.leftResponseSeconds, `${source}.leftResponseSeconds`);
   const rightResponseSeconds = requireResponseSeconds(proofBody.rightResponseSeconds, `${source}.rightResponseSeconds`);
   if (leftResponseSeconds + rightResponseSeconds > 365n * 24n * 60n * 60n) {
-    throw haltRuntimeFailure(
-      'DISPUTE_FINALIZE_PROOFBODY_RESPONSE_TOTAL_INVALID',
-      `DISPUTE_FINALIZE_PROOFBODY_RESPONSE_TOTAL_INVALID:${source}`,
-    );
+    throw halt('DISPUTE_FINALIZE_PROOFBODY_RESPONSE_TOTAL_INVALID', source);
   }
   return {
     watchSeed: requireBytesLike(proofBody.watchSeed, `${source}.watchSeed`),
@@ -143,30 +119,21 @@ export const canonicalizeProofBodyStruct = (
     rightResponseSeconds: Number(rightResponseSeconds),
     offdeltas: proofBody.offdeltas.map(entry => encodeInt512(decodeInt512(entry))),
     tokenIds: proofBody.tokenIds.map((entry, index) => toBigIntStrict(entry, `${source}.tokenIds[${index}]`)),
-    transformers: proofBody.transformers.map((transformer, transformerIndex) => ({
-      transformerAddress: requireAddressLike(
-        transformer.transformerAddress,
-        `${source}.transformers[${transformerIndex}].transformerAddress`,
-      ),
-      encodedBatch: requireBytesLike(
-        transformer.encodedBatch,
-        `${source}.transformers[${transformerIndex}].encodedBatch`,
-      ),
-      allowances: transformer.allowances.map((allowance, allowanceIndex) => ({
-        deltaIndex: toBigIntStrict(
-          allowance.deltaIndex,
-          `${source}.transformers[${transformerIndex}].allowances[${allowanceIndex}].deltaIndex`,
-        ),
-        rightAllowance: toBigIntStrict(
-          allowance.rightAllowance,
-          `${source}.transformers[${transformerIndex}].allowances[${allowanceIndex}].rightAllowance`,
-        ),
-        leftAllowance: toBigIntStrict(
-          allowance.leftAllowance,
-          `${source}.transformers[${transformerIndex}].allowances[${allowanceIndex}].leftAllowance`,
-        ),
-      })),
-    })),
+    transformers: proofBody.transformers.map(({ transformerAddress, encodedBatch, allowances }, index) => {
+      const label = `${source}.transformers[${index}]`;
+      return {
+        transformerAddress: requireAddressLike(transformerAddress, `${label}.transformerAddress`),
+        encodedBatch: requireBytesLike(encodedBatch, `${label}.encodedBatch`),
+        allowances: allowances.map(({ deltaIndex, rightAllowance, leftAllowance }, allowanceIndex) => {
+          const field = `${label}.allowances[${allowanceIndex}]`;
+          return {
+            deltaIndex: toBigIntStrict(deltaIndex, `${field}.deltaIndex`),
+            rightAllowance: toBigIntStrict(rightAllowance, `${field}.rightAllowance`),
+            leftAllowance: toBigIntStrict(leftAllowance, `${field}.leftAllowance`),
+          };
+        }),
+      };
+    }),
   };
 };
 
@@ -176,22 +143,56 @@ export const resolveDepositoryHankoDomain = (entityState: EntityState): Deposito
   if (!isUsableContractAddress(address)) return null;
   const chainId = Number(jurisdiction?.chainId);
   if (!Number.isSafeInteger(chainId) || chainId <= 0) {
-    throw haltRuntimeFailure(
-      'DISPUTE_HANKO_CHAIN_ID_INVALID',
-      `DISPUTE_HANKO_CHAIN_ID_INVALID:${String(jurisdiction?.chainId)}`,
-    );
+    throw halt('DISPUTE_HANKO_CHAIN_ID_INVALID', String(jurisdiction?.chainId));
   }
   return { chainId, depositoryAddress: address };
 };
 
-export const hasQueuedDisputeStart = (state: EntityState, counterpartyEntityId: string): boolean => {
-  const target = String(counterpartyEntityId || '').toLowerCase();
-  if (!target) return false;
-  const draft = state.jBatchState?.batch?.disputeStarts || [];
-  const sent = state.jBatchState?.sentBatch?.batch?.disputeStarts || [];
-  const matches = (operation: { counterentity: string }): boolean =>
-    String(operation.counterentity || '').toLowerCase() === target;
-  return draft.some(matches) || sent.some(matches);
+/** The operations against this peer that wait in the draft and in the batch on its way. */
+export const queuedForPeer = <F extends 'disputeStarts' | 'counterDisputes' | 'disputeFinalizations'>(
+  { jBatchState }: EntityState,
+  counterpartyEntityId: string,
+  field: F,
+): { draft: JBatch[F][number][]; sent: JBatch[F][number][] } => {
+  const target = counterpartyEntityId.toLowerCase();
+  const ofPeer = (batch: JBatch | undefined): JBatch[F][number][] =>
+    (batch?.[field] ?? []).filter(({ counterentity }) => counterentity.toLowerCase() === target);
+  return { draft: ofPeer(jBatchState?.batch), sent: ofPeer(jBatchState?.sentBatch?.batch) };
+};
+
+/** The step enters the draft; a batch in flight keeps it there. */
+export const openDraftFor = (state: EntityState, step: 'disputeStart' | 'disputeFinalize'): void => {
+  const { sentBatch } = state.jBatchState ??= initJBatch();
+  if (!sentBatch) return;
+  addMessage(state, `ℹ️ ${step} queued to current batch while sentBatch nonce=${sentBatch.entityNonce} is still pending`);
+};
+
+/** The latch says whether a finalization of this dispute waits in a batch. */
+export const latchDisputeFinalize = (
+  env: EntityRuntimeContext,
+  counterpartyId: string,
+  account: AccountReplica,
+  activeDispute: NonNullable<AccountReplica['activeDispute']>,
+  finalizeQueued: boolean,
+): void => {
+  applyEntityAccountEnvelopeUpdate(env, counterpartyId, account, {
+    type: 'replaceDisputeLifecycle',
+    status: account.status,
+    activeDispute: { ...activeDispute, finalizeQueued },
+  });
+};
+
+/** The operation waits: tell the person why and look at this dispute again at that time. */
+export const deferDispute = (state: EntityState, counterpartyId: string, triggerAt: UnixMs, message: string): undefined => {
+  if (state.crontabState) scheduleDisputeDeadline(state.crontabState, counterpartyId, triggerAt);
+  addMessage(state, message);
+};
+
+/** Every second before T, then ever more rarely, up to 30 seconds apart. */
+export const disputeRetryAt = (state: EntityState, timeoutSec: number): UnixMs => {
+  const nowMs = toUnixMs(Number(state.timestamp ?? 0));
+  const lateMs = timeoutSec > 0 ? nowMs - unixSToUnixMsClamped(toUnixS(timeoutSec)) : 0;
+  return toUnixMs(nowMs + (lateMs > 0 ? Math.min(30_000, Math.floor(lateMs / 2) + 1_000) : 1_000));
 };
 
 export const collectDisputeEvidenceReadinessIssues = (state: EntityState, account: AccountReplica): string[] => {

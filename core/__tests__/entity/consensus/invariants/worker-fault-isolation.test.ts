@@ -15,8 +15,7 @@ import { signRuntimeEntityInputsEnvelope } from '../../../../runtime/admit/entit
 import { createRuntimeRoutingApi } from '../../../../runtime/loop/loop-routing';
 import { notifyRuntimeStateChanged } from '../../../../runtime/frame/notifications';
 import { FailureDispositionError, StorageFailureError } from '../../../../protocol/errors/failure-taxonomy';
-import { replayProposedEntityFrame } from '../../../../entity/consensus/proposal/replay';
-import { replayCommitFrame } from '../../../../entity/consensus/commit/catch-up';
+import { replayReceivedFrame } from '../../../../entity/consensus/frame/replay';
 import { createEntityFrameHashFromStateRoot } from '../../../../entity/consensus/frame';
 import { deriveEntityEncryptionPublicKey } from '../../../../entity/auth/crypto';
 import { assertAccountMempoolAdmission } from '../../../../account/input/mempool';
@@ -324,7 +323,7 @@ test('R3: runAccountAuthorityEntityStage preserves identical fatal error instead
   }
 });
 
-test('R3: replayProposedEntityFrame and replayCommitFrame propagate halt_runtime and StorageFailureError without downgrade', async () => {
+test('R3: replayReceivedFrame of a proposal and of a commit propagates halt_runtime and StorageFailureError without downgrade', async () => {
   const wallet = Wallet.createRandom();
   const signerId = wallet.address.toLowerCase();
   const entityId = `0x${'77'.repeat(32)}`;
@@ -363,16 +362,17 @@ test('R3: replayProposedEntityFrame and replayCommitFrame propagate halt_runtime
         beginEntityAccountFrame: async () => { throw fatal; },
       } as never,
     };
-    const propErr = await replayProposedEntityFrame(
+    const propErr = await replayReceivedFrame(
       { env: throwingEnv, workingReplica: replica, entityInput: { entityId, signerId }, entityOutbox: [] } as never,
       frame,
+      'PROPOSAL',
     ).then(() => null, (error: unknown) => error);
     expect(propErr).toBe(fatal);
 
-    const commitErr = await replayCommitFrame(
+    const commitErr = await replayReceivedFrame(
       { env: throwingEnv, workingReplica: replica, entityInput: { entityId, signerId }, entityOutbox: [] } as never,
       frame,
-      { skipJRangeCheck: true },
+      'COMMIT',
     ).then(() => null, (error: unknown) => error);
     expect(commitErr).toBe(fatal);
   }

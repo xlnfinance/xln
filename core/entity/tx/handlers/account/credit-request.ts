@@ -1,8 +1,6 @@
 import { asTokenId } from '../../../../protocol/units';
 import type { AccountTx } from '../../../../types/account';
-import type { EntityInput, EntityState } from '../../../types';
-import type { EntityTx } from '../../../../types/entity-tx';
-import { prepareEntityTxState } from '../../../state-clone';
+import type { EntityState } from '../../../types';
 import { addMessage } from '../../../frame-events';
 import { getCreditRequestCap } from '../../../../account/config/defaults';
 import { readAccountCreditorPolicy } from '../../../../account/credit-policy';
@@ -12,50 +10,29 @@ import { normalizeEntityRef } from '../../../../support/boundary-guards';
 import { ensureLendingState } from '../../../../books/lend/state';
 import { putLendingRequest } from '../../../../books/lend/requests';
 import type { AccountTxTarget } from './orderbook/queue';
+import type { EntityTxHandler } from '../../apply';
+import { queueAccountTx } from '../../processing/results';
 
 const CREDIT_REQUEST_ID_RE = /^credit-[0-9a-f]{16}$/;
-
-type CreditRequestResult = {
-  newState: EntityState;
-  outputs: EntityInput[];
-  accountTxs: AccountTxTarget[];
-};
-
-const processingTrigger = (state: EntityState): EntityInput[] => {
-  const firstValidator = state.config.validators[0];
-  return firstValidator
-    ? [{ entityId: state.entityId, signerId: firstValidator, entityTxs: [] }]
-    : [];
-};
 
 /**
  * Local admission of the requester's `credit_request`. The Account handler
  * owns the binding checks (requester = frame proposer, token lane, replay);
  * this only refuses work that can never commit.
  */
-export const handleRequestCreditEntityTx = (
-  entityState: EntityState,
-  entityTx: Extract<EntityTx, { type: 'requestCredit' }>,
-  mutableFrameState = false,
-): CreditRequestResult => {
-  const counterpartyId = normalizeEntityRef(entityTx.data.counterpartyEntityId);
-  if (!counterpartyId || !entityState.accounts.has(counterpartyId)) {
+export const handleRequestCreditEntityTx: EntityTxHandler<'requestCredit'> = (newState, { data }) => {
+  const counterpartyId = normalizeEntityRef(data.counterpartyEntityId);
+  if (!counterpartyId || !newState.accounts.has(counterpartyId)) {
     throw new Error(`CREDIT_REQUEST_ACCOUNT_MISSING:${counterpartyId || 'missing'}`);
   }
-  const { requestId, tokenId, amount } = entityTx.data;
+  const { requestId, tokenId, amount } = data;
   if (!CREDIT_REQUEST_ID_RE.test(requestId)) throw new Error(`CREDIT_REQUEST_ID_INVALID:${requestId}`);
   if (amount <= 0n) throw new Error('CREDIT_REQUEST_AMOUNT_MUST_BE_POSITIVE');
-  const tx: AccountTx = {
-    type: 'credit_request',
-    data: { requestId, requesterEntityId: normalizeEntityRef(entityState.entityId), tokenId, amount },
-  };
-  const newState = prepareEntityTxState(entityState, mutableFrameState);
   addMessage(newState, `Credit requested: ${amount} token=${tokenId}`);
-  return {
-    newState,
-    outputs: processingTrigger(entityState),
-    accountTxs: [{ accountId: counterpartyId, tx }],
-  };
+  return queueAccountTx(newState, counterpartyId, {
+    type: 'credit_request',
+    data: { requestId, requesterEntityId: normalizeEntityRef(newState.entityId), tokenId, amount },
+  });
 };
 
 /**
@@ -103,9 +80,7 @@ export function applyCommittedCreditRequestFollowup(
   }
   account.mempool.forEach(include);
   for (const queued of accountTxs) {
-    if (queued.accountId === counterpartyId && queued.tx.type === 'set_credit_limit' && queued.tx.data.tokenId === tx.data.tokenId) {
-      current = queued.tx.data.amount;
-    }
+    if (queued.accountId === counterpartyId) include(queued.tx);
   }
   if (current >= target) return;
   const hardCap = readAccountCreditorPolicy(state, counterpartyId)?.tokenHardLimits?.[tx.data.tokenId];

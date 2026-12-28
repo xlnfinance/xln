@@ -8,26 +8,19 @@ import {
   type ApplyEntityInputContext,
   type ApplyEntityInputResult,
 } from '../input/types';
-import { replayProposedEntityFrame } from './replay';
-import { getFrameAuthorityState } from '../authority/board-activation';
-import { expectedCommittedLeaderState } from '../leader/certificates';
+import { replayReceivedFrame } from '../frame/replay';
 import { entityLog } from '../entity-log';
 import { validateFrameJRange } from '../j-prefix/prefix-round';
 import { preauthenticateEntityProposal } from './preauthentication';
 import { isSingleSignerBoard } from '../replica-validation';
-import {
-  buildEntityBftVoteBody,
-  cloneEntityBftVote,
-  computeAuthorityBoardHash,
-  signEntityBftVote,
-} from '../leader/bft-votes';
+import { computeAuthorityBoardHash, effectiveProposalPrepareSigner, effectiveProposalView } from '../leader/bft-votes';
 import {
   advanceBftRound,
-  effectiveProposalPrepareSigner,
-  effectiveProposalView,
+  broadcastBftMessage,
+  castLocalBftVote,
+  conflictsWithCommitQC,
   getLocalViewFence,
   initBftRoundForProposal,
-  recordLocalBftVote,
   reemitActiveBftProgress,
 } from '../leader/bft-round';
 
@@ -80,11 +73,7 @@ const validateProposalEnvelope = (
       return rejectEntityConsensusInput(context);
     }
   }
-  if (
-    workingReplica.commitQC &&
-    workingReplica.commitQC.height === frame.height &&
-    workingReplica.commitQC.frameHash.toLowerCase() !== frame.hash.toLowerCase()
-  ) {
+  if (conflictsWithCommitQC(workingReplica, frame)) {
     return rejectEntityConsensusInput(context, 'PROPOSAL_CONFLICTS_WITH_COMMIT_QC');
   }
   const expectedPreviousHeight = frame.height - 1;
@@ -130,25 +119,7 @@ const validateProposalViewAndJRange = (
       return rejectEntityConsensusInput(context, 'PROPOSAL_CONFLICTS_WITH_LOCKED_QC');
     }
   }
-  const authorityBase = getFrameAuthorityState(context.env, workingReplica.state, frame.txs, frame.height);
-  const expectedProposerId = expectedCommittedLeaderState(authorityBase, frame).activeValidatorId;
-  return validateFrameJRange(context, frame, expectedProposerId, 'PROPOSAL');
-};
-
-const broadcastPrepareVote = (
-  context: ApplyEntityInputContext,
-  vote: ReturnType<typeof cloneEntityBftVote>,
-  validators: readonly string[],
-): void => {
-  const local = context.workingReplica.signerId.toLowerCase();
-  for (const validatorId of validators) {
-    if (validatorId.toLowerCase() === local) continue;
-    context.entityOutbox.push({
-      entityId: context.entityInput.entityId,
-      signerId: validatorId,
-      bftMessage: { kind: 'vote', vote: cloneEntityBftVote(vote) },
-    });
-  }
+  return validateFrameJRange(context, frame, 'PROPOSAL');
 };
 
 const respondToActiveDuplicate = async (
@@ -172,9 +143,9 @@ const signAndPrepareProposal = async (
   if ((frame.collectedSigs && frame.collectedSigs.size > 0) || frame.hankos?.length || frame.commitQC) {
     return rejectEntityConsensusInput(context, 'PROPOSAL_EARLY_HANKO_SIGNATURES_FORBIDDEN');
   }
-  const replay = await replayProposedEntityFrame(context, frame);
-  if (!replay.accepted) return replay.result;
-  const { execution } = replay;
+  const replayed = await replayReceivedFrame(context, frame, 'PROPOSAL');
+  if ('result' in replayed) return replayed.result;
+  const { candidate: execution } = replayed;
   let candidateInstalled = false;
   try {
     if (isSingleSignerBoard(execution.state.config)) {
@@ -186,41 +157,17 @@ const signAndPrepareProposal = async (
       execution.state.config,
       execution.state,
     );
+    const { config } = execution.state;
     const view = effectiveProposalView(frame);
-    if (!recordLocalBftVote(workingReplica, 'prepare', frame.height, view, frame.hash)) {
-      return rejectEntityConsensusInput(context, 'PROPOSAL_PREPARE_EQUIVOCATION');
-    }
-    const boardHash = computeAuthorityBoardHash(env, execution.state.config);
-    const localVote = await signEntityBftVote(
-      env,
-      workingReplica.signerId,
-      buildEntityBftVoteBody(
-        'prepare',
-        workingReplica.state.entityId,
-        boardHash,
-        frame.parentFrameHash,
-        frame.height,
-        view,
-        frame.hash,
-      ),
-    );
+    const boardHash = computeAuthorityBoardHash(env, config);
+    const localVote = await castLocalBftVote(context, 'prepare', frame, boardHash, view);
+    if (!localVote) return rejectEntityConsensusInput(context, 'PROPOSAL_PREPARE_EQUIVOCATION');
     const prepareSignature = frame.leader.prepareSignature;
     if (!prepareSignature) {
       throw new Error(`PROPOSAL_PREPARE_SIGNATURE_MISSING:${frame.height}:${frame.hash}`);
     }
-    const proposerVote = {
-      ...buildEntityBftVoteBody(
-        'prepare',
-        workingReplica.state.entityId,
-        boardHash,
-        frame.parentFrameHash,
-        frame.height,
-        view,
-        frame.hash,
-      ),
-      voterId: effectiveProposalPrepareSigner(frame),
-      signature: prepareSignature,
-    };
+    // The leader signed the same words.
+    const leaderVote = { ...localVote, voterId: effectiveProposalPrepareSigner(frame), signature: prepareSignature };
     workingReplica.proposal = {
       ...frame,
       hashesToSign: execution.hashesToSign,
@@ -229,17 +176,14 @@ const signAndPrepareProposal = async (
     workingReplica.candidate = execution;
     candidateInstalled = true;
     workingReplica.lastConsensusProgressAt = env.state.timestamp;
-    initBftRoundForProposal(env, workingReplica, workingReplica.proposal, execution.state.config, boardHash, [
-      proposerVote,
-      cloneEntityBftVote(localVote),
-    ]);
-    broadcastPrepareVote(context, localVote, execution.state.config.validators);
+    initBftRoundForProposal(env, workingReplica, workingReplica.proposal, config, boardHash, [leaderVote, localVote]);
+    broadcastBftMessage(context, config.validators, { kind: 'vote', vote: localVote });
     entityLog.debug('proposal.bft_prepare_sent', {
-      recipients: Math.max(0, execution.state.config.validators.length - 1),
+      recipients: Math.max(0, config.validators.length - 1),
       frame: context.frameHash,
       view,
     });
-    return advanceBftRound(context, workingReplica.proposal, execution, execution.state.config, boardHash);
+    return advanceBftRound(context, workingReplica.proposal, execution, config, boardHash);
   } finally {
     if (!candidateInstalled) {
       await env.accountAuthorityEntityStage?.discardFinishedAttempt?.();

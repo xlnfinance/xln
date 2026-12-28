@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { readEntityFrameEventMessages } from '../../../entity/frame-events';
 import { safeStringify } from '../../../protocol/serialization';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
@@ -72,7 +73,7 @@ test('review 1: unregistered Pull counter-proof cannot queue finalization after 
     observedOnChain: true, finalizeQueued: false, starterInitialArguments: '0x',
     starterCounterArguments: '0x', starterCounterProofbodyHash: ZeroHash,
   };
-  const result = await handleDisputeFinalize(state, {
+  const result = await handleDisputeFinalize(createEntityFrameCandidateState(state), {
     type: 'disputeFinalize', data: { counterpartyEntityId: peer },
   }, env);
   expect(result.newState.jBatchState?.batch.disputeFinalizations ?? []).toHaveLength(0);
@@ -82,7 +83,7 @@ test('review 1: unregistered Pull counter-proof cannot queue finalization after 
   registered.activeDispute!.selectedCounterNonce = 8;
   registered.activeDispute!.selectedCounterProposerIsLeft = false;
   registered.activeDispute!.selectedCounterProofbodyHash = proof.proofBodyHash;
-  const ready = await handleDisputeFinalize(result.newState, {
+  const ready = await handleDisputeFinalize(createEntityFrameCandidateState(result.newState), {
     type: 'disputeFinalize', data: { counterpartyEntityId: peer },
   }, env);
   expect(ready.newState.jBatchState!.batch.disputeFinalizations).toHaveLength(1);
@@ -97,12 +98,12 @@ test.each([addr('31'), addr('32')])('review 3: active leader %s sends a Pull sta
   account.disputePrepare = { startedAt: 1000, readyAfter: 1000, reason: 'test' };
   state.jBatchState = initJBatch();
   state.jBatchState.batch.reserveToReserve.push({ receivingEntity: entity('55'), tokenId: 1, amount: 1n });
-  const result = await handleDisputeStart(state, { type: 'disputeStart', data: { counterpartyEntityId: peer } }, env);
+  const result = await handleDisputeStart(createEntityFrameCandidateState(state), { type: 'disputeStart', data: { counterpartyEntityId: peer } }, env);
   expect(result.newState.accounts.get(peer)!.status).toBe('disputed');
   expect(result.outputs).toEqual([{
     entityId: owner, signerId: leader, entityTxs: [{ type: 'j_broadcast', data: { automatic: true } }],
   }]);
-  const { newState: { jBatchState } } = await handleJBroadcast(result.newState, { type: 'j_broadcast', data: { automatic: true } }, env);
+  const { newState: { jBatchState } } = await handleJBroadcast(createEntityFrameCandidateState(result.newState), { type: 'j_broadcast', data: { automatic: true } }, env);
   expect(jBatchState!.sentBatch!.batch).toMatchObject({ disputeStarts: [{ nonce: 8 }], reserveToReserve: [] });
   expect(jBatchState!.batch).toMatchObject({ disputeStarts: [], reserveToReserve: [{ amount: 1n }] });
   // Nobody signed the transfer, so nothing sends it after the start.
@@ -114,9 +115,9 @@ test('the secret of a payment that pays us leaves in the batch before the start'
   state.leaderState = { view: 0, activeValidatorId: addr('31'), changedAtHeight: 0 };
   account.status = 'dispute_preparing';
   account.disputePrepare = { startedAt: 1000, readyAfter: 1000, reason: 'test' };
-  const result = await handleDisputeStart(state, { type: 'disputeStart', data: { counterpartyEntityId: peer } }, env);
+  const result = await handleDisputeStart(createEntityFrameCandidateState(state), { type: 'disputeStart', data: { counterpartyEntityId: peer } }, env);
   expect(result.outputs.flatMap(output => output.entityTxs ?? [])).toEqual([{ type: 'j_broadcast', data: { automatic: true } }]);
-  const { newState: { jBatchState } } = await handleJBroadcast(result.newState, { type: 'j_broadcast', data: {} }, env);
+  const { newState: { jBatchState } } = await handleJBroadcast(createEntityFrameCandidateState(result.newState), { type: 'j_broadcast', data: {} }, env);
   expect(jBatchState!.sentBatch!.batch).toMatchObject({ revealSecrets: [{ secret: preimage }], disputeStarts: [] });
   expect(jBatchState!.batch).toMatchObject({
     revealSecrets: [], disputeStarts: [{ nonce: 8, starterInitialArguments: '0x', starterCounterArguments: '0x' }],
@@ -132,12 +133,12 @@ test('review 3: a Pull start requires a signer and waits behind an immutable sen
   state.jBatchState.batch.reserveToReserve.push({ receivingEntity: entity('55'), tokenId: 1, amount: 1n });
   const tx = { type: 'disputeStart' as const, data: { counterpartyEntityId: peer } };
   state.config.validators = [];
-  await expect(handleDisputeStart(state, tx, env)).rejects.toThrow('DISPUTE_START_CROSS_J_BROADCAST_SIGNER_MISSING');
+  await expect((async () => handleDisputeStart(createEntityFrameCandidateState(state), tx, env))()).rejects.toThrow('DISPUTE_START_CROSS_J_BROADCAST_SIGNER_MISSING');
   state.config.validators = [addr('31')];
   state.leaderState = { view: 0, activeValidatorId: addr('31'), changedAtHeight: 0 };
-  const broadcast = await handleJBroadcast(state, { type: 'j_broadcast', data: {} }, env);
+  const broadcast = await handleJBroadcast(createEntityFrameCandidateState(state), { type: 'j_broadcast', data: {} }, env);
   const sent = broadcast.newState.jBatchState!.sentBatch;
-  const result = await handleDisputeStart(broadcast.newState, tx, env);
+  const result = await handleDisputeStart(createEntityFrameCandidateState(broadcast.newState), tx, env);
   expect(result.outputs).toEqual([]);
   expect(result.newState.jBatchState!.sentBatch).toEqual(sent);
   expect(result.newState.jBatchState!.batch.disputeStarts).toHaveLength(1);
@@ -161,7 +162,7 @@ test('a dispute starts with the proof that follows a signed settlement, not with
       [peerIsLeft ? 'leftHanko' : 'rightHanko']: peerHanko(disputeHash),
     },
   } as never;
-  const { newState } = await handleDisputeStart(state, { type: 'disputeStart', data: { counterpartyEntityId: peer } }, env);
+  const { newState } = await handleDisputeStart(createEntityFrameCandidateState(state), { type: 'disputeStart', data: { counterpartyEntityId: peer } }, env);
   expect(newState.jBatchState!.batch.disputeStarts).toMatchObject([
     { nonce: 10, proposerIsLeft: true, proofbodyHash: proof.proofBodyHash, sig: peerHanko(disputeHash) },
   ]);
@@ -320,9 +321,7 @@ test("a Pull start does not wait for another peer's exit, which may be parked fo
   account.disputePrepare = { startedAt: 1000, readyAfter: 1000, reason: 'test' };
   state.jBatchState = initJBatch();
   state.jBatchState.batch.disputeFinalizations.push(foreignExit(proof, 100_000));
-  const { newState } = await handleDisputeStart(
-    state, { type: 'disputeStart', data: { counterpartyEntityId: peer } }, env,
-  );
+  const { newState } = await handleDisputeStart(createEntityFrameCandidateState(state), { type: 'disputeStart', data: { counterpartyEntityId: peer } }, env);
   expect(newState.jBatchState!.batch.disputeStarts).toHaveLength(1);
   expect(newState.jBatchState!.batch.disputeFinalizations).toHaveLength(1);
 });
@@ -342,9 +341,7 @@ test("a finalize joins the queue beside another peer's parked exit and leaves fi
   };
   state.jBatchState = initJBatch();
   state.jBatchState.batch.disputeFinalizations.push(foreignExit(proof, 345_700));
-  const { newState } = await handleDisputeFinalize(
-    state, { type: 'disputeFinalize', data: { counterpartyEntityId: peer } }, env,
-  );
+  const { newState } = await handleDisputeFinalize(createEntityFrameCandidateState(state), { type: 'disputeFinalize', data: { counterpartyEntityId: peer } }, env);
   expect(newState.accounts.get(peer)!.activeDispute!.finalizeQueued).toBe(true);
   const { selected, draft: remainder } = nextBroadcast(newState.jBatchState!, Math.floor(state.timestamp / 1000), false)!;
   expect(selected.disputeFinalizations.map(exit => exit.counterentity)).toEqual([peer]);
@@ -355,7 +352,7 @@ test('a wake that broadcasts before any draft exists is a no-op, not a rejected 
   const env = createEmptyEnv('broadcast-without-draft');
   const state = makeState(entity('11'), addr('31'), makeJurisdiction('no-draft', 31_337, '21', '22'), entity('22'));
   delete state.jBatchState;
-  const result = await handleJBroadcast(state, { type: 'j_broadcast', data: {} }, env);
+  const result = await handleJBroadcast(createEntityFrameCandidateState(state), { type: 'j_broadcast', data: {} }, env);
   expect(result.jOutputs ?? []).toEqual([]);
   expect(result.newState.jBatchState).toBeUndefined();
 });

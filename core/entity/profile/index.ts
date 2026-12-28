@@ -8,6 +8,8 @@ import { rejectFailure } from '../../protocol/errors/failure-taxonomy';
 import { isRecord } from '../../support/boundary-guards';
 
 import { compareCanonicalText } from '../../books/swap/swap-keys';
+import { MEMO_GENERATION_BYTES, RecencyMemo } from '../../support/collections/recency-memo';
+import { omitUndefined } from '../../support/omit-undefined';
 import { observePerfCount, timePerfPhase } from '../../support/performance/profile';
 import { LIMITS, UINT16_MAX } from '../../config/constants';
 import {
@@ -159,6 +161,9 @@ export type DecodedProfile = Profile & Readonly<{
 export const isHubProfile = (profile: Profile): boolean =>
   profile.metadata.isHub === true;
 
+const text = (raw: unknown): string => typeof raw === 'string' ? raw : '';
+const trimmedText = (raw: unknown): string => text(raw).trim();
+
 const normalizeX25519Key = (raw: unknown): string | null => {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
@@ -167,12 +172,11 @@ const normalizeX25519Key = (raw: unknown): string | null => {
   return /^0x[0-9a-fA-F]{64}$/.test(prefixed) ? prefixed.toLowerCase() : null;
 };
 
-const assertProfileByteLimit = (value: unknown, entityId: string): number => {
+const assertProfileByteLimit = (value: unknown, entityId: string): void => {
   const bytes = encodeCanonicalConsensusBytes(value).byteLength;
   if (bytes > LIMITS.MAX_PROFILE_BYTES) {
     throw new Error(`GOSSIP_PROFILE_BYTE_LIMIT_EXCEEDED:entity=${entityId || 'unknown'}:bytes=${bytes}:max=${LIMITS.MAX_PROFILE_BYTES}`);
   }
-  return bytes;
 };
 
 const assertOnlyAllowedKeys = (
@@ -247,15 +251,6 @@ const ALLOWED_PROFILE_MIRROR_KEYS = [
   'entityId',
   'jurisdiction',
 ] as const;
-
-const assertCanonicalProfileFields = (
-  rawProfile: object,
-  metadataRaw: object,
-  entityId: string,
-): void => {
-  assertOnlyAllowedKeys(rawProfile, ALLOWED_PROFILE_KEYS, 'GOSSIP_PROFILE_UNKNOWN_FIELD', entityId);
-  assertOnlyAllowedKeys(metadataRaw, ALLOWED_PROFILE_METADATA_KEYS, 'GOSSIP_PROFILE_METADATA_UNKNOWN_FIELD', entityId);
-};
 
 const normalizeStringArray = (raw: unknown): string[] => {
   if (!Array.isArray(raw)) return [];
@@ -349,7 +344,7 @@ const parseProfileJurisdiction = (raw: unknown, entityId: string, field: string)
     throw new Error(`${field}_INVALID: entity=${entityId}`);
   }
   assertOnlyAllowedKeys(raw, ALLOWED_PROFILE_JURISDICTION_KEYS, `${field}_UNKNOWN_FIELD`, entityId);
-  const name = typeof raw['name'] === 'string' ? raw['name'].trim() : '';
+  const name = trimmedText(raw['name']);
   if (!name || utf8Bytes(name) > 128) {
     throw new Error(`${field}_NAME_REQUIRED: entity=${entityId}`);
   }
@@ -358,23 +353,19 @@ const parseProfileJurisdiction = (raw: unknown, entityId: string, field: string)
   if (chainIdRaw !== undefined && (typeof chainId !== 'number' || !Number.isFinite(chainId) || chainId <= 0)) {
     throw new Error(`${field}_CHAIN_ID_INVALID: entity=${entityId}`);
   }
-  const entityRegistryAddress = typeof raw['entityRegistryAddress'] === 'string'
-    ? raw['entityRegistryAddress'].trim()
-    : '';
-  const depositoryAddress = typeof raw['depositoryAddress'] === 'string'
-    ? raw['depositoryAddress'].trim()
-    : '';
+  const entityRegistryAddress = trimmedText(raw['entityRegistryAddress']);
+  const depositoryAddress = trimmedText(raw['depositoryAddress']);
   for (const [label, address] of [['entityRegistryAddress', entityRegistryAddress], ['depositoryAddress', depositoryAddress]] as const) {
     if (address && !/^0x[0-9a-f]{40}$/.test(address)) {
       throw new Error(`${field}_${label}_INVALID: entity=${entityId}`);
     }
   }
-  return {
+  return omitUndefined({
     name,
-    ...(chainId !== undefined ? { chainId: Math.floor(chainId) } : {}),
-    ...(entityRegistryAddress ? { entityRegistryAddress } : {}),
-    ...(depositoryAddress ? { depositoryAddress } : {}),
-  };
+    chainId: chainId === undefined ? undefined : Math.floor(chainId),
+    entityRegistryAddress: entityRegistryAddress || undefined,
+    depositoryAddress: depositoryAddress || undefined,
+  });
 };
 
 const parseProfileMirrors = (raw: unknown, entityId: string): ProfileMirror[] | undefined => {
@@ -391,7 +382,7 @@ const parseProfileMirrors = (raw: unknown, entityId: string): ProfileMirror[] | 
       throw new Error(`GOSSIP_PROFILE_MIRROR_INVALID: entity=${entityId}`);
     }
     assertOnlyAllowedKeys(item, ALLOWED_PROFILE_MIRROR_KEYS, 'GOSSIP_PROFILE_MIRROR_UNKNOWN_FIELD', entityId);
-    const mirrorEntityId = typeof item['entityId'] === 'string' ? item['entityId'].trim() : '';
+    const mirrorEntityId = trimmedText(item['entityId']);
     if (!/^0x[0-9a-f]{64}$/.test(mirrorEntityId)) {
       throw new Error(`GOSSIP_PROFILE_MIRROR_ENTITY_REQUIRED: entity=${entityId}`);
     }
@@ -476,9 +467,7 @@ const parseProfileAccounts = (raw: unknown, entityId: string): DecodedProfileAcc
       throw new Error(`GOSSIP_PROFILE_ACCOUNT_INVALID: entity=${entityId}`);
     }
     assertOnlyAllowedKeys(accountRaw, ALLOWED_PROFILE_ACCOUNT_KEYS, 'GOSSIP_PROFILE_ACCOUNT_UNKNOWN_FIELD', entityId);
-    const rawCounterpartyId = typeof accountRaw['counterpartyId'] === 'string'
-      ? accountRaw['counterpartyId'].trim()
-      : '';
+    const rawCounterpartyId = trimmedText(accountRaw['counterpartyId']);
     if (!/^0x[0-9a-f]{64}$/.test(rawCounterpartyId) || rawCounterpartyId <= previousCounterparty) {
       throw new Error(`GOSSIP_PROFILE_ACCOUNT_COUNTERPARTY_REQUIRED: entity=${entityId}`);
     }
@@ -509,7 +498,7 @@ const parseProfileMetadata = (
   }
   const jurisdiction = parseProfileJurisdiction(metadataRaw['jurisdiction'], entityId, 'GOSSIP_PROFILE_JURISDICTION');
   const mirrors = parseProfileMirrors(metadataRaw['mirrors'], entityId);
-  const hubName = typeof metadataRaw['hubName'] === 'string' ? metadataRaw['hubName'].trim() : '';
+  const hubName = trimmedText(metadataRaw['hubName']);
   if (utf8Bytes(hubName) > 128) throw new Error(`GOSSIP_PROFILE_HUB_NAME_TOO_LONG: entity=${entityId}`);
   const policyVersion = metadataRaw['policyVersion'];
   if (policyVersion !== undefined && (!Number.isSafeInteger(policyVersion) || Number(policyVersion) < 0)) {
@@ -520,42 +509,29 @@ const parseProfileMetadata = (
     throw new Error(`GOSSIP_PROFILE_REBALANCE_TIMEOUT_INVALID: entity=${entityId}`);
   }
   const uint = (key: string, code: string) => parseUint256Text(metadataRaw[key], code, entityId);
-  const rebalanceBaseFee = uint('rebalanceBaseFee', 'GOSSIP_PROFILE_REBALANCE_BASE_FEE_INVALID');
-  const rebalanceLiquidityFeeBps = uint('rebalanceLiquidityFeeBps', 'GOSSIP_PROFILE_REBALANCE_LIQUIDITY_FEE_INVALID');
-  const rebalanceGasFee = uint('rebalanceGasFee', 'GOSSIP_PROFILE_REBALANCE_GAS_FEE_INVALID');
-  const entityKind = parseProfileEntityKind(metadataRaw['entityKind'], entityId);
-  const sectors = parseProfileEntitySectors(metadataRaw['sectors'], entityId);
-  return {
+  const rebalanceFees = {
+    rebalanceBaseFee: uint('rebalanceBaseFee', 'GOSSIP_PROFILE_REBALANCE_BASE_FEE_INVALID'),
+    rebalanceLiquidityFeeBps: uint('rebalanceLiquidityFeeBps', 'GOSSIP_PROFILE_REBALANCE_LIQUIDITY_FEE_INVALID'),
+    rebalanceGasFee: uint('rebalanceGasFee', 'GOSSIP_PROFILE_REBALANCE_GAS_FEE_INVALID'),
+  };
+  const swapTakerFeeBps = metadataRaw['swapTakerFeeBps'];
+  return omitUndefined({
     isHub: metadataRaw['isHub'] === true,
-    ...(entityKind ? { entityKind } : {}),
-    ...(sectors ? { sectors } : {}),
-    ...(hubName ? { hubName } : {}),
+    entityKind: parseProfileEntityKind(metadataRaw['entityKind'], entityId),
+    sectors: parseProfileEntitySectors(metadataRaw['sectors'], entityId),
+    hubName: hubName || undefined,
     routingFeePPM: parseRoutingFeePPM(metadataRaw['routingFeePPM'], entityId),
     baseFee: parseBigIntValue(metadataRaw['baseFee'], 'GOSSIP_PROFILE_BASE_FEE_INVALID', entityId),
-    ...(metadataRaw['swapTakerFeeBps'] !== undefined ? { swapTakerFeeBps: parseUint16(metadataRaw['swapTakerFeeBps'], 'GOSSIP_PROFILE_SWAP_TAKER_FEE_BPS_INVALID', entityId) } : {}),
-    ...(jurisdiction ? { jurisdiction } : {}),
-    ...(mirrors ? { mirrors } : {}),
-    ...(typeof profileHanko === 'string' && profileHanko.trim() ? { profileHanko: profileHanko.trim() } : {}),
-    ...(policyVersion !== undefined ? { policyVersion: Number(policyVersion) } : {}),
-    ...(rebalanceBaseFee !== undefined ? { rebalanceBaseFee } : {}),
-    ...(rebalanceLiquidityFeeBps !== undefined ? { rebalanceLiquidityFeeBps } : {}),
-    ...(rebalanceGasFee !== undefined ? { rebalanceGasFee } : {}),
-    ...(rebalanceTimeoutMs !== undefined ? { rebalanceTimeoutMs: Number(rebalanceTimeoutMs) } : {}),
-  };
-};
-
-const assertProfileRouteFields = (
-  raw: Record<string, unknown>,
-  entityId: string,
-  name: string,
-  runtimeId: string,
-  wsUrl: string | null,
-): void => {
-  if (utf8Bytes(name) > 128 || utf8Bytes(runtimeId) > 128) throw new Error(`GOSSIP_PROFILE_TEXT_TOO_LONG: entity=${entityId}`);
-  if (typeof raw['bio'] === 'string' && utf8Bytes(raw['bio']) > 4096) throw new Error(`GOSSIP_PROFILE_BIO_TOO_LONG: entity=${entityId}`);
-  if (typeof raw['avatar'] === 'string' && utf8Bytes(raw['avatar']) > 2048) throw new Error(`GOSSIP_PROFILE_AVATAR_TOO_LONG: entity=${entityId}`);
-  if (typeof raw['website'] === 'string' && utf8Bytes(raw['website']) > 2048) throw new Error(`GOSSIP_PROFILE_WEBSITE_TOO_LONG: entity=${entityId}`);
-  if (wsUrl && utf8Bytes(wsUrl) > 2048) throw new Error(`GOSSIP_PROFILE_WS_URL_TOO_LONG: entity=${entityId}`);
+    swapTakerFeeBps: swapTakerFeeBps === undefined
+      ? undefined
+      : parseUint16(swapTakerFeeBps, 'GOSSIP_PROFILE_SWAP_TAKER_FEE_BPS_INVALID', entityId),
+    jurisdiction,
+    mirrors,
+    profileHanko: typeof profileHanko === 'string' ? profileHanko : undefined,
+    policyVersion: policyVersion === undefined ? undefined : Number(policyVersion),
+    ...rebalanceFees,
+    rebalanceTimeoutMs: rebalanceTimeoutMs === undefined ? undefined : Number(rebalanceTimeoutMs),
+  });
 };
 
 export const parseProfile = (raw: unknown): DecodedProfile => {
@@ -563,13 +539,13 @@ export const parseProfile = (raw: unknown): DecodedProfile => {
     throw new Error('GOSSIP_PROFILE_OBJECT_REQUIRED');
   }
   // Gossip, Entity infra materialization and proposal apply pass the same
-  // immutable object through several boundaries. `rememberCanonicalProfile`
-  // below is reached only after the complete strict parse succeeds, so doing
-  // that parse again cannot add authority; it only re-encodes the whole
-  // profile for its byte limit and rebuilds every nested collection.
-  if (immutableCanonicalProfiles.entries.has(raw as Profile)) return raw as DecodedProfile;
-  const rawEntityId = typeof raw['entityId'] === 'string' ? raw['entityId'].trim() : '';
-  const bytes = assertProfileByteLimit(raw, rawEntityId);
+  // immutable object through several boundaries. Only the frozen result of a
+  // complete strict parse is its own canonical profile, so doing that parse
+  // again cannot add authority; it only re-encodes the whole profile for its
+  // byte limit and rebuilds every nested collection.
+  if (canonicalProfiles.get(raw as Profile) === raw) return raw as DecodedProfile;
+  const rawEntityId = trimmedText(raw['entityId']);
+  assertProfileByteLimit(raw, rawEntityId);
   if (!/^0x[0-9a-f]{64}$/.test(rawEntityId)) {
     throw new Error('GOSSIP_PROFILE_ENTITY_ID_REQUIRED');
   }
@@ -582,17 +558,18 @@ export const parseProfile = (raw: unknown): DecodedProfile => {
   if (!isRecord(metadataRaw)) {
     throw new Error(`GOSSIP_PROFILE_METADATA_REQUIRED: entity=${entityId}`);
   }
-  assertCanonicalProfileFields(raw, metadataRaw, entityId);
-  if (typeof raw['name'] !== 'string' || raw['name'].trim().length === 0) {
+  assertOnlyAllowedKeys(raw, ALLOWED_PROFILE_KEYS, 'GOSSIP_PROFILE_UNKNOWN_FIELD', entityId);
+  assertOnlyAllowedKeys(metadataRaw, ALLOWED_PROFILE_METADATA_KEYS, 'GOSSIP_PROFILE_METADATA_UNKNOWN_FIELD', entityId);
+  const name = trimmedText(raw['name']);
+  if (!name) {
     throw new Error(`GOSSIP_PROFILE_NAME_REQUIRED: entity=${entityId}`);
   }
-  const name = normalizeEntityName(raw['name'], entityId);
   const lastUpdated = toUnixMs(parsePositiveTimestamp(raw['lastUpdated'], entityId));
   const runtimeEncPubKey = normalizeX25519Key(raw['runtimeEncPubKey']);
   if (!runtimeEncPubKey) {
     throw new Error(`GOSSIP_PROFILE_RUNTIME_ENC_PUBKEY_REQUIRED: entity=${entityId}`);
   }
-  const rawRuntimeId = typeof raw['runtimeId'] === 'string' ? raw['runtimeId'].trim() : '';
+  const rawRuntimeId = trimmedText(raw['runtimeId']);
   if (!rawRuntimeId) {
     throw new Error(`GOSSIP_PROFILE_RUNTIME_ID_REQUIRED: entity=${entityId}`);
   }
@@ -609,108 +586,47 @@ export const parseProfile = (raw: unknown): DecodedProfile => {
   if (relays.some(relay => normalizeWsUrl(relay) !== relay)) {
     throw new Error(`GOSSIP_PROFILE_RELAY_URL_INVALID: entity=${entityId}`);
   }
-  assertProfileRouteFields(raw, entityId, name, runtimeId, wsUrl);
+  for (const [value, maxBytes, field] of [
+    [name, 128, 'TEXT'],
+    [runtimeId, 128, 'TEXT'],
+    [text(raw['bio']), 4096, 'BIO'],
+    [text(raw['avatar']), 2048, 'AVATAR'],
+    [text(raw['website']), 2048, 'WEBSITE'],
+    [wsUrl ?? '', 2048, 'WS_URL'],
+  ] as const) {
+    if (utf8Bytes(value) > maxBytes) {
+      throw new Error(`GOSSIP_PROFILE_${field}_TOO_LONG: entity=${entityId}`);
+    }
+  }
   const metadata = parseProfileMetadata(metadataRaw, entityId);
+  const runtimeSignature = trimmedText(raw['runtimeSignature']).toLowerCase();
   const result: DecodedProfile = {
     entityId,
     entityEncryptionPublicKey,
     name,
-    avatar: typeof raw['avatar'] === 'string' ? raw['avatar'] : '',
-    bio: typeof raw['bio'] === 'string' ? raw['bio'] : '',
-    website: typeof raw['website'] === 'string' ? raw['website'] : '',
+    avatar: text(raw['avatar']),
+    bio: text(raw['bio']),
+    website: text(raw['website']),
     lastUpdated,
     runtimeId,
     runtimeEncPubKey,
-    ...(typeof raw['runtimeSignature'] === 'string' && raw['runtimeSignature'].trim()
-      ? { runtimeSignature: raw['runtimeSignature'].trim().toLowerCase() }
-      : {}),
+    ...(runtimeSignature && { runtimeSignature }),
     publicAccounts,
     wsUrl,
     relays,
     metadata,
     accounts: parseProfileAccounts(raw['accounts'], entityId),
   };
-  return rememberCanonicalProfile(result, result, bytes) as DecodedProfile;
+  freezeCanonicalProfileValue(result, new Set());
+  canonicalProfiles.set(result, result);
+  return result;
 };
 
-const canonicalizeProfileMetadata = (
-  metadata: ProfileMetadata,
-  entityId: string,
-): ProfileMetadata => {
-  const jurisdiction = parseProfileJurisdiction(metadata['jurisdiction'], entityId, 'GOSSIP_PROFILE_JURISDICTION');
-  const mirrors = parseProfileMirrors(metadata['mirrors'], entityId);
-  const hubName = typeof metadata['hubName'] === 'string' ? metadata['hubName'].trim() : '';
-  const swapTakerFeeBps = metadata['swapTakerFeeBps'] !== undefined
-    ? parseUint16(metadata['swapTakerFeeBps'], 'GOSSIP_PROFILE_SWAP_TAKER_FEE_BPS_INVALID', entityId)
-    : undefined;
-  const optionalText = (key: 'rebalanceBaseFee' | 'rebalanceLiquidityFeeBps' | 'rebalanceGasFee'): string | undefined => {
-    const raw = metadata[key];
-    if (typeof raw !== 'string') return undefined;
-    const trimmed = raw.trim();
-    return trimmed ? trimmed : undefined;
-  };
-  const rebalanceBaseFee = optionalText('rebalanceBaseFee');
-  const rebalanceLiquidityFeeBps = optionalText('rebalanceLiquidityFeeBps');
-  const rebalanceGasFee = optionalText('rebalanceGasFee');
-  const entityKind = parseProfileEntityKind(metadata['entityKind'], entityId);
-  const sectors = parseProfileEntitySectors(metadata['sectors'], entityId);
-  return {
-    ...(hubName ? { hubName } : {}),
-    routingFeePPM: parseRoutingFeePPM(metadata['routingFeePPM'], entityId),
-    baseFee: parseBigIntValue(metadata['baseFee'], 'GOSSIP_PROFILE_BASE_FEE_INVALID', entityId),
-    ...(swapTakerFeeBps !== undefined ? { swapTakerFeeBps } : {}),
-    ...(entityKind ? { entityKind } : {}),
-    ...(sectors ? { sectors } : {}),
-    ...(jurisdiction ? { jurisdiction } : {}),
-    ...(mirrors ? { mirrors } : {}),
-    ...(typeof metadata['policyVersion'] === 'number' && Number.isFinite(metadata['policyVersion']) ? { policyVersion: Math.floor(metadata['policyVersion']) } : {}),
-    ...(rebalanceBaseFee ? { rebalanceBaseFee } : {}),
-    ...(rebalanceLiquidityFeeBps ? { rebalanceLiquidityFeeBps } : {}),
-    ...(rebalanceGasFee ? { rebalanceGasFee } : {}),
-    ...(typeof metadata['rebalanceTimeoutMs'] === 'number' && Number.isFinite(metadata['rebalanceTimeoutMs']) ? { rebalanceTimeoutMs: Math.floor(metadata['rebalanceTimeoutMs']) } : {}),
-    ...(typeof metadata['profileHanko'] === 'string' && metadata['profileHanko'].trim() ? { profileHanko: metadata['profileHanko'].trim() } : {}),
-    isHub: metadata['isHub'] === true,
-  };
-};
-
-const canonicalizeProfileAccounts = (
-  accounts: ProfileAccount[],
-  entityId: string,
-): ProfileAccount[] => accounts.map(account => ({
-  counterpartyId: account.counterpartyId,
-  domain: normalizeAccountStateDomain(
-    account.domain,
-    `GOSSIP_PROFILE_ACCOUNT_DOMAIN:${entityId}:${account.counterpartyId}`,
-  ),
-  tokenCapacities: parseProfileTokenCapacities(account.tokenCapacities, entityId, account.counterpartyId),
-}));
-
-type CachedProfile = Readonly<{ canonical: Profile; bytes: number }>;
-type ProfileCache = { readonly entries: Map<Profile, CachedProfile>; bytes: number };
-
-/** Strangers choose what passes here, so each cache is limited in canonical bytes too, not only in profiles. */
-const CANONICAL_PROFILE_CACHE_MAX = 4_096;
-const CANONICAL_PROFILE_CACHE_MAX_BYTES = 32 * 1024 * 1024;
-const canonicalProfileCache: ProfileCache = { entries: new Map(), bytes: 0 };
-const immutableCanonicalProfiles: ProfileCache = { entries: new Map(), bytes: 0 };
-
-const forgetProfile = (cache: ProfileCache, profile: Profile): void => {
-  cache.bytes -= cache.entries.get(profile)?.bytes ?? 0;
-  cache.entries.delete(profile);
-};
-
-const cacheProfile = (cache: ProfileCache, profile: Profile, entry: CachedProfile): void => {
-  forgetProfile(cache, profile);
-  for (const oldest of cache.entries.keys()) {
-    if (
-      cache.entries.size < CANONICAL_PROFILE_CACHE_MAX &&
-      cache.bytes + entry.bytes <= CANONICAL_PROFILE_CACHE_MAX_BYTES
-    ) break;
-    forgetProfile(cache, oldest);
-  }
-  cache.entries.set(profile, entry);
-  cache.bytes += entry.bytes;
-};
+/**
+ * The canonical profile of each object that was parsed; a canonical profile is its own. Strangers choose what passes
+ * here, so the memo is limited in bytes too, not only in profiles.
+ */
+const canonicalProfiles = new RecencyMemo<Profile, Profile>(4_096, MEMO_GENERATION_BYTES);
 
 const freezeCanonicalProfileValue = (value: unknown, seen: Set<object>): void => {
   if (value === null || typeof value !== 'object' || seen.has(value)) return;
@@ -724,90 +640,20 @@ const freezeCanonicalProfileValue = (value: unknown, seen: Set<object>): void =>
   Object.freeze(value);
 };
 
-const rememberCanonicalProfile = (profile: Profile, canonical: Profile, bytes: number): Profile => {
-  if (!immutableCanonicalProfiles.entries.has(canonical)) {
-    freezeCanonicalProfileValue(canonical, new Set());
-    cacheProfile(immutableCanonicalProfiles, canonical, { canonical, bytes });
-  }
-  cacheProfile(canonicalProfileCache, profile, { canonical, bytes });
-  return canonical;
-};
-
-export const canonicalizeProfile = (
-  profile: Profile,
-  _options: { existing?: Profile | null; now?: number } = {},
-): Profile =>
+export const canonicalizeProfile = (profile: Profile): Profile =>
   timePerfPhase('profile.canonicalize', () => {
     observePerfCount('profile.canonicalize');
-    if (immutableCanonicalProfiles.entries.has(profile)) return profile;
-    const cached = canonicalProfileCache.entries.get(profile);
-    if (cached && canonicalConsensusValuesEqual(profile, cached.canonical)) {
-      return cached.canonical;
+    const cached = canonicalProfiles.get(profile);
+    if (cached && (cached === profile || canonicalConsensusValuesEqual(profile, cached))) return cached;
+    const entityId = profile.entityId.trim();
+    if (profile.entityEncryptionPublicKey !== normalizeX25519Key(profile.entityEncryptionPublicKey)) {
+      throw new Error(`GOSSIP_PROFILE_ENTITY_ENCRYPTION_PUBLIC_KEY_NOT_NORMALIZED: entity=${entityId}`);
     }
-    const canonical = canonicalizeProfileUncached(profile);
-    // Cache both the caller and the canonical result. Gossip retains the
-    // latter, so steady-state hash/authority checks return it by identity.
-    const known = immutableCanonicalProfiles.entries.get(canonical)?.bytes;
-    rememberCanonicalProfile(profile, canonical, known ?? assertProfileByteLimit(canonical, canonical.entityId));
-    return canonical;
+    const canonical = parseProfile(profile);
+    if (profile.runtimeEncPubKey !== canonical.runtimeEncPubKey) {
+      throw new Error(`GOSSIP_PROFILE_RUNTIME_ENC_PUBKEY_NOT_NORMALIZED: entity=${entityId}`);
+    }
+    if (profile.name !== canonical.name) throw new Error(`GOSSIP_PROFILE_NAME_NOT_NORMALIZED: entity=${entityId}`);
+    // Gossip retains the canonical result, so steady-state hash and authority checks return it by identity.
+    return canonicalProfiles.set(profile, canonical);
   });
-
-const canonicalizeProfileUncached = (profile: Profile): Profile => {
-  const entityId = profile.entityId.trim();
-  assertProfileByteLimit(profile, entityId);
-  if (!/^0x[0-9a-f]{64}$/.test(entityId)) {
-    throw new Error('GOSSIP_PROFILE_ENTITY_ID_REQUIRED');
-  }
-
-  assertCanonicalProfileFields(profile, profile.metadata, entityId);
-  const metadata = profile.metadata;
-  if (typeof profile.name !== 'string' || profile.name.trim().length === 0) {
-    throw new Error(`GOSSIP_PROFILE_NAME_REQUIRED: entity=${entityId}`);
-  }
-  const normalizedName = normalizeEntityName(profile.name, entityId);
-  const incomingLastUpdated = parsePositiveTimestamp(profile.lastUpdated, entityId);
-  const normalizedRuntimeEncPubKey = normalizeX25519Key(profile.runtimeEncPubKey);
-  const normalizedEntityEncryptionPublicKey = normalizeX25519Key(profile.entityEncryptionPublicKey);
-
-  if (!normalizedRuntimeEncPubKey) {
-    throw new Error(`GOSSIP_PROFILE_RUNTIME_ENC_PUBKEY_REQUIRED: entity=${entityId}`);
-  }
-  if (!normalizedEntityEncryptionPublicKey || profile.entityEncryptionPublicKey !== normalizedEntityEncryptionPublicKey) {
-    throw new Error(`GOSSIP_PROFILE_ENTITY_ENCRYPTION_PUBLIC_KEY_NOT_NORMALIZED: entity=${entityId}`);
-  }
-  if (profile.runtimeEncPubKey !== normalizedRuntimeEncPubKey) {
-    throw new Error(`GOSSIP_PROFILE_RUNTIME_ENC_PUBKEY_NOT_NORMALIZED: entity=${entityId}`);
-  }
-  if (typeof profile.runtimeId !== 'string' || profile.runtimeId.trim().length === 0) {
-    throw new Error(`GOSSIP_PROFILE_RUNTIME_ID_REQUIRED: entity=${entityId}`);
-  }
-  const normalizedRuntimeId = profile.runtimeId.trim();
-  if (profile.name !== normalizedName) {
-    throw new Error(`GOSSIP_PROFILE_NAME_NOT_NORMALIZED: entity=${entityId}`);
-  }
-
-  const publicAccounts = normalizeStringArray(profile.publicAccounts);
-  const wsUrl = normalizeWsUrl(profile.wsUrl);
-  const relays = normalizeStringArray(profile.relays);
-  const result: Profile = {
-    ...profile,
-    entityId,
-    entityEncryptionPublicKey: normalizedEntityEncryptionPublicKey,
-    name: normalizedName,
-    avatar: profile.avatar,
-    bio: profile.bio,
-    website: profile.website,
-    lastUpdated: incomingLastUpdated,
-    runtimeId: normalizedRuntimeId,
-    runtimeEncPubKey: normalizedRuntimeEncPubKey,
-    ...(typeof profile.runtimeSignature === 'string' && profile.runtimeSignature.trim()
-      ? { runtimeSignature: profile.runtimeSignature.trim().toLowerCase() }
-      : {}),
-    publicAccounts,
-    wsUrl,
-    relays,
-    accounts: canonicalizeProfileAccounts(profile.accounts, entityId),
-    metadata: canonicalizeProfileMetadata(metadata, entityId),
-  };
-  return parseProfile(result);
-};

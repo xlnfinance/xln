@@ -44,7 +44,7 @@ import { encodeBoard, hashBoard } from '../../entity/factory';
 import { isNumberedEntity, toEntityId } from '../../protocol/identity';
 import { recordReplicaJHistory } from '../../entity/consensus/authority/board-activation';
 import { getCertifiedBoardStackKey } from '../../jurisdiction/machine/board-registry';
-import { buildRuntimeCheckpointHeadPlan } from '../../entity/consensus/certified-head-plan';
+import { buildCertifiedEntityHeadPlan } from '../../entity/consensus/certified-head-plan';
 import {
   assertCertifiedRegistrationEvidence,
   computeRegistrationEvidenceClaimHash,
@@ -342,7 +342,7 @@ const resolveImportCheckpointState = (
   // Runtime WAL; requiring it here would turn every late validator import into an
   // accidental in-memory archive dependency. Bind the import to the exact
   // already-certified local endpoint that the next Runtime checkpoint uses.
-  const selected = buildRuntimeCheckpointHeadPlan(env).lookup.get(entityId);
+  const selected = buildCertifiedEntityHeadPlan(env).lookup.get(entityId);
   if (!selected) throw new Error(`IMPORT_REPLICA_CERTIFIED_CHECKPOINT_MISSING:${entityId}`);
   // A seat that joins by invitation signs nothing yet, so another seat of this Runtime is a good start for it.
   if (signsFrom !== undefined) return selected.state;

@@ -27,19 +27,19 @@ export const handleCreditRequest = (
 ): ApplyAccountTxResult => {
   const { requestId, requesterEntityId, tokenId, amount } = tx.data;
   if (!CREDIT_REQUEST_ID_RE.test(requestId)) {
-    return accountTxValidationRejected(`CREDIT_REQUEST_ID_INVALID:${requestId}`, []);
+    return accountTxValidationRejected(`CREDIT_REQUEST_ID_INVALID:${requestId}`);
   }
   const proposer = (byLeft ? account.state.leftEntity : account.state.rightEntity).toLowerCase();
   if (requesterEntityId !== proposer) {
-    return accountTxValidationRejected(`CREDIT_REQUEST_REQUESTER_NOT_PROPOSER: claimed=${requesterEntityId} proposer=${proposer}`, []);
+    return accountTxValidationRejected(`CREDIT_REQUEST_REQUESTER_NOT_PROPOSER: claimed=${requesterEntityId} proposer=${proposer}`);
   }
-  if (amount <= 0n) return accountTxValidationRejected('CREDIT_REQUEST_AMOUNT_MUST_BE_POSITIVE', []);
+  if (amount <= 0n) return accountTxValidationRejected('CREDIT_REQUEST_AMOUNT_MUST_BE_POSITIVE');
   if (!account.state.deltas.has(tokenId)) {
-    return accountTxValidationRejected(`CREDIT_REQUEST_TOKEN_NOT_ENABLED:${tokenId}`, []);
+    return accountTxValidationRejected(`CREDIT_REQUEST_TOKEN_NOT_ENABLED:${tokenId}`);
   }
   const intentKey = `credit:${requestId}`;
   if (account.state.lendingIntents.has(intentKey)) {
-    return accountTxValidationRejected(`LENDING_INTENT_REPLAY:${intentKey}`, []);
+    return accountTxValidationRejected(`LENDING_INTENT_REPLAY:${intentKey}`);
   }
   account.state.lendingIntents.put(intentKey, 'credit-request');
   return accountTxApplied([`Credit request ${requestId} committed`]);

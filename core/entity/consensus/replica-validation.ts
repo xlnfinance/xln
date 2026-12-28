@@ -127,9 +127,3 @@ export const getEntityMempoolAdmissionError = (
   }
   return null;
 };
-
-export const validateVotingPower = (power: bigint): boolean => {
-  if (power >= 0n && power <= BigInt(Number.MAX_SAFE_INTEGER)) return true;
-  entityLog.error('voting_power.out_of_range', { power: power.toString() });
-  return false;
-};

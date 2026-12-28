@@ -182,21 +182,23 @@ const COMMON_FIELDS = [
   'resultFingerprintOrder',
 ];
 
-export const validateJSubmitState = (
-  value: unknown,
+const validateSubmitState = (
+  state: Record<string, unknown>,
   context: string,
+  hashField: 'batchHash' | 'actionHash',
+  ownFields: readonly string[],
 ): void => {
-  const state = validateObject(value, context);
-  rejectUnexpectedKeys(
-    state,
-    ['batchHash', 'entityNonce', 'batchGeneration', ...COMMON_FIELDS],
-    context,
-  );
+  rejectUnexpectedKeys(state, [hashField, ...ownFields, ...COMMON_FIELDS], context);
   validateNonEmptyString(state['jurisdictionName'], `${context}.jurisdictionName`);
-  const hash = validateNonEmptyString(state['batchHash'], `${context}.batchHash`);
+  const hash = validateNonEmptyString(state[hashField], `${context}.${hashField}`);
   if (!/^0x[0-9a-fA-F]{64}$/.test(hash)) {
-    throw new FinancialDataCorruptionError(`${context}.batchHash must be bytes32 hex`);
+    throw new FinancialDataCorruptionError(`${context}.${hashField} must be bytes32 hex`);
   }
+};
+
+export const validateJSubmitState = (value: unknown, context: string): void => {
+  const state = validateObject(value, context);
+  validateSubmitState(state, context, 'batchHash', ['entityNonce', 'batchGeneration']);
   validateSafeInteger(state['entityNonce'], `${context}.entityNonce`, 0);
   validateSafeInteger(state['batchGeneration'], `${context}.batchGeneration`, 1);
   validateSubmitFields(state, context, true);
@@ -212,34 +214,15 @@ const validateSubmitFields = (
   if (state['txHash'] !== undefined) {
     validateNonEmptyString(state['txHash'], `${context}.txHash`);
   }
-  if (state['lastFailure'] !== undefined) {
-    validateFailure(state['lastFailure'], `${context}.lastFailure`, requireRuntimeFailure);
-  }
-  if (state['terminalFailure'] !== undefined) {
-    validateFailure(
-      state['terminalFailure'],
-      `${context}.terminalFailure`,
-      requireRuntimeFailure,
-    );
+  for (const field of ['lastFailure', 'terminalFailure']) {
+    if (state[field] !== undefined) validateFailure(state[field], `${context}.${field}`, requireRuntimeFailure);
   }
   validateResultJournal(state, context);
 };
 
-export const validateEntityRegistryActionSubmitState = (
-  value: unknown,
-  context: string,
-): void => {
+export const validateEntityRegistryActionSubmitState = (value: unknown, context: string): void => {
   const state = validateObject(value, context);
-  rejectUnexpectedKeys(
-    state,
-    ['actionHash', 'actionNonce', 'generation', ...COMMON_FIELDS],
-    context,
-  );
-  validateNonEmptyString(state['jurisdictionName'], `${context}.jurisdictionName`);
-  const hash = validateNonEmptyString(state['actionHash'], `${context}.actionHash`);
-  if (!/^0x[0-9a-fA-F]{64}$/.test(hash)) {
-    throw new FinancialDataCorruptionError(`${context}.actionHash must be bytes32 hex`);
-  }
+  validateSubmitState(state, context, 'actionHash', ['actionNonce', 'generation']);
   if (
     typeof state['actionNonce'] !== 'bigint' ||
     state['actionNonce'] <= 0n ||

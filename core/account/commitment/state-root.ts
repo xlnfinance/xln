@@ -28,36 +28,18 @@ import {
 const accountRootLog = createStructuredLogger('account.state-root');
 
 export type { AccountStateDomain } from '../../types/account';
-export { encodeAccountStateValue, encodeAccountStateValueOracle } from './account-state-value';
+export { encodeAccountStateValue } from './account-state-value';
 
 export const EMPTY_ACCOUNT_STATE_ROOT = `0x${'00'.repeat(32)}`;
 
-type AccountStateSectionHashes = Readonly<Record<string, string>>;
-
-type AccountCommitmentSectionDetail = Readonly<{
-  locksRoot: string;
-  pullsRoot: string;
-  swapOffersRoot: string;
-  subcontractsRoot: string;
-  lendingIntentsRoot: string;
-  settlementWorkspaceHash: string | null;
-}>;
-
-export type AccountStateRootTiming = {
-  totalMs?: number;
-  phases?: {
-    mapsAndProjection: number;
-    leafEncoding: number;
-    merkle: number;
-  };
-  mapMs?: Record<string, number>;
-  mapStatus?: Record<string, AccountMapCommitmentTiming>;
+type AccountMapTiming = {
+  mapMs: Record<string, number>;
+  mapStatus: Record<string, { mode: 'persistent'; entries: number; dirtyKeys: 0 }>;
 };
 
-type AccountMapCommitmentTiming = {
-  mode: 'persistent' | 'cold-oracle';
-  entries: number;
-  dirtyKeys: 0;
+export type AccountStateRootTiming = Partial<AccountMapTiming> & {
+  totalMs?: number;
+  phases?: { mapsAndProjection: number; merkle: number };
 };
 
 export const accountStateDomainFromJurisdiction = (
@@ -94,23 +76,8 @@ export const sameAccountStateDomain = (
     canonicalLeft.depositoryAddress === canonicalRight.depositoryAddress;
 };
 
-const integrityLabelDigest = (label: string): string =>
-  computeIntegrityDigest(new TextEncoder().encode(label));
-const keccakLabelDigest = (label: string): string => ethers.keccak256(ethers.toUtf8Bytes(label));
-
 const integrityMerkleKey = (namespace: string, path: string): string =>
-  integrityLabelDigest(`xln.${namespace}.${path}`);
-
-const ACCOUNT_STATE_LEAF_KEYS = Object.freeze({
-  identity: integrityMerkleKey('account.state', 'identity'),
-  financial: integrityMerkleKey('account.state', 'financial'),
-  commitments: integrityMerkleKey('account.state', 'commitments'),
-  jurisdiction: integrityMerkleKey('account.state', 'jurisdiction'),
-  rebalance: integrityMerkleKey('account.state', 'rebalance'),
-});
-
-type AccountStateLeafPath = keyof typeof ACCOUNT_STATE_LEAF_KEYS;
-
+  computeIntegrityDigest(new TextEncoder().encode(`xln.${namespace}.${path}`));
 
 const FLAT_DIGEST_DOMAIN = new TextEncoder().encode('xln.flat-digest.v1');
 
@@ -120,7 +87,7 @@ const FLAT_DIGEST_DOMAIN = new TextEncoder().encode('xln.flat-digest.v1');
  * (labelKey ‖ sha256(section)) pairs. Nothing proves one section against the
  * root, so the radix tree those roots used to be built from was only cost.
  */
-const computeFlatIntegrityRoot = (
+export const computeCanonicalMerkleRoot = (
   namespace: string,
   entries: ReadonlyArray<readonly [path: string, value: unknown]>,
 ): string => {
@@ -141,11 +108,6 @@ const computeFlatIntegrityRoot = (
   return computeIntegrityDigest(preimage);
 };
 
-export const computeCanonicalMerkleRoot = (
-  namespace: string,
-  entries: ReadonlyArray<readonly [path: string, value: unknown]>,
-): string => computeFlatIntegrityRoot(namespace, entries);
-
 /**
  * The one keccak commitment (the settlement workspace) is a single labelled
  * leaf, and a one-leaf radix root is that leaf's hash. Rust settlement.rs
@@ -156,124 +118,75 @@ export const computeCanonicalKeccakLeafRoot = (
   path: string,
   value: unknown,
 ): string => computeRadixMerkleLeafHash(
-  hexToBytes(keccakLabelDigest(`xln.${namespace}.${path}`)),
+  hexToBytes(ethers.keccak256(ethers.toUtf8Bytes(`xln.${namespace}.${path}`))),
   encodeAccountStateValue(value),
-  'keccak256',
+  ethers.keccak256,
 );
 
-const accountMapRoot = <K extends AccountStateMapKey, V>(
-  namespace: AccountStateMapNamespace,
-  map: AccountStateCollection<K, V> | undefined,
-  cold: boolean,
-): string => {
-  if (map === undefined) return EMPTY_ACCOUNT_STATE_ROOT;
-  const persistent = requirePersistentAccountStateMap(map, namespace);
-  return cold ? persistent.coldRootHash() : persistent.rootHash();
-};
-
-const accountStateRootEntries = (
-  account: AccountState,
-  cold = false,
-  mapTimings?: Record<string, number>,
-  mapStatuses?: Record<string, AccountMapCommitmentTiming>,
-): ReadonlyArray<readonly [path: AccountStateLeafPath, value: unknown]> => {
-  const domain = normalizeAccountStateDomain(account.domain);
+/** What the bilateral root commits: one digest per section. `cold` rebuilds every map instead of reading its hash. */
+const accountStateSections = (account: AccountState, cold: boolean, timing?: AccountMapTiming) => {
   const mapRoot = <K extends AccountStateMapKey, V>(
     namespace: AccountStateMapNamespace,
     map: AccountStateCollection<K, V> | undefined,
   ): string => {
-    const startedAt = mapTimings ? getPerfMs() : 0;
-    const root = accountMapRoot(namespace, map, cold);
-    if (mapTimings) mapTimings[namespace] = getPerfMs() - startedAt;
-    if (mapStatuses) mapStatuses[namespace] = {
-      mode: cold ? 'cold-oracle' : 'persistent',
-      entries: map?.size ?? 0,
-      dirtyKeys: 0,
-    };
+    const startedAt = timing ? getPerfMs() : 0;
+    const persistent = map && requirePersistentAccountStateMap(map, namespace);
+    const root = !persistent ? EMPTY_ACCOUNT_STATE_ROOT : cold ? persistent.coldRootHash() : persistent.rootHash();
+    if (timing) {
+      timing.mapMs[namespace] = Number((getPerfMs() - startedAt).toFixed(3));
+      timing.mapStatus[namespace] = { mode: 'persistent', entries: map?.size ?? 0, dirtyKeys: 0 };
+    }
     return root;
   };
-  return [
-    ['identity', {
-    chainId: domain.chainId,
-    depositoryAddress: domain.depositoryAddress.toLowerCase(),
-    leftEntity: account.leftEntity.toLowerCase(),
-    rightEntity: account.rightEntity.toLowerCase(),
-    watchSeed: account.watchSeed.toLowerCase(),
-    }],
-    ['financial', {
-    deltasRoot: mapRoot('deltas', account.deltas),
-    jNonce: account.jNonce,
-    disputeConfig: account.disputeConfig,
-    }],
-    ['commitments', {
-    locksRoot: mapRoot('locks', account.locks),
-    pullsRoot: mapRoot('pulls', account.pulls),
-    swapOffersRoot: mapRoot('swapOffers', account.swapOffers),
-    subcontractsRoot: mapRoot('subcontracts', account.subcontracts),
-    lendingIntentsRoot: mapRoot('lendingIntents', account.lendingIntents),
-    // Bind every settlement decision, amount, nonce and signed target. Exact
-    // Hanko bytes are excluded because different valid threshold subsets can
-    // authorize the same target; each witness is verified before application.
-    settlementWorkspace: settlementWorkspaceWithoutHankos(account.settlementWorkspace),
-    }],
-    ['jurisdiction', {
-    lastFinalizedJHeight: account.lastFinalizedJHeight,
-    pendingJClaimsRoot: mapRoot('pendingJClaims', account.pendingJClaims),
-    }],
-    ['rebalance', {
-    requestedRebalanceRoot: mapRoot('requestedRebalance', account.requestedRebalance),
-    requestedRebalanceFeeStateRoot: mapRoot('requestedRebalanceFeeState', account.requestedRebalanceFeeState),
-    rebalanceFeePoliciesRoot: mapRoot('rebalanceFeePolicies', account.rebalanceFeePolicies),
-    }],
-  ] as const satisfies ReadonlyArray<readonly [path: AccountStateLeafPath, value: unknown]>;
-};
-
-export const computeAccountStateSectionHashes = (
-  account: AccountState,
-): AccountStateSectionHashes => Object.fromEntries(
-  accountStateRootEntries(account).map(([path, value]) => [
-    path,
-    computeIntegrityDigest(encodeAccountStateValue(value)),
-  ]),
-);
-
-/** Cold section oracle used only for fail-fast diagnostics and cache audits. */
-export const computeAccountStateSectionHashesCold = (
-  account: AccountState,
-): AccountStateSectionHashes => Object.fromEntries(
-  accountStateRootEntries(account, true).map(([path, value]) => [
-    path,
-    computeIntegrityDigest(encodeAccountStateValue(value)),
-  ]),
-);
-
-const accountCommitmentSectionDetail = (
-  account: AccountState,
-  cold: boolean,
-): AccountCommitmentSectionDetail => {
   return {
-    locksRoot: accountMapRoot('locks', account.locks, cold),
-    pullsRoot: accountMapRoot('pulls', account.pulls, cold),
-    swapOffersRoot: accountMapRoot('swapOffers', account.swapOffers, cold),
-    subcontractsRoot: accountMapRoot('subcontracts', account.subcontracts, cold),
-    lendingIntentsRoot: accountMapRoot('lendingIntents', account.lendingIntents, cold),
-    settlementWorkspaceHash: account.settlementWorkspace === undefined
-      ? null
-      : computeIntegrityDigest(encodeAccountStateValue(
-          settlementWorkspaceWithoutHankos(account.settlementWorkspace),
-        )),
+    identity: {
+      ...normalizeAccountStateDomain(account.domain),
+      leftEntity: account.leftEntity.toLowerCase(),
+      rightEntity: account.rightEntity.toLowerCase(),
+      watchSeed: account.watchSeed.toLowerCase(),
+    },
+    financial: {
+      deltasRoot: mapRoot('deltas', account.deltas),
+      jNonce: account.jNonce,
+      disputeConfig: account.disputeConfig,
+    },
+    commitments: {
+      locksRoot: mapRoot('locks', account.locks),
+      pullsRoot: mapRoot('pulls', account.pulls),
+      swapOffersRoot: mapRoot('swapOffers', account.swapOffers),
+      subcontractsRoot: mapRoot('subcontracts', account.subcontracts),
+      lendingIntentsRoot: mapRoot('lendingIntents', account.lendingIntents),
+      // Bind every settlement decision, amount, nonce and signed target. Exact
+      // Hanko bytes are excluded because different valid threshold subsets can
+      // authorize the same target; each witness is verified before application.
+      settlementWorkspace: settlementWorkspaceWithoutHankos(account.settlementWorkspace),
+    },
+    jurisdiction: {
+      lastFinalizedJHeight: account.lastFinalizedJHeight,
+      pendingJClaimsRoot: mapRoot('pendingJClaims', account.pendingJClaims),
+    },
+    rebalance: {
+      requestedRebalanceRoot: mapRoot('requestedRebalance', account.requestedRebalance),
+      requestedRebalanceFeeStateRoot: mapRoot('requestedRebalanceFeeState', account.requestedRebalanceFeeState),
+      rebalanceFeePoliciesRoot: mapRoot('rebalanceFeePolicies', account.rebalanceFeePolicies),
+    },
   };
 };
 
-/** Exact per-map breakdown emitted only after a commitment-section mismatch. */
-export const computeAccountCommitmentSectionDetail = (
-  account: AccountState,
-): AccountCommitmentSectionDetail => accountCommitmentSectionDetail(account, false);
+const valueDigest = (value: unknown): string => computeIntegrityDigest(encodeAccountStateValue(value));
 
-/** Cold per-map oracle for commitment-section mismatch diagnostics. */
-export const computeAccountCommitmentSectionDetailCold = (
-  account: AccountState,
-): AccountCommitmentSectionDetail => accountCommitmentSectionDetail(account, true);
+/** Digest of every section. The cold oracle serves fail-fast diagnostics and cache audits only. */
+export const computeAccountStateSectionHashes = (account: AccountState, cold = false): Readonly<Record<string, string>> =>
+  Object.fromEntries(Object.entries(accountStateSections(account, cold)).map(([path, value]) => [path, valueDigest(value)]));
+
+/** Exact per-map breakdown emitted only after a commitment-section mismatch. */
+export const computeAccountCommitmentSectionDetail = (account: AccountState, cold = false) => {
+  const { settlementWorkspace, ...roots } = accountStateSections(account, cold).commitments;
+  return {
+    ...roots,
+    settlementWorkspaceHash: settlementWorkspace === undefined ? null : valueDigest(settlementWorkspace),
+  };
+};
 
 /**
  * Repeat Account-root queries on one live state (transition key, exact-base,
@@ -284,26 +197,15 @@ export const computeAccountCommitmentSectionDetailCold = (
  * identity. Overlay handlers replace `settlementWorkspace`;
  * they must not mutate that object in place on a memoized state.
  */
-type AccountRootScalarIdentities = {
-  domain: AccountState['domain'];
-  disputeConfig: AccountState['disputeConfig'];
-  settlementWorkspace: AccountState['settlementWorkspace'];
-  leftEntity: string;
-  rightEntity: string;
-  watchSeed: string;
-  jNonce: number;
-  lastFinalizedJHeight: number;
-};
-
-type AccountStateRootMemo = {
-  collections: readonly unknown[];
-  scalars: AccountRootScalarIdentities;
-  root: string;
-};
-
-const accountStateRootMemos = new RecencyMemo<AccountState, AccountStateRootMemo>(2_048);
-
-const ACCOUNT_ROOT_COLLECTION_FIELDS = [
+const ACCOUNT_ROOT_FIELDS = [
+  'domain',
+  'disputeConfig',
+  'settlementWorkspace',
+  'leftEntity',
+  'rightEntity',
+  'watchSeed',
+  'jNonce',
+  'lastFinalizedJHeight',
   'deltas',
   'locks',
   'pulls',
@@ -316,79 +218,32 @@ const ACCOUNT_ROOT_COLLECTION_FIELDS = [
   'rebalanceFeePolicies',
 ] as const satisfies readonly (keyof AccountState)[];
 
-const accountRootCollectionIdentities = (account: AccountState): unknown[] =>
-  ACCOUNT_ROOT_COLLECTION_FIELDS.map(field => account[field]);
+const accountStateRootMemos = new RecencyMemo<AccountState, { fields: readonly unknown[]; root: string }>(2_048);
 
-const accountRootScalarIdentities = (account: AccountState): AccountRootScalarIdentities => ({
-  domain: account.domain,
-  disputeConfig: account.disputeConfig,
-  settlementWorkspace: account.settlementWorkspace,
-  leftEntity: account.leftEntity,
-  rightEntity: account.rightEntity,
-  watchSeed: account.watchSeed,
-  jNonce: account.jNonce,
-  lastFinalizedJHeight: account.lastFinalizedJHeight,
-});
-
-const sameCollections = (left: readonly unknown[], right: readonly unknown[]): boolean => {
-  for (let index = 0; index < left.length; index += 1) if (left[index] !== right[index]) return false;
-  return true;
+const rememberAccountStateRoot = (account: AccountState, root: string): void => {
+  accountStateRootMemos.set(account, { fields: ACCOUNT_ROOT_FIELDS.map(field => account[field]), root });
 };
 
-const sameScalarIdentities = (left: AccountRootScalarIdentities, account: AccountState): boolean =>
-  left.domain === account.domain &&
-  left.disputeConfig === account.disputeConfig &&
-  left.settlementWorkspace === account.settlementWorkspace &&
-  left.leftEntity === account.leftEntity &&
-  left.rightEntity === account.rightEntity &&
-  left.watchSeed === account.watchSeed &&
-  left.jNonce === account.jNonce &&
-  left.lastFinalizedJHeight === account.lastFinalizedJHeight;
-
-const readAccountStateRootMemo = (account: AccountState): AccountStateRootMemo | undefined => {
-  return accountStateRootMemos.get(account);
-};
-
-const writeAccountStateRootMemo = (account: AccountState, memo: AccountStateRootMemo): boolean => {
-  accountStateRootMemos.set(account, memo);
-  return true;
+/** Memoized root only: undefined when the state has changed since it was last hashed. */
+export const peekAccountStateRoot = (account: AccountState): string | undefined => {
+  const memo = accountStateRootMemos.get(account);
+  return memo && ACCOUNT_ROOT_FIELDS.every((field, index) => memo.fields[index] === account[field])
+    ? memo.root
+    : undefined;
 };
 
 /**
  * Carry one already-verified derived root across an exact AccountState shell
  * fork. The fork owns fresh bounded records, so the memo is rebound to the
- * target identities instead of copying the non-enumerable cache object.
+ * target identities.
  *
  * This is safe only for a value-preserving fork. Any later collection/scalar
- * replacement misses through the identities below; Account transitions then
+ * replacement misses through the identities above; Account transitions then
  * compute and install the new root before Entity commits the child leaf.
  */
-export const transferAccountStateRootMemo = (
-  source: AccountState,
-  target: AccountState,
-): boolean => {
-  const sourceCollections = accountRootCollectionIdentities(source);
-  const memo = readAccountStateRootMemo(source);
-  if (
-    !memo ||
-    !sameCollections(memo.collections, sourceCollections) ||
-    !sameScalarIdentities(memo.scalars, source)
-  ) return false;
-  return writeAccountStateRootMemo(target, {
-    collections: accountRootCollectionIdentities(target),
-    scalars: accountRootScalarIdentities(target),
-    root: memo.root,
-  });
-};
-
-/** Memoized root only: undefined when the state has changed since it was last hashed. */
-export const peekAccountStateRoot = (account: AccountState): string | undefined => {
-  const memo = readAccountStateRootMemo(account);
-  if (!memo) return undefined;
-  return sameCollections(memo.collections, accountRootCollectionIdentities(account))
-    && sameScalarIdentities(memo.scalars, account)
-    ? memo.root
-    : undefined;
+export const transferAccountStateRootMemo = (source: AccountState, target: AccountState): void => {
+  const root = peekAccountStateRoot(source);
+  if (root !== undefined) rememberAccountStateRoot(target, root);
 };
 
 export const computeAccountStateRoot = (
@@ -397,13 +252,12 @@ export const computeAccountStateRoot = (
   source = 'unspecified',
 ): string => {
   if (timing === undefined) {
-    const collections = accountRootCollectionIdentities(account);
-    const memo = readAccountStateRootMemo(account);
-    if (memo && sameCollections(memo.collections, collections) && sameScalarIdentities(memo.scalars, account)) {
+    const memoized = peekAccountStateRoot(account);
+    if (memoized !== undefined) {
       observePerfCount('account.stateRoot.cacheHit');
       observePerfCount(`account.stateRoot.cacheHit.${source}`);
       countOp(`account.stateRoot.cacheHit.${source}`);
-      return memo.root;
+      return memoized;
     }
     observePerfCount('account.stateRoot.cacheMiss');
     observePerfCount(`account.stateRoot.cacheMiss.${source}`);
@@ -414,7 +268,7 @@ export const computeAccountStateRoot = (
       0,
       OP_COUNTERS_ENABLED ? Math.round((getPerfMs() - startedAt) * 1_000) : 0,
     );
-    writeAccountStateRootMemo(account, { collections, scalars: accountRootScalarIdentities(account), root });
+    rememberAccountStateRoot(account, root);
     return root;
   }
   observePerfCount(`account.stateRoot.uncached.${source}`);
@@ -430,23 +284,19 @@ const computeAccountStateRootUncached = (
   const explicitProfile = readRuntimeEnv('XLN_ACCOUNT_STATE_ROOT_PROFILE') === '1';
   const profile = Boolean(timing) || explicitProfile;
   const startedAt = profile ? getPerfMs() : 0;
-  const mapTimings: Record<string, number> | undefined = profile ? {} : undefined;
-  const mapStatuses: Record<string, AccountMapCommitmentTiming> | undefined = profile ? {} : undefined;
-  const entries = accountStateRootEntries(account, false, mapTimings, mapStatuses);
-  const entriesAt = profile ? getPerfMs() : 0;
-  const leavesAt = profile ? getPerfMs() : 0;
-  const root = computeFlatIntegrityRoot('account.state', entries);
+  const maps: AccountMapTiming | undefined = profile ? { mapMs: {}, mapStatus: {} } : undefined;
+  const sections = Object.entries(accountStateSections(account, false, maps));
+  const sectionsAt = profile ? getPerfMs() : 0;
+  const root = computeCanonicalMerkleRoot('account.state', sections);
   if (profile) {
     const endedAt = getPerfMs();
-    const profileRecord = {
+    const profileRecord: AccountStateRootTiming = {
       totalMs: Number((endedAt - startedAt).toFixed(3)),
       phases: {
-        mapsAndProjection: Number((entriesAt - startedAt).toFixed(3)),
-        leafEncoding: Number((leavesAt - entriesAt).toFixed(3)),
-        merkle: Number((endedAt - leavesAt).toFixed(3)),
+        mapsAndProjection: Number((sectionsAt - startedAt).toFixed(3)),
+        merkle: Number((endedAt - sectionsAt).toFixed(3)),
       },
-      mapMs: Object.fromEntries(Object.entries(mapTimings ?? {}).map(([key, value]) => [key, Number(value.toFixed(3))])),
-      mapStatus: mapStatuses,
+      ...maps,
     };
     if (timing) Object.assign(timing, profileRecord);
     if (explicitProfile) {
@@ -460,6 +310,5 @@ const computeAccountStateRootUncached = (
 };
 
 /** Cold oracle used by tests/restore audits to detect every missed cache invalidation. */
-export const computeAccountStateRootCold = (account: AccountState): string => {
-  return computeFlatIntegrityRoot('account.state', accountStateRootEntries(account, true));
-};
+export const computeAccountStateRootCold = (account: AccountState): string =>
+  computeCanonicalMerkleRoot('account.state', Object.entries(accountStateSections(account, true)));

@@ -25,21 +25,23 @@ export const entityRegistryActionKindCode = (kind: EntityRegistryExecutableActio
   }
 };
 
-const requireIntentAddress = (value: unknown, code: string): string => {
-  const raw = String(value ?? '').trim();
-  if (!ethers.isAddress(raw) || raw.toLowerCase() === ZERO_ADDRESS) {
-    throw new Error(`${code}:${raw || 'missing'}`);
-  }
-  return ethers.getAddress(raw).toLowerCase();
+/** The lowercase address, or nothing for what is no address or the zero one. */
+const canonicalAddress = (value: unknown): string | undefined => {
+  if (typeof value !== 'string' || !ethers.isAddress(value)) return undefined;
+  const address = ethers.getAddress(value).toLowerCase();
+  return address === ZERO_ADDRESS ? undefined : address;
 };
 
-const requireIntentUint = (value: unknown, code: string, allowZero = true): bigint => {
-  if (
-    typeof value !== 'bigint' ||
-    value < 0n ||
-    value > ethers.MaxUint256 ||
-    (!allowZero && value === 0n)
-  ) throw new Error(`${code}:${String(value)}`);
+const isUint256 = (value: unknown, minimum = 0n): value is bigint =>
+  typeof value === 'bigint' && value >= minimum && value <= ethers.MaxUint256;
+
+const requireIntentAddress = (value: unknown, code: string): void => {
+  const raw = String(value ?? '').trim();
+  if (!canonicalAddress(raw)) throw new Error(`${code}:${raw || 'missing'}`);
+};
+
+const requireIntentUint = (value: unknown, code: string, minimum = 0n): bigint => {
+  if (!isUint256(value, minimum)) throw new Error(`${code}:${String(value)}`);
   return value;
 };
 
@@ -54,25 +56,13 @@ type TrustedEntityRegistryDomain = {
 
 const normalizeTrustedDomain = (
   trusted: TrustedEntityRegistryDomain,
-): { chainId: bigint; provider: string; depository: string } => {
+): { chainId: bigint; provider: string } => {
   const chainId = BigInt(trusted.chainId);
-  const provider = ethers.isAddress(trusted.entityRegistryAddress)
-    ? ethers.getAddress(trusted.entityRegistryAddress).toLowerCase()
-    : '';
-  const depository = ethers.isAddress(trusted.depositoryAddress)
-    ? ethers.getAddress(trusted.depositoryAddress).toLowerCase()
-    : '';
-  if (
-    chainId <= 0n ||
-    chainId > ethers.MaxUint256 ||
-    !provider ||
-    provider === ZERO_ADDRESS ||
-    !depository ||
-    depository === ZERO_ADDRESS
-  ) {
+  const provider = canonicalAddress(trusted.entityRegistryAddress);
+  if (!isUint256(chainId, 1n) || !provider || !canonicalAddress(trusted.depositoryAddress)) {
     throw new Error('ENTITY_REGISTRY_ACTION_TRUSTED_DOMAIN_INVALID');
   }
-  return { chainId, provider, depository };
+  return { chainId, provider };
 };
 
 const assertIntentEnvelope = (
@@ -83,21 +73,15 @@ const assertIntentEnvelope = (
   if (
     intent.version !== 1 ||
     typeof intent.entityId !== 'string' ||
-    typeof intent.entityNumber !== 'bigint' ||
-    intent.entityNumber <= 0n ||
-    intent.entityNumber > ethers.MaxUint256 ||
+    !isUint256(intent.entityNumber, 1n) ||
     intent.entityId.toLowerCase() !== ethers.zeroPadValue(ethers.toBeHex(intent.entityNumber), 32).toLowerCase() ||
     (trusted.entityId !== undefined && intent.entityId.toLowerCase() !== trusted.entityId.toLowerCase()) ||
     intent.chainId !== domain.chainId ||
     typeof intent.entityRegistryAddress !== 'string' ||
     intent.entityRegistryAddress.toLowerCase() !== domain.provider ||
-    typeof intent.boardEpoch !== 'bigint' ||
-    intent.boardEpoch < 0n ||
-    intent.boardEpoch > ethers.MaxUint256 ||
+    !isUint256(intent.boardEpoch) ||
     (trusted.boardEpoch !== undefined && intent.boardEpoch !== BigInt(trusted.boardEpoch)) ||
-    typeof intent.actionNonce !== 'bigint' ||
-    intent.actionNonce <= 0n ||
-    intent.actionNonce > ethers.MaxUint256 ||
+    !isUint256(intent.actionNonce, 1n) ||
     !Number.isSafeInteger(intent.generation) ||
     intent.generation <= 0 ||
     !Number.isSafeInteger(intent.createdAt) ||
@@ -140,7 +124,7 @@ const assertIntentPayload = (intent: EntityRegistryActionIntent): void => {
   if (intent.payload.kind === 'entityTransferTokens') {
     requireIntentAddress(intent.payload.transfer?.to, 'ENTITY_REGISTRY_ACTION_RECIPIENT_INVALID');
     requireIntentUint(intent.payload.transfer?.tokenId, 'ENTITY_REGISTRY_ACTION_TOKEN_ID_INVALID');
-    requireIntentUint(intent.payload.transfer?.amount, 'ENTITY_REGISTRY_ACTION_AMOUNT_INVALID', false);
+    requireIntentUint(intent.payload.transfer?.amount, 'ENTITY_REGISTRY_ACTION_AMOUNT_INVALID', 1n);
     return;
   }
   if (intent.payload.kind === 'releaseControlShares') {
@@ -216,32 +200,25 @@ export const assertEntityRegistryActionIntent = (
   }
 };
 
+const JTX_ACTION_KIND = {
+  entityRegistryTransfer: 'entityTransferTokens',
+  entityRegistryReleaseControlShares: 'releaseControlShares',
+  entityRegistryCancelAction: 'cancelPendingAction',
+} as const satisfies Readonly<Record<string, EntityRegistryActionKind>>;
+
 export const assertEntityRegistryActionJTxBinding = (
   jTx: {
-    type: 'entityRegistryTransfer' | 'entityRegistryReleaseControlShares' | 'entityRegistryCancelAction';
+    type: keyof typeof JTX_ACTION_KIND;
     entityId: string;
     data: { intent: EntityRegistryActionIntent };
   },
-  trusted: {
-    chainId: number | bigint;
-    entityRegistryAddress: string;
-    depositoryAddress: string;
-  },
+  trusted: Pick<TrustedEntityRegistryDomain, 'chainId' | 'entityRegistryAddress' | 'depositoryAddress'>,
 ): void => {
-  const expectedKind = jTx.type === 'entityRegistryTransfer'
-    ? 'entityTransferTokens'
-    : jTx.type === 'entityRegistryReleaseControlShares'
-      ? 'releaseControlShares'
-      : jTx.type === 'entityRegistryCancelAction'
-        ? 'cancelPendingAction'
-        : (() => {
-            const exhaustive: never = jTx.type;
-            throw new Error(`ENTITY_REGISTRY_ACTION_JTX_TYPE_INVALID:${String(exhaustive)}`);
-          })();
+  if (!Object.hasOwn(JTX_ACTION_KIND, jTx.type)) throw new Error(`ENTITY_REGISTRY_ACTION_JTX_TYPE_INVALID:${jTx.type}`);
   assertEntityRegistryActionIntent(jTx.data.intent, {
     ...trusted,
     entityId: jTx.entityId,
-    expectedKind,
+    expectedKind: JTX_ACTION_KIND[jTx.type],
   });
 };
 
@@ -263,23 +240,16 @@ export const assertEntityRegistryActionResolutionReceipt = (
         cancelledActionHash: intent.actionHash,
         cancelledActionKind: entityRegistryActionKindCode(intent.payload.kind),
       };
-  if (receipt.name === 'EntityRegistryActionExecuted') {
-    if (
-      String(receipt.args['actionHash'] ?? '').toLowerCase() !== executable.cancelledActionHash.toLowerCase() ||
-      Number(receipt.args['actionKind']) !== executable.cancelledActionKind
-    ) throw new Error(`ENTITY_REGISTRY_ACTION_NONCE_CONFLICT:${intent.entityId}:${intent.actionNonce.toString()}`);
-    return;
+  const wasCancelled = receipt.name === 'EntityRegistryActionCancelled';
+  if (!wasCancelled && receipt.name !== 'EntityRegistryActionExecuted') {
+    throw new Error(`ENTITY_REGISTRY_ACTION_RECEIPT_KIND_INVALID:${receipt.name}`);
   }
-  if (receipt.name === 'EntityRegistryActionCancelled') {
-    if (
-      String(receipt.args['cancelledActionHash'] ?? '').toLowerCase() !== executable.cancelledActionHash.toLowerCase() ||
-      Number(receipt.args['cancelledActionKind']) !== executable.cancelledActionKind ||
-      (
-        intent.payload.kind === 'cancelPendingAction' &&
-        String(receipt.args['cancelHash'] ?? '').toLowerCase() !== intent.actionHash.toLowerCase()
-      )
-    ) throw new Error(`ENTITY_REGISTRY_ACTION_NONCE_CONFLICT:${intent.entityId}:${intent.actionNonce.toString()}`);
-    return;
-  }
-  throw new Error(`ENTITY_REGISTRY_ACTION_RECEIPT_KIND_INVALID:${receipt.name}`);
+  const names = (field: string, hash: string): boolean =>
+    String(receipt.args[field] ?? '').toLowerCase() === hash.toLowerCase();
+  const kind = receipt.args[wasCancelled ? 'cancelledActionKind' : 'actionKind'];
+  if (
+    !names(wasCancelled ? 'cancelledActionHash' : 'actionHash', executable.cancelledActionHash) ||
+    Number(kind) !== executable.cancelledActionKind ||
+    (wasCancelled && intent.payload.kind === 'cancelPendingAction' && !names('cancelHash', intent.actionHash))
+  ) throw new Error(`ENTITY_REGISTRY_ACTION_NONCE_CONFLICT:${intent.entityId}:${intent.actionNonce.toString()}`);
 };

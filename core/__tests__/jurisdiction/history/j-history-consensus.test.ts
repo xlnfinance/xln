@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { describe, expect, test } from 'bun:test';
 import {
   buildJEventRangeDigest,
@@ -1703,12 +1704,12 @@ describe('J validator-local history and Entity-finalized ranges', () => {
       };
     };
     const firstRange = signedRange(0, 8);
-    entityState = (await applyJEvent(entityState, firstRange, env)).newState;
-    entityState = (await applyJEvent(entityState, signedRange(8, 10), env)).newState;
+    entityState = (await applyJEvent(createEntityFrameCandidateState(entityState), firstRange, env, { candidateEffects: [] })).newState;
+    entityState = (await applyJEvent(createEntityFrameCandidateState(entityState), signedRange(8, 10), env, { candidateEffects: [] })).newState;
 
     expect(entityState.jHistoryFinality).not.toHaveProperty('rangeTipAnchors');
     expect(entityState.jHistoryFinality?.finalizedThroughHeight).toBe(10);
-    const duplicate = await applyJEvent(entityState, firstRange, env);
+    const duplicate = await applyJEvent(entityState, firstRange, env, { candidateEffects: [] });
     expect(duplicate.newState).toBe(entityState);
   });
 

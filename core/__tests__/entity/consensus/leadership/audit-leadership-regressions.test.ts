@@ -84,7 +84,7 @@ describe('audit entity consensus and leadership regressions', () => {
       { anchorHeight: 50, anchorBlockHash: `0x${'b1'.repeat(32)}`, stateRoot: `0x${'c1'.repeat(32)}` },
       { tokenCount: 1, reserves: new Map(), batchNonce: 0n, actionNonce: 0n, boardRecords: [] },
     );
-    expect(() => applyJAnchor(state, anchorTx.data, env)).toThrow('J_ANCHOR_SINGLE_SIGNER_ONLY');
+    expect(() => applyJAnchor(createEntityFrameCandidateState(state), anchorTx.data, env)).toThrow('J_ANCHOR_SINGLE_SIGNER_ONLY');
   });
 
   test('S3-1: idle follower resets lastConsensusProgressAt on newly admitted work', async () => {

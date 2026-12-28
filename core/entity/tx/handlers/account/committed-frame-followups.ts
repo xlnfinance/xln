@@ -1,9 +1,8 @@
 import type { AccountFrame, AccountTx } from '../../../../types/account';
-import type { EntityCandidateEffect, EntityState, PaybookEntry } from '../../../types';
+import type { EntityCandidateEffect, EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
 import { HEAVY_LOGS } from '../../../../support/debug-flags';
 import { programPaymentTermination } from '../../../../books/pay/lifecycle';
-import { buildHtlcFinalizedEventPayload, buildHtlcReceivedEventPayload } from '../../../../protocol/htlc/events';
 import { createStructuredLogger } from '../../../../support/logger';
 import { hashHtlcSecret } from '../../../../protocol/htlc/utils';
 import type { AccountTxTarget } from './orderbook/queue';
@@ -11,44 +10,10 @@ import { applyCommittedLendingFollowup } from '../../../../books/lend/committed'
 import { applyCommittedCreditRequestFollowup } from './credit-request';
 import { collateralRequestedEvents, committedOutcomeEvents, receivedFrameEvents } from '../../processing/committed-outcomes';
 import type { BookIntentSlotWriter } from '../../../books/book-intents';
-import {
-  hasInboundPayment,
-  isForwardingPayment,
-} from '../../../../books/pay/views';
+import { hasInboundPayment } from '../../../../books/pay/views';
+import { htlcFinalizedEvent, htlcReceivedEvent } from './committed-htlc-followups';
 
 const accountFollowupLog = createStructuredLogger('account.followup');
-
-const jurisdictionIdFor = (state: EntityState, env?: EntityRuntimeContext): string =>
-  String(state.config?.jurisdiction?.name || env?.activeJurisdiction || '').trim();
-
-function emitOriginatedHtlcFinalized(
-  env: EntityRuntimeContext | undefined,
-  state: EntityState,
-  route: PaybookEntry,
-  accountTx: Extract<AccountTx, { type: 'htlc_resolve' }>,
-  candidateEffects: EntityCandidateEffect[],
-): void {
-  if (accountTx.data.outcome !== 'secret') return;
-  if ((!route.originated && hasInboundPayment(route)) || route.hashlock !== accountTx.data.lockId) return;
-  candidateEffects.push({
-    kind: 'runtimeEvent',
-    eventName: 'HtlcFinalized',
-    data: buildHtlcFinalizedEventPayload({
-      entityId: state.entityId,
-      fromEntity: state.entityId,
-      ...(route.outboundEntity ? { toEntity: route.outboundEntity } : {}),
-      hashlock: route.hashlock,
-      ...('secret' in accountTx.data ? { secret: accountTx.data.secret } : {}),
-      lockId: accountTx.data.lockId,
-      ...(route.amount !== undefined ? { amount: route.amount } : {}),
-      ...(route.tokenId !== undefined ? { tokenId: route.tokenId } : {}),
-      ...(route.startedAtMs !== undefined ? { startedAtMs: route.startedAtMs } : {}),
-      ...(route.description ? { description: route.description } : {}),
-      ...(jurisdictionIdFor(state, env) ? { jurisdictionId: jurisdictionIdFor(state, env) } : {}),
-      finalizedAtMs: state.timestamp,
-    }),
-  });
-}
 
 const applyCommittedHtlcResolveFollowup = (
   newState: EntityState,
@@ -56,10 +21,9 @@ const applyCommittedHtlcResolveFollowup = (
   accountTx: Extract<AccountTx, { type: 'htlc_resolve' }>,
   env: EntityRuntimeContext | undefined,
   candidateEffects: EntityCandidateEffect[],
-  bookIntentSlot: BookIntentSlotWriter | undefined,
+  bookIntentSlot: BookIntentSlotWriter,
 ): void => {
   if (accountTx.data.outcome !== 'secret') return;
-  if (!bookIntentSlot) throw new Error('ACCOUNT_INPUT_BOOK_INTENT_SLOT_REQUIRED');
 
   // Account already verified hashHtlcSecret(secret) against the lock. Routes
   // are keyed by that hash, so this is one direct lookup, never a route scan.
@@ -71,44 +35,27 @@ const applyCommittedHtlcResolveFollowup = (
   if (!route) return;
   const normalizedCounterparty = counterpartyId.toLowerCase();
   const resolvesInbound = route.inboundEntity?.toLowerCase() === normalizedCounterparty;
-  const resolvesOriginatedOutbound = route.outboundEntity?.toLowerCase() === normalizedCounterparty
-    && (route.originated || !hasInboundPayment(route));
-  const resolvesForwardedOutbound = route.outboundEntity?.toLowerCase() === normalizedCounterparty
-    && isForwardingPayment(route) && !route.originated;
-  if (!resolvesInbound && !resolvesOriginatedOutbound && !resolvesForwardedOutbound) return;
+  const resolvesOutbound = route.outboundEntity?.toLowerCase() === normalizedCounterparty;
+  if (!resolvesInbound && !resolvesOutbound) return;
   if (resolvesInbound) {
     bookIntentSlot.secretAcks?.confirm(counterpartyId, hashlock);
-    candidateEffects.push({
-      kind: 'runtimeEvent',
-      eventName: 'HtlcReceived',
-      data: buildHtlcReceivedEventPayload({
-        entityId: newState.entityId,
-        fromEntity: counterpartyId,
-        toEntity: newState.entityId,
-        hashlock,
-        lockId: accountTx.data.lockId,
-        ...(route.amount !== undefined ? { amount: route.amount } : {}),
-        ...(route.tokenId !== undefined ? { tokenId: route.tokenId } : {}),
-        ...(route.startedAtMs !== undefined ? { startedAtMs: route.startedAtMs } : {}),
-        ...(route.description ? { description: route.description } : {}),
-        ...(jurisdictionIdFor(newState, env) ? { jurisdictionId: jurisdictionIdFor(newState, env) } : {}),
-        receivedAtMs: newState.timestamp,
-      }),
-    });
+    candidateEffects.push(htlcReceivedEvent(env, newState, route, counterpartyId, hashlock, accountTx.data.lockId));
   }
-  // Propagation still needs the inbound lock reference; the secret followup
-  // terminates this route after it queues the upstream resolve.
-  if (resolvesForwardedOutbound) return;
-  // Both self-cycle legs share the canonical hashlock. Only the committed
-  // outbound leg authorizes origin finalization; inbound commits emit receive.
-  if (resolvesOriginatedOutbound) {
-    emitOriginatedHtlcFinalized(env, newState, route, accountTx, candidateEffects);
+  if (resolvesOutbound) {
+    // Propagation still needs the inbound lock reference; the secret followup
+    // terminates this route after it queues the upstream resolve.
+    if (!route.originated && hasInboundPayment(route)) return;
+    // Both self-cycle legs share the canonical hashlock. Only the committed
+    // outbound leg authorizes origin finalization; inbound commits emit receive.
+    if (route.hashlock === accountTx.data.lockId) {
+      candidateEffects.push(htlcFinalizedEvent(env, newState, route, hashlock, accountTx.data.secret));
+    }
   }
   if (route.originated && route.inboundEntity) {
     const writableRoute = bookIntentSlot.getPaybookEntryForWrite(newState, hashlock);
     if (!writableRoute) throw new Error(`PAYBOOK_ENTRY_WRITE_MISSING:${hashlock}`);
     if (resolvesInbound) writableRoute.inboundSettled = true;
-    if (resolvesOriginatedOutbound) writableRoute.outboundSettled = true;
+    if (resolvesOutbound) writableRoute.outboundSettled = true;
     if (!writableRoute.inboundSettled || !writableRoute.outboundSettled) return;
   }
   programPaymentTermination(newState, hashlock, bookIntentSlot);
@@ -122,7 +69,7 @@ export function applyCommittedAccountFrameFollowups(
   accountTxs: AccountTxTarget[],
   env: EntityRuntimeContext | undefined,
   candidateEffects: EntityCandidateEffect[],
-  bookIntentSlot?: BookIntentSlotWriter,
+  bookIntentSlot: BookIntentSlotWriter,
 ): void {
   if (HEAVY_LOGS) {
     accountFollowupLog.debug('frame.commit', {

@@ -18,10 +18,10 @@
 
 import type { AccountReplica, AccountTx } from '../../../../types/account';
 import type { AccountDraftReplica } from '../../../state/account-state-draft';
-import { commitDeltaDraft, createDeltaDraft, getOffdeltaRepresentationError } from '../../delta-utils';
+import { getAccountPerspective } from '../../../state/perspective';
+import { payAcrossDelta } from '../../delta-utils';
 import { isLeftEntity } from '../../../../protocol/identity/entity-id';
 import { deriveDelta } from '../../../utils';
-import { deriveTransferOffdeltaChange } from '../../../../protocol/transform/delta-movement';
 import type { ApplyAccountTxResult } from '../../apply-types';
 import { accountTxApplied, accountTxValidationRejected } from '../../apply-result';
 
@@ -67,92 +67,73 @@ const validateCollateralRequest = (
 export const collateralRequestId = (requestedByLeft: boolean, tokenId: number, frameHeight: number): string =>
   `rebalance:${requestedByLeft ? 'left' : 'right'}:${tokenId}:${frameHeight}`;
 
-const storeCollateralRequest = (
-  account: AccountDraftReplica,
-  tx: RequestCollateralTx,
-  requestedByLeft: boolean,
-  requestedAmount: bigint,
-  feeTokenId: number,
-  feePaidUpfront: bigint,
-  currentTimestamp: number,
-): void => {
-  account.state.requestedRebalance.put(tx.data.tokenId, requestedAmount);
-  account.state.requestedRebalanceFeeState.put(tx.data.tokenId, {
-    requestId: collateralRequestId(requestedByLeft, tx.data.tokenId, account.currentHeight + 1),
-    feeTokenId,
-    feePaidUpfront,
-    requestedAmount,
-    policyVersion: tx.data.policyVersion,
-    requestedAt: currentTimestamp,
-    requestedByLeft,
-  });
-};
-
 export function handleRequestCollateral(
   account: AccountDraftReplica,
-  accountTx: RequestCollateralTx,
+  { data }: RequestCollateralTx,
   byLeft: boolean,
   currentTimestamp: number,
 ): ApplyAccountTxResult {
-  const { tokenId, amount, feeAmount } = accountTx.data;
+  const { state } = account;
+  const { tokenId, amount, feeAmount, policyVersion } = data;
+  const validationError = validateCollateralRequest(account, data, byLeft, currentTimestamp);
+  if (validationError) return accountTxValidationRejected(validationError);
 
-  const validationError = validateCollateralRequest(account, accountTx.data, byLeft, currentTimestamp);
-  if (validationError) return accountTxValidationRejected(validationError, []);
-
-  const existingRequest = account.state.requestedRebalance.get(tokenId) ?? 0n;
+  // Hub crontab consumes one immutable request. A later request must not top
+  // it up: the finalized J event clears the cycle before new exposure starts.
+  const existingRequest = state.requestedRebalance.get(tokenId) ?? 0n;
   if (existingRequest > 0n) {
     return accountTxApplied([
       `ℹ️ request_collateral skipped: pending request is immutable token=${tokenId} amount=${existingRequest}`,
     ]);
   }
-
-  // Validation established amount > 0 and feeTokenId === tokenId (or omitted).
-  // Zero-fee rebalance policies are valid: skip the fee debit and store the full
-  // net request instead of deadlocking auto-rebalance in an infinite reject loop.
-  const requesterIsLeft = byLeft;
-  const effectiveRequest = amount > feeAmount ? amount - feeAmount : 0n;
-  if (effectiveRequest <= 0n) {
+  if (amount <= feeAmount) {
     return accountTxApplied([
       `ℹ️ Collateral request skipped: prepaid fee consumes the full request (fee=${feeAmount}, token=${tokenId})`,
     ]);
   }
+  // The requester pays the hub upfront. Zero-fee rebalance policies are valid: skip the fee debit and store
+  // the full net request instead of deadlocking auto-rebalance in an infinite reject loop.
+  const unpaid = feeAmount > 0n
+    ? payAcrossDelta(state, tokenId, byLeft, feeAmount, capacity =>
+      `request_collateral: insufficient fee capacity in token ${tokenId} (${capacity} < ${feeAmount})`)
+    : undefined;
+  if (unpaid) return accountTxValidationRejected(unpaid);
 
-  if (feeAmount > 0n) {
-    const feeDelta = account.state.deltas.get(tokenId);
-    if (!feeDelta) {
-      return accountTxValidationRejected(`request_collateral: no delta for fee token ${tokenId}`, []);
-    }
-    const requesterFeeCapacity = deriveDelta(feeDelta, requesterIsLeft).outCapacity;
-    if (feeAmount > requesterFeeCapacity) {
-      return accountTxValidationRejected(
-        `request_collateral: insufficient fee capacity in token ${tokenId} (${requesterFeeCapacity} < ${feeAmount})`,
-        [],
-      );
-    }
-    // Convention: positive offdelta means LEFT has more. Requester pays hub upfront.
-    const nextFeeDelta = createDeltaDraft(account.state, tokenId);
-    nextFeeDelta.offdelta += deriveTransferOffdeltaChange(requesterIsLeft, feeAmount);
-    const representationError = getOffdeltaRepresentationError(account.state, nextFeeDelta);
-    if (representationError) return accountTxValidationRejected(representationError, []);
-    commitDeltaDraft(account.state, nextFeeDelta);
-  }
-
-  // Hub crontab consumes this immutable request. A later request must not top
-  // it up: the finalized J event clears the cycle before new exposure starts.
-  storeCollateralRequest(
-    account,
-    accountTx,
-    requesterIsLeft,
-    effectiveRequest,
-    tokenId,
-    feeAmount,
-    currentTimestamp,
-  );
+  const requestedAmount = amount - feeAmount;
+  state.requestedRebalance.put(tokenId, requestedAmount);
+  state.requestedRebalanceFeeState.put(tokenId, {
+    requestId: collateralRequestId(byLeft, tokenId, account.currentHeight + 1),
+    feeTokenId: tokenId,
+    feePaidUpfront: feeAmount,
+    requestedAmount,
+    policyVersion,
+    requestedAt: currentTimestamp,
+    requestedByLeft: byLeft,
+  });
 
   const feeDisplay = feeAmount > 0n ? `, prepaidFee=${feeAmount}` : '';
-  const events = [`🔄 Collateral requested: ${effectiveRequest} token ${tokenId}${feeDisplay} (hub will deposit R→C)`];
-
-  return accountTxApplied(events);
+  const entityId = account.proofHeader.fromEntity;
+  // Account effects are inert values until the enclosing Entity transition
+  // commits them. Collect them during deterministic validation as well: the
+  // receiver can then publish the already-validated transition without
+  // executing the same financial transaction a second time. A rejected draft
+  // drops them together with its overlay, so validation cannot emit an
+  // external effect on its own.
+  return accountTxApplied(
+    [`🔄 Collateral requested: ${requestedAmount} token ${tokenId}${feeDisplay} (hub will deposit R→C)`],
+    [{
+      kind: 'runtimeEvent',
+      eventName: 'request_collateral_committed',
+      data: {
+        entityId,
+        accountId: getAccountPerspective(state, entityId).counterparty,
+        tokenId,
+        requestedAmount: requestedAmount.toString(),
+        prepaidFee: feeAmount.toString(),
+        requestedAt: currentTimestamp,
+      },
+    }],
+  );
 }
 
 /**
@@ -184,16 +165,11 @@ export function resolveAutoRebalanceFeePolicy(
   frameTimestamp: number,
 ): RebalanceFeePolicy | undefined {
   const ours = ourEntityId.toLowerCase();
-  const counterpartySide =
-    ours === account.state.leftEntity.toLowerCase()
-      ? 'right'
-      : ours === account.state.rightEntity.toLowerCase()
-        ? 'left'
-        : undefined;
-  if (!counterpartySide) {
+  const weAreLeft = ours === account.state.leftEntity.toLowerCase();
+  if (!weAreLeft && ours !== account.state.rightEntity.toLowerCase()) {
     throw new Error(`REBALANCE_POLICY_ENTITY_NOT_IN_ACCOUNT:${ourEntityId}`);
   }
-  const snapshot = account.state.rebalanceFeePolicies?.get(tokenId)?.[counterpartySide];
+  const snapshot = account.state.rebalanceFeePolicies?.get(tokenId)?.[weAreLeft ? 'right' : 'left'];
   if (!snapshot) return undefined;
   const policy = effectiveRebalanceTerms(snapshot, frameTimestamp);
   return {
@@ -211,36 +187,23 @@ export function checkAutoRebalance(
   frameTimestamp: number,
   maxRebalanceFeeBps: number = DEFAULT_MAX_REBALANCE_FEE_BPS,
 ): AccountTx[] {
-  const result: AccountTx[] = [];
-
-  if (!Number.isSafeInteger(maxRebalanceFeeBps) || maxRebalanceFeeBps <= 0) {
-    return result;
-  }
-
-  // New rebalance cycles must not start during settlement. A committed request
-  // is immutable until its finalized event clears it. New exposure accumulates
-  // independently and is considered by the next cycle after finalization.
-  if (account.state.settlementWorkspace || account.shadow.rebalance.policy.size === 0) {
-    return result;
-  }
+  if (!Number.isSafeInteger(maxRebalanceFeeBps) || maxRebalanceFeeBps <= 0) return [];
+  // New rebalance cycles must not start during settlement, and never pile up behind a pending frame.
+  if (account.state.settlementWorkspace || account.pendingFrame) return [];
 
   const isLeft = isLeftEntity(ourEntityId, counterpartyId);
-  const orderedPolicies = [...account.shadow.rebalance.policy.entries()].sort(
-    ([leftTokenId], [rightTokenId]) => leftTokenId - rightTokenId,
-  );
-  for (const [tokenId, policy] of orderedPolicies) {
+  const result: AccountTx[] = [];
+  for (const [tokenId, policy] of [...account.shadow.rebalance.policy].sort(([left], [right]) => left - right)) {
     // Skip manual mode (r2cRequestSoftLimit === hardLimit convention)
     if (policy.r2cRequestSoftLimit === policy.hardLimit) continue;
-
     const delta = account.state.deltas.get(tokenId);
     if (!delta) continue;
-
-    const derived = deriveDelta(delta, isLeft);
-    const outPeerCredit = derived.outPeerCredit;
-    const existingRequest = account.state.requestedRebalance.get(tokenId) ?? 0n;
-    if (existingRequest > 0n) continue;
-    const feePolicy = resolveAutoRebalanceFeePolicy(account, ourEntityId, tokenId, frameTimestamp);
-    if (!feePolicy) continue;
+    // A committed request is immutable until its finalized event clears it. New exposure accumulates
+    // independently and is considered by the next cycle. A request that still waits in the queue counts too.
+    if (
+      (account.state.requestedRebalance.get(tokenId) ?? 0n) > 0n
+      || account.mempool.some(tx => tx.type === 'request_collateral' && tx.data.tokenId === tokenId)
+    ) continue;
     // Rebalance trigger must be based ONLY on uncollateralized peer credit usage.
     //
     // deriveDelta semantics:
@@ -249,46 +212,25 @@ export function checkAutoRebalance(
     //
     // Using (outCollateral + outPeerCredit) here would over-trigger after a successful
     // top-up because outCollateral remains high even when risk is already covered.
-    const rebalanceTrigger = outPeerCredit;
-    // Also dedupe pre-commit queue: if request_collateral is already in account mempool
-    // for this token, do not enqueue another copy in the same consensus window.
-    const hasQueuedRequest = account.mempool.some(
-      tx => tx.type === 'request_collateral' && Number(tx.data?.tokenId) === Number(tokenId),
-    );
-    if (hasQueuedRequest) {
-      continue;
-    }
-
-    // Check if there's already a pending frame (don't pile up)
-    if (account.pendingFrame) {
-      continue;
-    }
-
-    if (rebalanceTrigger >= policy.r2cRequestSoftLimit) {
-      const feeAmount = rebalanceFeeFor(feePolicy, outPeerCredit);
-
-      // Respect user policy ceiling for automated requests: total fee (base + gas + liquidity)
-      // must stay strictly below maxRebalanceFeeBps (default 50 bps = 0.5%) of the rebalance amount.
-      if (feeAmount > policy.maxAcceptableFee || feeAmount * 10_000n >= outPeerCredit * BigInt(maxRebalanceFeeBps)) {
-        continue;
-      }
-
-      // Keep dedupe semantics aligned with committed request state:
-      // handleRequestCollateral stores requestedRebalance as net amount
-      // when fee token equals request token.
-      if (outPeerCredit <= feeAmount) continue;
-      result.push({
-        type: 'request_collateral',
-        data: {
-          tokenId,
-          amount: outPeerCredit,
-          feeTokenId: tokenId, // Pay fee in same token
-          feeAmount,
-          policyVersion: feePolicy.policyVersion,
-        },
-      });
-    }
+    const { outPeerCredit } = deriveDelta(delta, isLeft);
+    const feePolicy = resolveAutoRebalanceFeePolicy(account, ourEntityId, tokenId, frameTimestamp);
+    if (!feePolicy || outPeerCredit < policy.r2cRequestSoftLimit) continue;
+    const feeAmount = rebalanceFeeFor(feePolicy, outPeerCredit);
+    // Respect user policy ceiling for automated requests: total fee (base + gas + liquidity)
+    // must stay strictly below maxRebalanceFeeBps (default 50 bps = 0.5%) of the rebalance amount.
+    if (feeAmount > policy.maxAcceptableFee || feeAmount * 10_000n >= outPeerCredit * BigInt(maxRebalanceFeeBps)) continue;
+    // The fee comes out of the request, so a request that the fee consumes would store nothing.
+    if (outPeerCredit <= feeAmount) continue;
+    result.push({
+      type: 'request_collateral',
+      data: {
+        tokenId,
+        amount: outPeerCredit,
+        feeTokenId: tokenId, // Pay fee in same token
+        feeAmount,
+        policyVersion: feePolicy.policyVersion,
+      },
+    });
   }
-
   return result;
 }

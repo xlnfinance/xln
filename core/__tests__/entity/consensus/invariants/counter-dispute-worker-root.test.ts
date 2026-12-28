@@ -115,7 +115,6 @@ async function counterRoot(workers: number, pendingStart = false) {
             ownerSignerId: signer,
             provider: authority.provider,
             occurrence: { kind: 'runtime-input', inputIndex: 0 },
-            deferProposal: false,
           },
           apply,
         )

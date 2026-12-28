@@ -7,11 +7,7 @@
 import { forgetEngineAccountLeaf } from '../state/engine-leaf/leaf-registry';
 import { keccakBytesHash } from '../../protocol/crypto/keccak-text';
 
-import type {
-  AccountFrame,
-  AccountReplica,
-  AccountState,
-} from '../../types/account';
+import type { AccountReplica, AccountState } from '../../types/account';
 import type { AssertNever, Covered } from '../../types/hash-coverage/coverage';
 import type { ConsensusConfig, EntityFrameAuthority, EntityLeaderState, EntityState } from '../types';
 import { compareStableText } from '../../protocol/serialization';
@@ -35,7 +31,12 @@ import {
   EntityAccountCandidateMap,
 } from '../state/persistent-account-map';
 import { entityCollectionCommitment } from '../state/persistent-collection-map';
-import { requirePersistentAccountStateMap } from '../../account/state/persistent-state-map';
+import {
+  requirePersistentAccountStateMap,
+  type AccountStateCollection,
+  type AccountStateMapKey,
+  type AccountStateMapNamespace,
+} from '../../account/state/persistent-state-map';
 import { canonicalAccountDisputeFloorSeconds } from '../../account/config/dispute-config';
 import { normalizeUsdReferenceTokens } from '../../jurisdiction/machine/config/usd-reference-rate';
 import { RecencyMemo } from '../../support/collections/recency-memo';
@@ -95,47 +96,40 @@ type CoveredEntityState = Covered<EntityState, AssertNever<Exclude<
   | (typeof ENTITY_STATE_ROOT_EXCLUDED_FIELDS)[number]
 >>>;
 
-const projectAccountEnvelopeCollections = (account: AccountReplica, cold = false): Record<string, unknown> => ({
-  pendingWithdrawalsRoot: requirePersistentAccountStateMap(
-    account.pendingWithdrawals,
-    'pendingWithdrawals',
-  )[cold ? 'coldRootHash' : 'rootHash'](),
-  shadow: {
-    rebalance: {
-      policyRoot: requirePersistentAccountStateMap(
-        account.shadow.rebalance.policy,
-        'rebalanceShadowPolicy',
-      )[cold ? 'coldRootHash' : 'rootHash'](),
-      submittedAtByTokenRoot: requirePersistentAccountStateMap(
-        account.shadow.rebalance.submittedAtByToken,
-        'rebalanceShadowSubmitted',
-      )[cold ? 'coldRootHash' : 'rootHash'](),
-      ...(account.shadow.rebalance.activeQuote === undefined
-        ? {}
-        : { activeQuote: account.shadow.rebalance.activeQuote }),
-      ...(account.shadow.rebalance.pendingRequest === undefined
-        ? {}
-        : { pendingRequest: account.shadow.rebalance.pendingRequest }),
-    },
-    ...(account.shadow.rejectedFrameEvidence === undefined
-      ? {}
-      : {
-          rejectedFrameEvidence: {
-            reason: account.shadow.rejectedFrameEvidence.reason,
-            frameHash: account.shadow.rejectedFrameEvidence.frame.stateHash,
-            frameHanko: account.shadow.rejectedFrameEvidence.frameHanko,
-          },
-        }),
-    ...(account.shadow.observedSettledNonce === undefined
-      ? {}
-      : { observedSettledNonce: account.shadow.observedSettledNonce }),
-  },
-});
+/** An optional field that is absent must stay absent: the encoding tells `undefined` from a missing key. */
+const withoutUndefined = (fields: Record<string, unknown>): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
+
+const projectAccountEnvelopeCollections = (
+  { pendingWithdrawals, shadow: { rebalance, rejectedFrameEvidence, observedSettledNonce } }: AccountReplica,
+  cold: boolean,
+): Record<'pendingWithdrawals' | 'shadow', unknown> => {
+  const root = <K extends AccountStateMapKey, V>(
+    map: AccountStateCollection<K, V>,
+    namespace: AccountStateMapNamespace,
+  ): string => requirePersistentAccountStateMap(map, namespace)[cold ? 'coldRootHash' : 'rootHash']();
+  return {
+    pendingWithdrawals: root(pendingWithdrawals, 'pendingWithdrawals'),
+    shadow: withoutUndefined({
+      rebalance: withoutUndefined({
+        policyRoot: root(rebalance.policy, 'rebalanceShadowPolicy'),
+        submittedAtByTokenRoot: root(rebalance.submittedAtByToken, 'rebalanceShadowSubmitted'),
+        activeQuote: rebalance.activeQuote,
+        pendingRequest: rebalance.pendingRequest,
+      }),
+      rejectedFrameEvidence: rejectedFrameEvidence && {
+        reason: rejectedFrameEvidence.reason,
+        frameHash: rejectedFrameEvidence.frame.stateHash,
+        frameHanko: rejectedFrameEvidence.frameHanko,
+      },
+      observedSettledNonce,
+    }),
+  };
+};
 
 const projectOrderbookConsensusState = (
-  orderbookExt: EntityState['orderbookExt'],
-): Record<string, unknown> | undefined => {
-  if (!orderbookExt) return undefined;
+  orderbookExt: NonNullable<EntityState['orderbookExt']>,
+): Record<string, unknown> => {
   return {
     // The expanded bucket tree stays consensus-bound through its incremental
     // per-book commitment. Unchanged order/level/bucket hashes survive the
@@ -302,10 +296,9 @@ const ENTITY_ACCOUNT_LEAF_DOMAIN = ENTITY_ACCOUNT_LEAF_UTF8.encode('xln.entity.a
 export const computeEntityAccountLeafDigest = (
   projection: Readonly<Record<string, unknown>>,
 ): string => {
-  for (const field of Object.keys(projection)) {
-    if (ENTITY_ACCOUNT_LEAF_KEYS.has(field)) continue;
-    const first = Object.keys(projection).sort(compareStableText).find(key => !ENTITY_ACCOUNT_LEAF_KEYS.has(key));
-    throw new Error(`ENTITY_ACCOUNT_LEAF_FIELD_UNCLASSIFIED:${first}`);
+  const unclassified = Object.keys(projection).filter(field => !ENTITY_ACCOUNT_LEAF_KEYS.has(field));
+  if (unclassified.length > 0) {
+    throw new Error(`ENTITY_ACCOUNT_LEAF_FIELD_UNCLASSIFIED:${unclassified.sort(compareStableText)[0]}`);
   }
   // The canonical encoder sorts object keys at every depth.
   const encoded = encodeAccountStateValue(projection);
@@ -314,9 +307,6 @@ export const computeEntityAccountLeafDigest = (
   preimage.set(encoded, ENTITY_ACCOUNT_LEAF_DOMAIN.length);
   return computeIntegrityDigest(preimage);
 };
-
-const frameHashBinding = (frame: AccountFrame | undefined): string | undefined =>
-  frame ? frame.stateHash : undefined;
 
 const projectAccountConsensusState = (account: CoveredAccountReplica, cold = false): Record<string, unknown> => {
   const projected: Record<string, unknown> = {};
@@ -336,19 +326,14 @@ const projectAccountConsensusState = (account: CoveredAccountReplica, cold = fal
   projected['accountStateRoot'] = cold
     ? computeAccountStateRootCold(account.state)
     : computeAccountStateRoot(account.state, undefined, 'entityLeaf');
-  const currentFrameHash = frameHashBinding(account.currentFrame);
-  if (currentFrameHash !== undefined) projected['currentFrameHash'] = currentFrameHash;
-  const peerSettlementHankos = counterpartySettlementHankos(
-    account.state.settlementWorkspace,
-    localIsLeft,
-  );
-  if (peerSettlementHankos) {
-    projected['counterpartySettlementHankos'] = peerSettlementHankos;
-  }
-  const envelopeCollections = projectAccountEnvelopeCollections(account, cold);
-  projected['pendingWithdrawals'] = envelopeCollections['pendingWithdrawalsRoot'];
-  projected['shadow'] = envelopeCollections['shadow'];
-  return projected;
+  return {
+    ...projected,
+    ...withoutUndefined({
+      currentFrameHash: account.currentFrame?.stateHash,
+      counterpartySettlementHankos: counterpartySettlementHankos(account.state.settlementWorkspace, localIsLeft),
+    }),
+    ...projectAccountEnvelopeCollections(account, cold),
+  };
 };
 
 const normalizeAuthoritySignerId = (value: string): string => value.trim().toLowerCase();
@@ -423,46 +408,38 @@ const projectConsensusConfigCommitment = (config: ConsensusConfig): Record<strin
       assertNoConsensusConfigExtensions(jurisdiction.rebalancePolicyUsd, REBALANCE_POLICY_KEYS);
     }
   }
-  return {
+  return withoutUndefined({
     mode: normalized.mode,
     threshold: normalized.threshold,
     validators: normalized.validators,
     shares: normalized.shares,
-    ...(jurisdiction
-      ? {
-          jurisdiction: {
-            ...(jurisdiction.chainId !== undefined ? { chainId: jurisdiction.chainId } : {}),
-            depositoryAddress: requireConsensusAddress(jurisdiction.depositoryAddress, 'depositoryAddress'),
-            entityRegistryAddress: requireConsensusAddress(jurisdiction.entityRegistryAddress, 'entityRegistryAddress'),
-            ...(jurisdiction.registrationBlock !== undefined
-              ? { registrationBlock: jurisdiction.registrationBlock }
-              : {}),
-            ...(jurisdiction.entityRegistryDeploymentBlock !== undefined
-              ? { entityRegistryDeploymentBlock: jurisdiction.entityRegistryDeploymentBlock }
-              : {}),
-            ...(jurisdiction.blockTimeMs !== undefined ? { blockTimeMs: jurisdiction.blockTimeMs } : {}),
-            ...(jurisdiction.accountDisputeFloorSeconds !== undefined
-              ? {
-                  accountDisputeFloorSeconds: canonicalAccountDisputeFloorSeconds(
-                    jurisdiction.accountDisputeFloorSeconds,
-                  ),
-                }
-              : {}),
-            ...(jurisdiction.rebalancePolicyUsd
-              ? {
-                  rebalancePolicyUsd: structuredClone(jurisdiction.rebalancePolicyUsd),
-                }
-              : {}),
-            // INVARIANT: the rows that price this Entity's USD rules are signed by
-            // every validator with the frame, in one canonical form.
-            ...(jurisdiction.usdReferenceTokens?.length
-              ? { usdReferenceTokens: normalizeUsdReferenceTokens(jurisdiction.usdReferenceTokens) }
-              : {}),
-          },
-        }
-      : {}),
-  };
+    jurisdiction: jurisdiction && withoutUndefined({
+      chainId: jurisdiction.chainId,
+      depositoryAddress: requireConsensusAddress(jurisdiction.depositoryAddress, 'depositoryAddress'),
+      entityRegistryAddress: requireConsensusAddress(jurisdiction.entityRegistryAddress, 'entityRegistryAddress'),
+      registrationBlock: jurisdiction.registrationBlock,
+      entityRegistryDeploymentBlock: jurisdiction.entityRegistryDeploymentBlock,
+      blockTimeMs: jurisdiction.blockTimeMs,
+      accountDisputeFloorSeconds: jurisdiction.accountDisputeFloorSeconds === undefined
+        ? undefined
+        : canonicalAccountDisputeFloorSeconds(jurisdiction.accountDisputeFloorSeconds),
+      rebalancePolicyUsd: jurisdiction.rebalancePolicyUsd || undefined,
+      // INVARIANT: the rows that price this Entity's USD rules are signed by
+      // every validator with the frame, in one canonical form.
+      usdReferenceTokens: jurisdiction.usdReferenceTokens?.length
+        ? normalizeUsdReferenceTokens(jurisdiction.usdReferenceTokens)
+        : undefined,
+    }),
+  });
 };
+
+/** Optional collections that enter the root as the commitment of their map. */
+const COMMITTED_COLLECTION_FIELDS = [
+  'deferredAccountProposals',
+  'settlementContinuations',
+  'crossJurisdictionSwaps',
+  'crossJurisdictionAuthorizations',
+] as const satisfies readonly (typeof ENTITY_STATE_ROOT_FIELDS)[number][];
 
 const projectEntityConsensusState = (
   state: CoveredEntityState,
@@ -473,61 +450,31 @@ const projectEntityConsensusState = (
   // the live State must remain absent from the signed projection. Symbols such
   // as the frame-local event collector cannot enter through this string-key
   // allowlist.
-  const projected = Object.fromEntries(
-    ENTITY_STATE_ROOT_FIELDS
-      .filter((field) => ![
-        'paybook',
-        'crontabState',
-        'deferredAccountProposals',
-        'settlementContinuations',
-        'crossJurisdictionSwaps',
-        'crossJurisdictionAuthorizations',
-      ].includes(field))
-      .filter((field) => Object.hasOwn(state, field) && state[field] !== undefined)
-      .map((field) => [field, state[field]]),
-  );
-  const orderbookExt = timePerfPhase('entity.proj.orderbook', () => projectOrderbookConsensusState(state.orderbookExt));
-  const crontabState = state.crontabState;
-  return {
-    ...projected,
+  const { crontabState, orderbookExt, paybook } = state;
+  return withoutUndefined({
+    ...Object.fromEntries(ENTITY_STATE_ROOT_FIELDS.map(field => [field, state[field]])),
+    ...Object.fromEntries(COMMITTED_COLLECTION_FIELDS.map(field => {
+      const collection: ReadonlyMap<string, unknown> | undefined = state[field];
+      return [field, collection ? entityCollectionCommitment(collection, cold) : undefined];
+    })),
+    orderbookExt: orderbookExt &&
+      timePerfPhase('entity.proj.orderbook', () => projectOrderbookConsensusState(orderbookExt)),
     config: timePerfPhase('entity.proj.config', () => projectConsensusConfigCommitment(state.config)),
     accounts: expandAccounts
-      ? new Map(
-          Array.from(state.accounts.entries()).map(([counterpartyId, account]) => [
-            counterpartyId,
-            projectAccountConsensusState(account, cold),
-          ]),
-        )
+      ? new Map(Array.from(state.accounts, ([id, account]) => [id, projectAccountConsensusState(account, cold)]))
       : state.accounts,
     paybook: {
       entries: timePerfPhase(
         'entity.proj.paybook',
-        () => entityCollectionCommitment(state.paybook.entries, cold, 'paybookHashlock'),
+        () => entityCollectionCommitment(paybook.entries, cold, 'paybookHashlock'),
       ),
-      feesEarned: state.paybook.feesEarned,
+      feesEarned: paybook.feesEarned,
     },
-    ...(crontabState
-      ? {
-          crontabState: {
-            tasks: crontabState.tasks,
-            hooks: timePerfPhase('entity.proj.hooks', () => entityCollectionCommitment(crontabState.hooks, cold)),
-          },
-        }
-      : {}),
-    ...(state.deferredAccountProposals
-      ? { deferredAccountProposals: entityCollectionCommitment(state.deferredAccountProposals, cold) }
-      : {}),
-    ...(state.settlementContinuations
-      ? { settlementContinuations: entityCollectionCommitment(state.settlementContinuations, cold) }
-      : {}),
-    ...(state.crossJurisdictionSwaps
-      ? { crossJurisdictionSwaps: entityCollectionCommitment(state.crossJurisdictionSwaps, cold) }
-      : {}),
-    ...(state.crossJurisdictionAuthorizations
-      ? { crossJurisdictionAuthorizations: entityCollectionCommitment(state.crossJurisdictionAuthorizations, cold) }
-      : {}),
-    ...(orderbookExt ? { orderbookExt } : {}),
-  };
+    crontabState: crontabState ? {
+      tasks: crontabState.tasks,
+      hooks: timePerfPhase('entity.proj.hooks', () => entityCollectionCommitment(crontabState.hooks, cold)),
+    } : undefined,
+  });
 };
 
 export const encodeCanonicalEntityConsensusState = (state: EntityState): Uint8Array =>
@@ -611,13 +558,13 @@ const encodeEntityAccountsSection = (state: EntityState, cold: boolean): Uint8Ar
  */
 const commitEntityConsensusSections = (
   projected: Record<string, unknown>,
-  state?: EntityState,
+  state: EntityState,
   cold = false,
 ): EntitySectionCommitment[] =>
   Object.entries(projected)
     .sort(([left], [right]) => compareStableText(left, right))
     .map(([field, value]) => {
-      const encodeSection = (): Uint8Array => field === 'accounts' && state
+      const encodeSection = (): Uint8Array => field === 'accounts'
         ? encodeEntityAccountsSection(state, cold)
         : encodeCanonicalConsensusBytes(value);
       // The Account Patricia root was the only material section in the
@@ -638,6 +585,14 @@ const computeEntityRootFromSections = (sections: readonly EntitySectionCommitmen
       sections: sections.map(({ field, digest }) => ({ field, digest })),
     }),
   );
+
+const largestFirst = <T extends { bytes: number }>(rows: T[]): T[] => rows.sort((left, right) => right.bytes - left.bytes);
+
+const encodedFieldBytes = (record: Record<string, unknown>): Array<{ field: string; bytes: number }> =>
+  largestFirst(Object.entries(record).map(([field, value]) => ({
+    field,
+    bytes: encodeCanonicalConsensusBytes(value).byteLength,
+  })));
 
 const entityRootProfileEnabled = (): boolean =>
   readRuntimeEnv('XLN_ENTITY_STATE_ROOT_PROFILE') === '1';
@@ -671,35 +626,10 @@ export const computeCanonicalEntityConsensusStateHash = (state: EntityState): st
   const endedAt = getPerfMs();
   if (!profile) return root;
   const profileProjected = projectEntityConsensusState(state);
-  const topSectionBytes = sections
-    .map(({ field, encodedBytes }) => ({ field, bytes: encodedBytes }))
-    .sort((left, right) => right.bytes - left.bytes)
-    .slice(0, 8);
-  const topLevelBytes = Object.entries(profileProjected)
-    .map(([field, value]) => ({
-      field,
-      bytes: encodeCanonicalConsensusBytes(value).byteLength,
-    }))
-    .sort((left, right) => right.bytes - left.bytes)
-    .slice(0, 8);
-  const accountBytes = Array.from((profileProjected['accounts'] as Map<string, unknown>).entries())
-    .map(([counterpartyId, value]) => ({
-      counterparty: counterpartyId.slice(-8),
-      bytes: encodeCanonicalConsensusBytes(value).byteLength,
-      value,
-    }))
-    .sort((left, right) => right.bytes - left.bytes);
-  const largestAccount = accountBytes[0];
-  const largestAccountFields =
-    largestAccount && typeof largestAccount.value === 'object' && largestAccount.value !== null
-      ? Object.entries(largestAccount.value as Record<string, unknown>)
-          .map(([field, value]) => ({
-            field,
-            bytes: encodeCanonicalConsensusBytes(value).byteLength,
-          }))
-          .sort((left, right) => right.bytes - left.bytes)
-          .slice(0, 10)
-      : [];
+  const topSectionBytes = largestFirst(sections.map(({ field, encodedBytes }) => ({ field, bytes: encodedBytes }))).slice(0, 8);
+  const topLevelBytes = encodedFieldBytes(profileProjected).slice(0, 8);
+  const accounts = Object.fromEntries(profileProjected['accounts'] as Map<string, Record<string, unknown>>);
+  const largestAccount = encodedFieldBytes(accounts)[0];
   const hookTypes: Record<string, number> = {};
   let earliestHookAt: number | null = null;
   let latestHookAt: number | null = null;
@@ -726,9 +656,9 @@ export const computeCanonicalEntityConsensusStateHash = (state: EntityState): st
     ...(largestAccount
       ? {
           largestAccount: {
-            counterparty: largestAccount.counterparty,
+            counterparty: largestAccount.field.slice(-8),
             bytes: largestAccount.bytes,
-            fields: largestAccountFields,
+            fields: encodedFieldBytes(accounts[largestAccount.field] ?? {}).slice(0, 10),
           },
         }
       : {}),
@@ -742,20 +672,25 @@ export const computeCanonicalEntityConsensusStateHash = (state: EntityState): st
   return root;
 };
 
+const commitEntityConsensusSectionsCold = (state: EntityState): EntitySectionCommitment[] =>
+  commitEntityConsensusSections(projectEntityConsensusState(state, false, true), state, true);
+
 /** Cold test/restore oracle: never trusts an in-memory Account leaf cache. */
 export const computeCanonicalEntityConsensusStateHashCold = (state: EntityState): string =>
-  computeEntityRootFromSections(
-    commitEntityConsensusSections(projectEntityConsensusState(state, false, true), state, true),
-  );
+  computeEntityRootFromSections(commitEntityConsensusSectionsCold(state));
 
-/** Expensive O(all Accounts) oracle, invoked only by the Runtime checkpoint path. */
-export const auditEntityStateRootAtCheckpoint = (state: EntityState): void => {
-  if (readRuntimeEnv('XLN_ENTITY_STATE_ROOT_AUDIT') !== '1') return;
+export const assertEntityStateRootCache = (state: EntityState): string => {
   const incremental = computeCanonicalEntityConsensusStateHash(state);
   const cold = computeCanonicalEntityConsensusStateHashCold(state);
   if (incremental !== cold) {
     throw new Error(`ENTITY_STATE_ROOT_CACHE_MISMATCH:incremental=${incremental}:cold=${cold}`);
   }
+  return incremental;
+};
+
+/** Expensive O(all Accounts) oracle, invoked only by the Runtime checkpoint path. */
+export const auditEntityStateRootAtCheckpoint = (state: EntityState): void => {
+  if (readRuntimeEnv('XLN_ENTITY_STATE_ROOT_AUDIT') === '1') assertEntityStateRootCache(state);
 };
 
 /**
@@ -766,7 +701,7 @@ export const auditEntityStateRootAtCheckpoint = (state: EntityState): void => {
 export const computeEntityConsensusSectionDigestsCold = (
   state: EntityState,
 ): ReadonlyArray<Readonly<{ field: string; digest: string }>> =>
-  commitEntityConsensusSections(projectEntityConsensusState(state, false, true), state, true)
+  commitEntityConsensusSectionsCold(state)
     .map(({ field, digest }) => ({ field, digest }));
 
 export const computeEntityAccountDigests = (
@@ -796,15 +731,6 @@ export const computeEntityAccountFieldDigests = (
         .sort((left, right) => compareStableText(left.field, right.field)),
     }))
     .sort((left, right) => compareStableText(left.counterpartyId, right.counterpartyId));
-
-export const assertEntityStateRootCache = (state: EntityState): string => {
-  const incremental = computeCanonicalEntityConsensusStateHash(state);
-  const cold = computeCanonicalEntityConsensusStateHashCold(state);
-  if (incremental !== cold) {
-    throw new Error(`ENTITY_STATE_ROOT_CACHE_MISMATCH:incremental=${incremental}:cold=${cold}`);
-  }
-  return incremental;
-};
 
 const normalizeAuthorityLeader = (
   config: ConsensusConfig,

@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { describe, expect, test } from 'bun:test';
 
 import type { EntityState } from '../../../entity/types';
@@ -250,7 +251,7 @@ describe('cross-j hub USD admission cap', () => {
     env.runtimeSeed = 'usd-cap-materialize-seed';
     installJurisdictions(env, eth, base);
 
-    const rejected = handleMaterializeCrossJurisdictionSwapEntityTx(state, {
+    const rejected = handleMaterializeCrossJurisdictionSwapEntityTx(createEntityFrameCandidateState(state), {
       type: 'materializeCrossJurisdictionSwap',
       data: { route: prepared, proposerSignerId: sourceHubSigner },
     });
@@ -262,7 +263,7 @@ describe('cross-j hub USD admission cap', () => {
     priceFree.profile.isHub = true;
     priceFree.crossJurisdictionSwaps!.set(raw.orderId, raw);
     priceFree.orderbookExt = riskState(false).orderbookExt;
-    const admitted = handleMaterializeCrossJurisdictionSwapEntityTx(priceFree, {
+    const admitted = handleMaterializeCrossJurisdictionSwapEntityTx(createEntityFrameCandidateState(priceFree), {
       type: 'materializeCrossJurisdictionSwap',
       data: { route: prepared, proposerSignerId: sourceHubSigner },
     });

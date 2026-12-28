@@ -1,5 +1,5 @@
-import { deriveDelta } from '../../account/utils';
-import { accountLendingRisk, type LendingRisk } from '../../account/validation/lending-risk';
+import { deriveDelta, nonNegative } from '../utils';
+import { accountLendingRisk, type LendingRisk } from '../validation/lending-risk';
 import { anchoredAmountToUsdMicros } from '../../jurisdiction/machine/config/usd-reference-rate';
 import { entityTokenUsdAnchors } from '../../jurisdiction/machine/jurisdiction-runtime';
 import { rejectFailure } from '../../protocol/errors/failure-taxonomy';
@@ -19,63 +19,38 @@ import {
 /** A cap names a token as the record stores it: a positive protocol token id in plain decimals. */
 export const isCapTokenKey = (key: string): boolean => /^[1-9]\d*$/.test(key) && isTokenId(Number(key));
 
-const normalizeTokenHardLimits = (
-  raw: Readonly<Record<number, bigint>> | undefined,
-): Record<string, string> | undefined => {
-  if (!raw) return undefined;
-  const entries = Object.entries(raw);
-  if (entries.length === 0) return undefined;
-  const normalized: Record<string, string> = {};
-  for (const [tokenKey, limit] of entries) {
-    if (!isCapTokenKey(tokenKey)) {
-      throw rejectFailure(
-        'ACCOUNT_CREDIT_POLICY_TOKEN_ID_INVALID',
-        `ACCOUNT_CREDIT_POLICY_TOKEN_ID_INVALID:${tokenKey}`,
-      );
-    }
-    if (typeof limit !== 'bigint' || limit < 0n) {
-      throw rejectFailure(
-        'ACCOUNT_CREDIT_POLICY_TOKEN_LIMIT_INVALID',
-        `ACCOUNT_CREDIT_POLICY_TOKEN_LIMIT_INVALID:token=${tokenKey}`,
-      );
-    }
-    normalized[tokenKey] = limit.toString();
-  }
-  return Object.keys(normalized).length > 0 ? normalized : undefined;
-};
+const policyRejected = (code: string, detail: unknown) => rejectFailure(code, `${code}:${String(detail)}`);
 
 export const normalizeAccountCreditPolicyRecord = (
   policy: AccountCreditorPolicy,
   updatedAt: number,
 ): AccountCreditorPolicyRecord => {
-  if (policy.usdCreditLimitMinor !== null && (typeof policy.usdCreditLimitMinor !== 'bigint' || policy.usdCreditLimitMinor < 0n)) {
-    throw rejectFailure(
-      'ACCOUNT_CREDIT_POLICY_USD_LIMIT_INVALID',
-      `ACCOUNT_CREDIT_POLICY_USD_LIMIT_INVALID:${String(policy.usdCreditLimitMinor)}`,
-    );
+  const { usdCreditLimitMinor, maxRebalanceFeeBps, tokenHardLimits } = policy;
+  if (usdCreditLimitMinor !== null && (typeof usdCreditLimitMinor !== 'bigint' || usdCreditLimitMinor < 0n)) {
+    throw policyRejected('ACCOUNT_CREDIT_POLICY_USD_LIMIT_INVALID', usdCreditLimitMinor);
   }
   if (
-    policy.maxRebalanceFeeBps !== undefined &&
-    (!Number.isSafeInteger(policy.maxRebalanceFeeBps) ||
-      policy.maxRebalanceFeeBps < 0 ||
-      policy.maxRebalanceFeeBps > MAX_REBALANCE_FEE_BPS_LIMIT)
+    maxRebalanceFeeBps !== undefined &&
+    (!Number.isSafeInteger(maxRebalanceFeeBps) ||
+      maxRebalanceFeeBps < 0 ||
+      maxRebalanceFeeBps > MAX_REBALANCE_FEE_BPS_LIMIT)
   ) {
-    throw rejectFailure(
-      'ACCOUNT_CREDIT_POLICY_REBALANCE_FEE_BPS_INVALID',
-      `ACCOUNT_CREDIT_POLICY_REBALANCE_FEE_BPS_INVALID:${String(policy.maxRebalanceFeeBps)}`,
-    );
+    throw policyRejected('ACCOUNT_CREDIT_POLICY_REBALANCE_FEE_BPS_INVALID', maxRebalanceFeeBps);
   }
   if (!Number.isSafeInteger(updatedAt) || updatedAt < 0) {
-    throw rejectFailure(
-      'ACCOUNT_CREDIT_POLICY_UPDATED_AT_INVALID',
-      `ACCOUNT_CREDIT_POLICY_UPDATED_AT_INVALID:${String(updatedAt)}`,
-    );
+    throw policyRejected('ACCOUNT_CREDIT_POLICY_UPDATED_AT_INVALID', updatedAt);
   }
-  const tokenHardLimits = normalizeTokenHardLimits(policy.tokenHardLimits);
+  const caps = Object.entries(tokenHardLimits ?? {}).map(([tokenKey, limit]) => {
+    if (!isCapTokenKey(tokenKey)) throw policyRejected('ACCOUNT_CREDIT_POLICY_TOKEN_ID_INVALID', tokenKey);
+    if (typeof limit !== 'bigint' || limit < 0n) {
+      throw policyRejected('ACCOUNT_CREDIT_POLICY_TOKEN_LIMIT_INVALID', `token=${tokenKey}`);
+    }
+    return [tokenKey, limit.toString()] as const;
+  });
   return {
-    usdCreditLimitMinor: policy.usdCreditLimitMinor === null ? null : policy.usdCreditLimitMinor.toString(),
-    ...(tokenHardLimits ? { tokenHardLimits } : {}),
-    ...(policy.maxRebalanceFeeBps !== undefined ? { maxRebalanceFeeBps: policy.maxRebalanceFeeBps } : {}),
+    usdCreditLimitMinor: usdCreditLimitMinor === null ? null : usdCreditLimitMinor.toString(),
+    ...(caps.length > 0 ? { tokenHardLimits: Object.fromEntries(caps) } : {}),
+    ...(maxRebalanceFeeBps !== undefined ? { maxRebalanceFeeBps } : {}),
     updatedAt,
   };
 };
@@ -86,17 +61,12 @@ export const readAccountCreditorPolicy = (
 ): AccountCreditorPolicy | null => {
   const record = entityState.accountCreditPolicies?.[counterpartyId.toLowerCase()];
   if (!record) return null;
-  let tokenHardLimits: Record<number, bigint> | undefined;
-  if (record.tokenHardLimits) {
-    tokenHardLimits = {};
-    for (const [tokenKey, rawLimit] of Object.entries(record.tokenHardLimits)) {
-      tokenHardLimits[Number(tokenKey)] = BigInt(rawLimit);
-    }
-  }
+  const { usdCreditLimitMinor, maxRebalanceFeeBps, tokenHardLimits = {} } = record;
+  const caps = Object.entries(tokenHardLimits).map(([tokenKey, limit]) => [tokenKey, BigInt(limit)] as const);
   return {
-    usdCreditLimitMinor: record.usdCreditLimitMinor === null ? null : BigInt(record.usdCreditLimitMinor),
-    ...(tokenHardLimits && Object.keys(tokenHardLimits).length > 0 ? { tokenHardLimits } : {}),
-    ...(record.maxRebalanceFeeBps !== undefined ? { maxRebalanceFeeBps: record.maxRebalanceFeeBps } : {}),
+    usdCreditLimitMinor: usdCreditLimitMinor === null ? null : BigInt(usdCreditLimitMinor),
+    ...(caps.length > 0 ? { tokenHardLimits: Object.fromEntries(caps) } : {}),
+    ...(maxRebalanceFeeBps !== undefined ? { maxRebalanceFeeBps } : {}),
   };
 };
 
@@ -108,12 +78,15 @@ export const resolveAccountMaxRebalanceFeeBps = (
   return readAccountCreditorPolicy(entityState, counterpartyId)?.maxRebalanceFeeBps ?? DEFAULT_MAX_REBALANCE_FEE_BPS;
 };
 
+const usdAnchor = (entityState: CreditState, tokenId: number) =>
+  entityTokenUsdAnchors(entityState.config.jurisdiction)(asTokenId(tokenId));
+
 /**
  * Dollars behind a debt at the one committed rate of its token, rounded up.
  * Null: the token has no rate. Its own signed limit and cap bound it, and it takes no part in the dollar limit.
  */
 const debtUsdMinor = (entityState: CreditState, tokenId: number, debtMinor: bigint): bigint | null => {
-  const anchor = entityTokenUsdAnchors(entityState.config.jurisdiction)(asTokenId(tokenId));
+  const anchor = usdAnchor(entityState, tokenId);
   return anchor.kind === 'anchored' ? anchoredAmountToUsdMicros(anchor, debtMinor) : null;
 };
 
@@ -123,7 +96,7 @@ const usdLimitHeadroom = (
   { tokenId, debtMinor, usdMinor }: Pick<AccountCreditorTokenUsage, 'tokenId' | 'debtMinor' | 'usdMinor'>,
   usdRemainingMinor: bigint | null,
 ): bigint | null => {
-  const anchor = entityTokenUsdAnchors(entityState.config.jurisdiction)(asTokenId(tokenId));
+  const anchor = usdAnchor(entityState, tokenId);
   if (anchor.kind === 'unanchored' || usdMinor === null || usdRemainingMinor === null) return null;
   return ((usdMinor + usdRemainingMinor) * 10n ** BigInt(anchor.decimals)) / anchor.usdMicros - debtMinor;
 };
@@ -141,7 +114,6 @@ const evaluatePolicyStatus = (
 };
 
 const min = (left: bigint, right: bigint): bigint => (left < right ? left : right);
-const positive = (value: bigint): bigint => (value > 0n ? value : 0n);
 
 type CreditorTokenRow = AccountCreditorTokenUsage & { riskFreeReceive: bigint; signedHeadroom: bigint };
 
@@ -163,17 +135,17 @@ const collectCreditorTokenRows = (
     const derived = delta ? deriveDelta(delta, creditorIsLeft) : null;
     const peerCreditLimitMinor = derived?.peerCreditLimit ?? 0n;
     const hardLimitMinor = policy?.tokenHardLimits?.[tokenId] ?? null;
-    const signedHeadroom = min(derived?.inPeerCredit ?? 0n, positive(peerCreditLimitMinor - debtMinor));
+    const signedHeadroom = min(derived?.inPeerCredit ?? 0n, nonNegative(peerCreditLimitMinor - debtMinor));
     return {
       tokenId,
       debtMinor,
       peerCreditLimitMinor,
       hardLimitMinor,
       usdMinor: debtUsdMinor(entityState, tokenId, debtMinor),
-      riskFreeReceive: derived ? positive(derived.inCapacity - derived.inPeerCredit) : 0n,
+      riskFreeReceive: derived ? nonNegative(derived.inCapacity - derived.inPeerCredit) : 0n,
       signedHeadroom: hardLimitMinor === null
         ? signedHeadroom
-        : min(signedHeadroom, positive(hardLimitMinor - debtMinor)),
+        : min(signedHeadroom, nonNegative(hardLimitMinor - debtMinor)),
     };
   });
 };
@@ -208,7 +180,7 @@ export const evaluateAccountCreditorPolicy = (
     : [];
   const usdUsedMinor = rows.reduce((total, row) => total + (row.usdMinor ?? 0n), 0n);
   const usdCreditLimitMinor = policy?.usdCreditLimitMinor ?? null;
-  const usdRemainingMinor = usdCreditLimitMinor === null ? null : positive(usdCreditLimitMinor - usdUsedMinor);
+  const usdRemainingMinor = usdCreditLimitMinor === null ? null : nonNegative(usdCreditLimitMinor - usdUsedMinor);
   const status = evaluatePolicyStatus(policy, rows, usdUsedMinor);
   const reduceOnly = status === 'over_usd_limit' || status === 'over_token_hard_limit';
   return {
@@ -234,9 +206,11 @@ export const evaluateAccountCreditorPolicy = (
 
 const peerCreditLimitOf = (account: AccountReplica, tokenId: number, creditorIsLeft: boolean): bigint => {
   const delta = account.state.deltas.get(tokenId);
-  if (!delta) return 0n;
-  return creditorIsLeft ? delta.rightCreditLimit : delta.leftCreditLimit;
+  return delta ? deriveDelta(delta, creditorIsLeft).peerCreditLimit : 0n;
 };
+
+const tokenCapExceeded = (tokenId: number, amount: string, hardCap: bigint): string =>
+  `ACCOUNT_CREDIT_POLICY_TOKEN_CAP_EXCEEDED:token=${tokenId}:${amount}:limit=${hardCap}`;
 
 const usdLimitError = (
   entityState: CreditState,
@@ -261,51 +235,38 @@ export const creditorRiskTransitionError = (
   if (!policy) return undefined;
 
   const owner = entityState.entityId.toLowerCase();
-  const left = afterAccount.state.leftEntity.toLowerCase();
-  const right = afterAccount.state.rightEntity.toLowerCase();
-  if (owner !== left && owner !== right) {
+  const creditorIsLeft = owner === afterAccount.state.leftEntity.toLowerCase();
+  if (!creditorIsLeft && owner !== afterAccount.state.rightEntity.toLowerCase()) {
     throw new Error(`CREDITOR_POLICY_OWNER_MISMATCH:${owner}`);
   }
-  const creditorIsLeft = owner === left;
   const debtorSide = creditorIsLeft ? 'right' : 'left';
 
-  if (policy.tokenHardLimits) {
-    for (const [tokenKey, hardCap] of Object.entries(policy.tokenHardLimits)) {
-      const tokenId = Number(tokenKey);
-      const beforeLimit = peerCreditLimitOf(beforeAccount, tokenId, creditorIsLeft);
-      const afterLimit = peerCreditLimitOf(afterAccount, tokenId, creditorIsLeft);
-      if (afterLimit > hardCap && afterLimit > beforeLimit) {
-        return `ACCOUNT_CREDIT_POLICY_TOKEN_CAP_EXCEEDED:token=${tokenId}:limitRequested=${afterLimit}:limit=${hardCap}`;
-      }
+  for (const [tokenKey, hardCap] of Object.entries(policy.tokenHardLimits ?? {})) {
+    const tokenId = Number(tokenKey);
+    const afterLimit = peerCreditLimitOf(afterAccount, tokenId, creditorIsLeft);
+    if (afterLimit > hardCap && afterLimit > peerCreditLimitOf(beforeAccount, tokenId, creditorIsLeft)) {
+      return tokenCapExceeded(tokenId, `limitRequested=${afterLimit}`, hardCap);
     }
   }
 
   const beforeRisk = accountLendingRisk(beforeAccount);
   const afterRisk = accountLendingRisk(afterAccount);
-  const afterEntries = Array.from(afterRisk.entries()).sort(([leftId], [rightId]) => leftId - rightId);
-  let anyGrows = false;
-
-  for (const [tokenId, afterTokenRisk] of afterEntries) {
-    const afterDebt = afterTokenRisk[debtorSide];
-    const beforeDebt = beforeRisk.get(tokenId)?.[debtorSide] ?? 0n;
-    if (afterDebt <= beforeDebt) continue;
-    anyGrows = true;
-    const hardCap = policy.tokenHardLimits?.[tokenId];
-    if (hardCap !== undefined && afterDebt > hardCap) {
-      return `ACCOUNT_CREDIT_POLICY_TOKEN_CAP_EXCEEDED:token=${tokenId}:risk=${afterDebt}:limit=${hardCap}`;
+  /** The lowest token whose debt is above its cap, of the debts that `counts` selects. */
+  const debtAboveCap = (risk: LendingRisk, counts: (tokenId: number, debt: bigint) => boolean): string | undefined => {
+    for (const [tokenId, sides] of [...risk].sort(([left], [right]) => left - right)) {
+      const debt = sides[debtorSide];
+      const hardCap = policy.tokenHardLimits?.[tokenId];
+      if (hardCap !== undefined && debt > hardCap && counts(tokenId, debt)) {
+        return tokenCapExceeded(tokenId, `risk=${debt}`, hardCap);
+      }
     }
-  }
-
-  if (!anyGrows) return undefined;
-
+    return undefined;
+  };
+  const grows = (tokenId: number, debt: bigint): boolean => debt > (beforeRisk.get(tokenId)?.[debtorSide] ?? 0n);
+  if (![...afterRisk].some(([tokenId, sides]) => grows(tokenId, sides[debtorSide]))) return undefined;
   // Above a cap, repaying that debt must not buy room for another: A=101->100 with B=0->1000 is refused.
-  const beforeEntries = Array.from(beforeRisk.entries()).sort(([leftId], [rightId]) => leftId - rightId);
-  for (const [tokenId, beforeTokenRisk] of beforeEntries) {
-    const hardCap = policy.tokenHardLimits?.[tokenId];
-    if (hardCap !== undefined && beforeTokenRisk[debtorSide] > hardCap) {
-      return `ACCOUNT_CREDIT_POLICY_TOKEN_CAP_EXCEEDED:token=${tokenId}:risk=${beforeTokenRisk[debtorSide]}:limit=${hardCap}`;
-    }
-  }
+  const capError = debtAboveCap(afterRisk, grows) ?? debtAboveCap(beforeRisk, () => true);
+  if (capError) return capError;
 
   const usdLimit = policy.usdCreditLimitMinor;
   if (usdLimit === null) return undefined;

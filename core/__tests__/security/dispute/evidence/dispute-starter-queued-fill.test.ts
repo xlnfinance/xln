@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../../../entity/state-clone';
 import { expect, test } from 'bun:test';
 import { Wallet, ZeroHash } from 'ethers';
 import vectors from '../../../rscore/starter-arguments-vectors.json';
@@ -88,7 +89,7 @@ const openHubAndBob = async (offerIds: readonly string[]) => {
   account.counterpartyDisputeProofProposerIsLeft = false;
   [account.counterpartyDisputeProofHanko] = await signEntityHashes(env, bob.id, bob.wallet.address.toLowerCase(), [hashN]);
   const ackHash = createDisputeProofHashWithNonce(account.state, signedN.proofBodyHash, domain, 8, false);
-  replaceLocalDisputeDraft(account, { nonce: 8, hash: ackHash, proofBodyHash: signedN.proofBodyHash, proposerIsLeft: false });
+  replaceLocalDisputeDraft(account, { proofNonce: 8, hash: ackHash, proofBodyHash: signedN.proofBodyHash, proposerIsLeft: false });
   account.proofHeader.nextProofNonce = 9;
   const resolve = swapResolveTx({ offerId: 'order', giveTokenId: 1, wantTokenId: 2, giveAmount: 50n }, { giveAmount: 50n, wantAmount: 60n });
   return { adapter, hub, bob, submit, env, jurisdiction, state, account, domain, signedN, hashN, ackHash, resolve };
@@ -127,10 +128,10 @@ test.each<[number, Fill, 'with' | 'without']>([
     const waits = fill === 'during preparation';
     if (!waits && fill !== 'inside the frame') account.mempool.push(resolve);
     const refusalHash = createDisputeProofHashWithNonce(account.state, signedN.proofBodyHash, domain, 10, true);
-    if (refusal === 'with') replaceLocalDisputeDraft(account, { nonce: 10, hash: refusalHash, proofBodyHash: signedN.proofBodyHash, proposerIsLeft: true });
+    if (refusal === 'with') replaceLocalDisputeDraft(account, { proofNonce: 10, hash: refusalHash, proofBodyHash: signedN.proofBodyHash, proposerIsLeft: true });
 
     const prepare = { type: 'prepareDispute' as const, data: { counterpartyEntityId: bob.id, minCooldownMs: waits ? 1_000 : 0 } };
-    let prepared = await handlePrepareDispute(state, prepare, env);
+    let prepared = await handlePrepareDispute(createEntityFrameCandidateState(state), prepare, env, { storageChanges: [] });
     if (waits) {
       // The frozen proposal is evidence only: it survives a restart, but it is not sent again and nobody waits for it.
       const frozen = prepared.newState.accounts.get(bob.id)!;
@@ -144,7 +145,7 @@ test.each<[number, Fill, 'with' | 'without']>([
       restored.mempool.push(resolve);
       openWritableEntityAccounts(prepared.newState).set(bob.id, restored);
       prepared.newState.timestamp += 1_000;
-      prepared = await handlePrepareDispute(prepared.newState, prepare, env);
+      prepared = await handlePrepareDispute(createEntityFrameCandidateState(prepared.newState), prepare, env, { storageChanges: [] });
     }
     const disputed = prepared.newState.accounts.get(bob.id)!;
     expect(disputed.status).toBe('disputed');
@@ -201,7 +202,7 @@ test.each(['mines the settlement', 'adds collateral'] as const)('Bob %s behind o
     const mines = move === 'mines the settlement';
     const context = createAccountConsensusContext(env);
     const apply = async (target: typeof account, tx: AccountTx, byLeft: boolean) => {
-      const applied = await applyAccountTxToMutableReplica(target, tx, byLeft, 120_000, 0, false, context);
+      const applied = await applyAccountTxToMutableReplica(target, tx, byLeft, 120_000, 0, { consensusContext: context });
       if (!applied.ok) throw new Error(safeStringify(applied));
     };
     const signStep = async (from: typeof account, party: typeof hub, partyState: typeof state, peerId: string) => {
@@ -251,7 +252,7 @@ test.each(['mines the settlement', 'adds collateral'] as const)('Bob %s behind o
       } }],
     } })];
 
-    const prepared = await handlePrepareDispute(state, { type: 'prepareDispute', data: { counterpartyEntityId: bob.id, minCooldownMs: 0 } }, env);
+    const prepared = await handlePrepareDispute(createEntityFrameCandidateState(state), { type: 'prepareDispute', data: { counterpartyEntityId: bob.id, minCooldownMs: 0 } }, env, { storageChanges: [] });
     const start = prepared.newState.jBatchState?.batch.disputeStarts[0];
     if (!start) throw new Error(readEntityFrameEventMessages(prepared.newState).join('\n'));
     expect([start.nonce, start.starterCounterProofbodyHash === ZeroHash]).toEqual(mines ? [sent.proofNonce + 1, true] : [7, false]);

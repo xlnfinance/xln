@@ -25,7 +25,7 @@ import {
 import { attachHankoWitnessesToState } from '../../../entity/consensus/input/hanko-witness';
 import {
   commitEntityAccountCandidate,
-  createEntityAccountCandidateMap,
+  EntityAccountCandidateMap,
 } from '../../../entity/state/candidate-map';
 import type {
   TsAccountWorkerInstallHankosPayload,
@@ -292,7 +292,7 @@ export const installWorkerCommittedHankos = (
     }
   }
   const beforeRoot = worker.accounts.rootHash();
-  const candidateAccounts = createEntityAccountCandidateMap(worker.accounts);
+  const candidateAccounts = new EntityAccountCandidateMap(worker.accounts);
   const attached = attachHankoWitnessesToState(
     { entityId: worker.ownerEntityId, accounts: candidateAccounts },
     witnesses,

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { buildAccountProofBody } from '../../../protocol/dispute/proof-builder';
-import { buildPositionalSwapFillBuckets, sortTransformerEntries } from '../../../protocol/transform/transformer-ordering';
+import { sortTransformerEntries } from '../../../protocol/transform/transformer-ordering';
+import { buildPositionalSwapFillBuckets } from '../../helpers/dispute/positional-swap-fills';
 import { asOfferId } from '../../../books/swap/swap-keys';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import type { AccountReplica, SwapOffer } from '../../../types/account';

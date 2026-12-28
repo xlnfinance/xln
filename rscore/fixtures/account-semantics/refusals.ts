@@ -73,7 +73,7 @@ const applyStep = async (parties: Parties, tx: AccountTx, byLeft: boolean, times
   decodeAccountTx(tx, 'REFUSAL_VECTOR_PEER_COULD_NOT_SEND');
   const { env } = parties;
   const apply = (account: AccountReplica) => applyAccountTxToMutableReplica(
-    account, tx, byLeft, timestamp, 10, true, createAccountConsensusContext(env),
+    account, tx, byLeft, timestamp, 10, { consensusContext: createAccountConsensusContext(env) },
   );
   const result = await apply(parties.left.account);
   const mirrored = await apply(parties.right.account);

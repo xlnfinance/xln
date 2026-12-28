@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../entity/state-clone';
 import { signAccountFrame } from '../../account/crypto';
 import { createAccountConsensusContext } from '../../entity/account/account-consensus-context';
 import { applyJEvent } from '../../entity/tx/j-events';
@@ -11,7 +12,7 @@ import { finalizedJHistoryRoot } from '../../jurisdiction/machine/local-history'
 import type { DisputeFinalizationEvidence, JurisdictionEvent, JurisdictionEventData } from '../../types/jurisdiction-events';
 import type { EntityCandidateEffect, EntityState } from '../../entity/types';
 import type { RuntimeReplica } from '../../runtime/types';
-import type { JEventApplyResult } from '../../entity/tx/j-events-types';
+import type { EntityTxReducerResult } from '../../entity/tx/apply';
 import {
   applyBookIntentProgram,
   createBookIntentProgram,
@@ -101,17 +102,9 @@ export const applyJEventRange = async (
   data: TestJEventRangeInput,
   env: RuntimeReplica,
   candidateEffects: EntityCandidateEffect[] = [],
-): Promise<JEventApplyResult> => {
+): Promise<EntityTxReducerResult> => {
   const bookIntents = createBookIntentProgram();
-  const result = await applyJEvent(
-    state,
-    buildJEventRangeData(state, data, env),
-    env,
-    createAccountConsensusContext(env),
-    candidateEffects,
-    false,
-    bookIntents.openSlot(),
-  );
+  const result = await applyJEvent(createEntityFrameCandidateState(state), buildJEventRangeData(state, data, env), env, { bookIntentSlot: bookIntents.openSlot(), candidateEffects, accountConsensusContext: createAccountConsensusContext(env) });
   applyBookIntentProgram(result.newState, bookIntents);
   return result;
 };

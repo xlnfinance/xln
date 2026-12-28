@@ -2,12 +2,13 @@ import { exclusiveUnixMsBigIntToUnixS } from '../units';
 import { Packr } from 'msgpackr/pack';
 import { ethers } from 'ethers';
 import { LIMITS } from '../../config/constants';
-import type { AccountReplica, AccountState, Delta } from '../../types/account.js';
+import type {
+  AccountLendingCovenant, AccountReplica, AccountState, Delta, HtlcLock, PullCommitment, SwapOffer,
+} from '../../types/account.js';
 import {
   BATCH_ABI,
   PROOF_BODY_ABI,
   type ProofBodyResult,
-  type RuntimeAllowance,
   type RuntimeBatch,
   type RuntimePayment,
   type RuntimeProofBody,
@@ -33,11 +34,7 @@ import { keccakHexHash } from '../crypto/keccak-text';
 import { assertSignedAmount, assertInt512, encodeInt512, encodeSignedAmount } from '../crypto/abi-money';
 import { UINT256_MAX } from '../boundary/integer-ranges';
 import { assertLendingCovenant, lendingMaximumAmount } from './lending-covenant';
-import type {
-  ProofBodyStruct,
-  TransformerClauseStruct,
-} from '../../../jurisdictions/typechain-types/Depository.sol/Depository';
-import type { ClauseEvaluator } from '../../../jurisdictions/typechain-types/ClauseEvaluator.sol/ClauseEvaluator';
+import type { ProofBodyStruct } from '../../../jurisdictions/typechain-types/Depository.sol/Depository';
 
 export type { DepositoryHankoDomain } from '../../hanko/onchain-domain.ts';
 
@@ -89,11 +86,8 @@ const encodeProofBodyStruct = (proofBody: ProofBodyStruct): string => encodeAbi(
 export const hashProofBodyStruct = (proofBody: ProofBodyStruct): string =>
   keccakHexHash(encodeProofBodyStruct(proofBody));
 
-const isUsableContractAddress = (address: string | null | undefined): address is string =>
-  typeof address === 'string' && ethers.isAddress(address) && address !== ZERO_ADDRESS;
-
 const requireContractAddress = (label: string, address: string | null | undefined): string => {
-  if (!isUsableContractAddress(address)) {
+  if (typeof address !== 'string' || !ethers.isAddress(address) || address === ZERO_ADDRESS) {
     throw new Error(`MISSING_${label.toUpperCase()}_ADDRESS`);
   }
   return address;
@@ -106,46 +100,6 @@ const assertProofDeltaDomains = (tokenId: number, ondelta: bigint, offdelta: big
   assertInt512(ondelta, `PROOFBODY_ONDELTA:token=${tokenId}`);
   assertInt512(offdelta, `PROOFBODY_OFFDELTA:token=${tokenId}`);
 };
-
-const addDeltaAllowance = (
-  allowances: Map<number, { leftAllowance: bigint; rightAllowance: bigint }>,
-  deltaIndex: number,
-  signedDiff: bigint,
-): void => {
-  if (signedDiff === 0n) return;
-  const entry = allowances.get(deltaIndex) ?? { leftAllowance: 0n, rightAllowance: 0n };
-  if (signedDiff > 0n) entry.leftAllowance += signedDiff;
-  else entry.rightAllowance += -signedDiff;
-  allowances.set(deltaIndex, entry);
-};
-
-function buildTransformerAllowances(batch: RuntimeBatch): RuntimeAllowance[] {
-  const allowances = new Map<number, { leftAllowance: bigint; rightAllowance: bigint }>();
-
-  for (const payment of batch.payments) {
-    addDeltaAllowance(allowances, payment.deltaIndex, payment.amount);
-  }
-  for (const swap of batch.swaps) {
-    const change = deriveSwapOffdeltaChanges((swap.flags & 1) !== 0, swap.addAmount, swap.subAmount);
-    addDeltaAllowance(allowances, swap.addDeltaIndex, change.give);
-    addDeltaAllowance(allowances, swap.subDeltaIndex, change.want);
-  }
-  for (const pull of batch.pulls) {
-    addDeltaAllowance(allowances, pull.deltaIndex, pull.amount);
-  }
-  for (const savings of batch.loans) {
-    const maximum = lendingMaximumAmount(savings);
-    addDeltaAllowance(allowances, savings.deltaIndex, savings.creditorIsLeft ? maximum : -maximum);
-  }
-
-  return Array.from(allowances.entries())
-    .sort(([a], [b]) => a - b)
-    .map(([deltaIndex, allowance]) => ({
-      deltaIndex,
-      rightAllowance: allowance.rightAllowance,
-      leftAllowance: allowance.leftAllowance,
-    }));
-}
 
 type ProofDeltaIndex = {
   tokenIds: number[];
@@ -178,54 +132,6 @@ const requireProofDeltaIndex = (index: ReadonlyMap<number, number>, tokenId: num
   if (deltaIndex === undefined) throw new Error(error);
   return deltaIndex;
 };
-
-const buildProofPayments = (account: Pick<AccountReplica, 'state'>, deltaIndex: ReadonlyMap<number, number>): RuntimePayment[] =>
-  sortTransformerEntries(account.state.locks.entries()).map(([lockId, lock]) => {
-    const revealedUntilTimestamp = exclusiveUnixMsBigIntToUnixS(lock.timelock, `HTLC_LOCK_INVALID_TIMELOCK:${lockId}`);
-    return {
-      deltaIndex: requireProofDeltaIndex(
-        deltaIndex,
-        lock.tokenId,
-        `PROOF_BODY_LOCK_TOKEN_MISSING:${lockId}:${lock.tokenId}`,
-      ),
-      amount: deriveTransferOffdeltaChange(lock.senderIsLeft, lock.amount),
-      revealedUntilTimestamp,
-      hash: lock.hashlock,
-    };
-  });
-
-const buildProofSwaps = (account: Pick<AccountReplica, 'state'>, deltaIndex: ReadonlyMap<number, number>): RuntimeSwap[] =>
-  sortTransformerEntries(account.state.swapOffers.entries()).map(([offerId, offer]) => ({
-    flags:
-      (offer.makerIsLeft ? 1 : 0) |
-      (offer.timeInForce === 2 ? 2 : 0) |
-      (deriveSide(offer.giveTokenId, offer.wantTokenId) === 1 ? 4 : 0),
-    addDeltaIndex: requireProofDeltaIndex(
-      deltaIndex,
-      offer.giveTokenId,
-      `PROOF_BODY_SWAP_TOKEN_MISSING:${offerId}:give=${offer.giveTokenId}:want=${offer.wantTokenId}`,
-    ),
-    addAmount: offer.giveAmount,
-    subDeltaIndex: requireProofDeltaIndex(
-      deltaIndex,
-      offer.wantTokenId,
-      `PROOF_BODY_SWAP_TOKEN_MISSING:${offerId}:give=${offer.giveTokenId}:want=${offer.wantTokenId}`,
-    ),
-    subAmount: offer.wantAmount,
-  }));
-
-const buildProofPulls = (account: Pick<AccountReplica, 'state'>, deltaIndex: ReadonlyMap<number, number>): RuntimePull[] =>
-  sortTransformerEntries((account.state.pulls ?? new Map()).entries()).map(([pullId, pull]) => ({
-    deltaIndex: requireProofDeltaIndex(
-      deltaIndex,
-      pull.tokenId,
-      `PROOF_BODY_PULL_TOKEN_MISSING:${pullId}:${pull.tokenId}`,
-    ),
-    amount: pull.amount,
-    isSource: pull.crossJurisdiction.leg === 'source',
-    fullHash: pull.fullHash,
-    partialRoot: pull.partialRoot,
-  }));
 
 const buildSubcontractTransformers = (
   account: Pick<AccountReplica, 'state'>,
@@ -266,11 +172,145 @@ const buildSubcontractTransformers = (
     });
 };
 
-const buildProofTermLoans = (account: Pick<AccountReplica, 'state'>, deltaIndex: ReadonlyMap<number, number>): RuntimeTermLoan[] =>
-  sortTransformerEntries((account.state.subcontracts ?? new Map()).entries()).flatMap(([id, claim]) => {
-    if (!('kind' in claim)) return [];
+/** The signed offdelta change one clause item may cause on one delta; positive is what the right side may lose. */
+type Movement = readonly [deltaIndex: number, change: bigint];
+type AllowanceBounds = Map<number, { leftAllowance: bigint; rightAllowance: bigint }>;
+type ProofState = Pick<AccountReplica, 'state'>['state'];
+type DeltaIndex = ReadonlyMap<number, number>;
+
+const addMovement = (bounds: AllowanceBounds, [deltaIndex, change]: Movement): void => {
+  if (change === 0n) return;
+  const entry = bounds.get(deltaIndex) ?? { rightAllowance: 0n, leftAllowance: 0n };
+  if (change > 0n) entry.leftAllowance += change;
+  else entry.rightAllowance -= change;
+  bounds.set(deltaIndex, entry);
+};
+
+const movementFits = (bounds: AllowanceBounds, [deltaIndex, change]: Movement): boolean => {
+  const entry = bounds.get(deltaIndex);
+  return change > 0n
+    ? (entry?.leftAllowance ?? 0n) + change <= UINT256_MAX
+    : (entry?.rightAllowance ?? 0n) - change <= UINT256_MAX;
+};
+
+const EMPTY_BATCH: RuntimeBatch = { payments: [], swaps: [], pulls: [], loans: [] };
+const EMPTY_BATCH_HEX_LENGTH = 2 + 9 * 64;
+
+/** How one kind of obligation becomes clause items of the signed proof. */
+type ProofItemKind<Row, Item> = {
+  /** ABI size of one item, in words. */
+  words: number;
+  rows(state: ProofState): Iterable<[string, Row]>;
+  item(id: string, row: Row, deltaIndex: DeltaIndex): Item;
+  movements(item: Item): readonly Movement[];
+  batch(items: Item[]): RuntimeBatch;
+};
+
+type ProofBatch = { batch: RuntimeBatch; bounds: AllowanceBounds };
+
+const proofItems = <Row, Item>(kind: ProofItemKind<Row, Item>) => {
+  let maxItems = 0;
+  while (storageAtomBytes('0x'.padEnd(EMPTY_BATCH_HEX_LENGTH + (maxItems + 1) * kind.words * 64, '0')) < MAX_ACCOUNT_DISPUTE_PROOF_ATOM_BYTES) {
+    maxItems += 1;
+  }
+  const batches = (state: ProofState, deltaIndex: DeltaIndex): ProofBatch[] => {
+    const chunks: { items: Item[]; bounds: AllowanceBounds }[] = [];
+    for (const [id, row] of sortTransformerEntries(kind.rows(state))) {
+      const item = kind.item(id, row, deltaIndex);
+      const movements = kind.movements(item);
+      const fits = (bounds: AllowanceBounds): boolean => movements.every(movement => movementFits(bounds, movement));
+      let chunk = chunks.at(-1);
+      if (!chunk || chunk.items.length >= maxItems || !fits(chunk.bounds)) {
+        chunk = { items: [], bounds: new Map() };
+        if (!fits(chunk.bounds)) {
+          throw new AccountDisputeProofBudgetError(storageAtomBytes(encodeBatch(kind.batch([item]))), chunks.length);
+        }
+        chunks.push(chunk);
+      }
+      chunk.items.push(item);
+      for (const movement of movements) addMovement(chunk.bounds, movement);
+    }
+    return chunks.map(({ items, bounds }) => ({ batch: kind.batch(items), bounds }));
+  };
+  /** Exact counts, without sorting or ABI encoding while the total movement stays within uint256. */
+  const count = (state: ProofState, deltaIndex: DeltaIndex): { items: number; batches: number } => {
+    let items = 0;
+    let left = 0n;
+    let right = 0n;
+    for (const [id, row] of kind.rows(state)) {
+      items += 1;
+      for (const [, change] of kind.movements(kind.item(id, row, deltaIndex))) {
+        if (change > 0n) left += change;
+        else right -= change;
+      }
+    }
+    const fits = left <= UINT256_MAX && right <= UINT256_MAX;
+    return { items, batches: fits ? Math.ceil(items / maxItems) : batches(state, deltaIndex).length };
+  };
+  return { batches, count };
+};
+
+const paymentItems = proofItems<HtlcLock, RuntimePayment>({
+  words: 5,
+  rows: state => state.locks,
+  item: (lockId, lock, deltaIndex) => {
+    const revealedUntilTimestamp = exclusiveUnixMsBigIntToUnixS(lock.timelock, `HTLC_LOCK_INVALID_TIMELOCK:${lockId}`);
+    return {
+      deltaIndex: requireProofDeltaIndex(deltaIndex, lock.tokenId, `PROOF_BODY_LOCK_TOKEN_MISSING:${lockId}:${lock.tokenId}`),
+      amount: deriveTransferOffdeltaChange(lock.senderIsLeft, lock.amount),
+      revealedUntilTimestamp,
+      hash: lock.hashlock,
+    };
+  },
+  movements: payment => [[payment.deltaIndex, payment.amount]],
+  batch: payments => ({ ...EMPTY_BATCH, payments }),
+});
+
+const swapItems = proofItems<SwapOffer, RuntimeSwap>({
+  words: 5,
+  rows: state => state.swapOffers,
+  item: (offerId, offer, deltaIndex) => {
+    const missing = `PROOF_BODY_SWAP_TOKEN_MISSING:${offerId}:give=${offer.giveTokenId}:want=${offer.wantTokenId}`;
+    return {
+      flags:
+        (offer.makerIsLeft ? 1 : 0) |
+        (offer.timeInForce === 2 ? 2 : 0) |
+        (deriveSide(offer.giveTokenId, offer.wantTokenId) === 1 ? 4 : 0),
+      addDeltaIndex: requireProofDeltaIndex(deltaIndex, offer.giveTokenId, missing),
+      addAmount: offer.giveAmount,
+      subDeltaIndex: requireProofDeltaIndex(deltaIndex, offer.wantTokenId, missing),
+      subAmount: offer.wantAmount,
+    };
+  },
+  movements: swap => {
+    const change = deriveSwapOffdeltaChanges((swap.flags & 1) !== 0, swap.addAmount, swap.subAmount);
+    return [[swap.addDeltaIndex, change.give], [swap.subDeltaIndex, change.want]];
+  },
+  batch: swaps => ({ ...EMPTY_BATCH, swaps }),
+});
+
+const pullItems = proofItems<PullCommitment, RuntimePull>({
+  words: 6,
+  rows: state => state.pulls ?? [],
+  item: (pullId, pull, deltaIndex) => ({
+    deltaIndex: requireProofDeltaIndex(deltaIndex, pull.tokenId, `PROOF_BODY_PULL_TOKEN_MISSING:${pullId}:${pull.tokenId}`),
+    amount: pull.amount,
+    isSource: pull.crossJurisdiction.leg === 'source',
+    fullHash: pull.fullHash,
+    partialRoot: pull.partialRoot,
+  }),
+  movements: pull => [[pull.deltaIndex, pull.amount]],
+  batch: pulls => ({ ...EMPTY_BATCH, pulls }),
+});
+
+const loanItems = proofItems<AccountLendingCovenant, RuntimeTermLoan>({
+  words: 10,
+  *rows(state) {
+    for (const [id, claim] of state.subcontracts ?? []) if ('kind' in claim) yield [id, claim];
+  },
+  item: (id, claim, deltaIndex) => {
     assertLendingCovenant(claim);
-    return [{
+    return {
       deltaIndex: requireProofDeltaIndex(deltaIndex, claim.tokenId, `SAVINGS_PROOF_TOKEN_MISSING:${id}`),
       creditorIsLeft: claim.creditorIsLeft,
       principal: claim.principal,
@@ -281,145 +321,23 @@ const buildProofTermLoans = (account: Pick<AccountReplica, 'state'>, deltaIndex:
       interestRemainder: claim.interestRemainder,
       termMs: claim.termMs,
       lateMs: claim.lateMs,
-    }];
-  });
+    };
+  },
+  movements: loan => {
+    const maximum = lendingMaximumAmount(loan);
+    return [[loan.deltaIndex, loan.creditorIsLeft ? maximum : -maximum]];
+  },
+  batch: loans => ({ ...EMPTY_BATCH, loans }),
+});
 
-const EMPTY_BATCH_HEX_LENGTH = 2 + 9 * 64;
-const BATCH_ITEM_ABI_WORDS = { payment: 5, swap: 5, pull: 6, loan: 10 } as const;
-
-const computeMaxItemsPerBatchAtom = (itemWords: number): number => {
-  const perItemHex = itemWords * 64;
-  let count = 0;
-  while (storageAtomBytes('0x'.padEnd(EMPTY_BATCH_HEX_LENGTH + (count + 1) * perItemHex, '0')) < MAX_ACCOUNT_DISPUTE_PROOF_ATOM_BYTES) {
-    count += 1;
-  }
-  return count;
-};
-
-const MAX_ITEMS_PER_BATCH_ATOM = {
-  payment: computeMaxItemsPerBatchAtom(BATCH_ITEM_ABI_WORDS.payment),
-  swap: computeMaxItemsPerBatchAtom(BATCH_ITEM_ABI_WORDS.swap),
-  pull: computeMaxItemsPerBatchAtom(BATCH_ITEM_ABI_WORDS.pull),
-  loan: computeMaxItemsPerBatchAtom(BATCH_ITEM_ABI_WORDS.loan),
-} as const;
-
-type AllowanceBounds = Map<number, { leftAllowance: bigint; rightAllowance: bigint }>;
-
-const allowanceFits = (bounds: AllowanceBounds, deltaIndex: number, signedDiff: bigint): boolean => {
-  if (signedDiff === 0n) return true;
-  const entry = bounds.get(deltaIndex);
-  if (signedDiff > 0n) return (entry?.leftAllowance ?? 0n) + signedDiff <= UINT256_MAX;
-  return (entry?.rightAllowance ?? 0n) + -signedDiff <= UINT256_MAX;
-};
-
-const chunkProofItems = <T>(
-  items: T[],
-  maxItems: number,
-  makeBatch: (chunk: T[]) => RuntimeBatch,
-  itemFits: (bounds: AllowanceBounds, item: T) => boolean,
-  addItem: (bounds: AllowanceBounds, item: T) => void,
-): RuntimeBatch[] => {
-  if (items.length === 0) return [];
-  const batches: RuntimeBatch[] = [];
-  let chunk: T[] = [];
-  const bounds: AllowanceBounds = new Map();
-  for (const item of items) {
-    if (chunk.length < maxItems && itemFits(bounds, item)) {
-      chunk.push(item);
-      addItem(bounds, item);
-      continue;
-    }
-    if (chunk.length > 0) {
-      batches.push(makeBatch(chunk));
-      chunk = [];
-      bounds.clear();
-    }
-    if (maxItems < 1 || !itemFits(bounds, item)) {
-      throw new AccountDisputeProofBudgetError(
-        storageAtomBytes(encodeAbi(DELTA_BATCH_SCHEMA, runtimeToBatchStruct(makeBatch([item])))),
-        batches.length,
-      );
-    }
-    chunk.push(item);
-    addItem(bounds, item);
-  }
-  if (chunk.length > 0) batches.push(makeBatch(chunk));
-  return batches;
-};
-
-const chunkProofPayments = (items: RuntimePayment[]): RuntimeBatch[] =>
-  chunkProofItems(
-    items,
-    MAX_ITEMS_PER_BATCH_ATOM.payment,
-    payments => ({ payments, swaps: [], pulls: [], loans: [] }),
-    (bounds, p) => allowanceFits(bounds, p.deltaIndex, p.amount),
-    (bounds, p) => addDeltaAllowance(bounds, p.deltaIndex, p.amount),
-  );
-
-const chunkProofSwaps = (items: RuntimeSwap[]): RuntimeBatch[] =>
-  chunkProofItems(
-    items,
-    MAX_ITEMS_PER_BATCH_ATOM.swap,
-    swaps => ({ payments: [], swaps, pulls: [], loans: [] }),
-    (bounds, s) => {
-      const c = deriveSwapOffdeltaChanges((s.flags & 1) !== 0, s.addAmount, s.subAmount);
-      return allowanceFits(bounds, s.addDeltaIndex, c.give) && allowanceFits(bounds, s.subDeltaIndex, c.want);
-    },
-    (bounds, s) => {
-      const c = deriveSwapOffdeltaChanges((s.flags & 1) !== 0, s.addAmount, s.subAmount);
-      addDeltaAllowance(bounds, s.addDeltaIndex, c.give);
-      addDeltaAllowance(bounds, s.subDeltaIndex, c.want);
-    },
-  );
-
-const chunkProofPulls = (items: RuntimePull[]): RuntimeBatch[] =>
-  chunkProofItems(
-    items,
-    MAX_ITEMS_PER_BATCH_ATOM.pull,
-    pulls => ({ payments: [], swaps: [], pulls, loans: [] }),
-    (bounds, p) => allowanceFits(bounds, p.deltaIndex, p.amount),
-    (bounds, p) => addDeltaAllowance(bounds, p.deltaIndex, p.amount),
-  );
-
-const chunkProofTermLoans = (items: RuntimeTermLoan[]): RuntimeBatch[] =>
-  chunkProofItems(
-    items,
-    MAX_ITEMS_PER_BATCH_ATOM.loan,
-    loans => ({ payments: [], swaps: [], pulls: [], loans }),
-    (bounds, s) => {
-      const max = lendingMaximumAmount(s);
-      return allowanceFits(bounds, s.deltaIndex, s.creditorIsLeft ? max : -max);
-    },
-    (bounds, s) => {
-      const max = lendingMaximumAmount(s);
-      addDeltaAllowance(bounds, s.deltaIndex, s.creditorIsLeft ? max : -max);
-    },
-  );
+const buildProofBatches = (state: ProofState, deltaIndex: DeltaIndex): ProofBatch[] =>
+  [paymentItems, swapItems, pullItems, loanItems].flatMap(kind => kind.batches(state, deltaIndex));
 
 /** One ephemeral ordered plan owns both signed clauses and positional arguments. */
 export const buildCanonicalProofBatches = (
   account: Pick<AccountReplica, 'state'>,
-  deltaIndex: ReadonlyMap<number, number> = buildProofDeltaIndex(account).byTokenId,
-): RuntimeBatch[] => [
-  ...chunkProofPayments(buildProofPayments(account, deltaIndex)),
-  ...chunkProofSwaps(buildProofSwaps(account, deltaIndex)),
-  ...chunkProofPulls(buildProofPulls(account, deltaIndex)),
-  ...chunkProofTermLoans(buildProofTermLoans(account, deltaIndex)),
-];
-
-const countCategoryBatches = (
-  count: number,
-  maxItems: number,
-  sumLeft: bigint,
-  sumRight: bigint,
-  countExact: () => number,
-): number => {
-  if (count === 0) return 0;
-  if (maxItems >= 1 && sumLeft <= UINT256_MAX && sumRight <= UINT256_MAX) {
-    return Math.ceil(count / maxItems);
-  }
-  return countExact();
-};
+  deltaIndex: DeltaIndex = buildProofDeltaIndex(account).byTokenId,
+): RuntimeBatch[] => buildProofBatches(account.state, deltaIndex).map(({ batch }) => batch);
 
 export type CanonicalProofFootprint = Readonly<{
   sameJSwaps: number;
@@ -428,131 +346,43 @@ export type CanonicalProofFootprint = Readonly<{
   hasOpaqueSubcontract: boolean;
 }>;
 
-/** Exact canonical batch count and condition counts in one pass, without sorting or ABI encoding when total allowances stay within uint256. */
+/** Exact canonical batch count and condition counts of the proof this state would sign. */
 export const summarizeCanonicalProofFootprint = (state: AccountState): CanonicalProofFootprint => {
-  const subcontracts = state.subcontracts;
-  if (subcontracts && subcontracts.size > 0) {
-    for (const claim of subcontracts.values()) {
-      if (!('kind' in claim)) {
-        return { sameJSwaps: 0, savings: 0, batches: 0, hasOpaqueSubcontract: true };
-      }
-    }
+  for (const claim of state.subcontracts?.values() ?? []) {
+    if (!('kind' in claim)) return { sameJSwaps: 0, savings: 0, batches: 0, hasOpaqueSubcontract: true };
   }
-  for (const [tokenId, delta] of state.deltas) {
-    assertProofDeltaDomains(tokenId, delta.ondelta ?? 0n, delta.offdelta);
-  }
-  let deltaIndex: ReadonlyMap<number, number> | undefined;
-  const getDeltaIndex = (): ReadonlyMap<number, number> => (deltaIndex ??= buildProofDeltaIndex({ state }).byTokenId);
-
-  let loanCount = 0;
-  let loanLeft = 0n;
-  let loanRight = 0n;
-  if (subcontracts && subcontracts.size > 0) {
-    for (const [id, claim] of subcontracts) {
-      if (!('kind' in claim)) continue;
-      assertLendingCovenant(claim);
-      if (!state.deltas.has(claim.tokenId)) throw new Error(`SAVINGS_PROOF_TOKEN_MISSING:${id}`);
-      const max = lendingMaximumAmount(claim);
-      if (claim.creditorIsLeft) loanLeft += max;
-      else loanRight += max;
-      loanCount += 1;
-    }
-  }
-
-  let payLeft = 0n;
-  let payRight = 0n;
-  for (const [lockId, lock] of state.locks) {
-    exclusiveUnixMsBigIntToUnixS(lock.timelock, `HTLC_LOCK_INVALID_TIMELOCK:${lockId}`);
-    if (!state.deltas.has(lock.tokenId)) throw new Error(`PROOF_BODY_LOCK_TOKEN_MISSING:${lockId}:${lock.tokenId}`);
-    const signed = deriveTransferOffdeltaChange(lock.senderIsLeft, lock.amount);
-    if (signed > 0n) payLeft += signed;
-    else if (signed < 0n) payRight += -signed;
-  }
-  let batches = countCategoryBatches(
-    state.locks.size,
-    MAX_ITEMS_PER_BATCH_ATOM.payment,
-    payLeft,
-    payRight,
-    () => chunkProofPayments(buildProofPayments({ state }, getDeltaIndex())).length,
-  );
-
-  let swapCount = 0;
-  let swapLeft = 0n;
-  let swapRight = 0n;
-  for (const [offerId, offer] of state.swapOffers) {
-    if (!state.deltas.has(offer.giveTokenId) || !state.deltas.has(offer.wantTokenId)) {
-      throw new Error(`PROOF_BODY_SWAP_TOKEN_MISSING:${offerId}:give=${offer.giveTokenId}:want=${offer.wantTokenId}`);
-    }
-    if (offer.giveAmount < 0n || offer.wantAmount < 0n) {
-      throw new Error(`SWAP_SETTLEMENT_AMOUNT_NEGATIVE:${offer.giveAmount}:${offer.wantAmount}`);
-    }
-    swapCount += 1;
-    if (offer.makerIsLeft) {
-      swapRight += offer.giveAmount;
-      swapLeft += offer.wantAmount;
-    } else {
-      swapLeft += offer.giveAmount;
-      swapRight += offer.wantAmount;
-    }
-  }
-  batches += countCategoryBatches(
-    swapCount,
-    MAX_ITEMS_PER_BATCH_ATOM.swap,
-    swapLeft,
-    swapRight,
-    () => chunkProofSwaps(buildProofSwaps({ state }, getDeltaIndex())).length,
-  );
-
-  let pullLeft = 0n;
-  let pullRight = 0n;
-  const pulls = state.pulls;
-  if (pulls && pulls.size > 0) {
-    for (const [pullId, pull] of pulls) {
-      if (!state.deltas.has(pull.tokenId)) throw new Error(`PROOF_BODY_PULL_TOKEN_MISSING:${pullId}:${pull.tokenId}`);
-      if (pull.amount > 0n) pullLeft += pull.amount;
-      else if (pull.amount < 0n) pullRight += -pull.amount;
-    }
-    batches += countCategoryBatches(
-      pulls.size,
-      MAX_ITEMS_PER_BATCH_ATOM.pull,
-      pullLeft,
-      pullRight,
-      () => chunkProofPulls(buildProofPulls({ state }, getDeltaIndex())).length,
-    );
-  }
-
-  batches += countCategoryBatches(
-    loanCount,
-    MAX_ITEMS_PER_BATCH_ATOM.loan,
-    loanLeft,
-    loanRight,
-    () => chunkProofTermLoans(buildProofTermLoans({ state }, getDeltaIndex())).length,
-  );
-
-  return { sameJSwaps: swapCount, savings: loanCount, batches, hasOpaqueSubcontract: false };
+  const deltaIndex = buildProofDeltaIndex({ state }).byTokenId;
+  const loans = loanItems.count(state, deltaIndex);
+  const payments = paymentItems.count(state, deltaIndex);
+  const swaps = swapItems.count(state, deltaIndex);
+  const pulls = pullItems.count(state, deltaIndex);
+  return {
+    sameJSwaps: swaps.items,
+    savings: loans.items,
+    batches: payments.batches + swaps.batches + pulls.batches + loans.batches,
+    hasOpaqueSubcontract: false,
+  };
 };
 
 const buildProofTransformers = (
   account: AccountReplica,
-  deltaIndex: ReadonlyMap<number, number>,
+  deltaIndex: DeltaIndex,
   clauseEvaluatorAddress: string,
 ): RuntimeTransformerClause[] => {
-  const tokenCount = deltaIndex.size;
-  const batches = buildCanonicalProofBatches(account, deltaIndex);
-  if (batches.length === 0) return buildSubcontractTransformers(account, tokenCount, clauseEvaluatorAddress);
-  const transformerAddress = requireContractAddress('clause_evaluator', clauseEvaluatorAddress);
   // ClauseEvaluator executes clauses sequentially. The canonical order
   // payment→swap→pull→savings preserves every obligation and its order. Each
   // stock clause fits the exact storage atom and uint256 allowance domains;
   // chunking cannot alter its linear authorized movements. Argument generation
   // uses this same plan, including each swap chunk's counterparty-owned ratio
   // positions. Never interleave user subcontracts with this canonical prefix.
-  const batchTransformers: RuntimeTransformerClause[] = batches.map(batch => ({
-    transformerAddress,
+  const stockClauses = buildProofBatches(account.state, deltaIndex).map(({ batch, bounds }) => ({
+    transformerAddress: requireContractAddress('clause_evaluator', clauseEvaluatorAddress),
     batch,
-    allowances: buildTransformerAllowances(batch),
+    allowances: [...bounds]
+      .sort(([left], [right]) => left - right)
+      .map(([index, allowance]) => ({ deltaIndex: index, ...allowance })),
   }));
-  return [...batchTransformers, ...buildSubcontractTransformers(account, tokenCount, clauseEvaluatorAddress)];
+  return [...stockClauses, ...buildSubcontractTransformers(account, deltaIndex.size, clauseEvaluatorAddress)];
 };
 
 /**
@@ -608,50 +438,20 @@ export function buildAccountProofBody(
   };
 }
 
-/**
- * Convert RuntimeProofBody to ABI-compatible ProofBodyStruct
- */
-function runtimeToBatchStruct(batch: RuntimeBatch): ClauseEvaluator.BatchStruct {
-  return {
-    payment: batch.payments.map(p => ({
-      deltaIndex: BigInt(p.deltaIndex),
-      amount: encodeSignedAmount(p.amount),
-      revealedUntilTimestamp: BigInt(p.revealedUntilTimestamp),
-      hash: p.hash,
-    })),
-    swap: batch.swaps.map(s => ({
-      flags: s.flags,
-      addDeltaIndex: BigInt(s.addDeltaIndex),
-      addAmount: s.addAmount,
-      subDeltaIndex: BigInt(s.subDeltaIndex),
-      subAmount: s.subAmount,
-    })),
-    pull: batch.pulls.map(p => ({
-      deltaIndex: BigInt(p.deltaIndex),
-      amount: encodeSignedAmount(p.amount),
-      isSource: p.isSource,
-      fullHash: p.fullHash,
-      partialRoot: p.partialRoot,
-    })),
-    loans: batch.loans.map(s => ({ ...s, deltaIndex: BigInt(s.deltaIndex), interestBps: BigInt(s.interestBps), openedAt: BigInt(s.openedAt), accruedAt: BigInt(s.accruedAt), termMs: BigInt(s.termMs), lateMs: BigInt(s.lateMs) })),
-  };
-}
+/** The contract names three of the four lists in the singular; everything else keeps its Runtime name and value. */
+const encodeBatch = ({ payments, swaps, pulls, loans }: RuntimeBatch): string => encodeAbi(DELTA_BATCH_SCHEMA, {
+  payment: payments.map(payment => ({ ...payment, amount: encodeSignedAmount(payment.amount) })),
+  swap: swaps,
+  pull: pulls.map(pull => ({ ...pull, amount: encodeSignedAmount(pull.amount) })),
+  loans,
+});
 
 function runtimeToProofBodyStruct(runtime: RuntimeProofBody): ProofBodyStruct {
-  const transformers: TransformerClauseStruct[] = runtime.transformers.map(t => {
-    const encodedBatch =
-      'encodedBatch' in t ? t.encodedBatch : encodeAbi(DELTA_BATCH_SCHEMA, runtimeToBatchStruct(t.batch));
-
-    return {
-      transformerAddress: t.transformerAddress,
-      encodedBatch,
-      allowances: t.allowances.map(a => ({
-        deltaIndex: BigInt(a.deltaIndex),
-        rightAllowance: a.rightAllowance,
-        leftAllowance: a.leftAllowance,
-      })),
-    };
-  });
+  const transformers = runtime.transformers.map(clause => ({
+    transformerAddress: clause.transformerAddress,
+    encodedBatch: 'encodedBatch' in clause ? clause.encodedBatch : encodeBatch(clause.batch),
+    allowances: clause.allowances.map(allowance => ({ ...allowance, deltaIndex: BigInt(allowance.deltaIndex) })),
+  }));
 
   return {
     watchSeed: runtime.watchSeed,
@@ -663,12 +463,9 @@ function runtimeToProofBodyStruct(runtime: RuntimeProofBody): ProofBodyStruct {
   };
 }
 
-function getCanonicalAccountKey(account: DisputeHashState): string {
-  const leftEntity = String(account.leftEntity).toLowerCase();
-  const rightEntity = String(account.rightEntity).toLowerCase();
-  const [first, second] =
-    leftEntity < rightEntity ? [account.leftEntity, account.rightEntity] : [account.rightEntity, account.leftEntity];
-  return ethers.solidityPacked(['bytes32', 'bytes32'], [first, second]);
+function getCanonicalAccountKey({ leftEntity, rightEntity }: DisputeHashState): string {
+  const ordered = leftEntity.toLowerCase() < rightEntity.toLowerCase() ? [leftEntity, rightEntity] : [rightEntity, leftEntity];
+  return ethers.solidityPacked(['bytes32', 'bytes32'], ordered);
 }
 
 /**

@@ -83,7 +83,7 @@ const readText = (path: string): string => {
       'core/account/consensus/index.ts',
       'core/account/consensus/incoming/preflight.ts',
     ],
-    'core/account/tx/apply.ts': ['core/account/tx/apply.ts', 'core/account/tx/mutation.ts'],
+    'core/account/tx/apply.ts': ['core/account/tx/apply.ts'],
     'core/node/orchestrator/mm-node.ts': [
       'core/node/orchestrator/mm-node.ts',
       'core/node/orchestrator/market-maker/node/mm-node-core.ts',

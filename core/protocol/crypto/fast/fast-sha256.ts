@@ -6,6 +6,7 @@
 import { haltRuntimeFailure } from '../../errors/failure-taxonomy';
 import { hmac } from '@noble/hashes/hmac.js';
 import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesEqual } from '../../../support/bytes/hex-bytes';
 
 type WasmHasher = {
   init(): unknown;
@@ -15,6 +16,11 @@ type WasmHasher = {
 
 let wasmSha256: WasmHasher | null = null;
 const BLOCK = 64;
+
+const probeKey = new TextEncoder().encode('xln-fast-sha256-probe-key');
+const probeData = new TextEncoder().encode('xln-fast-sha256-probe');
+/** Never trust a fast backend before it repeats noble's digest of a fixed probe. */
+const matchesReference = (digest: Uint8Array): boolean => bytesEqual(digest, hmac(sha256, probeKey, probeData));
 
 const wasmDigest = (hasher: WasmHasher, ...parts: Uint8Array[]): Uint8Array => {
   hasher.init();
@@ -31,11 +37,7 @@ const nativeHmac = ((): NativeHmacConstructor | undefined => {
   const constructor: unknown = bunRuntime && typeof bunRuntime === 'object' ? Reflect.get(bunRuntime, 'CryptoHasher') : undefined;
   if (typeof constructor !== 'function') return undefined;
   const candidate = constructor as NativeHmacConstructor;
-  const key = new TextEncoder().encode('xln-fast-sha256-probe-key');
-  const data = new TextEncoder().encode('xln-fast-sha256-probe');
-  const reference = hmac(sha256, key, data);
-  const actual = new Uint8Array(new candidate('sha256', key).update(data).digest());
-  if (actual.length !== reference.length || actual.some((byte, index) => byte !== reference[index])) {
+  if (!matchesReference(new Uint8Array(new candidate('sha256', probeKey).update(probeData).digest()))) {
     throw haltRuntimeFailure('FAST_SHA256_NATIVE_HMAC_MISMATCH');
   }
   return candidate;
@@ -58,31 +60,14 @@ export const hmacSha256 = (key: Uint8Array, data: Uint8Array): Uint8Array => {
   return wasmDigest(hasher, outer, wasmDigest(hasher, inner, data));
 };
 
-let installation: Promise<boolean> | null = null;
-
-const installFastSha256 = (): Promise<boolean> => {
-  if (nativeHmac) return Promise.resolve(true);
-  if (installation) return installation;
-  installation = (async () => {
-    try {
-      const { createSHA256 } = await import('hash-wasm');
-      const hasher = await createSHA256();
-      const key = new TextEncoder().encode('xln-fast-sha256-probe-key');
-      const data = new TextEncoder().encode('xln-fast-sha256-probe');
-      const reference = hmac(sha256, key, data);
-      wasmSha256 = hasher;
-      const candidate = hmacSha256(key, data);
-      if (candidate.length !== reference.length || candidate.some((byte, index) => byte !== reference[index])) {
-        wasmSha256 = null;
-        return false;
-      }
-      return true;
-    } catch {
-      wasmSha256 = null;
-      return false;
-    }
-  })();
-  return installation;
+const installWasmSha256 = async (): Promise<void> => {
+  try {
+    const { createSHA256 } = await import('hash-wasm');
+    wasmSha256 = await createSHA256();
+    if (!matchesReference(hmacSha256(probeKey, probeData))) wasmSha256 = null;
+  } catch {
+    wasmSha256 = null;
+  }
 };
 
-void installFastSha256();
+if (!nativeHmac) void installWasmSha256();

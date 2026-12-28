@@ -1,20 +1,17 @@
-import { haltRuntimeFailure, rejectFailure } from "../../../../protocol/errors/failure-taxonomy";
+import { halt, refuse } from '../../processing/failures';
 
 import { ethers } from 'ethers';
 
 import type { AccountReplica } from '../../../../types/account';
+import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
 import type { EntityState } from '../../../types';
 import type { ProofBodyStruct } from '../../../../../jurisdictions/typechain-types/Depository.sol/Depository';
 import { addMessage } from '../../../frame-events';
 import { getEntityAccountForWrite } from '../../../state/persistent-account-map';
-import { initJBatch } from '../../../../jurisdiction/machine/batch';
 import { isCrossJurisdictionTerminalStatus } from '../../../../extensions/cross-j';
 import { crossJPullWindowEnd } from '../../../../extensions/cross-j/deadlines';
 import { BATCH_ABI } from '../../../../protocol/dispute/proof-body';
-import {
-  collectDisputeEvidenceReadinessIssues,
-  hasQueuedDisputeStart,
-} from './shared';
+import { collectDisputeEvidenceReadinessIssues, openDraftFor, queuedForPeer } from './shared';
 
 const DELTA_BATCH_PARAM = ethers.ParamType.from(BATCH_ABI);
 const ABI_CODER = ethers.AbiCoder.defaultAbiCoder();
@@ -30,53 +27,39 @@ export const validateCrossJurisdictionDisputeRoute = (
   if (routeId === undefined) return;
   const route = state.crossJurisdictionSwaps?.get(routeId);
   if (!route || route.orderId !== routeId) {
-    throw rejectFailure("DISPUTE_START_CROSS_J_ROUTE_MISSING", `DISPUTE_START_CROSS_J_ROUTE_MISSING:${routeId}`);
+    throw refuse('DISPUTE_START_CROSS_J_ROUTE_MISSING', routeId);
   }
-  const localEntityId = state.entityId.toLowerCase();
-  const counterpartyId = counterpartyEntityId.toLowerCase();
-  const accountPairMatches = (left: string, right: string): boolean =>
-    (left.toLowerCase() === localEntityId && right.toLowerCase() === counterpartyId)
-    || (right.toLowerCase() === localEntityId && left.toLowerCase() === counterpartyId);
-  const isSourceAccount = accountPairMatches(
-    route.source.entityId,
-    route.source.counterpartyEntityId,
-  );
-  const isTargetAccount = accountPairMatches(
-    route.target.entityId,
-    route.target.counterpartyEntityId,
-  );
+  const local = state.entityId.toLowerCase();
+  const peer = counterpartyEntityId.toLowerCase();
+  const isAccount = (leg: CrossJurisdictionSwapRoute['source']): boolean => {
+    const [left, right] = [leg.entityId.toLowerCase(), leg.counterpartyEntityId.toLowerCase()];
+    return (left === local && right === peer) || (right === local && left === peer);
+  };
+  const isSourceAccount = isAccount(route.source);
   // Either signer of a bilateral Account may start its clock. Restricting this
   // check to the user-facing direction breaks must-close when an online Hub
   // force-starts the sibling leg for an offline user. A route that maps the
   // same Account onto both legs is ambiguous and is rejected rather than
   // silently choosing one financial role.
-  if (isSourceAccount === isTargetAccount) {
-    throw rejectFailure("DISPUTE_START_CROSS_J_ROUTE_ROLE_MISMATCH", `DISPUTE_START_CROSS_J_ROUTE_ROLE_MISMATCH:${routeId}`);
+  if (isSourceAccount === isAccount(route.target)) {
+    throw refuse('DISPUTE_START_CROSS_J_ROUTE_ROLE_MISMATCH', routeId);
   }
   if (isCrossJurisdictionTerminalStatus(route.status)) {
-    throw rejectFailure("DISPUTE_START_CROSS_J_ROUTE_INACTIVE", `DISPUTE_START_CROSS_J_ROUTE_INACTIVE:${routeId}:${route.status}`);
+    throw refuse('DISPUTE_START_CROSS_J_ROUTE_INACTIVE', routeId, route.status);
   }
   // Owner invariant: a cross-j swap leg is defined by paired registry pulls.
   // Without source+target pull commitments there is nothing for applyPull to
   // settle from the reveal registry — reject before drafting disputeStart.
   if (!route.sourcePull || !route.targetPull) {
-    throw rejectFailure("DISPUTE_START_CROSS_J_PULLS_MISSING", `DISPUTE_START_CROSS_J_PULLS_MISSING:${routeId}`);
+    throw refuse('DISPUTE_START_CROSS_J_PULLS_MISSING', routeId);
   }
   // Before the opening is committed the signed proof has no Pull of this order to settle.
   const { pullId } = isSourceAccount ? route.sourcePull : route.targetPull;
   if (!state.accounts.get(counterpartyEntityId)?.state.pulls?.has(pullId)) {
-    throw rejectFailure('DISPUTE_START_CROSS_J_PULL_NOT_COMMITTED', `DISPUTE_START_CROSS_J_PULL_NOT_COMMITTED:${routeId}`);
+    throw refuse('DISPUTE_START_CROSS_J_PULL_NOT_COMMITTED', routeId);
   }
 };
 
-/**
- * Cross-j ProofBody must encode ≥1 ClauseEvaluator pull.
- *
- * Why: registry settlement only runs inside applyPull. A signed ProofBody that
- * carries only payments/swaps on a route-bound disputeStart would finalize
- * without consulting hashLadderRegistrations — silent wrong economics. Opaque custom
- * transformers are ignored here; they are not the pull settlement path.
- */
 /**
  * The canonical clauses of a signed ProofBody.
  *
@@ -91,7 +74,7 @@ const canonicalClauses = (
   canonicalClauseEvaluatorAddress: string,
 ): { pulls: { isSource: boolean }[]; payments: ProofPayment[] } => {
   if (!ethers.isAddress(canonicalClauseEvaluatorAddress)) {
-    throw haltRuntimeFailure("DISPUTE_CLAUSE_EVALUATOR_ADDRESS_INVALID", `DISPUTE_CLAUSE_EVALUATOR_ADDRESS_INVALID:${canonicalClauseEvaluatorAddress}`);
+    throw halt('DISPUTE_CLAUSE_EVALUATOR_ADDRESS_INVALID', canonicalClauseEvaluatorAddress);
   }
   const canonicalAddress = canonicalClauseEvaluatorAddress.toLowerCase();
   const clauses = { pulls: [] as { isSource: boolean }[], payments: [] as ProofPayment[] };
@@ -109,8 +92,8 @@ const canonicalClauses = (
         clauses.payments.push({ hashlock: hash.toLowerCase(), paysLeft: !amount.negative, deadline });
       }
     } catch (error) {
-      throw haltRuntimeFailure("DISPUTE_CANONICAL_DELTA_BATCH_INVALID", `DISPUTE_CANONICAL_DELTA_BATCH_INVALID:${transformerIndex}:` +
-        `${error instanceof Error ? error.message : String(error)}`);
+      const reason = error instanceof Error ? error.message : String(error);
+      throw halt('DISPUTE_CANONICAL_DELTA_BATCH_INVALID', transformerIndex, reason);
     }
   }
   return clauses;
@@ -134,7 +117,7 @@ export const proofBodyRevealDeadline = (
 ): number | undefined => {
   const { pulls, payments } = canonicalClauses(proofBody, canonicalAddress);
   if (pulls.length > 0 && !disputeStartTimestamp) {
-    throw haltRuntimeFailure('DISPUTE_START_TIMESTAMP_MISSING', 'DISPUTE_START_TIMESTAMP_MISSING');
+    throw halt('DISPUTE_START_TIMESTAMP_MISSING');
   }
   const ends = [
     ...payments.map(({ deadline }) => deadline),
@@ -149,13 +132,21 @@ export const proofBodyPayments = (proofBody: ProofBodyStruct, canonicalAddress: 
 export const proofBodyHasPulls = (proofBody: ProofBodyStruct, canonicalAddress: string): boolean =>
   canonicalClauses(proofBody, canonicalAddress).pulls.length > 0;
 
+/**
+ * Cross-j ProofBody must encode ≥1 ClauseEvaluator pull.
+ *
+ * Why: registry settlement only runs inside applyPull. A signed ProofBody that
+ * carries only payments/swaps on a route-bound disputeStart would finalize
+ * without consulting hashLadderRegistrations — silent wrong economics. Opaque custom
+ * transformers are ignored here; they are not the pull settlement path.
+ */
 export const assertCrossJurisdictionDisputeProofHasPulls = (
   proofBody: ProofBodyStruct,
   routeId: string,
   canonicalClauseEvaluatorAddress: string,
 ): void => {
   if (!proofBodyHasPulls(proofBody, canonicalClauseEvaluatorAddress)) {
-    throw haltRuntimeFailure("DISPUTE_START_CROSS_J_PROOF_PULLS_MISSING", `DISPUTE_START_CROSS_J_PROOF_PULLS_MISSING:${routeId}`);
+    throw halt('DISPUTE_START_CROSS_J_PROOF_PULLS_MISSING', routeId);
   }
 };
 
@@ -163,46 +154,23 @@ export const admitDisputeStart = (
   state: EntityState,
   counterpartyId: string,
 ): AccountReplica | null => {
-  state.jBatchState ??= initJBatch();
-  if (state.jBatchState.sentBatch) {
-    addMessage(
-      state,
-      `ℹ️ disputeStart queued to current batch while sentBatch nonce=${state.jBatchState.sentBatch.entityNonce} is still pending`,
-    );
-  }
+  openDraftFor(state, 'disputeStart');
+  const peer = counterpartyId.slice(-4);
+  const blocked = (message: string): null => {
+    addMessage(state, message);
+    return null;
+  };
   const visible = state.accounts.get(counterpartyId);
-  if (!visible) {
-    addMessage(state, `❌ No account with ${counterpartyId.slice(-4)} - cannot start dispute`);
-    return null;
+  if (!visible) return blocked(`❌ No account with ${peer} - cannot start dispute`);
+  if (visible.status === 'disputed') return blocked(`❌ Account with ${peer} is disputed - reopen required`);
+  if (visible.status !== 'dispute_preparing') {
+    return blocked(`❌ Account with ${peer} must enter dispute preparation before disputeStart`);
   }
-  const status = visible.status ?? 'active';
-  if (status === 'disputed') {
-    addMessage(state, `❌ Account with ${counterpartyId.slice(-4)} is disputed - reopen required`);
-    return null;
+  const issues = collectDisputeEvidenceReadinessIssues(state, visible);
+  if (issues.length > 0) return blocked(`⏳ disputeStart blocked until evidence is stable for ${peer}: ${issues.join('; ')}`);
+  const { draft, sent } = queuedForPeer(state, counterpartyId, 'disputeStarts');
+  if (draft.length + sent.length > 0) {
+    return blocked(`ℹ️ disputeStart already queued for ${peer} (awaiting batch lifecycle)`);
   }
-  if (status !== 'dispute_preparing') {
-    addMessage(
-      state,
-      `❌ Account with ${counterpartyId.slice(-4)} must enter dispute preparation before disputeStart`,
-    );
-    return null;
-  }
-  const account = getEntityAccountForWrite(state.accounts, counterpartyId);
-  if (!account) return null;
-  const readinessIssues = collectDisputeEvidenceReadinessIssues(state, account);
-  if (readinessIssues.length > 0) {
-    addMessage(
-      state,
-      `⏳ disputeStart blocked until evidence is stable for ${counterpartyId.slice(-4)}: ${readinessIssues.join('; ')}`,
-    );
-    return null;
-  }
-  if (hasQueuedDisputeStart(state, counterpartyId)) {
-    addMessage(
-      state,
-      `ℹ️ disputeStart already queued for ${counterpartyId.slice(-4)} (awaiting batch lifecycle)`,
-    );
-    return null;
-  }
-  return account;
+  return getEntityAccountForWrite(state.accounts, counterpartyId) ?? null;
 };

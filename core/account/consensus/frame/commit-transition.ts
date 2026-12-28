@@ -16,15 +16,13 @@ import {
   accountTransitionView,
   beginAccountTransition,
   commitAccountTransition,
-  discardAccountTransition,
+  discardUncommittedTransition,
   publishAccountOverlay,
 } from '../../state/candidate-overlay';
 import { applyAccountTx } from '../../tx/apply';
 import { isLocallySentHtlcFailure } from '../../tx/apply-result';
 import type { AccountConsensusContext } from '../context';
-import type { HtlcEnforcementClock } from '../../htlc-deadline';
 import type { AccountFailedHtlcLock } from '../types';
-import { accountInputProposal } from '../flush';
 import { assertLiveCommitMatchesFrame } from '../incoming/commit-root';
 import { timePerfPhase } from '../../../support/performance/profile';
 
@@ -40,8 +38,6 @@ type CommitAccountFrameTransitionOptions = Readonly<{
   frame: AccountFrame;
   proposerIsLeft: boolean;
   role: 'proposer/commit' | 'receiver/collision-commit';
-  counterpartyCertifiedBoardHash?: string;
-  htlcEnforcementClock?: HtlcEnforcementClock;
 }>;
 
 type ProposalProofCursors = Readonly<{
@@ -103,7 +99,7 @@ export const rewindLosingProposalProofCursors = (
   tx: AccountTx,
 ): ProposalProofCursors | undefined => {
   if (tx.type !== 'settle_transition' || tx.data.kind !== 'hanko') return undefined;
-  const signed = account.pendingAccountInput && accountInputProposal(account.pendingAccountInput)?.disputeHanko;
+  const signed = account.pendingAccountInput?.proposal.disputeHanko;
   if (!account.pendingFrame || !signed || signed.hash !== account.currentDisputeHash) return undefined;
   const settlements = account.pendingFrame.accountTxs.flatMap(own =>
     own.type === 'settle_transition' && own.data.kind === 'hanko' ? [own.data.settlementNonce] : []);
@@ -159,10 +155,7 @@ export const commitAccountFrameTransition = async (
             options.proposerIsLeft,
             frame.timestamp,
             jHeight,
-            false,
-            context,
-            options.counterpartyCertifiedBoardHash,
-            options.htlcEnforcementClock,
+            { consensusContext: context },
           );
         } finally {
           restoreOwnProposalProofCursors(draft, savedProofCursors);
@@ -199,8 +192,7 @@ export const commitAccountFrameTransition = async (
       candidateEffects: Object.freeze(candidateEffects),
       timedOutHashlocks: Object.freeze(timedOutHashlocks),
     });
-  } catch (error) {
-    if (owner.lifecycle.status === 'active') discardAccountTransition(owner);
-    throw error;
+  } finally {
+    discardUncommittedTransition(owner);
   }
 };

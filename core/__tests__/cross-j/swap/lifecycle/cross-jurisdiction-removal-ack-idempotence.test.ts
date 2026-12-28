@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../../../entity/state-clone';
 import { expect, test } from 'bun:test';
 
 import {
@@ -70,10 +71,10 @@ const preparedRoute = (runtimeSeed: string, overrides: Partial<CrossJurisdiction
   status: 'resting',
 });
 
-const removeOrder = (book: EntityState, orderId: string) => handleRemoveCrossJurisdictionBookOrderEntityTx(book, {
+const removeOrder = (book: EntityState, orderId: string) => handleRemoveCrossJurisdictionBookOrderEntityTx(createEntityFrameCandidateState(book), {
   type: 'removeCrossJurisdictionBookOrder',
   data: { orderId },
-});
+}, {} as never, { storageChanges: [] });
 
 const finalNotice = (outputs: EntityInput[]) => {
   const ack = outputs.flatMap(output => output.entityTxs ?? [])[0];
@@ -133,24 +134,16 @@ test('remote removal ack after close/retirement is an exact idempotent no-op', a
   expect(closed.ok).toBe(true);
   expect(account.state.pulls?.has(sourcePull.pullId)).toBe(false);
   const closeOutputs = [];
-  applyCommittedCrossJurisdictionAccountTxFollowup(
-    sourceState,
-    sourceUser,
-    closeTx,
-    closeOutputs,
-    NOW + 1,
-    [],
-    [],
-  );
+  applyCommittedCrossJurisdictionAccountTxFollowup(sourceState, sourceUser, closeTx, NOW + 1, { outputs: closeOutputs, swapOffersCreated: [], accountTxs: [], candidateEffects: [] } as never);
   expect(isCrossJurisdictionTerminalStatus(
     sourceState.crossJurisdictionSwaps?.get(route.orderId)?.status,
   )).toBe(true);
 
   const beforeAckRoot = computeCanonicalEntityConsensusStateHashCold(sourceState);
-  const first = await handleCrossJurisdictionFillNoticeEntityTx(env, sourceState, ack);
+  const first = await handleCrossJurisdictionFillNoticeEntityTx(createEntityFrameCandidateState(sourceState), ack, env);
   expect(first.outputs).toEqual([]);
   expect(computeCanonicalEntityConsensusStateHashCold(first.newState)).toBe(beforeAckRoot);
-  const duplicate = await handleCrossJurisdictionFillNoticeEntityTx(env, first.newState, ack);
+  const duplicate = await handleCrossJurisdictionFillNoticeEntityTx(createEntityFrameCandidateState(first.newState), ack, env);
   expect(duplicate.outputs).toEqual([]);
   expect(computeCanonicalEntityConsensusStateHashCold(duplicate.newState)).toBe(beforeAckRoot);
 });
@@ -183,7 +176,7 @@ test('removal ack ahead of a stale source mirror cancels at the book progress', 
   const account = getTestAccountForWrite(sourceState, sourceUser);
   putTestCrossPull(account, route);
 
-  const acked = await handleCrossJurisdictionFillNoticeEntityTx(env, sourceState, ack);
+  const acked = await handleCrossJurisdictionFillNoticeEntityTx(createEntityFrameCandidateState(sourceState), ack, env);
   const mirror = acked.newState.crossJurisdictionSwaps?.get(route.orderId);
   expect(mirror?.status).toBe('clear_requested');
   expect(mirror?.fillSeq).toBe(1);

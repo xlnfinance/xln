@@ -125,18 +125,18 @@ describe('entity hub profile classification', () => {
     expect(stateAfter.hubRebalanceConfig).not.toHaveProperty('rebalanceGasFee');
     expect(buildLocalEntityProfile(env, stateAfter, 3).metadata.isHub).toBe(true);
     expect(env.gossip.getHubs().some((profile) => profile.entityId === entityId)).toBe(true);
-    expect(() => handleSetHubConfigEntityTx(env, stateAfter, {
+    expect(() => handleSetHubConfigEntityTx(createEntityFrameCandidateState(stateAfter), {
       type: 'setHubConfig',
       data: { rebalanceBaseFee: 1n },
-    })).toThrow('HUB_REBALANCE_TOKENLESS_RAW_OVERRIDE_FORBIDDEN:rebalanceBaseFee');
-    expect(() => handleSetHubConfigEntityTx(env, stateAfter, {
+    }, env)).toThrow('HUB_REBALANCE_TOKENLESS_RAW_OVERRIDE_FORBIDDEN:rebalanceBaseFee');
+    expect(() => handleSetHubConfigEntityTx(createEntityFrameCandidateState(stateAfter), {
       type: 'setHubConfig',
       data: { c2rWithdrawSoftLimit: 1n },
-    })).toThrow('HUB_REBALANCE_TOKENLESS_RAW_OVERRIDE_FORBIDDEN:c2rWithdrawSoftLimit');
-    expect(() => handleSetHubConfigEntityTx(env, stateAfter, {
+    }, env)).toThrow('HUB_REBALANCE_TOKENLESS_RAW_OVERRIDE_FORBIDDEN:c2rWithdrawSoftLimit');
+    expect(() => handleSetHubConfigEntityTx(createEntityFrameCandidateState(stateAfter), {
       type: 'setHubConfig',
       data: { rebalanceGasFee: 0n },
-    })).toThrow('HUB_REBALANCE_TOKENLESS_RAW_OVERRIDE_FORBIDDEN:rebalanceGasFee');
+    }, env)).toThrow('HUB_REBALANCE_TOKENLESS_RAW_OVERRIDE_FORBIDDEN:rebalanceGasFee');
   });
 
   test('hub gossip metadata carries stable hub name across display profile updates', async () => {

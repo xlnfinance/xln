@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { expect, test } from 'bun:test';
 
 import { adoptMinedBatch, applyHankoBatchProcessedEvent } from '../../../entity/tx/j-events-batch';
@@ -49,9 +50,9 @@ const open = (draft: JBatch): { env: EntityRuntimeContext; state: EntityState } 
 };
 
 const broadcast = async (env: EntityRuntimeContext, state: EntityState): Promise<EntityState> =>
-  (await handleJBroadcast(state, { type: 'j_broadcast', data: {} }, env)).newState;
+  (await handleJBroadcast(createEntityFrameCandidateState(state), { type: 'j_broadcast', data: {} }, env)).newState;
 const abort = async (env: EntityRuntimeContext, state: EntityState): Promise<EntityState> =>
-  (await handleJAbortSentBatch(state, { type: 'j_abort_sent_batch', data: { requeueToCurrent: true } }, env)).newState;
+  (await handleJAbortSentBatch(createEntityFrameCandidateState(state), { type: 'j_abort_sent_batch', data: { requeueToCurrent: true } }, env)).newState;
 const mined = async (state: EntityState, batchHash: string, nonce: number): Promise<EntityInput[]> => {
   const event = { type: 'HankoBatchProcessed', data: { entityId, batchHash, nonce } } as const;
   const outputs: EntityInput[] = [];
@@ -64,9 +65,9 @@ const waiting = (state: EntityState): number => [
 ].reduce((sum, batch) => sum + (batch ? batchOpCount(batch) : 0), 0);
 
 test('a broadcast signs only fees that a restart can read back, as Rust does', async () => {
-  const broadcastWith = (feeOverrides: object) => {
+  const broadcastWith = async (feeOverrides: object) => {
     const { env, state } = open(pay(5n));
-    return handleJBroadcast(state, { type: 'j_broadcast', data: { feeOverrides } }, env);
+    return handleJBroadcast(createEntityFrameCandidateState(state), { type: 'j_broadcast', data: { feeOverrides } }, env);
   };
   const feeOverrides = { gasBumpBps: 50_000, maxFeePerGasWei: '2' };
   const { newState, jOutputs } = await broadcastWith(feeOverrides);
@@ -181,7 +182,7 @@ test('a quarantined batch leaves only when a person signs its work again or remo
     const { env, state } = open(pay(5n));
     const stuck = await broadcast(env, state);
     await mined(stuck, `0x${'99'.repeat(32)}`, 1);
-    const decided = await handleJAbortSentBatch(stuck, { type: 'j_abort_sent_batch', data: { requeueToCurrent } }, env);
+    const decided = await handleJAbortSentBatch(createEntityFrameCandidateState(stuck), { type: 'j_abort_sent_batch', data: { requeueToCurrent } }, env);
     expect(decided.newState.jBatchState!.sentBatch).toBeUndefined();
     expect(waiting(decided.newState)).toBe(requeueToCurrent ? 1 : 0);
     expect(decided.outputs.flatMap(({ entityTxs }) => entityTxs ?? []).map(({ type }) => type))

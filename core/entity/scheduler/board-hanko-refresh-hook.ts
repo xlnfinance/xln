@@ -13,10 +13,26 @@ import {
   accountNeedsBoardHankoRefreshForActivation,
   BOARD_HANKO_REFRESH_HOOK_ID,
   BOARD_HANKO_REFRESH_RETRY_MS,
-  buildPendingBoardRotationHankoRefreshDrafts,
+  buildBoardRotationHankoRefreshDrafts,
 } from '../tx/state-effects/board-rotation-hanko-refresh';
 import { scheduleHook } from './hook-state';
+import type { EntityState } from '../types';
 import type { DueHookPlan } from './due-hook-types';
+
+const armBoardHankoRefresh = (
+  { crontabState }: EntityState,
+  triggerAt: number,
+  boardEpoch: number,
+  afterCounterpartyId: string,
+): void => {
+  if (!crontabState) throw new Error('BOARD_HANKO_REFRESH_CRONTAB_MISSING');
+  scheduleHook(crontabState, {
+    id: BOARD_HANKO_REFRESH_HOOK_ID,
+    triggerAt,
+    type: 'board_hanko_refresh',
+    data: { boardEpoch, afterCounterpartyId },
+  });
+};
 
 export const processBoardHankoRefreshHook = (
   env: EntityRuntimeContext,
@@ -30,11 +46,11 @@ export const processBoardHankoRefreshHook = (
     entityId: replica.state.entityId.toLowerCase(),
     boardEpoch: hook.data.boardEpoch,
   };
-  const drafts = buildPendingBoardRotationHankoRefreshDrafts(
+  const drafts = buildBoardRotationHankoRefreshDrafts(
     replica.state,
     getCertifiedBoardNodeStore(env),
     activation,
-    hook.data.afterCounterpartyId,
+    { afterCounterpartyId: hook.data.afterCounterpartyId, pendingOnly: true },
   );
   applyBoardRotationHankoRefreshMigrations(env, replica.state, drafts.accountMigrations);
   plan.outputs.push(...drafts.outputs);
@@ -43,48 +59,31 @@ export const processBoardHankoRefreshHook = (
     context.accountChanges.add(update.counterpartyId);
   }
   if (!drafts.hasMore && !drafts.retryRequired) return;
-  if (!replica.state.crontabState) throw new Error('BOARD_HANKO_REFRESH_CRONTAB_MISSING');
-  scheduleHook(replica.state.crontabState, {
-    id: BOARD_HANKO_REFRESH_HOOK_ID,
-    triggerAt: drafts.hasMore
-      ? replica.state.timestamp
-      : replica.state.timestamp + BOARD_HANKO_REFRESH_RETRY_MS,
-    type: 'board_hanko_refresh',
-    data: {
-      boardEpoch: activation.boardEpoch,
-      afterCounterpartyId: drafts.hasMore ? drafts.nextAfterCounterpartyId : '',
-    },
-  });
+  armBoardHankoRefresh(
+    replica.state,
+    drafts.hasMore ? replica.state.timestamp : replica.state.timestamp + BOARD_HANKO_REFRESH_RETRY_MS,
+    activation.boardEpoch,
+    drafts.hasMore ? drafts.nextAfterCounterpartyId : '',
+  );
 };
 
 /** Re-arm the latest board Hanko refresh only when a changed Account outgrows its issued frame. */
 export const scheduleChangedAccountBoardHankoRefreshes = (
-  state: EntityTransitionContext['state'],
+  state: EntityState,
   previousEvidence: ReadonlyMap<
     string,
     ReadonlyArray<string | number | bigint | boolean | undefined>
   >,
   changedAccountIds: ReadonlySet<string>,
 ): void => {
-  let activation: { boardEpoch: number } | undefined;
+  let latestEpoch: number | undefined;
   for (const accountId of changedAccountIds) {
     const account = state.accounts.get(accountId);
     const marker = account?.boardHankoRefreshMigration;
     if (!account || !marker) continue;
     if (!accountBoardHankoRefreshEvidenceChanged(previousEvidence.get(accountId), account)) continue;
-    const candidate = { boardEpoch: marker.boardEpoch };
-    if (!accountNeedsBoardHankoRefreshForActivation(account, candidate)) continue;
-    if (!activation || candidate.boardEpoch > activation.boardEpoch) activation = candidate;
+    if (!accountNeedsBoardHankoRefreshForActivation(account, { boardEpoch: marker.boardEpoch })) continue;
+    latestEpoch = Math.max(latestEpoch ?? marker.boardEpoch, marker.boardEpoch);
   }
-  if (!activation) return;
-  if (!state.crontabState) throw new Error('BOARD_HANKO_REFRESH_CRONTAB_MISSING');
-  scheduleHook(state.crontabState, {
-    id: BOARD_HANKO_REFRESH_HOOK_ID,
-    triggerAt: state.timestamp,
-    type: 'board_hanko_refresh',
-    data: {
-      boardEpoch: activation.boardEpoch,
-      afterCounterpartyId: '',
-    },
-  });
+  if (latestEpoch !== undefined) armBoardHankoRefresh(state, state.timestamp, latestEpoch, '');
 };

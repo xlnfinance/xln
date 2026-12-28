@@ -81,7 +81,7 @@ test('HTLC admission rejects atomically instead of committing a fail-soft no-op'
   const capacityProgram = createBookIntentProgram();
   const capacitySlot = capacityProgram.openSlot();
   const env = { quietRuntimeLogs: true } as EntityRuntimeContext;
-  await expect(handleHtlcPayment(state, tx, env, effects, true, context, capacitySlot))
+  await expect((async () => handleHtlcPayment(state, tx, env, { bookIntentSlot: capacitySlot, candidateEffects: effects, infraContext: context }))())
     .rejects.toThrow(`HTLC_PAYMENT_OUTBOUND_CAPACITY_INSUFFICIENT:${txHash}`);
   expect(effects).toEqual([]);
   expect(capacityProgram.slots()).toEqual([{ position: 0, intents: [] }]);
@@ -96,9 +96,7 @@ test('HTLC admission rejects atomically instead of committing a fail-soft no-op'
   expect(validatePreparedHtlcPayment(state, tx, context)).toBe('account_in_dispute');
   const rejectedProgram = createBookIntentProgram();
   // It fails alone: refused, it would take the dispute of the same command along.
-  const failed = await handleHtlcPayment(
-    state, tx, {} as EntityRuntimeContext, effects, true, context, rejectedProgram.openSlot(),
-  );
+  const failed = await handleHtlcPayment(state, tx, {} as EntityRuntimeContext, { bookIntentSlot: rejectedProgram.openSlot(), candidateEffects: effects, infraContext: context });
   expect(failed.accountTxs).toEqual([]);
   expect(state.paybook.entries.size).toBe(paymentCountBeforeFreeze);
   expect(effects.map(effect => effect.kind === 'runtimeEvent' && [effect.eventName, effect.data['reason']]))
@@ -107,15 +105,7 @@ test('HTLC admission rejects atomically instead of committing a fail-soft no-op'
   state.accounts.get(nextHop).status = 'active';
 
   const program = createBookIntentProgram();
-  const result = await handleHtlcPayment(
-    state,
-    tx,
-    env,
-    effects,
-    true,
-    context,
-    program.openSlot(),
-  );
+  const result = await handleHtlcPayment(state, tx, env, { bookIntentSlot: program.openSlot(), candidateEffects: effects, infraContext: context });
   expect(state.paybook.entries.size).toBe(0);
   expect(program.slots()).toMatchObject([{ position: 0, intents: [{
     kind: 'paybookSet',
@@ -134,15 +124,7 @@ test('HTLC admission rejects atomically instead of committing a fail-soft no-op'
       envelope: prepared.envelope,
     },
   } }]);
-  await expect(handleHtlcPayment(
-    state,
-    tx,
-    env,
-    [],
-    true,
-    context,
-    program.openSlot(),
-  )).rejects.toThrow(`HTLC_PAYMENT_HASHLOCK_ALREADY_ACTIVE:${prepared.hashlock}`);
+  await expect((async () => handleHtlcPayment(state, tx, env, { bookIntentSlot: program.openSlot(), candidateEffects: [], infraContext: context }))()).rejects.toThrow(`HTLC_PAYMENT_HASHLOCK_ALREADY_ACTIVE:${prepared.hashlock}`);
   expect(program.slots().map(slot => [slot.position, slot.intents.length])).toEqual([
     [0, 1],
     [1, 0],

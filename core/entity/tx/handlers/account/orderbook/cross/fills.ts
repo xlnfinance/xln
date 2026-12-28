@@ -1,4 +1,4 @@
-import { haltRuntimeFailure } from "../../../../../../protocol/errors/failure-taxonomy";
+import { halt } from '../../../../processing/failures';
 
 import { createStructuredLogger, shortOrder } from '../../../../../../support/logger';
 import { compareCanonicalText } from '../../../../../../books/swap/swap-execution';
@@ -21,8 +21,7 @@ const assertCrossFillConservation = (netByAsset: ReadonlyMap<string, bigint>): v
     .filter(([, net]) => net !== 0n)
     .sort(([left], [right]) => compareCanonicalText(left, right));
   if (mismatches.length > 0) {
-    throw haltRuntimeFailure("CROSS_J_TRADE_CONSERVATION_FAILED", `CROSS_J_TRADE_CONSERVATION_FAILED:` +
-      mismatches.map(([asset, net]) => `${asset}=${net}`).join(','));
+    throw halt('CROSS_J_TRADE_CONSERVATION_FAILED', mismatches.map(([asset, net]) => `${asset}=${net}`).join(','));
   }
 };
 
@@ -52,7 +51,8 @@ export const finalizeCrossOrderbookFills = (pass: CrossOrderbookPass): void => {
       'ORDERBOOK_CROSS_J_MALFORMED_FILL_ORDER',
     );
     // The taker's remainder is cancelled even when nothing of it traded.
-    const instruction = buildCrossJurisdictionFillInstruction(accountId, offerId, orderId, meta, fill) ?? (fill.cancelRemainder ? buildCrossJurisdictionCancelInstruction(accountId, offerId, orderId, meta.route) : null);
+    const instruction = buildCrossJurisdictionFillInstruction(accountId, offerId, orderId, meta, fill)
+      ?? (fill.cancelRemainder ? buildCrossJurisdictionCancelInstruction(accountId, offerId, orderId, meta.route) : null);
     if (instruction) planned.push({ pairId: meta.pairId, instruction });
   }
   assertCrossFillConservation(netByAsset);

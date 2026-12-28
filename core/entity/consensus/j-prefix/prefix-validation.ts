@@ -8,6 +8,7 @@ import {
   validateObject,
   validateString,
 } from '../../../protocol/boundary/validation-primitives';
+import { validateNonNegativeInteger, validateStringFields } from '../field-validation';
 
 const CLAIM_KEYS = [
   'jurisdictionRef',
@@ -25,21 +26,9 @@ const validateClaim = (
 ): Record<string, unknown> => {
   const claim = validateObject(value, context);
   rejectUndefinedValues(claim, context);
-  for (const key of [
-    'jurisdictionRef',
-    'tipBlockHash',
-    'eventHistoryRoot',
-    'rangeHash',
-  ] as const) {
-    validateString(claim[key], `${context}.${key}`);
-  }
+  validateStringFields(claim, ['jurisdictionRef', 'tipBlockHash', 'eventHistoryRoot', 'rangeHash'], context);
   for (const key of ['baseHeight', 'scannedThroughHeight'] as const) {
-    const height = validateNumber(claim[key], `${context}.${key}`);
-    if (!Number.isSafeInteger(height) || height < 0) {
-      throw new FinancialDataCorruptionError(
-        `${context}.${key} must be a non-negative safe integer`,
-      );
-    }
+    validateNonNegativeInteger(claim[key], `${context}.${key}`);
   }
   // Input cloning and hashing walk both lists of every block before the round
   // verifies the claim.
@@ -83,14 +72,7 @@ export const validateJPrefixAttestation = (
   if (attestation['version'] !== 1) {
     throw new FinancialDataCorruptionError(`${context}.version must be 1`);
   }
-  for (const field of [
-    'entityId',
-    'parentFrameHash',
-    'validatorId',
-    'signature',
-  ] as const) {
-    validateString(attestation[field], `${context}.${field}`);
-  }
+  validateStringFields(attestation, ['entityId', 'parentFrameHash', 'validatorId', 'signature'], context);
   const targetHeight = validateNumber(
     attestation['targetEntityHeight'],
     `${context}.targetEntityHeight`,
@@ -128,9 +110,7 @@ export const validateJPrefixCertificate = (
   if (certificate['version'] !== 1) {
     throw new FinancialDataCorruptionError(`${context}.version must be 1`);
   }
-  for (const field of ['entityId', 'parentFrameHash', 'jurisdictionRef'] as const) {
-    validateString(certificate[field], `${context}.${field}`);
-  }
+  validateStringFields(certificate, ['entityId', 'parentFrameHash', 'jurisdictionRef'], context);
   validateNumber(certificate['targetEntityHeight'], `${context}.targetEntityHeight`);
   validateNumber(certificate['baseHeight'], `${context}.baseHeight`);
   const selected = validateClaim(certificate['selected'], `${context}.selected`);

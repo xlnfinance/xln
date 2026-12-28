@@ -1,3 +1,4 @@
+import { concatBytes } from '@noble/hashes/utils.js';
 import { LIMITS } from '../../../config/constants';
 
 export const MAX_HTLC_BINARY_LAYER_BYTES = Math.floor(
@@ -7,39 +8,6 @@ export const MAX_HTLC_BINARY_LAYER_BYTES = Math.floor(
 const requireLength = (length: number, max: number, code: string): number => {
   if (!Number.isSafeInteger(length) || length < 0 || length > max) throw new Error(code);
   return length;
-};
-
-export const hexToRawBytes = (value: string, code: string, exactBytes?: number): Uint8Array => {
-  const normalized = String(value || '').trim();
-  if (!/^0x(?:[0-9a-f]{2})*$/i.test(normalized)) throw new Error(code);
-  const length = (normalized.length - 2) / 2;
-  if (exactBytes !== undefined && length !== exactBytes) throw new Error(code);
-  return Uint8Array.from({ length }, (_, index) =>
-    Number.parseInt(normalized.slice(2 + index * 2, 4 + index * 2), 16));
-};
-
-export const rawBytesToHex = (bytes: Uint8Array): string => {
-  let hex = '0x';
-  for (const byte of bytes) hex += byte.toString(16).padStart(2, '0');
-  return hex;
-};
-
-export const base64ToRawBytes = (value: string, code: string): Uint8Array => {
-  if (!value || value.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) {
-    throw new Error(code);
-  }
-  try {
-    const binary = atob(value);
-    return Uint8Array.from(binary, (character) => character.charCodeAt(0));
-  } catch {
-    throw new Error(code);
-  }
-};
-
-export const rawBytesToBase64 = (bytes: Uint8Array): string => {
-  let binary = '';
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary);
 };
 
 export class BinaryWriter {
@@ -92,13 +60,7 @@ export class BinaryWriter {
   }
 
   finish(): Uint8Array {
-    const output = new Uint8Array(this.length);
-    let offset = 0;
-    for (const chunk of this.chunks) {
-      output.set(chunk, offset);
-      offset += chunk.length;
-    }
-    return output;
+    return concatBytes(...this.chunks);
   }
 }
 

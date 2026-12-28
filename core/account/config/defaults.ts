@@ -12,18 +12,11 @@ import {
 
 export const DEFAULT_ACCOUNT_TOKEN_IDS = [asTokenId(1), asTokenId(3), asTokenId(2)] as const; // USDC, USDT, WETH
 
-type TokenlessHubRawOverrides = {
-  c2rWithdrawSoftLimit?: bigint;
-  rebalanceBaseFee?: bigint;
-  rebalanceGasFee?: bigint;
-};
+const TOKENLESS_HUB_RAW_OVERRIDES = ['rebalanceBaseFee', 'c2rWithdrawSoftLimit', 'rebalanceGasFee'] as const;
+type TokenlessHubRawOverrides = { [Field in (typeof TOKENLESS_HUB_RAW_OVERRIDES)[number]]?: bigint };
 
 export const tokenlessHubRawOverrideFields = (config: TokenlessHubRawOverrides): string[] =>
-  [
-    config.rebalanceBaseFee !== undefined ? 'rebalanceBaseFee' : '',
-    config.c2rWithdrawSoftLimit !== undefined ? 'c2rWithdrawSoftLimit' : '',
-    config.rebalanceGasFee !== undefined ? 'rebalanceGasFee' : '',
-  ].filter(Boolean);
+  TOKENLESS_HUB_RAW_OVERRIDES.filter(field => config[field] !== undefined);
 
 export const assertNoTokenlessHubRawOverrides = (config: TokenlessHubRawOverrides): void => {
   const forbidden = tokenlessHubRawOverrideFields(config);

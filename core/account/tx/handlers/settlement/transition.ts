@@ -10,7 +10,8 @@ import {
 } from '../../../../protocol/settlement/operations';
 import { FailureDispositionError, haltRuntimeFailure } from '../../../../protocol/errors/failure-taxonomy';
 import { createStructuredLogger } from '../../../../support/logger';
-import { addHold, releaseHold } from '../../hold-utils';
+import { uncommittedAccountTxs } from '../../../input/mempool';
+import { addHold, releaseHold, type HoldSide } from '../../hold-utils';
 import {
   buildAccountProofBody,
   createDisputeProofHashWithNonce,
@@ -24,12 +25,10 @@ import {
   settlementHoldForDiff,
 } from '../../../settlement/settlement-projection';
 import { ACCOUNT_TX_REJECTION_CODES, type AccountTxRejection, type ApplyAccountTxResult } from '../../apply-types';
+import { accountTxApplied, accountTxRejected, accountTxValidationRejected } from '../../apply-result';
 import {
-  accountTxApplied,
-  accountTxRejected,
-  settlementHankoNonceRejection,
-} from '../../apply-result';
-import {
+  hankoOfSide,
+  hasSettlementEvidence,
   isUnsignedSettlementWorkspace,
   type UnsignedSettlementWorkspace,
 } from './workspace-views';
@@ -41,38 +40,21 @@ import { requirePersistentAccountStateMap } from '../../../state/persistent-stat
 
 type SettleTransitionTx = Extract<AccountTx, { type: 'settle_transition' }>;
 type UpsertTransition = Extract<SettleTransitionTx['data'], { kind: 'upsert' }>;
-type SettlementHankoNonceRejection = Extract<
-  AccountTxRejection,
-  { kind: 'settlement_hanko_nonce_mismatch' }
->;
+type HankoTransition = Extract<SettleTransitionTx['data'], { kind: 'hanko' }>;
+type PostSettlementProof = NonNullable<SettlementWorkspace['postSettlementDisputeProof']>;
 
 export const hasPendingSettlementTransition = (
   account: Pick<AccountReplica, 'mempool' | 'pendingFrame'>,
   stagedTxs: readonly AccountTx[] = [],
 ): boolean =>
-  account.mempool.some((tx) => tx.type === 'settle_transition') ||
-  stagedTxs.some((tx) => tx.type === 'settle_transition') ||
-  Boolean(account.pendingFrame?.accountTxs.some((tx) => tx.type === 'settle_transition'));
+  uncommittedAccountTxs(account, stagedTxs).some(tx => tx.type === 'settle_transition');
 
 const transitionLog = createStructuredLogger('account.settle');
 const WORKSPACE_DOMAIN = 'xln:settlement-workspace:v1';
 
 class SettlementHankoNonceMismatchError extends Error {
-  readonly rejection: SettlementHankoNonceRejection;
-
-  constructor(
-    message: string,
-    suppliedNonce: number,
-    requiredNonce: number,
-    basis: SettlementHankoNonceRejection['basis'],
-  ) {
-    super(message);
-    this.rejection = settlementHankoNonceRejection(
-      message,
-      suppliedNonce,
-      requiredNonce,
-      basis,
-    );
+  constructor(readonly rejection: Extract<AccountTxRejection, { kind: 'settlement_hanko_nonce_mismatch' }>) {
+    super(rejection.message);
   }
 }
 
@@ -165,6 +147,8 @@ export const assertCanonicalSettlementWorkspace = (
   return expected;
 };
 
+const HOLD_SIDES: readonly HoldSide[] = ['left', 'right'];
+
 type SettlementDeltaPlan = Map<number, Delta>;
 
 const deltaForPlan = (
@@ -189,31 +173,19 @@ const deltaForPlan = (
  * mutate the surrounding Account transition, so publication happens only
  * after every hold/capacity check succeeds.
  */
-const planWorkspaceHoldRelease = (
-  draft: AccountReplica,
-  workspace: SettlementWorkspace,
-  planned: SettlementDeltaPlan,
-): void => {
-  const { diffs } = compileOps(workspace.ops, workspace.lastModifiedByLeft);
-  for (const diff of diffs) {
-    const plan = settlementHoldForDiff(diff);
-    if (plan.left === 0n && plan.right === 0n) continue;
-    const delta = deltaForPlan(draft, planned, plan.tokenId, 'release');
-    const leftError = releaseHold(
-      delta,
-      'left',
-      plan.left,
-      (hold, amount) => `SETTLEMENT_HOLD_UNDERFLOW:left:token=${plan.tokenId}:hold=${hold}:release=${amount}`,
-    );
-    if (leftError) throw new Error(leftError);
-    const rightError = releaseHold(
-      delta,
-      'right',
-      plan.right,
-      (hold, amount) => `SETTLEMENT_HOLD_UNDERFLOW:right:token=${plan.tokenId}:hold=${hold}:release=${amount}`,
-    );
-    if (rightError) throw new Error(rightError);
+const planWorkspaceHoldRelease = (draft: AccountReplica, workspace: SettlementWorkspace): SettlementDeltaPlan => {
+  const planned: SettlementDeltaPlan = new Map();
+  for (const diff of compileOps(workspace.ops, workspace.lastModifiedByLeft).diffs) {
+    const holds = settlementHoldForDiff(diff);
+    if (holds.left === 0n && holds.right === 0n) continue;
+    const delta = deltaForPlan(draft, planned, diff.tokenId, 'release');
+    for (const side of HOLD_SIDES) {
+      const error = releaseHold(delta, side, holds[side], (hold, amount) =>
+        `SETTLEMENT_HOLD_UNDERFLOW:${side}:token=${diff.tokenId}:hold=${hold}:release=${amount}`);
+      if (error) throw new Error(error);
+    }
   }
+  return planned;
 };
 
 const planWorkspaceHoldAdd = (
@@ -221,26 +193,22 @@ const planWorkspaceHoldAdd = (
   workspace: SettlementWorkspace,
   planned: SettlementDeltaPlan,
 ): void => {
-  const { diffs } = compileOps(workspace.ops, workspace.lastModifiedByLeft);
-  for (const diff of diffs) {
-    const plan = settlementHoldForDiff(diff);
-    if (plan.left === 0n && plan.right === 0n && diff.collateralDiff >= 0n) continue;
-    const delta = deltaForPlan(draft, planned, plan.tokenId, 'add');
-    if (delta.collateral + diff.collateralDiff < 0n) {
-      throw new Error(`SETTLEMENT_HOLD_COLLATERAL:token=${plan.tokenId}`);
+  for (const diff of compileOps(workspace.ops, workspace.lastModifiedByLeft).diffs) {
+    const { tokenId, collateralDiff } = diff;
+    const holds = settlementHoldForDiff(diff);
+    if (holds.left === 0n && holds.right === 0n && collateralDiff >= 0n) continue;
+    const delta = deltaForPlan(draft, planned, tokenId, 'add');
+    if (delta.collateral + collateralDiff < 0n) throw new Error(`SETTLEMENT_HOLD_COLLATERAL:token=${tokenId}`);
+    // Both capacities are judged before the first hold changes either of them.
+    for (const side of HOLD_SIDES) {
+      if (holds[side] > deriveDelta(delta, side === 'left').outCapacity) {
+        throw new Error(`SETTLEMENT_HOLD_CAPACITY:${side}:token=${tokenId}`);
+      }
     }
-    const leftView = deriveDelta(delta, true);
-    const rightView = deriveDelta(delta, false);
-    if (plan.left > leftView.outCapacity) {
-      throw new Error(`SETTLEMENT_HOLD_CAPACITY:left:token=${plan.tokenId}`);
+    for (const side of HOLD_SIDES) {
+      const error = addHold(delta, side, holds[side]);
+      if (error) throw new Error(error);
     }
-    if (plan.right > rightView.outCapacity) {
-      throw new Error(`SETTLEMENT_HOLD_CAPACITY:right:token=${plan.tokenId}`);
-    }
-    const leftError = addHold(delta, 'left', plan.left);
-    if (leftError) throw new Error(leftError);
-    const rightError = addHold(delta, 'right', plan.right);
-    if (rightError) throw new Error(rightError);
   }
 };
 
@@ -256,6 +224,9 @@ const publishSettlementDeltaPlan = (
   for (const [tokenId, delta] of planned) deltas = deltas.updated(tokenId, delta);
   draft.state.deltas = deltas;
 };
+
+const releaseWorkspaceHolds = (draft: AccountReplica, workspace: SettlementWorkspace): void =>
+  publishSettlementDeltaPlan(draft, planWorkspaceHoldRelease(draft, workspace));
 
 const assertCurrentWorkspace = (
   account: AccountReplica,
@@ -286,47 +257,30 @@ const assertExactHanko = (value: string | undefined, context: string): string =>
   return value;
 };
 
-const assertSameOptionalHanko = (
-  existing: string | undefined,
-  supplied: string,
-  context: string,
-): void => {
-  if (existing !== undefined && existing !== supplied) {
-    throw new Error(context);
-  }
-};
-
 const assertSettlementHankoNonce = (
   draft: AccountReplica,
-  workspace: SettlementWorkspace,
-  settlementNonce: number,
+  { nonceAtSign }: SettlementWorkspace,
+  suppliedNonce: number,
 ): void => {
-  const minimumSafeNonce = getMinimumSafeSettlementNonce(draft);
-  if (workspace.nonceAtSign !== undefined) {
-    if (workspace.nonceAtSign !== settlementNonce) {
-      throw new SettlementHankoNonceMismatchError(
-        `SETTLEMENT_HANKO_NONCE_MISMATCH:${workspace.nonceAtSign}:${settlementNonce}`,
-        settlementNonce,
-        workspace.nonceAtSign,
-        'workspace',
-      );
-    }
-    return;
-  }
   // A bilateral Hanko must use the exact locally derived nonce. Tolerance here
   // would turn a replica/catch-up bug into two valid on-chain authorizations.
-  if (settlementNonce !== minimumSafeNonce) {
-    throw new SettlementHankoNonceMismatchError(
-      `SETTLEMENT_HANKO_NONCE_MISMATCH:${settlementNonce}:${minimumSafeNonce}` +
-      `:j=${Number(draft.state.jNonce ?? 0)}` +
-      `:next=${Number(draft.proofHeader.nextProofNonce ?? 0)}` +
-      `:local=${Number(draft.currentDisputeProofNonce ?? 0)}` +
-      `:peer=${Number(draft.counterpartyDisputeProofNonce ?? 0)}`,
-      settlementNonce,
-      minimumSafeNonce,
-      'account',
-    );
-  }
+  const minimumSafeNonce = getMinimumSafeSettlementNonce(draft);
+  const requiredNonce = nonceAtSign ?? minimumSafeNonce;
+  if (suppliedNonce === requiredNonce) return;
+  throw new SettlementHankoNonceMismatchError({
+    kind: 'settlement_hanko_nonce_mismatch',
+    code: ACCOUNT_TX_REJECTION_CODES.settlementHankoNonceMismatch,
+    message: nonceAtSign !== undefined
+      ? `SETTLEMENT_HANKO_NONCE_MISMATCH:${nonceAtSign}:${suppliedNonce}`
+      : `SETTLEMENT_HANKO_NONCE_MISMATCH:${suppliedNonce}:${requiredNonce}` +
+        `:j=${Number(draft.state.jNonce ?? 0)}` +
+        `:next=${Number(draft.proofHeader.nextProofNonce ?? 0)}` +
+        `:local=${Number(draft.currentDisputeProofNonce ?? 0)}` +
+        `:peer=${Number(draft.counterpartyDisputeProofNonce ?? 0)}`,
+    suppliedNonce,
+    requiredNonce,
+    basis: nonceAtSign !== undefined ? 'workspace' : 'account',
+  });
 };
 
 /**
@@ -337,70 +291,36 @@ const assertSettlementHankoNonce = (
  */
 export const nonexecutorMayRelease = (workspace: SettlementWorkspace, sourceIsLeft: boolean): boolean =>
   workspace.executorIsLeft !== sourceIsLeft &&
-  Boolean(workspace.executorIsLeft
-    ? workspace.postSettlementDisputeProof?.leftHanko
-    : workspace.postSettlementDisputeProof?.rightHanko);
+  Boolean(hankoOfSide(workspace.postSettlementDisputeProof, workspace.executorIsLeft));
 
 /** This side has handed over every Hanko that the workspace takes from it in its current phase. */
-export const settlementSideHasSigned = (workspace: SettlementWorkspace, sideIsLeft: boolean): boolean => {
-  const proof = workspace.postSettlementDisputeProof;
-  return Boolean(sideIsLeft ? proof?.leftHanko : proof?.rightHanko)
-    && (!nonexecutorMayRelease(workspace, sideIsLeft) || Boolean(sideIsLeft ? workspace.leftHanko : workspace.rightHanko));
-};
+export const settlementSideHasSigned = (workspace: SettlementWorkspace, sideIsLeft: boolean): boolean =>
+  Boolean(hankoOfSide(workspace.postSettlementDisputeProof, sideIsLeft))
+    && (!nonexecutorMayRelease(workspace, sideIsLeft) || Boolean(hankoOfSide(workspace, sideIsLeft)));
 
-const prepareSettlementHanko = (
+/** The settlement hash that both sides sign, rebuilt locally. */
+const expectSettlementHash = (
   draft: AccountReplica,
-  transition: Extract<SettleTransitionTx['data'], { kind: 'hanko' }>,
+  workspace: SettlementWorkspace,
+  { settlementHash }: HankoTransition,
+  { diffs, forgiveDebts }: ReturnType<typeof compileOps>,
+  settlementNonce: number,
   byLeft: boolean,
-  context: AccountConsensusContext,
-) => {
-  const workspace = assertCurrentWorkspace(draft, transition.revision, transition.workspaceHash);
-  if (workspace.status === 'submitted') throw new Error('SETTLEMENT_HANKO_SUBMITTED_FORBIDDEN');
-  const settlementNonce = assertSettlementNonce(
-    transition.settlementNonce,
-    'SETTLEMENT_HANKO_NONCE_INVALID',
+): string => {
+  const expected = createSettlementHashWithNonce(
+    draft.state, diffs, forgiveDebts, getAccountStateDomain(draft.state), settlementNonce,
   );
-  assertSettlementHankoNonce(draft, workspace, settlementNonce);
-
-  const domain = getAccountStateDomain(draft.state);
-  const { diffs, forgiveDebts } = compileOps(workspace.ops, workspace.lastModifiedByLeft);
-  const expectedSettlementHash = createSettlementHashWithNonce(
-    draft.state,
-    diffs,
-    forgiveDebts,
-    domain,
-    settlementNonce,
-  );
-  if (transition.settlementHash !== undefined) {
-    const supplied = assertWorkspaceHash(transition.settlementHash, 'SETTLEMENT_HANKO_HASH_INVALID');
-    if (supplied !== expectedSettlementHash.toLowerCase()) {
-      throw new Error(`SETTLEMENT_HANKO_HASH_MISMATCH:${supplied}:${expectedSettlementHash}`);
+  if (settlementHash !== undefined) {
+    const supplied = assertWorkspaceHash(settlementHash, 'SETTLEMENT_HANKO_HASH_INVALID');
+    if (supplied !== expected.toLowerCase()) {
+      throw new Error(`SETTLEMENT_HANKO_HASH_MISMATCH:${supplied}:${expected}`);
     }
     if (!nonexecutorMayRelease(workspace, byLeft)) throw new Error('SETTLEMENT_RELEASE_BEFORE_EXECUTOR_PROOF');
   }
-  if (
-    workspace.settlementHash !== undefined &&
-    workspace.settlementHash.toLowerCase() !== expectedSettlementHash.toLowerCase()
-  ) {
-    throw new Error(`SETTLEMENT_HANKO_PINNED_HASH_MISMATCH:${workspace.settlementHash}:${expectedSettlementHash}`);
+  if (workspace.settlementHash !== undefined && workspace.settlementHash.toLowerCase() !== expected.toLowerCase()) {
+    throw new Error(`SETTLEMENT_HANKO_PINNED_HASH_MISMATCH:${workspace.settlementHash}:${expected}`);
   }
-  const postProof = assertPostSettlementProof(
-    draft,
-    transition,
-    context,
-    workspace,
-    { diffs, forgiveDebts },
-    settlementNonce,
-  );
-  return {
-    workspace,
-    settlementNonce,
-    diffs,
-    forgiveDebts,
-    ...postProof,
-    expectedSettlementHash,
-    proposerIsLeft: transition.postProof.proposerIsLeft,
-  };
+  return expected;
 };
 
 /** A missing or ambiguous local contract record says nothing about the peer's signed frame. */
@@ -417,30 +337,26 @@ const settlementClauseEvaluator = (context: AccountConsensusContext, state: Acco
 };
 
 /** The post-settlement dispute proof a settlement Hanko pins, rebuilt locally. */
-const assertPostSettlementProof = (
+const expectPostSettlementProof = (
   draft: AccountReplica,
-  transition: Extract<SettleTransitionTx['data'], { kind: 'hanko' }>,
-  context: AccountConsensusContext,
   workspace: SettlementWorkspace,
+  { postProof: supplied }: HankoTransition,
   { diffs, forgiveDebts }: ReturnType<typeof compileOps>,
   settlementNonce: number,
-) => {
-  const postNonce = assertSettlementNonce(
-    transition.postProof.nonce,
-    'POST_SETTLEMENT_PROOF_NONCE_INVALID',
-  );
-  if (postNonce !== settlementNonce + 1) {
-    throw new Error(`POST_SETTLEMENT_PROOF_NONCE_MISMATCH:${postNonce}:${settlementNonce + 1}`);
+  context: AccountConsensusContext,
+): Omit<PostSettlementProof, 'leftHanko' | 'rightHanko'> => {
+  const nonce = assertSettlementNonce(supplied.nonce, 'POST_SETTLEMENT_PROOF_NONCE_INVALID');
+  if (nonce !== settlementNonce + 1) {
+    throw new Error(`POST_SETTLEMENT_PROOF_NONCE_MISMATCH:${nonce}:${settlementNonce + 1}`);
   }
   // Both honest builders (settle.ts buildSettlementHankoDraft, Rust
   // build_settlement_hanko_draft) set the post-settlement proposer to the
   // workspace's last modifier. A first signer free to choose it pinned a
   // proof our deferred counter-Hanko could never match
   // (POST_SETTLEMENT_PROOF_PIN_MISMATCH halted the Runtime after commit).
-  if (transition.postProof.proposerIsLeft !== workspace.lastModifiedByLeft) {
-    throw new Error(
-      `POST_SETTLEMENT_PROOF_PROPOSER_MISMATCH:${transition.postProof.proposerIsLeft}:${workspace.lastModifiedByLeft}`,
-    );
+  const { proposerIsLeft } = supplied;
+  if (proposerIsLeft !== workspace.lastModifiedByLeft) {
+    throw new Error(`POST_SETTLEMENT_PROOF_PROPOSER_MISMATCH:${proposerIsLeft}:${workspace.lastModifiedByLeft}`);
   }
   const projectedDeltas = projectSettlementDeltaOverrides(
     draft,
@@ -452,189 +368,102 @@ const assertPostSettlementProof = (
     settlementClauseEvaluator(context, draft.state),
     projectedDeltas,
   );
-  if (transition.postProof.proofBodyHash.toLowerCase() !== proofBodyHash.toLowerCase()) {
-    throw new Error(
-      `POST_SETTLEMENT_PROOF_BODY_HASH_MISMATCH:${transition.postProof.proofBodyHash}:${proofBodyHash}`,
-    );
+  if (supplied.proofBodyHash.toLowerCase() !== proofBodyHash.toLowerCase()) {
+    throw new Error(`POST_SETTLEMENT_PROOF_BODY_HASH_MISMATCH:${supplied.proofBodyHash}:${proofBodyHash}`);
   }
-  const expectedDisputeHash = createDisputeProofHashWithNonce(
-    draft.state,
-    proofBodyHash,
-    getAccountStateDomain(draft.state),
-    postNonce,
-    transition.postProof.proposerIsLeft,
+  const disputeHash = createDisputeProofHashWithNonce(
+    draft.state, proofBodyHash, getAccountStateDomain(draft.state), nonce, proposerIsLeft,
   );
-  if (transition.postProof.disputeHash.toLowerCase() !== expectedDisputeHash.toLowerCase()) {
-    throw new Error(
-      `POST_SETTLEMENT_DISPUTE_HASH_MISMATCH:${transition.postProof.disputeHash}:${expectedDisputeHash}`,
-    );
+  if (supplied.disputeHash.toLowerCase() !== disputeHash.toLowerCase()) {
+    throw new Error(`POST_SETTLEMENT_DISPUTE_HASH_MISMATCH:${supplied.disputeHash}:${disputeHash}`);
   }
-  const pinnedPostProof = workspace.postSettlementDisputeProof;
-  if (
-    pinnedPostProof &&
-    (
-      pinnedPostProof.nonce !== postNonce ||
-      pinnedPostProof.proofBodyHash.toLowerCase() !== proofBodyHash.toLowerCase() ||
-      pinnedPostProof.disputeHash.toLowerCase() !== expectedDisputeHash.toLowerCase() ||
-      pinnedPostProof.proposerIsLeft !== transition.postProof.proposerIsLeft
-    )
-  ) {
+  const pinned = workspace.postSettlementDisputeProof;
+  if (pinned && (
+    pinned.nonce !== nonce ||
+    pinned.proofBodyHash.toLowerCase() !== proofBodyHash.toLowerCase() ||
+    pinned.disputeHash.toLowerCase() !== disputeHash.toLowerCase() ||
+    pinned.proposerIsLeft !== proposerIsLeft
+  )) {
     throw new Error('POST_SETTLEMENT_PROOF_PIN_MISMATCH');
   }
-  return { postNonce, proofBodyHash, expectedDisputeHash, pinnedPostProof };
+  return { disputeHash, proofBodyHash, nonce, proposerIsLeft };
 };
 
-type PreparedSettlementHanko = ReturnType<typeof prepareSettlementHanko>;
-
-const verifySettlementHankoHankos = async (
-  draft: AccountReplica,
-  transition: Extract<SettleTransitionTx['data'], { kind: 'hanko' }>,
+const applySettlementHanko = async (
+  draft: AccountDraftReplica,
+  transition: HankoTransition,
   byLeft: boolean,
-  context: AccountConsensusContext,
-  prepared: PreparedSettlementHanko,
-  registeredBoardHash?: string,
-): Promise<{ postHanko: string; settlementHanko?: string }> => {
+  timestamp: number,
+  context: AccountConsensusContext | undefined,
+  certifiedBoardHash?: string,
+): Promise<void> => {
+  if (!context) throw new Error('SETTLEMENT_HANKO_CONTEXT_MISSING');
+  const workspace = assertCurrentWorkspace(draft, transition.revision, transition.workspaceHash);
+  if (workspace.status === 'submitted') throw new Error('SETTLEMENT_HANKO_SUBMITTED_FORBIDDEN');
+  const nonceAtSign = assertSettlementNonce(transition.settlementNonce, 'SETTLEMENT_HANKO_NONCE_INVALID');
+  assertSettlementHankoNonce(draft, workspace, nonceAtSign);
+  const compiled = compileOps(workspace.ops, workspace.lastModifiedByLeft);
+  const settlementHash = expectSettlementHash(draft, workspace, transition, compiled, nonceAtSign, byLeft);
+  const proof = expectPostSettlementProof(draft, workspace, transition, compiled, nonceAtSign, context);
+
   const sourceEntity = byLeft ? draft.state.leftEntity : draft.state.rightEntity;
-  const hankoBoardHash = await context.resolveSettlementBoardAuthority(
-    sourceEntity,
-    registeredBoardHash,
-  );
-  const postHanko = assertExactHanko(
-    transition.postProof.hanko,
-    'POST_SETTLEMENT_PROOF_HANKO_MISSING',
-  );
+  const registeredBoardHash = await context.resolveSettlementBoardAuthority(sourceEntity, certifiedBoardHash);
+  const assertSigned = async (
+    hanko: string, hash: string, board: { allowPreviousBoard: boolean }, code: string,
+  ): Promise<void> => {
+    const verified = await context.verifyHanko(hanko, hash, sourceEntity, {
+      ...(registeredBoardHash ? { registeredBoardHash } : {}),
+      ...board,
+    });
+    if (!verified.valid || verified.entityId?.toLowerCase() !== sourceEntity.toLowerCase()) throw new Error(code);
+  };
+  const postHanko = assertExactHanko(transition.postProof.hanko, 'POST_SETTLEMENT_PROOF_HANKO_MISSING');
   // Post-settlement proof is evidence about a state the previous board
   // legitimately signed; `Account.sol:1063` accepts it for the full grace.
-  const verifiedPost = await context.verifyHanko(
-    postHanko,
-    prepared.expectedDisputeHash,
-    sourceEntity,
-    {
-      ...(hankoBoardHash ? { registeredBoardHash: hankoBoardHash } : {}),
-      allowPreviousBoard: true,
-    },
-  );
-  if (!verifiedPost.valid || verifiedPost.entityId?.toLowerCase() !== sourceEntity.toLowerCase()) {
-    throw new Error('POST_SETTLEMENT_PROOF_HANKO_INVALID');
-  }
-
+  await assertSigned(postHanko, proof.disputeHash, { allowPreviousBoard: true }, 'POST_SETTLEMENT_PROOF_HANKO_INVALID');
   let settlementHanko: string | undefined;
-  if (transition.settlementHash === undefined) {
-    if (transition.settlementHanko !== undefined) throw new Error('SETTLEMENT_HANKO_WITHOUT_HASH');
-  } else {
+  if (transition.settlementHash !== undefined) {
     settlementHanko = assertExactHanko(transition.settlementHanko, 'SETTLEMENT_NONEXECUTOR_HANKO_MISSING');
     // Cooperative settlement creates fresh financial state. `Account.sol:894`
     // verifies it with `verifyCurrentHankoSignature`, so a rotated-out board
     // must not attach it here either - otherwise the bilateral state advances
     // off-chain on a signature the jurisdiction will reject.
-    const verifiedSettlement = await context.verifyHanko(
-      settlementHanko,
-      prepared.expectedSettlementHash,
-      sourceEntity,
-      {
-        ...(hankoBoardHash ? { registeredBoardHash: hankoBoardHash } : {}),
-        allowPreviousBoard: false,
-      },
-    );
-    if (!verifiedSettlement.valid || verifiedSettlement.entityId?.toLowerCase() !== sourceEntity.toLowerCase()) {
-      throw new Error('SETTLEMENT_NONEXECUTOR_HANKO_INVALID');
-    }
+    await assertSigned(settlementHanko, settlementHash, { allowPreviousBoard: false }, 'SETTLEMENT_NONEXECUTOR_HANKO_INVALID');
+  } else if (transition.settlementHanko !== undefined) {
+    throw new Error('SETTLEMENT_HANKO_WITHOUT_HASH');
   }
-  return { postHanko, ...(settlementHanko ? { settlementHanko } : {}) };
-};
 
-const commitSettlementHanko = (
-  draft: AccountDraftReplica,
-  byLeft: boolean,
-  timestamp: number,
-  prepared: PreparedSettlementHanko,
-  verified: { postHanko: string; settlementHanko?: string },
-): void => {
-  const {
-    workspace,
-    settlementNonce,
-    diffs,
-    forgiveDebts,
-    proofBodyHash,
-    postNonce,
-    expectedSettlementHash,
-    expectedDisputeHash,
-    pinnedPostProof,
-  } = prepared;
-  const nextWorkspace: SettlementWorkspace = {
+  const side = byLeft ? 'leftHanko' : 'rightHanko';
+  const pinned = workspace.postSettlementDisputeProof;
+  if (pinned?.[side] !== undefined && pinned[side] !== postHanko) throw new Error('POST_SETTLEMENT_PROOF_EQUIVOCATION');
+  if (settlementHanko && workspace[side] !== undefined && workspace[side] !== settlementHanko) {
+    throw new Error('SETTLEMENT_HANKO_EQUIVOCATION');
+  }
+  const postSettlementDisputeProof: PostSettlementProof = {
+    ...proof,
+    ...(pinned?.leftHanko ? { leftHanko: pinned.leftHanko } : {}),
+    ...(pinned?.rightHanko ? { rightHanko: pinned.rightHanko } : {}),
+    [side]: postHanko,
+  };
+  const signed: SettlementWorkspace = {
     ...workspace,
-    ops: workspace.ops.map((op) => ({ ...op })),
-    ...(workspace.compiledDiffs
-      ? { compiledDiffs: workspace.compiledDiffs.map((diff) => ({ ...diff })) }
-      : {}),
-    ...(workspace.compiledForgiveDebts
-      ? { compiledForgiveDebts: workspace.compiledForgiveDebts.map((f) => ({ ...f })) }
-      : {}),
-    ...(workspace.postSettlementDisputeProof
-      ? { postSettlementDisputeProof: { ...workspace.postSettlementDisputeProof } }
-      : {}),
+    ops: workspace.ops.map(op => ({ ...op })),
+    compiledDiffs: compiled.diffs,
+    compiledForgiveDebts: compiled.forgiveDebts,
+    nonceAtSign,
+    settlementHash,
+    postSettlementDisputeProof,
+    ...(settlementHanko ? { [side]: settlementHanko } : {}),
   };
-  const sourcePostHanko = byLeft
-    ? pinnedPostProof?.leftHanko
-    : pinnedPostProof?.rightHanko;
-  const { postHanko, settlementHanko } = verified;
-  assertSameOptionalHanko(sourcePostHanko, postHanko, 'POST_SETTLEMENT_PROOF_EQUIVOCATION');
-  const sourceSettlementHanko = byLeft ? nextWorkspace.leftHanko : nextWorkspace.rightHanko;
-  if (settlementHanko) {
-    assertSameOptionalHanko(sourceSettlementHanko, settlementHanko, 'SETTLEMENT_HANKO_EQUIVOCATION');
-  }
-
-  nextWorkspace.compiledDiffs = diffs;
-  nextWorkspace.compiledForgiveDebts = forgiveDebts;
-  nextWorkspace.nonceAtSign = settlementNonce;
-  nextWorkspace.settlementHash = expectedSettlementHash;
-  nextWorkspace.postSettlementDisputeProof = {
-    disputeHash: expectedDisputeHash,
-    proofBodyHash,
-    nonce: postNonce,
-    proposerIsLeft: prepared.proposerIsLeft,
-    ...(pinnedPostProof?.leftHanko ? { leftHanko: pinnedPostProof.leftHanko } : {}),
-    ...(pinnedPostProof?.rightHanko ? { rightHanko: pinnedPostProof.rightHanko } : {}),
-    ...(byLeft ? { leftHanko: postHanko } : { rightHanko: postHanko }),
-  };
-  if (settlementHanko) {
-    if (byLeft) nextWorkspace.leftHanko = settlementHanko;
-    else nextWorkspace.rightHanko = settlementHanko;
-  }
-  const nonexecutorHanko = nextWorkspace.executorIsLeft
-    ? nextWorkspace.rightHanko
-    : nextWorkspace.leftHanko;
-  nextWorkspace.status = nonexecutorHanko &&
-    nextWorkspace.postSettlementDisputeProof.leftHanko &&
-    nextWorkspace.postSettlementDisputeProof.rightHanko
-    ? 'ready_to_submit'
-    : 'awaiting_counterparty';
-  nextWorkspace.lastUpdatedAt = timestamp;
-
-  draft.state.settlementWorkspace = nextWorkspace;
-};
-
-const applySettlementHanko = async (
-  draft: AccountDraftReplica,
-  transition: Extract<SettleTransitionTx['data'], { kind: 'hanko' }>,
-  byLeft: boolean,
-  timestamp: number,
-  context: AccountConsensusContext | undefined,
-  registeredBoardHash?: string,
-): Promise<void> => {
-  if (!context) throw new Error('SETTLEMENT_HANKO_CONTEXT_MISSING');
-  const prepared = prepareSettlementHanko(draft, transition, byLeft, context);
-  const verified = await verifySettlementHankoHankos(
-    draft,
-    transition,
-    byLeft,
-    context,
-    prepared,
-    registeredBoardHash,
-  );
-  // All hashes and both authority domains are proven before the first write.
+  const complete = hankoOfSide(signed, !signed.executorIsLeft) &&
+    postSettlementDisputeProof.leftHanko && postSettlementDisputeProof.rightHanko;
+  // All hashes and both authority domains are proven before this first write.
   // This ordering is the Account-level atomicity boundary for settlement Hankos.
-  commitSettlementHanko(draft, byLeft, timestamp, prepared, verified);
+  draft.state.settlementWorkspace = {
+    ...signed,
+    status: complete ? 'ready_to_submit' : 'awaiting_counterparty',
+    lastUpdatedAt: timestamp,
+  };
 };
 
 const buildUpsertWorkspace = (
@@ -696,11 +525,7 @@ export function clearFinalizedSettlementWorkspace(account: AccountReplica): void
   const workspace = account.state.settlementWorkspace;
   if (!workspace) return;
   assertCanonicalSettlementWorkspace(account.state, workspace);
-  const planned: SettlementDeltaPlan = new Map();
-  if (workspace.status !== 'submitted') {
-    planWorkspaceHoldRelease(account, workspace, planned);
-  }
-  publishSettlementDeltaPlan(account, planned);
+  if (workspace.status !== 'submitted') releaseWorkspaceHolds(account, workspace);
   delete account.state.settlementWorkspace;
 }
 
@@ -709,18 +534,63 @@ export const getSignedSettlementWorkspaceTxError = (
   tx: AccountTx,
 ): string | undefined => {
   const workspace = account.state.settlementWorkspace;
-  if (
-    !workspace ||
-    (!workspace.settlementHash && !workspace.leftHanko && !workspace.rightHanko && !workspace.postSettlementDisputeProof)
-  ) return undefined;
+  if (!workspace || !hasSettlementEvidence(workspace)) return undefined;
   if (tx.type === 'j_event_claim') return undefined;
   if (tx.type === 'settle_transition' && (tx.data.kind === 'hanko' || tx.data.kind === 'submit')) return undefined;
   return `SETTLEMENT_SIGNED_ACCOUNT_FROZEN:${tx.type}`;
 };
 
+const applyUpsert = (
+  account: AccountDraftReplica,
+  transition: UpsertTransition,
+  byLeft: boolean,
+  timestamp: number,
+): void => {
+  const { state } = account;
+  const previous = state.settlementWorkspace;
+  const next = buildUpsertWorkspace(account, transition, byLeft, timestamp);
+  const planned = previous ? planWorkspaceHoldRelease(account, previous) : new Map<number, Delta>();
+  // Keep agreed token rows after clear/finality: a higher-nonce settlement
+  // signature may still execute after an older dispute retired its workspace.
+  // Reserve in the canonical Delta map, not a second durable gas ledger.
+  for (const { tokenId } of next.ops) {
+    if (!state.deltas.has(tokenId) && !planned.has(tokenId)) {
+      planned.set(tokenId, createSettlementDeltaValue(account, tokenId));
+    }
+  }
+  planWorkspaceHoldAdd(account, next, planned);
+  publishSettlementDeltaPlan(account, planned);
+  state.settlementWorkspace = next;
+  transitionLog.debug('workspace.upserted', { revision: next.revision, hash: next.workspaceHash });
+};
+
+const applySubmit = (
+  account: AccountDraftReplica,
+  workspace: SettlementWorkspace,
+  byLeft: boolean,
+  timestamp: number,
+): void => {
+  if (workspace.status === 'submitted') throw new Error('SETTLEMENT_WORKSPACE_ALREADY_SUBMITTED');
+  if (byLeft !== workspace.executorIsLeft) throw new Error('SETTLEMENT_SUBMIT_EXECUTOR_MISMATCH');
+  if (!hankoOfSide(workspace, !byLeft)) throw new Error('SETTLEMENT_SUBMIT_COUNTERPARTY_HANKO_MISSING');
+  const proof = workspace.postSettlementDisputeProof;
+  if (workspace.status !== 'ready_to_submit' || !proof?.leftHanko || !proof.rightHanko) {
+    throw new Error('SETTLEMENT_SUBMIT_POST_PROOF_INCOMPLETE');
+  }
+  releaseWorkspaceHolds(account, workspace);
+  account.state.settlementWorkspace = { ...workspace, status: 'submitted', lastUpdatedAt: timestamp };
+};
+
+const applyClear = (account: AccountDraftReplica, workspace: SettlementWorkspace): void => {
+  if (workspace.status === 'submitted') throw new Error('SETTLEMENT_CLEAR_SUBMITTED_FORBIDDEN');
+  if (!isUnsignedSettlementWorkspace(workspace)) throw new Error('SETTLEMENT_CLEAR_SIGNED_FORBIDDEN');
+  releaseWorkspaceHolds(account, workspace);
+  delete account.state.settlementWorkspace;
+};
+
 export async function handleSettleTransition(
   account: AccountDraftReplica,
-  tx: SettleTransitionTx,
+  { data: transition }: SettleTransitionTx,
   byLeft: boolean,
   timestamp: number,
   context?: AccountConsensusContext,
@@ -728,82 +598,29 @@ export async function handleSettleTransition(
 ): Promise<ApplyAccountTxResult> {
   const stored = account.state.settlementWorkspace;
   if (stored) assertCanonicalSettlementWorkspace(account.state, stored);
+  const { kind, revision } = transition;
   try {
-    const transition = tx.data;
-    if (transition.kind === 'upsert') {
-      const previous = account.state.settlementWorkspace;
-      const next = buildUpsertWorkspace(account, transition, byLeft, timestamp);
-      const planned: SettlementDeltaPlan = new Map();
-      if (previous) {
-        planWorkspaceHoldRelease(account, previous, planned);
-      }
-      // Keep agreed token rows after clear/finality: a higher-nonce settlement
-      // signature may still execute after an older dispute retired its workspace.
-      // Reserve in the canonical Delta map, not a second durable gas ledger.
-      for (const op of next.ops) {
-        if (!account.state.deltas.has(op.tokenId) && !planned.has(op.tokenId)) {
-          planned.set(op.tokenId, createSettlementDeltaValue(account, op.tokenId));
-        }
-      }
-      planWorkspaceHoldAdd(account, next, planned);
-      publishSettlementDeltaPlan(account, planned);
-      account.state.settlementWorkspace = next;
-      transitionLog.debug('workspace.upserted', { revision: next.revision, hash: next.workspaceHash });
-      return accountTxApplied([`Settlement workspace v${next.revision} committed`]);
+    if (kind === 'upsert') {
+      applyUpsert(account, transition, byLeft, timestamp);
+      return accountTxApplied([`Settlement workspace v${revision} committed`]);
     }
-
-    if (transition.kind === 'hanko') {
+    if (kind === 'hanko') {
       await applySettlementHanko(account, transition, byLeft, timestamp, context, registeredBoardHash);
-      return accountTxApplied([`Settlement workspace v${transition.revision} Hanko attached`]);
+      return accountTxApplied([`Settlement workspace v${revision} Hanko attached`]);
     }
-
-    const workspace = assertCurrentWorkspace(account, transition.revision, transition.workspaceHash);
-    if (transition.kind === 'submit') {
-      if (workspace.status === 'submitted') throw new Error('SETTLEMENT_WORKSPACE_ALREADY_SUBMITTED');
-      if (byLeft !== workspace.executorIsLeft) throw new Error('SETTLEMENT_SUBMIT_EXECUTOR_MISMATCH');
-      const counterpartyHanko = byLeft ? workspace.rightHanko : workspace.leftHanko;
-      if (!counterpartyHanko) throw new Error('SETTLEMENT_SUBMIT_COUNTERPARTY_HANKO_MISSING');
-      if (
-        workspace.status !== 'ready_to_submit' ||
-        !workspace.postSettlementDisputeProof?.leftHanko ||
-        !workspace.postSettlementDisputeProof.rightHanko
-      ) {
-        throw new Error('SETTLEMENT_SUBMIT_POST_PROOF_INCOMPLETE');
-      }
-      const planned: SettlementDeltaPlan = new Map();
-      planWorkspaceHoldRelease(account, workspace, planned);
-      const submitted: SettlementWorkspace = {
-        ...workspace,
-        status: 'submitted',
-        lastUpdatedAt: timestamp,
-      };
-      publishSettlementDeltaPlan(account, planned);
-      account.state.settlementWorkspace = submitted;
-      return accountTxApplied([`Settlement workspace v${workspace.revision} submitted`]);
+    const workspace = assertCurrentWorkspace(account, revision, transition.workspaceHash);
+    if (kind === 'submit') {
+      applySubmit(account, workspace, byLeft, timestamp);
+      return accountTxApplied([`Settlement workspace v${revision} submitted`]);
     }
-
-    if (workspace.status === 'submitted') throw new Error('SETTLEMENT_CLEAR_SUBMITTED_FORBIDDEN');
-    if (!isUnsignedSettlementWorkspace(workspace)) {
-      throw new Error('SETTLEMENT_CLEAR_SIGNED_FORBIDDEN');
-    }
-    const planned: SettlementDeltaPlan = new Map();
-    planWorkspaceHoldRelease(account, workspace, planned);
-    publishSettlementDeltaPlan(account, planned);
-    delete account.state.settlementWorkspace;
-    return accountTxApplied([`Settlement workspace v${workspace.revision} cleared`]);
+    applyClear(account, workspace);
+    return accountTxApplied([`Settlement workspace v${revision} cleared`]);
   } catch (error) {
     if (error instanceof FailureDispositionError && error.disposition !== 'reject') throw error;
     const message = error instanceof Error ? error.message : String(error);
-    transitionLog.warn('workspace.transition_rejected', { kind: tx.data.kind, error: message });
-    return accountTxRejected(
-      error instanceof SettlementHankoNonceMismatchError
-        ? error.rejection
-        : {
-            kind: 'validation',
-            code: ACCOUNT_TX_REJECTION_CODES.validation,
-            message,
-          },
-      [],
-    );
+    transitionLog.warn('workspace.transition_rejected', { kind, error: message });
+    return error instanceof SettlementHankoNonceMismatchError
+      ? accountTxRejected(error.rejection)
+      : accountTxValidationRejected(message);
   }
 }

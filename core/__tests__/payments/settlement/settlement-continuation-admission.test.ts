@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { describe, expect, test } from 'bun:test';
 import { createSettlementWorkspaceHash } from '../../../account/tx/handlers/settlement/transition';
 import { validateSettlementContinuationValue } from '../../../entity/account/account-metadata-validation';
@@ -26,7 +27,7 @@ describe('settlement continuation admission', () => {
     expect(remote.skippedError).toBe('SETTLEMENT_CONTINUATION_REQUIRES_LOCAL_EXECUTOR');
     expect(remote.newState).toBe(state);
     expect(remote.candidateEffects).toEqual([]);
-    const local = await handleSettlePropose(state, propose(true), env);
+    const local = await handleSettlePropose(createEntityFrameCandidateState(state), propose(true), env, { candidateEffects: [] });
     const saved = local.newState.settlementContinuations?.get(RIGHT);
     expect(saved).toBeDefined();
     const duplicate = await applyEntityTx(env, local.newState, propose(true));
@@ -40,7 +41,7 @@ describe('settlement continuation admission', () => {
     const jurisdiction = makeJurisdiction('settlement-transition', 31337, 'a1', 'b2');
     const leftState = makeState(LEFT, addr('31'), jurisdiction, RIGHT);
     const ops = [{ type: 'c2r' as const, tokenId: 1, amount: 4n }];
-    const result = await handleSettlePropose(leftState, {
+    const result = await handleSettlePropose(createEntityFrameCandidateState(leftState), {
       type: 'settle_propose',
       data: {
         counterpartyEntityId: RIGHT,
@@ -51,7 +52,7 @@ describe('settlement continuation admission', () => {
           broadcast: true,
         },
       },
-    }, env);
+    }, env, { candidateEffects: [] });
 
     const continuation = result.newState.settlementContinuations?.get(RIGHT);
     expect(continuation).toEqual({
@@ -95,7 +96,7 @@ describe('settlement continuation admission', () => {
     ] as const) {
       const ops = [{ type: 'c2r' as const, tokenId: 1, amount: 4n }];
       const tx = { type: 'settle_propose', data: { counterpartyEntityId: RIGHT, ops, continuation } } as never;
-      await expect(handleSettlePropose(state, tx, env)).rejects.toMatchObject({
+      await expect((async () => handleSettlePropose(createEntityFrameCandidateState(state), tx, env, { candidateEffects: [] }))()).rejects.toMatchObject({
         disposition: 'reject',
         message: `SETTLEMENT_CONTINUATION_${reason}`,
       });

@@ -1,17 +1,14 @@
-import { haltRuntimeFailure } from "../../../../../../protocol/errors/failure-taxonomy";
+import { halt } from '../../../../processing/failures';
 
 import {
   applyCommand,
   commitBookOverlay,
-  crossJurisdictionExecutableQtyLotsForDimensions,
-  forkBookState,
   getBookOrder,
-  getSwapPairDimensions,
   type BookOrderState,
   type BookState,
 } from '../../../../../../books/swap';
 import { createStructuredLogger, shortOrder } from '../../../../../../support/logger';
-import { parseNamespacedOrderId } from '../helpers';
+import { crossMarketOfferLots, parseNamespacedOrderId, workingBook } from '../helpers';
 import { requireCrossMarketOffer } from './pass';
 import type { CrossOrderbookPass } from './types';
 
@@ -44,8 +41,7 @@ export const removeCrossBookOrderAfterFill = (
   orderId: string,
   reason: string,
 ): void => {
-  const published = pass.ext.books.get(pairId);
-  const book = pass.bookCache.get(pairId) ?? (published ? forkBookState(published) : undefined);
+  const book = workingBook(pass.bookCache, pass.ext, pairId);
   if (!book || !getBookOrder(book, orderId)) return;
   removeCrossBookOrder(pass, pairId, book, orderId);
   orderbookCrossLog.debug('book.remove_resolving', {
@@ -87,25 +83,19 @@ export const classifyCrossBookMaker = (
   }
   const meta = requireCrossMarketOffer(pass, orderId);
   if (pass.suspendedOrderIds.has(orderId)) return 'suspended';
-  const { baseTokenDecimals, quoteTokenDecimals } = getSwapPairDimensions(meta.side, meta.offer);
-  const canonicalQty = crossJurisdictionExecutableQtyLotsForDimensions(
-    baseTokenDecimals,
-    quoteTokenDecimals,
-    meta.baseAmount,
-    meta.quoteAmount,
-    meta.priceTicks,
-  );
+  const canonicalQty = crossMarketOfferLots(meta);
   if (
     meta.pairId !== pairId ||
     order.priceTicks !== meta.priceTicks ||
     order.ownerId !== meta.makerId ||
     order.qtyLots !== canonicalQty
   ) {
-    throw haltRuntimeFailure("ORDERBOOK_CROSS_J_CACHE_MISMATCH", `ORDERBOOK_CROSS_J_CACHE_MISMATCH: pair=${pairId} order=${orderId} ` +
-      `storedPair=${pairId} canonicalPair=${meta.pairId} ` +
-      `storedOwner=${order.ownerId} canonicalOwner=${meta.makerId} ` +
-      `storedQty=${order.qtyLots.toString()} canonicalQty=${canonicalQty.toString()} ` +
-      `storedPrice=${order.priceTicks.toString()} canonicalPrice=${meta.priceTicks.toString()}`);
+    throw halt(
+      'ORDERBOOK_CROSS_J_CACHE_MISMATCH',
+      ` pair=${pairId} order=${orderId} storedPair=${pairId} canonicalPair=${meta.pairId}`
+      + ` storedOwner=${order.ownerId} canonicalOwner=${meta.makerId} storedQty=${order.qtyLots} canonicalQty=${canonicalQty}`
+      + ` storedPrice=${order.priceTicks} canonicalPrice=${meta.priceTicks}`,
+    );
   }
   return 'eligible';
 };

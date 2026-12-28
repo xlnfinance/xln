@@ -14,7 +14,7 @@ export const LENDING_COVENANT_FIELDS = [
 export type LendingClock = Pick<AccountLendingCovenant,
   'principal' | 'interestBps' | 'openedAt' | 'accruedAt' | 'accruedInterest' | 'interestRemainder' | 'termMs' | 'lateMs'>;
 
-export function assertLendingClock(row: { [K in keyof LendingClock]: unknown }): void {
+export function assertLendingClock(row: { readonly [K in keyof LendingClock]?: unknown }): void {
   const openedAt = requireBoundaryInteger(row.openedAt, 'LENDING_COVENANT_OPENED_AT');
   const termMs = requireBoundaryInteger(row.termMs, 'LENDING_COVENANT_TERM', 1);
   const lateMs = requireBoundaryInteger(row.lateMs, 'LENDING_COVENANT_LATE');
@@ -36,9 +36,7 @@ export function assertLendingCovenant(value: unknown): asserts value is AccountL
   requireExactBoundaryKeys(row, LENDING_COVENANT_FIELDS, [], 'LENDING_COVENANT_FIELDS');
   if ((row['kind'] !== 'savings' && row['kind'] !== 'demand' && row['kind'] !== 'loan') || typeof row['creditorIsLeft'] !== 'boolean') throw new Error('LENDING_COVENANT_ROLE');
   requireBoundaryInteger(row['tokenId'], 'LENDING_COVENANT_TOKEN', 1);
-  assertLendingClock({ principal: row['principal'], interestBps: row['interestBps'], openedAt: row['openedAt'],
-    accruedAt: row['accruedAt'], accruedInterest: row['accruedInterest'], interestRemainder: row['interestRemainder'],
-    termMs: row['termMs'], lateMs: row['lateMs'] });
+  assertLendingClock(row);
   if (row['principal'] === 0n) throw new Error('LENDING_COVENANT_EMPTY');
   if (row['kind'] !== 'loan' && row['lateMs'] !== 0) throw new Error('LENDING_SAVINGS_LATE_INTEREST');
   if (row['kind'] === 'demand' && row['termMs'] !== LENDING_YEAR_MS) throw new Error('LENDING_DEMAND_RATE_PERIOD');

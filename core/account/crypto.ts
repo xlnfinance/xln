@@ -12,7 +12,7 @@ import { getPerfMs } from '../support/time';
 import { runtimeIsBrowser } from '../support/process/runtime-process';
 import { hmac } from '@noble/hashes/hmac.js';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { concatBytes } from '@noble/hashes/utils.js';
+import { bytesToHex, concatBytes } from '@noble/hashes/utils.js';
 import { HDNodeWallet, getIndexedAccountPath, getBytes, keccak256 } from 'ethers';
 import { Buffer } from 'buffer';
 import * as bip39 from 'bip39';
@@ -35,17 +35,17 @@ type SignerKeyEnv = {
 
 type SignerKeyScope = SignerKeyEnv | Uint8Array | string;
 
-type NumericSignerKey = {
+type SignerKey = Readonly<{
   privateKey: Uint8Array;
   publicKey: Uint8Array;
+  /** The canonical signer id: registration proves that the key belongs to it. */
   address: string;
-};
+}>;
 
 type SignerKeyStore = {
-  privateKeys: Map<string, Uint8Array>;
-  publicKeys: Map<string, Uint8Array>;
-  addresses: Map<string, string>;
-  numericKeys: Map<string, NumericSignerKey>;
+  byAddress: Map<string, SignerKey>;
+  /** Numbers are aliases of keys in `byAddress`. */
+  byNumber: Map<string, SignerKey>;
   mnemonic?: string;
 };
 
@@ -95,10 +95,6 @@ installHmacSync();
 const signerKeyStores = new Map<string, SignerKeyStore>();
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
-const bytesToHex = (bytes: Uint8Array): string =>
-  Array.from(bytes)
-    .map(b => b.toString(16).padStart(2, '0'))
-    .join('');
 // Ensure a full Buffer implementation exists before bip39 (Buffer.isBuffer is required).
 const ensureGlobalBuffer = () => {
   const globalBuffer = (globalThis as RuntimeGlobal).Buffer;
@@ -116,10 +112,9 @@ const seedFromScope = (scope: SignerKeyScope): Uint8Array | string | null => {
   return scope?.runtimeSeed ?? null;
 };
 
-const optionalScopeKeyUncached = (scope: SignerKeyScope): string | null => {
-  const seed = seedFromScope(scope);
-  if (seed === null || seed === undefined || toSeedBytes(seed).length === 0) return null;
-  return bytesToHex(sha256(toSeedBytes(seed)));
+const seedKey = (seed: Uint8Array | string | null): string | null => {
+  const bytes = toSeedBytes(seed ?? '');
+  return bytes.length === 0 ? null : bytesToHex(sha256(bytes));
 };
 
 // Every signer lookup hashed the seed again. The memo is keyed by the scope
@@ -127,31 +122,18 @@ const optionalScopeKeyUncached = (scope: SignerKeyScope): string | null => {
 // that object's seed field changes.
 const scopeKeyMemo = new RecencyMemo<object, { seed: Uint8Array | string | null; key: string | null }>(256);
 const optionalScopeKey = (scope: SignerKeyScope): string | null => {
-  if (typeof scope === 'string' || scope === null || scope === undefined) return optionalScopeKeyUncached(scope);
   const seed = seedFromScope(scope);
-  if (seed === null || seed === undefined) {
+  if (typeof scope === 'string' || scope === null || scope === undefined) return seedKey(seed);
+  if (seed === null) {
     scopeKeyMemo.delete(scope);
     return null;
   }
   const hit = scopeKeyMemo.get(scope);
   if (hit && hit.seed === seed) return hit.key;
-  const key = optionalScopeKeyUncached(scope);
+  const key = seedKey(seed);
   scopeKeyMemo.set(scope, { seed, key });
   return key;
 };
-
-const scopeKey = (scope: SignerKeyScope): string => {
-  const key = optionalScopeKey(scope);
-  if (!key) throw new Error('SIGNER_KEY_SCOPE_REQUIRED: non-empty runtimeSeed/vault identity is required');
-  return key;
-};
-
-const createSignerKeyStore = (): SignerKeyStore => ({
-  privateKeys: new Map(),
-  publicKeys: new Map(),
-  addresses: new Map(),
-  numericKeys: new Map(),
-});
 
 const getSignerKeyStore = (scope: SignerKeyScope): SignerKeyStore | null => {
   const key = optionalScopeKey(scope);
@@ -159,24 +141,20 @@ const getSignerKeyStore = (scope: SignerKeyScope): SignerKeyStore | null => {
 };
 
 const ensureSignerKeyStore = (scope: SignerKeyScope): SignerKeyStore => {
-  const key = scopeKey(scope);
-  const existing = signerKeyStores.get(key);
-  if (existing) return existing;
-  const created = createSignerKeyStore();
-  signerKeyStores.set(key, created);
-  return created;
+  const key = optionalScopeKey(scope);
+  if (!key) throw new Error('SIGNER_KEY_SCOPE_REQUIRED: non-empty runtimeSeed/vault identity is required');
+  let store = signerKeyStores.get(key);
+  if (!store) {
+    store = { byAddress: new Map(), byNumber: new Map() };
+    signerKeyStores.set(key, store);
+  }
+  return store;
 };
 
 // Signer numbers are one-based while the final non-hardened BIP-32 path leg is
 // zero-based and strictly below 2^31. Every all-digit value outside this range
 // is invalid: treating it as an HMAC label would silently select another key.
 const MAX_SIGNER_NUMBER = '2147483648';
-
-const signerIndexInvalid = (signerId: string): never => {
-  throw new Error(
-    `SIGNER_INDEX_INVALID: signerId "${signerId}" must be a canonical decimal integer from 1 to ${MAX_SIGNER_NUMBER}`,
-  );
-};
 
 const parseSignerIndex = (signerId: string): number | null => {
   const trimmed = signerId.trim();
@@ -189,7 +167,9 @@ const parseSignerIndex = (signerId: string): number | null => {
     trimmed.length > MAX_SIGNER_NUMBER.length ||
     (trimmed.length === MAX_SIGNER_NUMBER.length && trimmed > MAX_SIGNER_NUMBER)
   ) {
-    return signerIndexInvalid(signerId);
+    throw new Error(
+      `SIGNER_INDEX_INVALID: signerId "${signerId}" must be a canonical decimal integer from 1 to ${MAX_SIGNER_NUMBER}`,
+    );
   }
   return Number(trimmed) - 1;
 };
@@ -197,19 +177,13 @@ const parseSignerIndex = (signerId: string): number | null => {
 const resolveMnemonic = (seed: Uint8Array | string): string => {
   ensureGlobalBuffer();
   const store = ensureSignerKeyStore(seed);
-  const seedText = toSeedText(seed).trim();
   if (store.mnemonic) return store.mnemonic;
-
+  const seedText = toSeedText(seed).trim();
   const normalized = seedText.toLowerCase().replace(/\s+/g, ' ');
-  if (bip39.validateMnemonic(normalized)) {
-    store.mnemonic = normalized;
-    return normalized;
-  }
-
-  const entropy = sha256(toSeedBytes(seedText));
-  const mnemonic = bip39.entropyToMnemonic(bytesToHex(entropy));
-  store.mnemonic = mnemonic;
-  return mnemonic;
+  store.mnemonic = bip39.validateMnemonic(normalized)
+    ? normalized
+    : bip39.entropyToMnemonic(bytesToHex(sha256(toSeedBytes(seedText))));
+  return store.mnemonic;
 };
 
 const deriveBip39Key = (
@@ -217,9 +191,7 @@ const deriveBip39Key = (
   index: number,
   root = HDNodeWallet.fromPhrase(resolveMnemonic(seed), undefined, 'm'),
 ): Uint8Array => {
-  const path = getIndexedAccountPath(index);
-  const wallet = root.derivePath(path);
-  return getBytes(wallet.privateKey);
+  return getBytes(root.derivePath(getIndexedAccountPath(index)).privateKey);
 };
 
 const isHexAddress = (value: string): boolean => /^0x[a-fA-F0-9]{40}$/.test(value.trim());
@@ -237,11 +209,10 @@ export function deriveSignerKeySync(masterSeed: Uint8Array | string, signerId: s
   return hmac(sha256, toSeedBytes(masterSeed), message);
 }
 
-const privateKeyToAddress = (privateKey: Uint8Array): string => {
-  const publicKey = secp256k1.getPublicKey(privateKey, false); // uncompressed 65 bytes
-  const hash = keccak256(publicKey.slice(1));
-  return `0x${hash.slice(-40)}`.toLowerCase();
-};
+const addressOfUncompressedKey = (publicKey: Uint8Array): string => `0x${keccak256(publicKey.slice(1)).slice(-40)}`;
+
+const privateKeyToAddress = (privateKey: Uint8Array): string =>
+  addressOfUncompressedKey(secp256k1.getPublicKey(privateKey, false));
 
 /**
  * Warm exactly these numeric signers (one-based ids). BIP-39's password
@@ -278,7 +249,7 @@ export function prewarmSignerLabels(seed: Uint8Array | string, signerLabels: rea
     seen.add(signerLabel);
     const privateKey = deriveSignerKeySync(seed, signerLabel);
     try {
-      const address = privateKeyToAddress(privateKey).toLowerCase();
+      const address = privateKeyToAddress(privateKey);
       registerSignerKey(seed, address, privateKey);
       warmed.push(address);
     } finally {
@@ -288,75 +259,40 @@ export function prewarmSignerLabels(seed: Uint8Array | string, signerLabels: rea
   return warmed;
 }
 
-const equalBytes = (left: Uint8Array, right: Uint8Array): boolean => {
-  if (left.length !== right.length) return false;
-  for (let i = 0; i < left.length; i++) {
-    if (left[i] !== right[i]) return false;
-  }
-  return true;
-};
-
-const assertSignerKeyMatchesId = (signerId: string, privateKey: Uint8Array, context: string): void => {
-  if (!isHexAddress(signerId)) return;
-  const expectedAddress = signerId.toLowerCase();
-  const derivedAddress = privateKeyToAddress(privateKey);
-  if (derivedAddress !== expectedAddress) {
-    throw new Error(`SIGNER_KEY_MISMATCH: ${context} signerId=${expectedAddress} derived=${derivedAddress}`);
-  }
-};
-
 const getOrDeriveNumericSigner = (
   seed: Uint8Array | string,
   signerId: string,
   derivePrivateKey = () => deriveSignerKeySync(seed, signerId),
-): NumericSignerKey => {
-  const key = signerId.toLowerCase();
-  const store = ensureSignerKeyStore(seed);
-  const cached = store.numericKeys.get(key);
+): SignerKey => {
+  const { byNumber } = ensureSignerKeyStore(seed);
+  const cached = byNumber.get(signerId);
   if (cached) return cached;
   const privateKey = derivePrivateKey();
-  const address = privateKeyToAddress(privateKey);
-  const publicKey = secp256k1.getPublicKey(privateKey);
-  const derived = { privateKey, publicKey, address };
-  store.numericKeys.set(key, derived);
-  registerSignerKey(seed, address, privateKey);
-  return derived;
+  try {
+    const signer = registerSignerKey(seed, privateKeyToAddress(privateKey), privateKey);
+    byNumber.set(signerId, signer);
+    return signer;
+  } finally {
+    privateKey.fill(0);
+  }
 };
 
-const cacheNumericSigner = (seed: Uint8Array | string, signerId: string): Uint8Array =>
-  getOrDeriveNumericSigner(seed, signerId).privateKey;
+// Registration proved the key<->address binding; cache hits do not re-derive
+// the public point (that cost one keccak per lookup on every sign/verify).
+const registeredSigner = (scope: SignerKeyScope, address: string): SignerKey | null =>
+  getSignerKeyStore(scope)?.byAddress.get(address) ?? null;
 
-const getOrDeriveKey = (envSeed: Uint8Array | string, signerId: string): Uint8Array => {
-  const canonicalSignerId = signerId.toLowerCase();
-  const signerIndex = parseSignerIndex(canonicalSignerId);
-  if (signerIndex !== null) {
-    if (envSeed === undefined || envSeed === null) {
-      throw new Error(
-        `CRYPTO_DETERMINISM_VIOLATION: getOrDeriveKey called without env.runtimeSeed for signer ${canonicalSignerId}`,
-      );
-    }
-    return cacheNumericSigner(envSeed, canonicalSignerId);
-  }
-
-  const store = getSignerKeyStore(envSeed);
-  const cached = store?.privateKeys.get(signerId) || store?.privateKeys.get(canonicalSignerId);
-  // Registration proved the key<->address binding; cache hits do not re-derive
-  // the public point (that cost one keccak per lookup on every sign/verify).
-  if (cached) return cached;
-
-  if (envSeed === undefined || envSeed === null) {
+const getSigningKey = (seed: Uint8Array | string, signerId: string): Uint8Array => {
+  const key = signerId.toLowerCase();
+  if (parseSignerIndex(key) !== null) return getOrDeriveNumericSigner(seed, key).privateKey;
+  const registered = registeredSigner(seed, key);
+  if (registered) return registered.privateKey;
+  if (isHexAddress(key)) {
     throw new Error(
-      `CRYPTO_DETERMINISM_VIOLATION: getOrDeriveKey called without env.runtimeSeed for signer ${canonicalSignerId}`,
-    );
-  }
-
-  if (isHexAddress(canonicalSignerId)) {
-    throw new Error(
-      `MISSING_SIGNER_KEY: no registered private key for signer ${canonicalSignerId}. ` +
+      `MISSING_SIGNER_KEY: no registered private key for signer ${key}. ` +
         `Prewarm local signer EOAs from env.runtimeSeed before signing.`,
     );
   }
-
   throw new Error(`UNSUPPORTED_SIGNER_ID: "${signerId}" is not numeric and implicit derivation is disabled.`);
 };
 
@@ -369,9 +305,7 @@ export function getCachedSignerPrivateKey(scope: SignerKeyScope, signerId: strin
   if (parseSignerIndex(key) !== null) {
     throw new Error(`NUMERIC_SIGNER_CACHE_LOOKUP_FORBIDDEN: signerId=${key}`);
   }
-  const cached = getSignerKeyStore(scope)?.privateKeys.get(key) || null;
-  // Binding proven at registration; no per-lookup re-derivation.
-  return cached;
+  return registeredSigner(scope, key)?.privateKey ?? null;
 }
 
 /**
@@ -386,43 +320,11 @@ export function getLocalSignerPrivateKey(env: SignerKeyEnv, signerId: string): U
     if (env?.runtimeSeed === undefined || env.runtimeSeed === null) {
       throw new Error(`CRYPTO_DETERMINISM_VIOLATION: numeric signer ${key} requires env.runtimeSeed`);
     }
-    return getOrDeriveKey(env.runtimeSeed, key);
+    return getOrDeriveNumericSigner(env.runtimeSeed, key).privateKey;
   }
-  if (isHexAddress(key)) return getExactRegisteredSignerPrivateKey(env, key);
+  if (isHexAddress(key)) return registeredSigner(env, key)?.privateKey ?? null;
   throw new Error(`UNSUPPORTED_SIGNER_ID: "${signerId}" is not numeric or an EOA address.`);
 }
-
-const getExactRegisteredSignerPrivateKey = (scope: SignerKeyScope, signerId: string): Uint8Array | null => {
-  const key = signerId.toLowerCase();
-  // Binding proven at registration; no per-lookup re-derivation.
-  return getSignerKeyStore(scope)?.privateKeys.get(key) || null;
-};
-
-const getExactRegisteredSignerPublicKey = (scope: SignerKeyScope, signerId: string): Uint8Array | null => {
-  const key = signerId.toLowerCase();
-  const store = getSignerKeyStore(scope);
-  const cachedPrivateKey = store?.privateKeys.get(key);
-  if (store && cachedPrivateKey) {
-    const cachedPublicKey = store.publicKeys.get(key);
-    if (cachedPublicKey) return cachedPublicKey;
-    const publicKey = secp256k1.getPublicKey(cachedPrivateKey);
-    store.publicKeys.set(key, publicKey);
-    return publicKey;
-  }
-  return null;
-};
-
-const getExactRegisteredSignerAddress = (scope: SignerKeyScope, signerId: string): string | null => {
-  const key = signerId.toLowerCase();
-  const store = getSignerKeyStore(scope);
-  const cachedPrivateKey = store?.privateKeys.get(key);
-  if (!store || !cachedPrivateKey) return null;
-  const cachedAddress = store.addresses.get(key);
-  if (cachedAddress) return cachedAddress;
-  const address = privateKeyToAddress(cachedPrivateKey);
-  store.addresses.set(key, address);
-  return address;
-};
 
 export function getSignerPrivateKeyIfAvailable(env: SignerKeyEnv, signerId: string): Uint8Array | null {
   const key = signerId.toLowerCase();
@@ -432,19 +334,15 @@ export function getSignerPrivateKeyIfAvailable(env: SignerKeyEnv, signerId: stri
         `CRYPTO_DETERMINISM_VIOLATION: getSignerPrivateKey called without env.runtimeSeed for signer ${key}`,
       );
     }
-    return getOrDeriveKey(env.runtimeSeed, key);
+    return getOrDeriveNumericSigner(env.runtimeSeed, key).privateKey;
   }
-  const exactRegistered = getExactRegisteredSignerPrivateKey(env, key);
-  if (exactRegistered) return exactRegistered;
-  if (isHexAddress(key)) return null;
+  if (isHexAddress(key)) return registeredSigner(env, key)?.privateKey ?? null;
   throw new Error(`UNSUPPORTED_SIGNER_ID: "${signerId}" is not numeric or a registered EOA address.`);
 }
 
 /** Canonical EOA inventory owned by one Runtime; never exposes key bytes. */
 export function getRegisteredLocalSignerIds(scope: SignerKeyScope): string[] {
-  const privateKeys = getSignerKeyStore(scope)?.privateKeys;
-  if (!privateKeys) return [];
-  return [...privateKeys.keys()].filter(isHexAddress).sort();
+  return [...(getSignerKeyStore(scope)?.byAddress.keys() ?? [])].sort();
 }
 
 // Export for core/hanko/signing.ts
@@ -452,7 +350,7 @@ export function getSignerPrivateKey(env: SignerKeyEnv, signerId: string): Uint8A
   const privateKey = getSignerPrivateKeyIfAvailable(env, signerId);
   if (privateKey) return privateKey;
   const key = signerId.toLowerCase();
-  const registeredCount = getSignerKeyStore(env)?.privateKeys.size ?? 0;
+  const registeredCount = getSignerKeyStore(env)?.byAddress.size ?? 0;
   throw new Error(
     `MISSING_SIGNER_KEY: no registered private key for signer ${key}. ` +
       `This runtime must prewarm its local signer EOAs on env creation. ` +
@@ -462,43 +360,26 @@ export function getSignerPrivateKey(env: SignerKeyEnv, signerId: string): Uint8A
 
 export function getSignerPublicKey(env: SignerKeyEnv, signerId: string): Uint8Array | null {
   const key = signerId.toLowerCase();
-  if (parseSignerIndex(key) !== null) {
-    if (env?.runtimeSeed === undefined || env?.runtimeSeed === null) {
-      return null;
-    }
-    return getOrDeriveNumericSigner(env.runtimeSeed, key).publicKey;
-  }
-  const store = getSignerKeyStore(env);
-  const exactRegistered = getExactRegisteredSignerPublicKey(env, key);
-  if (exactRegistered) return exactRegistered;
-  const cached = store?.publicKeys.get(key);
-  if (cached) return cached;
-
-  return null;
+  if (parseSignerIndex(key) === null) return registeredSigner(env, key)?.publicKey ?? null;
+  const seed = seedFromScope(env);
+  return seed === null ? null : getOrDeriveNumericSigner(seed, key).publicKey;
 }
 
 export function deriveSignerAddressSync(seed: Uint8Array | string, signerId: string): string {
-  const privateKey = deriveSignerKeySync(seed, signerId);
-  return privateKeyToAddress(privateKey);
+  return privateKeyToAddress(deriveSignerKeySync(seed, signerId));
 }
 
 export function getSignerAddress(env: SignerKeyEnv, signerId: string): string | null {
   const key = signerId.toLowerCase();
-  if (parseSignerIndex(key) !== null) {
-    if (env?.runtimeSeed === undefined || env?.runtimeSeed === null) {
-      return null;
-    }
-    return getOrDeriveNumericSigner(env.runtimeSeed, key).address;
-  }
-  const exactRegistered = getExactRegisteredSignerAddress(env, key);
-  if (exactRegistered) return exactRegistered;
-  return isHexAddress(key) ? key : null;
+  if (parseSignerIndex(key) === null) return isHexAddress(key) ? key : null;
+  const seed = seedFromScope(env);
+  return seed === null ? null : getOrDeriveNumericSigner(seed, key).address;
 }
 
 /**
  * Register signer keys (called when BrainVault unlocked)
  */
-export function registerSignerKey(scope: SignerKeyScope, signerId: string, privateKey: Uint8Array): void {
+export function registerSignerKey(scope: SignerKeyScope, signerId: string, privateKey: Uint8Array): SignerKey {
   const key = signerId.toLowerCase();
   if (parseSignerIndex(key) !== null) {
     throw new Error(`NUMERIC_SIGNER_REGISTRATION_FORBIDDEN: signerId=${key}`);
@@ -506,22 +387,18 @@ export function registerSignerKey(scope: SignerKeyScope, signerId: string, priva
   if (!isHexAddress(key)) {
     throw new Error(`SIGNER_ID_NOT_EOA: signerId=${key}`);
   }
-  assertSignerKeyMatchesId(key, privateKey, 'registerSignerKey');
-  const store = ensureSignerKeyStore(scope);
-  const existing = store.privateKeys.get(key);
-  if (existing) {
-    if (!equalBytes(existing, privateKey)) {
-      const currentAddress = privateKeyToAddress(existing);
-      const nextAddress = privateKeyToAddress(privateKey);
-      throw new Error(`SIGNER_KEY_CONFLICT: signerId=${key} current=${currentAddress} next=${nextAddress}`);
-    }
-    if (!store.publicKeys.has(key)) store.publicKeys.set(key, secp256k1.getPublicKey(existing));
-    if (!store.addresses.has(key)) store.addresses.set(key, privateKeyToAddress(existing));
-    return;
+  const derived = privateKeyToAddress(privateKey);
+  if (derived !== key) {
+    throw new Error(`SIGNER_KEY_MISMATCH: registerSignerKey signerId=${key} derived=${derived}`);
   }
-  store.privateKeys.set(key, new Uint8Array(privateKey));
-  store.publicKeys.set(key, secp256k1.getPublicKey(privateKey));
-  store.addresses.set(key, privateKeyToAddress(privateKey));
+  // One address has one private key, so a registered signer is this same key.
+  const { byAddress } = ensureSignerKeyStore(scope);
+  let signer = byAddress.get(key);
+  if (!signer) {
+    signer = { privateKey: new Uint8Array(privateKey), publicKey: secp256k1.getPublicKey(privateKey), address: key };
+    byAddress.set(key, signer);
+  }
+  return signer;
 }
 
 /**
@@ -532,12 +409,9 @@ export function clearSignerKeys(scope: SignerKeyScope): void {
   if (key) {
     const store = signerKeyStores.get(key);
     if (store) {
-      for (const secret of store.privateKeys.values()) secret.fill(0);
-      for (const derived of store.numericKeys.values()) derived.privateKey.fill(0);
-      store.privateKeys.clear();
-      store.publicKeys.clear();
-      store.addresses.clear();
-      store.numericKeys.clear();
+      for (const { privateKey } of store.byAddress.values()) privateKey.fill(0);
+      store.byAddress.clear();
+      store.byNumber.clear();
       signerKeyStores.delete(key);
     }
     scopeKeyMemo.deleteWhere(entry => entry.key === key);
@@ -564,16 +438,17 @@ export function signAccountFrame(env: SignerKeyEnv, signerId: string, frameHash:
   return signDigest(env, signerId, frameHash);
 }
 
+const signatureHex = (signature: Uint8Array, recovery: number): string =>
+  `0x${bytesToHex(signature)}${recovery.toString(16).padStart(2, '0')}`;
+
 export function signDigest(scope: SignerKeyScope, signerId: string, digestHex: string): string {
   const seed = seedFromScope(scope);
   if (seed === null) {
     throw new Error(`CRYPTO_DETERMINISM_VIOLATION: signDigest called without runtimeSeed for signer ${signerId}`);
   }
-  const privateKey = getOrDeriveKey(seed, signerId);
   const messageBytes = Buffer.from(digestHex.replace('0x', ''), 'hex');
-  const { signature, recovery } = signDigestBytesWithPrivateKey(privateKey, messageBytes);
-  const sigHex = Buffer.from(signature).toString('hex') + recovery.toString(16).padStart(2, '0');
-  return `0x${sigHex}`;
+  const { signature, recovery } = signDigestBytesWithPrivateKey(getSigningKey(seed, signerId), messageBytes);
+  return signatureHex(signature, recovery);
 }
 
 /**
@@ -591,7 +466,7 @@ export async function signDigestsBatch(
     throw new Error(`CRYPTO_DETERMINISM_VIOLATION: signDigestsBatch called without runtimeSeed for signer ${signerId}`);
   }
   if (digestsHex.length === 0 || !cryptoSignPoolEnabled()) return null;
-  const privateKey = getOrDeriveKey(seed, signerId);
+  const privateKey = getSigningKey(seed, signerId);
   const digests = new Uint8Array(digestsHex.length * 32);
   digestsHex.forEach((digestHex, index) => {
     const bytes = Buffer.from(digestHex.replace('0x', ''), 'hex');
@@ -611,7 +486,7 @@ export async function signDigestsBatch(
     const signature = signatures.subarray(index * ECDSA_SIGNATURE_BYTES, (index + 1) * ECDSA_SIGNATURE_BYTES);
     const recovery = signature[64];
     if (recovery === undefined) throw haltRuntimeFailure('SIGN_POOL_SIGNATURE_TRUNCATED');
-    return `0x${Buffer.from(signature.subarray(0, 64)).toString('hex')}${recovery.toString(16).padStart(2, '0')}`;
+    return signatureHex(signature.subarray(0, 64), recovery);
   });
 }
 
@@ -667,7 +542,7 @@ export function recoverAddressFromDigestSignature(
           secp256k1.recoverPublicKey(concatBytes(Uint8Array.of(recovery), signature), messageBytes, { prehash: false }),
         ).toBytes(false);
     countOpWithSite('ecdsa.recover', 0, 2, OP_COUNTERS_ENABLED ? Math.round((getPerfMs() - startedAt) * 1_000) : 0);
-    return `0x${keccak256(publicKey.slice(1)).slice(-40)}`.toLowerCase();
+    return addressOfUncompressedKey(publicKey);
   } catch {
     return null;
   }
@@ -708,12 +583,6 @@ export function recoverDigestSignerAddress(digestHex: string, signatureHex: stri
   return recoverAddressFromDigestSignature(Buffer.from(digestHex.slice(2), 'hex'), compact, recovery);
 }
 
-type CanonicalDigestSignature = {
-  compact: Uint8Array;
-  digest: Uint8Array;
-  recovery: 0 | 1;
-};
-
 /** Canonical 65-byte compact signature: recovery byte 0/1, non-zero scalars,
  * low-s. Enforced at every wire boundary (command codec) exactly like the Rust
  * command codec, so both engines reject the same bytes before any state. */
@@ -731,27 +600,6 @@ export const isCanonicalCompactSignatureHex = (signatureHex: string): boolean =>
   return true;
 };
 
-const parseCanonicalDigestSignature = (digestHex: string, signatureHex: string): CanonicalDigestSignature | null => {
-  if (!/^0x[0-9a-f]{64}$/i.test(digestHex) || !isCanonicalCompactSignatureHex(signatureHex)) {
-    return null;
-  }
-  const bytes = Buffer.from(signatureHex.slice(2), 'hex');
-  return {
-    compact: bytes.slice(0, 64),
-    digest: Buffer.from(digestHex.slice(2), 'hex'),
-    recovery: bytes[64] as 0 | 1,
-  };
-};
-
-const addressFromPublicKey = (publicKey: Uint8Array): string | null => {
-  try {
-    const uncompressed = secp256k1.Point.fromBytes(publicKey).toBytes(false);
-    return `0x${keccak256(uncompressed.slice(1)).slice(-40)}`.toLowerCase();
-  } catch {
-    return null;
-  }
-};
-
 /**
  * Verify account signature using secp256k1
  */
@@ -761,44 +609,20 @@ export function verifyAccountSignature(
   frameHash: string,
   signature: string,
 ): boolean {
-  const key = signerId.toLowerCase();
-  const quiet = env?.quietRuntimeLogs === true;
-  const parsed = parseCanonicalDigestSignature(frameHash, signature);
-  if (!parsed) return false;
-  const publicKey = getSignerPublicKey(env, key);
-  if (!publicKey) {
-    // Canonical address-authority path for replay/recovery: recover from the signature.
-    // This removes runtime dependence on gossip key registration for account frame verification.
-    if (/^0x[a-f0-9]{40}$/i.test(key)) {
-      const recovered = recoverAddressFromDigestSignature(parsed.digest, parsed.compact, parsed.recovery);
-      if (recovered === key) {
-        return true;
-      }
-    }
-
-    if (!quiet) console.warn(`⚠️ Cannot verify - no public key for signerId=${key.slice(-4)}`);
-    if (!quiet) {
-      const store = getSignerKeyStore(env);
-      console.warn(
-        `⚠️ Available keys:`,
-        Array.from(store?.publicKeys.keys() ?? []).map(k => k.slice(-4)),
-      );
-    }
-    return false;
+  if (!/^0x[0-9a-f]{64}$/i.test(frameHash) || !isCanonicalCompactSignatureHex(signature)) return false;
+  // The recovered signer binds the canonical recovery byte to this digest; a check against a stored
+  // public key would ignore it and accept either 0/1. An EOA id is its own authority, so replay and
+  // recovery need no registered key; a numeric alias stands for the address of this Runtime's key.
+  const bytes = Buffer.from(signature.slice(2), 'hex');
+  const digest = Buffer.from(frameHash.slice(2), 'hex');
+  const recovered = recoverAddressFromDigestSignature(digest, bytes.subarray(0, 64), Number(bytes[64]));
+  if (recovered !== null && recovered === getSignerAddress(env, signerId)) return true;
+  if (env?.quietRuntimeLogs !== true && !getSignerPublicKey(env, signerId)) {
+    console.warn(`⚠️ Cannot verify - no public key for signerId=${signerId.toLowerCase().slice(-4)}`);
+    console.warn(
+      `⚠️ Available keys:`,
+      Array.from(getSignerKeyStore(env)?.byAddress.keys() ?? []).map(k => k.slice(-4)),
+    );
   }
-
-  try {
-    // Recover binds the canonical recovery byte to this digest. Verify against
-    // the stored key would ignore v and accept either 0/1. Address equality
-    // then binds the recovered signer to the registered public key — one EC
-    // recover, not recover-plus-verify.
-    const recovered = recoverAddressFromDigestSignature(parsed.digest, parsed.compact, parsed.recovery);
-    const expectedAddress = addressFromPublicKey(publicKey);
-    if (!recovered || !expectedAddress || recovered !== expectedAddress) return false;
-    if (/^0x[a-f0-9]{40}$/i.test(key) && expectedAddress !== key) return false;
-    return true;
-  } catch (error) {
-    console.error(`❌ Signature verification error for ${signerId.slice(-4)}:`, error);
-    return false;
-  }
+  return false;
 }

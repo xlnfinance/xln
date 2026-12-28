@@ -95,8 +95,7 @@ test('TS Account worker preserves the committed collateral-request event', async
     true,
     1_000,
     0,
-    false,
-    context,
+    { consensusContext: context },
   );
 
   expect(result.ok).toBe(true);
@@ -148,9 +147,9 @@ test('TS Account worker does not emit a committed receipt for collateral-request
   } as unknown as TsAccountWorkerState;
   const context = createWorkerConsensusContext(worker, 1_000, 0);
 
-  const first = await applyAccountTxToMutableReplica(account, tx, true, 1_000, 0, false, context);
+  const first = await applyAccountTxToMutableReplica(account, tx, true, 1_000, 0, { consensusContext: context });
   expect(first.ok).toBe(true);
-  const duplicate = await applyAccountTxToMutableReplica(account, tx, true, 1_001, 0, false, context);
+  const duplicate = await applyAccountTxToMutableReplica(account, tx, true, 1_001, 0, { consensusContext: context });
 
   expect(duplicate.ok).toBe(true);
   expect(duplicate.candidateEffects ?? []).toEqual([]);

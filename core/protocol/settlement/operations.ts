@@ -55,17 +55,12 @@ export const getMinimumSafeSettlementNonce = (account: AccountReplica): number =
 export const getNextSettlementNonce = (account: AccountReplica): number =>
   getMinimumSafeSettlementNonce(account);
 
-const assertSignedMovement = (value: bigint, field: keyof Omit<SettlementDiff, 'tokenId'>, tokenId: number): void => {
-  if (value < -UINT256_MAX || value > UINT256_MAX) {
-    throw new Error(`SETTLEMENT_SIGNED_AMOUNT_RANGE:${field}:token=${tokenId}`);
-  }
-};
-
 const assertContractExecutableDiff = (diff: SettlementDiff): void => {
-  assertSignedMovement(diff.leftDiff, 'leftDiff', diff.tokenId);
-  assertSignedMovement(diff.rightDiff, 'rightDiff', diff.tokenId);
-  assertSignedMovement(diff.collateralDiff, 'collateralDiff', diff.tokenId);
-  assertSignedMovement(diff.ondeltaDiff, 'ondeltaDiff', diff.tokenId);
+  for (const field of ['leftDiff', 'rightDiff', 'collateralDiff', 'ondeltaDiff'] as const) {
+    if (diff[field] < -UINT256_MAX || diff[field] > UINT256_MAX) {
+      throw new Error(`SETTLEMENT_SIGNED_AMOUNT_RANGE:${field}:token=${diff.tokenId}`);
+    }
+  }
   const sum = diff.leftDiff + diff.rightDiff + diff.collateralDiff;
   if (sum !== 0n) {
     throw new Error(
@@ -109,6 +104,7 @@ const applySettlementMovementOp = (
   op: Exclude<SettlementOp, { type: 'forgive' }>,
   proposerIsLeft: boolean,
 ): void => {
+  const [mine, theirs] = proposerIsLeft ? ['leftDiff', 'rightDiff'] as const : ['rightDiff', 'leftDiff'] as const;
   switch (op.type) {
     case 'rawDiff':
       diff.leftDiff += op.leftDiff;
@@ -117,31 +113,16 @@ const applySettlementMovementOp = (
       diff.ondeltaDiff += op.ondeltaDiff;
       return;
     case 'r2c':
-      diff.collateralDiff += op.amount;
-      if (proposerIsLeft) {
-        diff.leftDiff -= op.amount;
-        diff.ondeltaDiff += op.amount;
-      } else {
-        diff.rightDiff -= op.amount;
-      }
+    case 'c2r': {
+      const locked = op.type === 'r2c' ? op.amount : -op.amount;
+      diff.collateralDiff += locked;
+      diff[mine] -= locked;
+      if (proposerIsLeft) diff.ondeltaDiff += locked;
       return;
-    case 'c2r':
-      diff.collateralDiff -= op.amount;
-      if (proposerIsLeft) {
-        diff.leftDiff += op.amount;
-        diff.ondeltaDiff -= op.amount;
-      } else {
-        diff.rightDiff += op.amount;
-      }
-      return;
+    }
     case 'r2r':
-      if (proposerIsLeft) {
-        diff.leftDiff -= op.amount;
-        diff.rightDiff += op.amount;
-      } else {
-        diff.rightDiff -= op.amount;
-        diff.leftDiff += op.amount;
-      }
+      diff[mine] -= op.amount;
+      diff[theirs] += op.amount;
       return;
     default: {
       const unknownRecord: Record<string, unknown> = op;

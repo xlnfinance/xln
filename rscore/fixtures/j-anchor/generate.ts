@@ -1,4 +1,5 @@
 /** The oracle runs the signed Entity transition, independently of cold import. */
+import { createEntityFrameCandidateState } from '../../../core/entity/state-clone';
 import { join } from 'node:path';
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../core/account/crypto';
 import {
@@ -60,7 +61,7 @@ export const executeAnchorVectors = () => {
   }, values);
   const tx = build(2049);
   validateEntityTx(tx, 'J_ANCHOR_FIXTURE');
-  const after = applyJAnchor(before, tx.data, env);
+  const after = applyJAnchor(createEntityFrameCandidateState(before), tx.data, env);
   if (applyJAnchor(after, tx.data, env) !== after) throw new Error('J_ANCHOR_REPLAY_MUTATED');
   const forged = build(2050).data;
   const other = '0x' + '55'.repeat(20);
@@ -72,7 +73,7 @@ export const executeAnchorVectors = () => {
   const reject = (basis: keyof typeof cases, patch: Partial<JHistoryAnchorTxData>) => {
     const data = { ...tx.data, ...patch };
     validateEntityTx({ type: 'j_anchor', data }, 'J_ANCHOR_FIXTURE');
-    try { applyJAnchor(cases[basis], data, env); }
+    try { applyJAnchor(createEntityFrameCandidateState(cases[basis]), data, env); }
     catch (error) {
       if (!(error instanceof Error)) throw error;
       const reason = [Reflect.get(error, 'code'), error.message].join(' ').match(/J_ANCHOR_(?!REJECTED)[A-Z_]+/u)?.[0];

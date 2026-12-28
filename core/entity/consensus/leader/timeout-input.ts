@@ -6,7 +6,7 @@ import {
   cloneIsolatedEntityLeaderCertificate,
   cloneIsolatedEntityLeaderTimeoutVote,
 } from '../../state/input-clone';
-import type { EntityLeaderTimeoutVote } from '../../types';
+import type { EntityFrame, EntityLeaderTimeoutVote } from '../../types';
 import {
   assertEntityLeaderVoteMatchesState,
   buildEntityLeaderCertificate,
@@ -21,30 +21,11 @@ import {
   selectPreparedFrameFromCertificate,
   type SelectedPreparedEvidence,
 } from './certificates';
-import { cloneEntityBftQC } from './bft-votes';
-import { effectiveProposalView } from './bft-round';
+import { cloneEntityBftQC, effectiveProposalView } from './bft-votes';
+import { sendToOtherValidators } from './bft-round';
 import { entityLog } from '../entity-log';
 import { calculateQuorumPower } from '../replica-validation';
 import { getNextAuthority, isLeaderCertificateValid } from '../authority/board-activation';
-
-const broadcastLocalTimeoutVote = (
-  context: ApplyEntityInputContext,
-  vote: EntityLeaderTimeoutVote,
-  validators: readonly string[],
-): void => {
-  const { env, entityInput, entityOutbox, workingReplica } = context;
-  workingReplica.lastConsensusProgressAt = env.state.timestamp;
-  for (const validatorId of validators) {
-    if (validatorId.toLowerCase() === workingReplica.signerId.toLowerCase()) {
-      continue;
-    }
-    entityOutbox.push({
-      entityId: entityInput.entityId,
-      signerId: validatorId,
-      leaderTimeoutVote: vote,
-    });
-  }
-};
 
 const signLocalTimeoutVote = async (
   context: ApplyEntityInputContext,
@@ -77,32 +58,24 @@ const applySelectedPreparedCertificateLock = (
   const { workingReplica } = context;
   certificate.preparedFrameHash = selected.frame.hash;
   certificate.highQC = cloneEntityBftQC(selected.highQC);
+  const ofSelected = (frame: EntityFrame | undefined): EntityFrame | undefined =>
+    frame?.height === selected.frame.height && frame.hash.toLowerCase() === selected.frame.hash.toLowerCase()
+      ? frame
+      : undefined;
+  const installRelayed = (frame: EntityFrame): void => {
+    workingReplica.lockedFrame = {
+      ...frame,
+      leader: { ...frame.leader, relayCertificate: cloneIsolatedEntityLeaderCertificate(certificate) },
+    };
+  };
   if (workingReplica.lockedQC && selected.highQC.view < workingReplica.lockedQC.view) {
     if (selected.frame.hash.toLowerCase() !== workingReplica.lockedQC.frameHash.toLowerCase()) {
       return rejectEntityConsensusInput(context, 'LEADER_CERTIFICATE_STALE_HIGH_QC');
     }
-    const baseFrame =
-      workingReplica.lockedFrame &&
-      workingReplica.lockedFrame.height === selected.frame.height &&
-      workingReplica.lockedFrame.hash.toLowerCase() === selected.frame.hash.toLowerCase()
-        ? workingReplica.lockedFrame
-        : selected.frame;
-    workingReplica.lockedFrame = {
-      ...baseFrame,
-      leader: {
-        ...baseFrame.leader,
-        relayCertificate: cloneIsolatedEntityLeaderCertificate(certificate),
-      },
-    };
-  } else if (!workingReplica.lockedQC || selected.highQC.view >= workingReplica.lockedQC.view) {
+    installRelayed(ofSelected(workingReplica.lockedFrame) ?? selected.frame);
+  } else {
     workingReplica.lockedQC = cloneEntityBftQC(selected.highQC);
-    workingReplica.lockedFrame = {
-      ...selected.frame,
-      leader: {
-        ...selected.frame.leader,
-        relayCertificate: cloneIsolatedEntityLeaderCertificate(certificate),
-      },
-    };
+    installRelayed(selected.frame);
   }
   if (
     workingReplica.candidate &&
@@ -151,20 +124,6 @@ const installLeaderCertificate = (
   if (selected) {
     const lockRejection = applySelectedPreparedCertificateLock(context, certificate, selected);
     if (lockRejection) return lockRejection;
-  } else if (
-    workingReplica.proposal &&
-    workingReplica.proposal.height === vote.targetHeight &&
-    effectiveProposalView(workingReplica.proposal) < vote.toView
-  ) {
-    // Phase-1 prepare votes carry no raw Hankos. When the timeout certificate
-    // carries no PrepareQC, clear any speculative earlier-view proposal cleanly.
-    delete workingReplica.proposal;
-    if (
-      !workingReplica.lockedFrame ||
-      workingReplica.candidate?.frameHash.toLowerCase() !== workingReplica.lockedFrame.hash.toLowerCase()
-    ) {
-      delete workingReplica.candidate;
-    }
   }
   if (
     workingReplica.proposal &&
@@ -172,6 +131,14 @@ const installLeaderCertificate = (
     effectiveProposalView(workingReplica.proposal) < vote.toView
   ) {
     delete workingReplica.proposal;
+    // Phase-1 prepare votes carry no raw Hankos. When the timeout certificate carries no PrepareQC, the state of
+    // the speculative earlier-view proposal goes with it, unless it is the state of the locked frame.
+    if (
+      !selected &&
+      workingReplica.candidate?.frameHash.toLowerCase() !== workingReplica.lockedFrame?.hash.toLowerCase()
+    ) {
+      delete workingReplica.candidate;
+    }
   }
   if (workingReplica.bftRound && workingReplica.bftRound.height === vote.targetHeight && workingReplica.bftRound.view < vote.toView) {
     delete workingReplica.bftRound;
@@ -273,13 +240,16 @@ export const handleLeaderTimeoutVote = async (
   }
   votes.set(voterId, vote);
   if (voterId === workingReplica.signerId.toLowerCase()) {
-    const prevFence = workingReplica.localLeaderTimeoutView;
-    if (!prevFence || vote.targetHeight > prevFence.targetHeight) {
-      workingReplica.localLeaderTimeoutView = { targetHeight: vote.targetHeight, toView: vote.toView };
-    } else if (vote.targetHeight === prevFence.targetHeight && vote.toView > prevFence.toView) {
+    const fence = workingReplica.localLeaderTimeoutView;
+    if (
+      !fence ||
+      vote.targetHeight > fence.targetHeight ||
+      (vote.targetHeight === fence.targetHeight && vote.toView > fence.toView)
+    ) {
       workingReplica.localLeaderTimeoutView = { targetHeight: vote.targetHeight, toView: vote.toView };
     }
-    broadcastLocalTimeoutVote(context, vote, authorityState.config.validators);
+    workingReplica.lastConsensusProgressAt = env.state.timestamp;
+    sendToOtherValidators(context, authorityState.config.validators, () => ({ leaderTimeoutVote: vote }));
   }
   return installLeaderCertificate(context, vote, authorityState);
 };

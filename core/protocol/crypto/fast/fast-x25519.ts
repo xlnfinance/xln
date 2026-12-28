@@ -6,7 +6,8 @@
  * per hop, so this was ~4% of Hub CPU at 500 users. Browsers fall back to noble.
  */
 import { x25519 } from '@noble/curves/ed25519.js';
-import { bytesEqual } from '../pq-crypto';
+import { concatBytes } from '@noble/hashes/utils.js';
+import { bytesEqual } from '../../../support/bytes/hex-bytes';
 import { isBrowserRuntime } from '../../../support/platform-crypto';
 
 type NodeCrypto = typeof import('node:crypto');
@@ -17,24 +18,21 @@ const PKCS8_PREFIX = Uint8Array.from([
 ]);
 const SPKI_PREFIX = Uint8Array.from([0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00]);
 
-const withPrefix = (prefix: Uint8Array, raw: Uint8Array): Uint8Array => {
-  const out = new Uint8Array(prefix.length + raw.length);
-  out.set(prefix, 0);
-  out.set(raw, prefix.length);
-  return out;
-};
+// Never cache private scalars in a global Map: ephemeral session/sealed-box
+// scalars must not linger in heap memory after the operation completes.
+const privateKeyObject = (crypto: NodeCrypto, privateKey: Uint8Array): KeyObject =>
+  crypto.createPrivateKey({ key: Buffer.from(concatBytes(PKCS8_PREFIX, privateKey)), format: 'der', type: 'pkcs8' });
 
 const rawDiffieHellman = (crypto: NodeCrypto, privateKey: Uint8Array, publicKey: Uint8Array): Uint8Array => {
   const shared = crypto.diffieHellman({
-    privateKey: crypto.createPrivateKey({ key: Buffer.from(withPrefix(PKCS8_PREFIX, privateKey)), format: 'der', type: 'pkcs8' }),
-    publicKey: crypto.createPublicKey({ key: Buffer.from(withPrefix(SPKI_PREFIX, publicKey)), format: 'der', type: 'spki' }),
+    privateKey: privateKeyObject(crypto, privateKey),
+    publicKey: crypto.createPublicKey({ key: Buffer.from(concatBytes(SPKI_PREFIX, publicKey)), format: 'der', type: 'spki' }),
   });
   return new Uint8Array(shared.buffer, shared.byteOffset, shared.byteLength);
 };
 
 const rawPublicKey = (crypto: NodeCrypto, privateKey: Uint8Array): Uint8Array => {
-  const privateKeyObject = crypto.createPrivateKey({ key: Buffer.from(withPrefix(PKCS8_PREFIX, privateKey)), format: 'der', type: 'pkcs8' });
-  const spki = crypto.createPublicKey(privateKeyObject).export({ format: 'der', type: 'spki' }) as Buffer;
+  const spki = crypto.createPublicKey(privateKeyObject(crypto, privateKey)).export({ format: 'der', type: 'spki' }) as Buffer;
   return new Uint8Array(spki.buffer, spki.byteOffset + spki.byteLength - 32, 32);
 };
 
@@ -78,50 +76,35 @@ try {
   nodeCrypto = null;
 }
 
-// Never cache private scalars in a global Map: ephemeral session/sealed-box
-// scalars must not linger in heap memory after the operation completes.
-const privateKeyObject = (crypto: NodeCrypto, privateKey: Uint8Array): KeyObject =>
-  crypto.createPrivateKey({
-    key: Buffer.from(withPrefix(PKCS8_PREFIX, privateKey)),
-    format: 'der',
-    type: 'pkcs8',
-  });
-
 const assertKeyLength = (bytes: Uint8Array, label: string): void => {
   if (!(bytes instanceof Uint8Array) || bytes.length !== 32) throw new Error(`X25519_${label}_INVALID`);
-};
-
-const assertNonZeroSharedSecret = (shared: Uint8Array): Uint8Array => {
-  let acc = 0;
-  for (let i = 0; i < shared.length; i += 1) acc |= shared[i] ?? 0;
-  if (acc === 0) throw new Error('X25519_LOW_ORDER_POINT');
-  return shared;
 };
 
 /** RFC 7748 X25519(k, u): identical bytes on both backends. */
 export const x25519SharedSecret = (privateKey: Uint8Array, publicKey: Uint8Array): Uint8Array => {
   assertKeyLength(privateKey, 'PRIVATE_KEY');
   assertKeyLength(publicKey, 'PUBLIC_KEY');
-  if (!nodeCrypto) return assertNonZeroSharedSecret(x25519.getSharedSecret(privateKey, publicKey));
-  const shared = nodeCrypto.diffieHellman({
-    privateKey: privateKeyObject(nodeCrypto, privateKey),
-    publicKey: nodeCrypto.createPublicKey({
-      key: Buffer.from(withPrefix(SPKI_PREFIX, publicKey)),
-      format: 'der',
-      type: 'spki',
-    }),
-  });
-  return assertNonZeroSharedSecret(new Uint8Array(shared.buffer, shared.byteOffset, shared.byteLength));
+  const shared = nodeCrypto
+    ? rawDiffieHellman(nodeCrypto, privateKey, publicKey)
+    : x25519.getSharedSecret(privateKey, publicKey);
+  // Reads every byte: an early exit would time the secret.
+  if (shared.reduce((bits, byte) => bits | byte, 0) === 0) throw new Error('X25519_LOW_ORDER_POINT');
+  return shared;
 };
 
 /** X25519 public key for a 32-byte private scalar. */
 export const x25519PublicKey = (privateKey: Uint8Array): Uint8Array => {
   assertKeyLength(privateKey, 'PRIVATE_KEY');
-  if (!nodeCrypto) return x25519.getPublicKey(privateKey);
-  const spki = nodeCrypto.createPublicKey(privateKeyObject(nodeCrypto, privateKey))
-    .export({ format: 'der', type: 'spki' }) as Buffer;
-  return new Uint8Array(spki.buffer, spki.byteOffset + spki.byteLength - 32, 32);
+  return nodeCrypto ? rawPublicKey(nodeCrypto, privateKey) : x25519.getPublicKey(privateKey);
 };
 
 /** Fresh random X25519 private scalar (clamping happens inside the ladder). */
 export const x25519RandomSecretKey = (): Uint8Array => x25519.utils.randomSecretKey();
+
+/** RFC 7748 clamping, for scalars that are derived from a seed and compared or stored as bytes. */
+export const clampX25519Scalar = (raw: Uint8Array): Uint8Array => {
+  const scalar = new Uint8Array(raw);
+  scalar[0] = (scalar[0] ?? 0) & 248;
+  scalar[31] = ((scalar[31] ?? 0) & 127) | 64;
+  return scalar;
+};

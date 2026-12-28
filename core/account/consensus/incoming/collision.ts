@@ -1,53 +1,28 @@
-import type { AccountFrame, AccountInput, AccountReplica, AccountTx } from '../../../types/account';
+import type { AccountReplica, AccountTx } from '../../../types/account';
 import {
   isClockCreditRefusableAccountTx, isCreditRefusableAccountTx, isCrossJOpeningAccountTx,
 } from '../dispute/deadline-policy';
 import { HEAVY_LOGS } from '../../../support/debug-flags';
 import { createStructuredLogger, shortHash, shortId } from '../../../support/logger';
 import { isLeftEntity } from '../../utils';
-import { accountInputAck, accountInputProposal } from '../flush';
 import { prependUniqueMempoolTxs } from '../helpers';
 import { endedOpenings } from '../opening-refusal';
 import { isHeldTrustedForward, isTrustedPayerLeg } from '../held-forward';
-import type {
-  AccountCommittedFrame,
-  AccountEndedOpening,
-  AccountFailedDirectPayment,
-  AccountFailedHtlcLock,
-  AccountFailedLendingDisbursement,
-  AccountRefusedTransaction,
-  HandleAccountInputResult,
-} from '../types';
-import { accountInputApplied, rejectAccountInput } from '../result';
+import { noFailedIntents } from '../result';
+import type { AccountFailedIntents } from '../types';
 import { countOp } from '../../../support/performance/op-counters';
 import { computeFrameHash } from '../frame/hash';
+import type { AccountInputSession, IncomingAccountFrame } from './session';
 
 const collisionLog = createStructuredLogger('account.collision');
 
-/**
- * An ACK names a frame that we hold: the one in flight, the current one or one before it. Any other
- * is refused with the frame beside it, as Rust does, whatever that frame says.
- */
-export const refuseUnmatchedAck = (
-  account: AccountReplica,
-  input: AccountInput,
-  events: string[],
-): HandleAccountInputResult => rejectAccountInput(
-  'ACCOUNT_INPUT_ACK_UNMATCHED',
-  `Unmatched ACK: height=${accountInputAck(input)?.height ?? 'none'} pending=${account.pendingFrame?.height ?? 'none'}`,
-  events,
-);
-
+/** Which of two frames of one height stands, or undefined when the peer's frame meets none of ours. */
 export const resolveSameHeightIncomingFrame = (
-  account: AccountReplica,
-  receivedFrame: AccountFrame,
-  receivedFrameHash: string,
-  events: string[],
-  committedFrames: AccountCommittedFrame[],
-): HandleAccountInputResult | true | undefined => {
-  if (!account.pendingFrame || receivedFrame.height !== account.pendingFrame.height) {
-    return undefined;
-  }
+  { account, events }: AccountInputSession,
+  { frame }: IncomingAccountFrame,
+): 'ours' | 'theirs' | undefined => {
+  const { pendingFrame } = account;
+  if (!pendingFrame || frame.height !== pendingFrame.height) return undefined;
 
   /*
    * Each side may propose once at a height. If both race, valid LEFT wins.
@@ -71,38 +46,31 @@ export const resolveSameHeightIncomingFrame = (
     });
   }
   if (localIsLeft) {
-    events.push(`📤 LEFT-WINS: Ignored RIGHT's frame ${receivedFrame.height} ` + `(waiting for their ACK)`);
+    events.push(`📤 LEFT-WINS: Ignored RIGHT's frame ${frame.height} (waiting for their ACK)`);
     countOp('account.collision.leftWins');
     collisionLog.debug('frame.left_wins_ignored', {
       from: shortId(account.proofHeader.fromEntity),
       to: shortId(account.proofHeader.toEntity),
-      height: receivedFrame.height,
-      pendingHeight: account.pendingFrame.height,
+      height: frame.height,
     });
     if (account.mempool.length > 0) {
       events.push(`⚠️ LEFT has ${account.mempool.length} pending txs while waiting for RIGHT's ACK`);
     }
-    const pendingProposal = account.pendingAccountInput
-      ? accountInputProposal(account.pendingAccountInput)
-      : undefined;
-    if (!pendingProposal || computeFrameHash(account.pendingFrame) !== pendingProposal.frame.stateHash) {
-      throw new Error(`ACCOUNT_COLLISION_PENDING_RESPONSE_MISSING:${receivedFrame.height}`);
+    if (computeFrameHash(pendingFrame) !== account.pendingAccountInput?.proposal.frame.stateHash) {
+      throw new Error(`ACCOUNT_COLLISION_PENDING_RESPONSE_MISSING:${frame.height}`);
     }
     // The original proposal already left in its committed Runtime outbox.
     // A collision must not create a second automatic carry. RIGHT learns the
     // deterministic winner from that original delivery.
-    return accountInputApplied({
-      events,
-      ...(committedFrames.length > 0 && { committedFrames }),
-    });
+    return 'ours';
   }
-  if (account.lastRollbackFrameHash === receivedFrameHash) {
+  if (account.lastRollbackFrameHash === frame.stateHash) {
     collisionLog.debug('rollback.duplicate', {
-      frame: shortHash(receivedFrameHash),
+      frame: shortHash(frame.stateHash),
     });
     return undefined;
   }
-  return true;
+  return 'theirs';
 };
 
 /** Put the txs of our own unaccepted frame back at the head of the queue, in order. */
@@ -124,37 +92,26 @@ export const evictRefusedPendingFrame = (
   account: AccountReplica,
   events: string[],
   reason: string,
-): {
-  failedDirectPayments: AccountFailedDirectPayment[];
-  failedHtlcLocks: AccountFailedHtlcLock[];
-  failedLendingDisbursements: AccountFailedLendingDisbursement[];
-  refusedTransactions: AccountRefusedTransaction[];
-  endedOpenings: AccountEndedOpening[];
-} => {
-  const failedDirectPayments: AccountFailedDirectPayment[] = [];
-  const failedHtlcLocks: AccountFailedHtlcLock[] = [];
-  const failedLendingDisbursements: AccountFailedLendingDisbursement[] = [];
-  const refusedTransactions: AccountRefusedTransaction[] = [];
-  if (!account.pendingFrame) {
-    return { failedDirectPayments, failedHtlcLocks, failedLendingDisbursements, refusedTransactions, endedOpenings: [] };
-  }
+): AccountFailedIntents => {
+  const failed = noFailedIntents();
+  if (!account.pendingFrame) return failed;
   const { height, accountTxs } = account.pendingFrame;
   const restoredTxs: AccountTx[] = [];
   for (const tx of accountTxs) {
     if (isHeldTrustedForward(tx)) {
       restoredTxs.push(tx);
     } else if (tx.type === 'direct_payment') {
-      failedDirectPayments.push({ data: tx.data, reason: isTrustedPayerLeg(tx) ? 'TRUSTED_PAYMENT_HUB_REFUSED' : reason });
+      failed.failedDirectPayments.push({ data: tx.data, reason: isTrustedPayerLeg(tx) ? 'TRUSTED_PAYMENT_HUB_REFUSED' : reason });
     } else if (tx.type === 'htlc_lock') {
-      failedHtlcLocks.push({ hashlock: tx.data.hashlock, reason });
+      failed.failedHtlcLocks.push({ hashlock: tx.data.hashlock, reason });
     } else if (tx.type === 'lending_disburse') {
       // Peer refused this draw (e.g. expired authorization or clock skew) after retry.
       // Evict it so the bilateral lane never loops, and surface the draw for Entity cleanup.
-      failedLendingDisbursements.push(tx.data);
+      failed.failedLendingDisbursements.push(tx.data);
     } else if (isCrossJOpeningAccountTx(tx)) {
       continue;
     } else if (isCreditRefusableAccountTx(tx) || isClockCreditRefusableAccountTx(tx)) {
-      refusedTransactions.push({ tx, reason });
+      failed.refusedTransactions.push({ tx, reason });
     } else {
       restoredTxs.push(tx);
     }
@@ -170,20 +127,13 @@ export const evictRefusedPendingFrame = (
   delete account.pendingAccountInput;
   delete account.lastRollbackFrameHash;
   account.rollbackCount += 1;
-  return {
-    failedDirectPayments,
-    failedHtlcLocks,
-    failedLendingDisbursements,
-    refusedTransactions,
-    endedOpenings: endedOpenings(accountTxs, 'refused'),
-  };
+  failed.endedOpenings.push(...endedOpenings(accountTxs, 'refused'));
+  return failed;
 };
 
 export const applySameHeightIncomingFrameRollback = (
-  account: AccountReplica,
-  receivedFrame: AccountFrame,
-  receivedFrameHash: string,
-  events: string[],
+  { account, events }: AccountInputSession,
+  { frame }: IncomingAccountFrame,
 ): void => {
   /*
    * RIGHT yields to LEFT. The original proposal never became bilateral,
@@ -194,12 +144,12 @@ export const applySameHeightIncomingFrameRollback = (
    * Never invoke this because time elapsed: a sent Hanko does not expire.
    */
   rollbackPendingFrame(account, events);
-  account.lastRollbackFrameHash = receivedFrameHash;
+  account.lastRollbackFrameHash = frame.stateHash;
   if (account.rollbackCount > 1) {
     collisionLog.warn('rollback.retry', {
       count: account.rollbackCount,
-      frame: shortHash(receivedFrameHash),
+      frame: shortHash(frame.stateHash),
     });
   }
-  events.push(`📥 Accepted LEFT's frame ${receivedFrame.height} ` + `(we are RIGHT, deterministic tiebreaker)`);
+  events.push(`📥 Accepted LEFT's frame ${frame.height} (we are RIGHT, deterministic tiebreaker)`);
 };

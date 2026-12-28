@@ -8,133 +8,92 @@ export type AccountInputEnvelopeError = Readonly<{
   reason: string;
 }>;
 
+type AccountContext = Pick<AccountState, 'leftEntity' | 'rightEntity' | 'domain' | 'disputeConfig'>;
+
+const externalFinality = (
+  { leftEntity, rightEntity, domain, disputeConfig }: AccountContext,
+  owningEntityId: string,
+  finality: AccountFinality['finality'],
+): AccountFinality => {
+  if (owningEntityId !== leftEntity && owningEntityId !== rightEntity) {
+    throw new Error(`ACCOUNT_FINALITY_INPUT_OWNER_MISMATCH:${owningEntityId}`);
+  }
+  return {
+    kind: 'external_finality',
+    fromEntityId: owningEntityId,
+    toEntityId: owningEntityId === leftEntity ? rightEntity : leftEntity,
+    domain: { ...domain },
+    disputeConfig: canonicalAccountDisputeConfig(disputeConfig),
+    finality,
+  };
+};
+
 export const createAccountDisputeFinalityInput = (
-  account: Pick<AccountState, 'leftEntity' | 'rightEntity' | 'domain' | 'disputeConfig'>,
+  account: AccountContext,
   owningEntityId: string,
   finalizedJNonce: number,
   finalizedTokenIds: number[],
-): AccountFinality => {
-  if (
-    owningEntityId !== account.leftEntity &&
-    owningEntityId !== account.rightEntity
-  ) {
-    throw new Error(`ACCOUNT_FINALITY_INPUT_OWNER_MISMATCH:${owningEntityId}`);
-  }
-  return {
-    kind: 'external_finality',
-    fromEntityId: owningEntityId,
-    toEntityId:
-      owningEntityId === account.leftEntity
-        ? account.rightEntity
-        : account.leftEntity,
-    domain: { ...account.domain },
-    disputeConfig: canonicalAccountDisputeConfig(account.disputeConfig),
-    finality: {
-      kind: 'dispute_finalized',
-      finalizedJNonce,
-      finalizedTokenIds: [...finalizedTokenIds],
-    },
-  };
-};
+): AccountFinality => externalFinality(account, owningEntityId, {
+  kind: 'dispute_finalized',
+  finalizedJNonce,
+  finalizedTokenIds: [...finalizedTokenIds],
+});
 
 export const createAccountDisputeStartedInput = (
-  account: Pick<AccountState, 'leftEntity' | 'rightEntity' | 'domain' | 'disputeConfig'>,
+  account: AccountContext,
   owningEntityId: string,
-  finality: Extract<
-    AccountFinality['finality'],
-    { kind: 'dispute_started' }
-  >,
-): AccountFinality => {
-  if (
-    owningEntityId !== account.leftEntity &&
-    owningEntityId !== account.rightEntity
-  ) {
-    throw new Error(`ACCOUNT_FINALITY_INPUT_OWNER_MISMATCH:${owningEntityId}`);
-  }
-  return {
-    kind: 'external_finality',
-    fromEntityId: owningEntityId,
-    toEntityId:
-      owningEntityId === account.leftEntity
-        ? account.rightEntity
-        : account.leftEntity,
-    domain: { ...account.domain },
-    disputeConfig: canonicalAccountDisputeConfig(account.disputeConfig),
-    finality: { ...finality },
-  };
-};
+  finality: Extract<AccountFinality['finality'], { kind: 'dispute_started' }>,
+): AccountFinality => externalFinality(account, owningEntityId, { ...finality });
+
+const sameText = (left: string, right: string): boolean => left.toLowerCase() === right.toLowerCase();
 
 /** Validate the common envelope before any Account variant can mutate state. */
 export const getAccountInputEnvelopeError = (
-  account: Pick<AccountState, 'leftEntity' | 'rightEntity' | 'domain' | 'watchSeed' | 'disputeConfig'>,
+  account: AccountContext & Pick<AccountState, 'watchSeed'>,
   input: AccountInput,
 ): AccountInputEnvelopeError | undefined => {
-  if (
-    !input.domain ||
-    !Number.isSafeInteger(input.domain.chainId) ||
-    typeof input.domain.depositoryAddress !== 'string'
-  ) {
-    return {
-      code: 'ACCOUNT_INPUT_DOMAIN_INVALID',
-      reason: `ACCOUNT_INPUT_DOMAIN_INVALID:${input.fromEntityId}`,
-    };
+  const { domain, watchSeed, fromEntityId, toEntityId } = input;
+  const refuse = (
+    code: AccountInputRejectionCode,
+    detail = fromEntityId,
+    text: string = code,
+  ): AccountInputEnvelopeError => ({ code, reason: `${text}:${detail}` });
+
+  if (!domain || !Number.isSafeInteger(domain.chainId) || typeof domain.depositoryAddress !== 'string') {
+    return refuse('ACCOUNT_INPUT_DOMAIN_INVALID');
   }
-  let inputDisputeConfig: AccountState['disputeConfig'];
+  let inputClock: AccountState['disputeConfig'];
   try {
-    inputDisputeConfig = canonicalAccountDisputeConfig(input.disputeConfig);
+    inputClock = canonicalAccountDisputeConfig(input.disputeConfig);
   } catch {
-    return {
-      code: 'ACCOUNT_INPUT_DISPUTE_CONFIG_INVALID',
-      reason: `ACCOUNT_INPUT_DISPUTE_CONFIG_INVALID:${input.fromEntityId}`,
-    };
+    return refuse('ACCOUNT_INPUT_DISPUTE_CONFIG_INVALID');
   }
-  const accountDisputeConfig = canonicalAccountDisputeConfig(account.disputeConfig);
+  const accountClock = canonicalAccountDisputeConfig(account.disputeConfig);
   if (
-    inputDisputeConfig.leftResponseSeconds !== accountDisputeConfig.leftResponseSeconds ||
-    inputDisputeConfig.rightResponseSeconds !== accountDisputeConfig.rightResponseSeconds
+    inputClock.leftResponseSeconds !== accountClock.leftResponseSeconds ||
+    inputClock.rightResponseSeconds !== accountClock.rightResponseSeconds
   ) {
-    return {
-      code: 'ACCOUNT_INPUT_DISPUTE_CONFIG_MISMATCH',
-      reason: `ACCOUNT_INPUT_DISPUTE_CONFIG_MISMATCH:${input.fromEntityId}`,
-    };
+    return refuse('ACCOUNT_INPUT_DISPUTE_CONFIG_MISMATCH');
   }
-  const left = account.leftEntity.toLowerCase();
-  const right = account.rightEntity.toLowerCase();
-  const from = input.fromEntityId.toLowerCase();
-  const to = input.toEntityId.toLowerCase();
-  if (
-    from === to ||
-    !((from === left && to === right) || (from === right && to === left))
-  ) {
-    return {
-      code: 'ACCOUNT_INPUT_PARTY_MISMATCH',
-      reason: `ACCOUNT_INPUT_PARTY_MISMATCH:${input.fromEntityId}:${input.toEntityId}`,
-    };
+  const { leftEntity, rightEntity } = account;
+  const betweenParties =
+    (sameText(fromEntityId, leftEntity) && sameText(toEntityId, rightEntity)) ||
+    (sameText(fromEntityId, rightEntity) && sameText(toEntityId, leftEntity));
+  if (sameText(fromEntityId, toEntityId) || !betweenParties) {
+    return refuse('ACCOUNT_INPUT_PARTY_MISMATCH', `${fromEntityId}:${toEntityId}`);
   }
   if (
-    input.domain.chainId !== account.domain.chainId ||
-    input.domain.depositoryAddress.toLowerCase() !==
-      account.domain.depositoryAddress.toLowerCase()
+    domain.chainId !== account.domain.chainId ||
+    !sameText(domain.depositoryAddress, account.domain.depositoryAddress)
   ) {
-    return {
-      code: 'ACCOUNT_INPUT_DOMAIN_MISMATCH',
-      reason: `ACCOUNT_INPUT_DOMAIN_MISMATCH:${input.fromEntityId}`,
-    };
+    return refuse('ACCOUNT_INPUT_DOMAIN_MISMATCH');
   }
-  if (input.watchSeed !== undefined && !isAccountWatchSeed(input.watchSeed)) {
-    return {
-      code: 'ACCOUNT_INPUT_WATCH_SEED_INVALID',
-      reason: `ACCOUNT_INPUT:ACCOUNT_WATCH_SEED_INVALID:${input.fromEntityId}`,
-    };
+  if (watchSeed === undefined) return undefined;
+  if (!isAccountWatchSeed(watchSeed)) {
+    return refuse('ACCOUNT_INPUT_WATCH_SEED_INVALID', fromEntityId, 'ACCOUNT_INPUT:ACCOUNT_WATCH_SEED_INVALID');
   }
-  if (
-    input.watchSeed !== undefined &&
-    input.watchSeed.toLowerCase() !== account.watchSeed.toLowerCase()
-  ) {
-    return {
-      code: 'ACCOUNT_INPUT_WATCH_SEED_MISMATCH',
-      reason: `ACCOUNT_WATCH_SEED_MISMATCH:${input.fromEntityId}`,
-    };
+  if (!sameText(watchSeed, account.watchSeed)) {
+    return refuse('ACCOUNT_INPUT_WATCH_SEED_MISMATCH', fromEntityId, 'ACCOUNT_WATCH_SEED_MISMATCH');
   }
   return undefined;
 };

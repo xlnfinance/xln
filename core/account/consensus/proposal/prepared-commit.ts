@@ -6,8 +6,7 @@ import type { AccountFailedHtlcLock } from '../types';
 
 /**
  * The transition a proposer validated while building its frame is the exact
- * transition its ACK later commits: `isValidation` changes nothing in the
- * Account transition and the live state cannot move while the frame is
+ * transition its ACK later commits: the live state cannot move while the frame is
  * pending. Re-executing every tx at ACK time doubled the proposer-side
  * Account work. Only the bilateral AccountState transition is kept here,
  * keyed by the frame it certifies, and published at ACK when the live

@@ -98,7 +98,7 @@ test('settle_execute skips a counterparty Hanko that no longer verifies, never a
       ...account.state,
       settlementWorkspace: { ...workspace, rightHanko: workspace.postSettlementDisputeProof!.rightHanko! },
     };
-    const skipped = await handleSettleExecute(retired, tx, left.env);
+    const skipped = await handleSettleExecute(createEntityFrameCandidateState(retired), tx, left.env);
     expect(skipped.settlementQueued).toBe(false);
     expect(skipped.newState.jBatchState?.batch.settlements ?? []).toHaveLength(0);
     expect(skipped.accountTxs).toHaveLength(0);
@@ -131,7 +131,7 @@ test('settle_execute stops the Runtime over damaged signed evidence', async () =
       const damaged = createEntityFrameCandidateState(committed);
       const account = getEntityAccountForWrite(damaged.accounts, right.entityId)!;
       account.state = { ...account.state, settlementWorkspace: { ...signed, ...damage } as typeof signed };
-      await expect(handleSettleExecute(damaged, tx, left.env)).rejects.toMatchObject({
+      await expect((async () => handleSettleExecute(createEntityFrameCandidateState(damaged), tx, left.env))()).rejects.toMatchObject({
         disposition: 'halt_runtime', code: 'SETTLEMENT_WORKSPACE_CORRUPTION',
       });
     }

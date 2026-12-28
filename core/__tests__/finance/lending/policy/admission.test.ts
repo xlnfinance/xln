@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../../../entity/state-clone';
 import { expect, test } from 'bun:test';
 import { handleLendingPolicy } from '../../../../entity/tx/handlers/payments/lending-policy';
 import { lendingRequestKey, putLendingRequest } from '../../../../books/lend/requests';
@@ -72,10 +73,10 @@ for (const { tx, rejection } of cases)
     const state = makeState(BANK, addr('33'), jurisdiction, BORROWER);
     state.profile = { ...state.profile, isHub: true };
     const before = safeStringify(state);
-    expect(() => handleLendingPolicy(state, tx, true)).toThrow(rejection);
+    expect(() => handleLendingPolicy(state, tx)).toThrow(rejection);
     expect(safeStringify(state)).toBe(before);
     try {
-      handleLendingPolicy(state, tx, true);
+      handleLendingPolicy(state, tx);
       throw new Error('MALFORMED_POLICY_ACCEPTED');
     } catch (error) {
       expect(error).toMatchObject({ disposition: 'reject', rejection });
@@ -87,11 +88,7 @@ test('lendingApprove enforces expectedJNonce when provided across finality bumps
   state.profile = { ...state.profile, isHub: true };
   const account = state.accounts.get(BORROWER)!;
 
-  const ok = handleLendingPolicy(
-    state,
-    { type: 'lendingApprove', data: { ...facility, expectedJNonce: account.state.jNonce } },
-    true,
-  );
+  const ok = handleLendingPolicy(state, { type: 'lendingApprove', data: { ...facility, expectedJNonce: account.state.jNonce } });
   expect(ok.newState.lending?.facilities?.size).toBe(1);
 
   state.accounts.set(BORROWER, {
@@ -100,7 +97,7 @@ test('lendingApprove enforces expectedJNonce when provided across finality bumps
   });
   const beforeMismatch = safeStringify(state);
   expect(() =>
-    handleLendingPolicy(state, { type: 'lendingApprove', data: { ...facility, expectedJNonce: 0 } }, true),
+    handleLendingPolicy(state, { type: 'lendingApprove', data: { ...facility, expectedJNonce: 0 } }),
   ).toThrow('LENDING_FACILITY_EPOCH_MISMATCH');
   expect(safeStringify(state)).toBe(beforeMismatch);
 });
@@ -114,8 +111,7 @@ test('a person at the bank refuses an open request with a reason the borrower re
   };
   state.lending = { savings: new Map(), loans: new Map() };
   putLendingRequest(state.lending, waiting);
-  const refuse = (data: Partial<Extract<EntityTx, { type: 'lendingRefuse' }>['data']> = {}) => handleLendingPolicy(
-    state, { type: 'lendingRefuse', data: { borrowerEntityId: BORROWER, requestId, reason: 'Too much for now', ...data } });
+  const refuse = (data: Partial<Extract<EntityTx, { type: 'lendingRefuse' }>['data']> = {}) => handleLendingPolicy(createEntityFrameCandidateState(state), { type: 'lendingRefuse', data: { borrowerEntityId: BORROWER, requestId, reason: 'Too much for now', ...data } });
   expect(() => refuse()).toThrow('LENDING_POLICY_BANK_REQUIRED');
   state.profile = { ...state.profile, isHub: true };
   const before = safeStringify(state);
@@ -130,12 +126,12 @@ test('a person at the bank refuses an open request with a reason the borrower re
   const answer = { ...waiting, status: 'refused' as const, reason: 'Too much for now' };
   expect(summarizeLendingState(refused, { userEntityId: BORROWER, tokenId: 1 }).requests).toEqual([answer]);
   expect(summarizeLendingState(refused, { userEntityId: BANK, tokenId: 1 })).not.toHaveProperty('requests');
-  expect(() => handleLendingPolicy(refused, {
+  expect(() => handleLendingPolicy(createEntityFrameCandidateState(refused), {
     type: 'lendingRefuse', data: { borrowerEntityId: BORROWER, requestId, reason: 'Again' },
   })).toThrow(`LENDING_REQUEST_NOT_OPEN:${requestId}`);
 
   for (const [maxPrincipal, status] of [[2_499n, 'open'], [2_500n, 'approved']] as const) {
-    const granted = handleLendingPolicy(state, { type: 'lendingApprove', data: { ...facility, maxPrincipal } }).newState;
+    const granted = handleLendingPolicy(createEntityFrameCandidateState(state), { type: 'lendingApprove', data: { ...facility, maxPrincipal } }).newState;
     expect([...granted.lending!.requests!.values()]).toEqual([{ ...waiting, status }]);
   }
   // All unpaid loans of a term share its cap, so a grant that leaves too little beside the running one answers nothing.
@@ -149,11 +145,11 @@ test('a person at the bank refuses an open request with a reason the borrower re
     ['running', loan], ['paid', { ...loan, loanId: 'paid', status: 'repaid' as const }],
   ]) } };
   for (const [maxPrincipal, status] of [[3_299n, 'open'], [3_300n, 'approved']] as const) {
-    const granted = handleLendingPolicy(busy, { type: 'lendingApprove', data: { ...facility, maxPrincipal } }).newState;
+    const granted = handleLendingPolicy(createEntityFrameCandidateState(busy), { type: 'lendingApprove', data: { ...facility, maxPrincipal } }).newState;
     expect([...granted.lending!.requests!.values()]).toEqual([{ ...waiting, status }]);
   }
   // A grant after the refusal answers too: the newest word of the bank stands.
-  const later = handleLendingPolicy(refused, { type: 'lendingApprove', data: { ...facility, maxPrincipal: 2_500n } }).newState;
+  const later = handleLendingPolicy(createEntityFrameCandidateState(refused), { type: 'lendingApprove', data: { ...facility, maxPrincipal: 2_500n } }).newState;
   expect([...later.lending!.requests!.values()]).toEqual([{ ...waiting, status: 'approved' }]);
 
   // Storage refuses a row under the key of another borrower.

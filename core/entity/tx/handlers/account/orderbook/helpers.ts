@@ -1,13 +1,15 @@
 import { normalizeEntityRef } from '../../../../../support/boundary-guards';
 import { deriveSameOrderbookPriceBandBounds, resolveOrderbookPriceReference } from '../../../../../books/swap/price-band';
-import { haltRuntimeFailure } from '../../../../../protocol/errors/failure-taxonomy';
+import { halt } from '../../../processing/failures';
 
 import { LIMITS, SWAP_CONSTANTS } from '../../../../../config/constants';
 import {
   baseAmountFromLotsForDecimals,
   canonicalPair,
   createBook,
+  crossJurisdictionExecutableQtyLotsForDimensions,
   deriveSide,
+  forkBookState,
   getBookOrder,
   getSwapExactQuoteLotMultipleAtPriceForDimensions,
   getSwapLotScaleForDecimals,
@@ -17,6 +19,7 @@ import {
   quoteAmountFromWeightedLotsForDecimals,
   type BookEvent,
   type BookState,
+  type OrderbookExtState,
 } from '../../../../../books/swap';
 import {
   getSwapPairPolicyForDimensions,
@@ -52,35 +55,15 @@ export type OrderbookProcessOptions = {
   stagedAccountTxs?: (accountId: string) => readonly AccountTx[];
 };
 
-type NamespacedOrderRef = {
-  accountId: string;
-  offerId: string;
-};
-
-type SameTradeFillAggregate = {
+type TradeFill = {
   filledLots: bigint;
   originalLots: bigint;
   weightedCost: bigint;
 };
 
-type CrossTradeFillAggregate = {
-  filledLots: bigint;
-  weightedCost: bigint;
-};
-
-type SameFillResolvePlan = {
-  accountId: string;
-  offerId: string;
-  fillPct: string;
-  cancelRemainder: boolean;
-  resolveEnqueueData: SwapResolveEnqueueData;
-};
-
 type SameFillResolveInput = {
-  accountId: string;
-  offerId: string;
   namespacedOrderId: string;
-  fill: SameTradeFillAggregate;
+  fill: TradeFill;
   currentNamespacedOrderId: string;
   offer: NormalizedOrderbookOffer;
   book: BookState;
@@ -89,15 +72,24 @@ type SameFillResolveInput = {
   takerFeeBps: number;
 };
 
-type SameOrderbookMaterialization = {
-  pairId: string;
-  base: number;
-  quote: number;
+/** The book as this pass has changed it, else a fork of the committed one. */
+export const workingBook = (
+  changed: ReadonlyMap<string, BookState>,
+  { books }: Pick<OrderbookExtState, 'books'>,
+  bookKey: string,
+): BookState | undefined => {
+  const working = changed.get(bookKey);
+  if (working) return working;
+  const committed = books.get(bookKey);
+  return committed && forkBookState(committed);
+};
+
+/** What the book needs of an offer that passed the entry gates. */
+export type SameOrderTerms = {
+  bookKey: string;
   baseTokenDecimals: number;
   quoteTokenDecimals: number;
   side: 0 | 1;
-  baseAmount: bigint;
-  quoteAmount: bigint;
   priceTicks: bigint;
   qtyLots: bigint;
   makerId: string;
@@ -108,7 +100,7 @@ type SameOrderbookMaterialization = {
 };
 
 type SameOrderbookMaterializationResult =
-  { kind: 'ok'; order: SameOrderbookMaterialization } | { kind: 'reject'; reason: string; message: string };
+  { kind: 'ok'; order: SameOrderTerms } | { kind: 'reject'; reason: string; message: string };
 
 type SameOrderbookPriceBandDecision = {
   rejectReason?: string;
@@ -132,29 +124,16 @@ export const splitWorkingOrderbookOffers = (
 
   for (const offer of offers) {
     if (!isWorkingOrderbookOffer(offer)) {
-      throw haltRuntimeFailure(
-        'ORDERBOOK_UNADMITTED_OFFER',
-        `ORDERBOOK_UNADMITTED_OFFER: offer=${offerIdForDiagnostic(offer)}`,
-      );
+      throw halt('ORDERBOOK_UNADMITTED_OFFER', ` offer=${offerIdForDiagnostic(offer)}`);
     }
-    if (offer.orderbookKind === 'same-jurisdiction') {
-      sameAccountSwapOffers.push(offer);
-      continue;
-    }
-    if (offer.orderbookKind === 'cross-jurisdiction') {
-      crossJurisdictionSwapOffers.push(offer);
-      continue;
-    }
-    throw haltRuntimeFailure(
-      'ORDERBOOK_UNADMITTED_OFFER',
-      `ORDERBOOK_UNADMITTED_OFFER: offer=${offerIdForDiagnostic(offer)}`,
-    );
+    if (offer.orderbookKind === 'same-jurisdiction') sameAccountSwapOffers.push(offer);
+    else crossJurisdictionSwapOffers.push(offer);
   }
 
   return { sameAccountSwapOffers, crossJurisdictionSwapOffers };
 };
 
-export const parseNamespacedOrderId = (namespacedOrderId: string, errorCode: string): NamespacedOrderRef => {
+export const parseNamespacedOrderId = (namespacedOrderId: string, errorCode: string): { accountId: string; offerId: string } => {
   const lastColon = namespacedOrderId.lastIndexOf(':');
   if (lastColon <= 0 || lastColon === namespacedOrderId.length - 1) {
     throw new Error(`${errorCode}: order=${namespacedOrderId}`);
@@ -172,24 +151,12 @@ export const createEmptyPairBook = (bucketWidthTicks: number): BookState =>
     stpPolicy: 1,
   });
 
-const deriveSameOrderbookAmounts = (
-  offer: SameJurisdictionWorkingOrderbookOffer,
-  base: number,
-  quote: number,
-): { baseAmount: bigint; quoteAmount: bigint } | SameOrderbookMaterializationResult => {
-  if (offer.giveTokenId === base && offer.wantTokenId === quote) {
-    return { baseAmount: offer.giveAmount, quoteAmount: offer.wantAmount };
-  }
-  if (offer.giveTokenId === quote && offer.wantTokenId === base) {
-    return { baseAmount: offer.wantAmount, quoteAmount: offer.giveAmount };
-  }
-  return {
-    kind: 'reject',
-    reason: 'invalid-direction',
-    message:
-      `ORDERBOOK_REJECT: invalid token direction offer=${offer.offerId} give=${offer.giveTokenId} ` +
-      `want=${offer.wantTokenId} base=${base} quote=${quote}`,
-  };
+/** The size of the book row that stands for the open remainder of a cross-chain order. */
+export const crossMarketOfferLots = ({ side, offer, baseAmount, quoteAmount, priceTicks }: CrossMarketOffer): bigint => {
+  const { baseTokenDecimals, quoteTokenDecimals } = getSwapPairDimensions(side, offer);
+  return crossJurisdictionExecutableQtyLotsForDimensions(
+    baseTokenDecimals, quoteTokenDecimals, baseAmount, quoteAmount, priceTicks,
+  );
 };
 
 export const deriveSameOrderbookMaterialization = (
@@ -199,10 +166,12 @@ export const deriveSameOrderbookMaterialization = (
 ): SameOrderbookMaterializationResult => {
   const { pairId, base, quote } = canonicalPair(offer.giveTokenId, offer.wantTokenId);
   const side = deriveSide(offer.giveTokenId, offer.wantTokenId);
-  const amounts = deriveSameOrderbookAmounts(offer, base, quote);
-  if ('kind' in amounts) return amounts;
-  const { baseAmount, quoteAmount } = amounts;
+  const [baseAmount, quoteAmount] = side === 1
+    ? [offer.giveAmount, offer.wantAmount]
+    : [offer.wantAmount, offer.giveAmount];
   const { baseTokenDecimals, quoteTokenDecimals } = getSwapPairDimensions(side, offer);
+  const reject = (reason: string, message: string): SameOrderbookMaterializationResult =>
+    ({ kind: 'reject', reason, message: `ORDERBOOK_REJECT: ${message}` });
   const pairPolicy = getSwapPairPolicyForDimensions(base, quote, baseTokenDecimals, quoteTokenDecimals);
   // INVARIANT: the built-in policy mid bounds prices only when both legs are
   // anchored. Matching ids and decimals alone would hold an unrelated pair,
@@ -212,32 +181,24 @@ export const deriveSameOrderbookMaterialization = (
   const bucketWidthTicks = Math.max(1, pairPolicy.bookBucketWidthTicks);
   const lotScale = getSwapLotScaleForDecimals(baseTokenDecimals);
   if (baseAmount <= 0n || quoteAmount <= 0n) {
-    return {
-      kind: 'reject',
-      reason: 'zero-amount',
-      message: `ORDERBOOK_REJECT: zero amount offer=${offer.offerId} base=${baseAmount} quote=${quoteAmount}`,
-    };
+    return reject('zero-amount', `zero amount offer=${offer.offerId} base=${baseAmount} quote=${quoteAmount}`);
   }
 
   const effectiveMinTradeSize = minTradeSize >= 10n ** 15n && quoteTokenDecimals < 18
     ? minTradeSize / 10n ** BigInt(18 - quoteTokenDecimals)
     : minTradeSize;
   if (effectiveMinTradeSize > 0n && quoteAmount < effectiveMinTradeSize) {
-    return {
-      kind: 'reject',
-      reason: `below-minTradeSize:${quoteAmount.toString()}`,
-      message:
-        `ORDERBOOK_REJECT: below minTradeSize=${effectiveMinTradeSize.toString()} ` +
-        `quote=${quoteAmount.toString()} offer=${offer.offerId}`,
-    };
+    return reject(
+      `below-minTradeSize:${quoteAmount}`,
+      `below minTradeSize=${effectiveMinTradeSize} quote=${quoteAmount} offer=${offer.offerId}`,
+    );
   }
 
   if (baseAmount % lotScale !== 0n) {
-    return {
-      kind: 'reject',
-      reason: `lot-misaligned:${baseAmount.toString()}`,
-      message: `ORDERBOOK_REJECT: base amount not aligned to lot scale offer=${offer.offerId} amount=${baseAmount}`,
-    };
+    return reject(
+      `lot-misaligned:${baseAmount}`,
+      `base amount not aligned to lot scale offer=${offer.offerId} amount=${baseAmount}`,
+    );
   }
 
   const priceTicks = offer.priceTicks;
@@ -248,31 +209,25 @@ export const deriveSameOrderbookMaterialization = (
     priceTicks,
   );
   if (qtyLots % exactQuoteLots !== 0n) {
-    return {
-      kind: 'reject',
-      reason: `quote-lot-misaligned:${qtyLots.toString()}:${exactQuoteLots.toString()}`,
-      message: `ORDERBOOK_REJECT: quote amount is not integral offer=${offer.offerId} qty=${qtyLots} multiple=${exactQuoteLots}`,
-    };
+    return reject(
+      `quote-lot-misaligned:${qtyLots}:${exactQuoteLots}`,
+      `quote amount is not integral offer=${offer.offerId} qty=${qtyLots} multiple=${exactQuoteLots}`,
+    );
   }
   if (qtyLots === 0n || qtyLots > MAX_ORDERBOOK_QTY_LOTS || priceTicks <= 0n) {
-    return {
-      kind: 'reject',
-      reason: `invalid-order:${qtyLots.toString()}:${priceTicks.toString()}`,
-      message: `ORDERBOOK_REJECT: invalid order offer=${offer.offerId} qty=${qtyLots} price=${priceTicks}`,
-    };
+    return reject(
+      `invalid-order:${qtyLots}:${priceTicks}`,
+      `invalid order offer=${offer.offerId} qty=${qtyLots} price=${priceTicks}`,
+    );
   }
 
   return {
     kind: 'ok',
     order: {
-      pairId,
-      base,
-      quote,
+      bookKey: pairId,
       baseTokenDecimals,
       quoteTokenDecimals,
       side,
-      baseAmount,
-      quoteAmount,
       priceTicks,
       qtyLots,
       makerId: offer.makerIsLeft ? offer.fromEntity : offer.toEntity,
@@ -306,10 +261,10 @@ export const evaluateSameOrderbookPriceBand = (input: {
     const { minAllowed, maxAllowed } = deriveSameOrderbookPriceBandBounds(anchor);
     if (input.priceTicks < minAllowed || input.priceTicks > maxAllowed) {
       return {
-        rejectReason: `outside-anchor-band:${input.priceTicks.toString()}`,
+        rejectReason: `outside-anchor-band:${input.priceTicks}`,
         rejectMessage:
-          `ORDERBOOK_REJECT: price ${input.priceTicks.toString()} is outside +/-${rejectBps / 100}% band ` +
-          `around ${label} ${anchor.toString()} (bestBid=${String(input.bestBid)} bestAsk=${String(input.bestAsk)})`,
+          `ORDERBOOK_REJECT: price ${input.priceTicks} is outside +/-${rejectBps / 100}% band ` +
+          `around ${label} ${anchor} (bestBid=${String(input.bestBid)} bestAsk=${String(input.bestAsk)})`,
       };
     }
   }
@@ -319,8 +274,8 @@ export const evaluateSameOrderbookPriceBand = (input: {
     if (input.priceTicks > warnAbove) {
       return {
         warnMessage:
-          `ORDERBOOK_WARN: BUY price ${input.priceTicks.toString()} is ${warnBps / 100}%+ ` +
-          `above best ask ${input.bestAsk.toString()} - allowing match/rest`,
+          `ORDERBOOK_WARN: BUY price ${input.priceTicks} is ${warnBps / 100}%+ ` +
+          `above best ask ${input.bestAsk} - allowing match/rest`,
       };
     }
   }
@@ -330,8 +285,8 @@ export const evaluateSameOrderbookPriceBand = (input: {
     if (input.priceTicks < warnBelow) {
       return {
         warnMessage:
-          `ORDERBOOK_WARN: SELL price ${input.priceTicks.toString()} is ${warnBps / 100}%+ ` +
-          `below best bid ${input.bestBid.toString()} - allowing match/rest`,
+          `ORDERBOOK_WARN: SELL price ${input.priceTicks} is ${warnBps / 100}%+ ` +
+          `below best bid ${input.bestBid} - allowing match/rest`,
       };
     }
   }
@@ -358,10 +313,7 @@ export const resolvePairBandReference = (
   bestBid: bigint | null,
   bestAsk: bigint | null,
 ): { anchor: bigint | null; label: string } => {
-  if (bestBid !== null && bestAsk !== null) {
-    return resolveOrderbookPriceReference(bestBid, bestAsk);
-  }
-  if (hasExplicitPairPolicy) {
+  if ((bestBid === null || bestAsk === null) && hasExplicitPairPolicy) {
     return { anchor: pairPolicy.mmMidPriceTicks, label: 'policyMid' };
   }
   return resolveOrderbookPriceReference(bestBid, bestAsk);
@@ -378,57 +330,27 @@ export const rejectEventsForOrder = (
 export const collectTradeEvents = (events: readonly BookEvent[]): Extract<BookEvent, { type: 'TRADE' }>[] =>
   events.filter((event): event is Extract<BookEvent, { type: 'TRADE' }> => event.type === 'TRADE');
 
-export const aggregateCrossTradeFills = (
+/** What every order traded, in the order of its first trade. */
+export const aggregateTradeFills = (
   events: readonly Extract<BookEvent, { type: 'TRADE' }>[],
-): Map<string, CrossTradeFillAggregate> => {
-  const fillsPerOrder = new Map<string, CrossTradeFillAggregate>();
+): Map<string, TradeFill> => {
+  const fills = new Map<string, TradeFill>();
   for (const event of events) {
-    const tradeCost = event.price * event.qty;
-    for (const orderId of [event.makerOrderId, event.takerOrderId]) {
-      const entry = fillsPerOrder.get(orderId);
-      if (entry) {
-        entry.filledLots += event.qty;
-        entry.weightedCost += tradeCost;
+    const weightedCost = event.price * event.qty;
+    for (const [orderId, originalLots] of [
+      [event.makerOrderId, event.makerQtyBefore],
+      [event.takerOrderId, event.takerQtyTotal],
+    ] as const) {
+      const fill = fills.get(orderId);
+      if (fill) {
+        fill.filledLots += event.qty;
+        fill.weightedCost += weightedCost;
       } else {
-        fillsPerOrder.set(orderId, { filledLots: event.qty, weightedCost: tradeCost });
+        fills.set(orderId, { filledLots: event.qty, originalLots, weightedCost });
       }
     }
   }
-  return fillsPerOrder;
-};
-
-export const aggregateSameTradeFills = (
-  events: readonly Extract<BookEvent, { type: 'TRADE' }>[],
-): Map<string, SameTradeFillAggregate> => {
-  const fillsPerOrder = new Map<string, SameTradeFillAggregate>();
-  for (const event of events) {
-    const tradeCost = event.price * event.qty;
-
-    const makerEntry = fillsPerOrder.get(event.makerOrderId);
-    if (!makerEntry) {
-      fillsPerOrder.set(event.makerOrderId, {
-        filledLots: event.qty,
-        originalLots: event.makerQtyBefore,
-        weightedCost: tradeCost,
-      });
-    } else {
-      makerEntry.filledLots += event.qty;
-      makerEntry.weightedCost += tradeCost;
-    }
-
-    const takerEntry = fillsPerOrder.get(event.takerOrderId);
-    if (!takerEntry) {
-      fillsPerOrder.set(event.takerOrderId, {
-        filledLots: event.qty,
-        originalLots: event.takerQtyTotal,
-        weightedCost: tradeCost,
-      });
-    } else {
-      takerEntry.filledLots += event.qty;
-      takerEntry.weightedCost += tradeCost;
-    }
-  }
-  return fillsPerOrder;
+  return fills;
 };
 
 export const extractOfferIdForLog = (namespacedId: string): string => {
@@ -448,30 +370,22 @@ const assertFillMatchesOffer = (input: SameFillResolveInput, limitPriceTicks: bi
     offer.giveAmount !== (givesBase ? base : quote) ||
     offer.wantAmount !== (givesBase ? quote : base)
   ) {
-    throw haltRuntimeFailure(
+    throw halt(
       'ORDERBOOK_FILL_TERMS_MISMATCH',
-      `ORDERBOOK_FILL_TERMS_MISMATCH: order=${input.namespacedOrderId} pair=${input.bookKey} ` +
-        `price=${limitPriceTicks}/${offer.priceTicks} base=${base} quote=${quote} ` +
-        `give=${offer.giveAmount} want=${offer.wantAmount}`,
+      ` order=${input.namespacedOrderId} pair=${input.bookKey} price=${limitPriceTicks}/${offer.priceTicks}`
+      + ` base=${base} quote=${quote} give=${offer.giveAmount} want=${offer.wantAmount}`,
     );
   }
 };
 
-export const buildSameFillResolvePlan = (input: SameFillResolveInput): SameFillResolvePlan => {
-  const { offer } = input;
-  const { filledLots, weightedCost } = input.fill;
+export const buildSameFillResolvePlan = (input: SameFillResolveInput) => {
+  const { offer, fill: { filledLots, weightedCost } } = input;
   const isCurrentTakerOrder = input.namespacedOrderId === input.currentNamespacedOrderId;
   if (filledLots <= 0n || weightedCost <= 0n) {
-    throw haltRuntimeFailure(
-      'ORDERBOOK_FILL_LOOKUP_FAILED',
-      `ORDERBOOK_FILL_LOOKUP_FAILED: invalid fill aggregate weightedCost=${weightedCost} filledLots=${filledLots}`,
-    );
+    throw halt('ORDERBOOK_FILL_LOOKUP_FAILED', ` invalid fill aggregate weightedCost=${weightedCost} filledLots=${filledLots}`);
   }
   if (!isCurrentTakerOrder && weightedCost % filledLots !== 0n) {
-    throw haltRuntimeFailure(
-      'ORDERBOOK_FILL_LOOKUP_FAILED',
-      `ORDERBOOK_FILL_LOOKUP_FAILED: non-integral resting price weightedCost=${weightedCost} filledLots=${filledLots}`,
-    );
+    throw halt('ORDERBOOK_FILL_LOOKUP_FAILED', ` non-integral resting price weightedCost=${weightedCost} filledLots=${filledLots}`);
   }
   // A maker trades at its own limit. A taker may trade at several better prices.
   assertFillMatchesOffer(input, isCurrentTakerOrder ? offer.priceTicks : weightedCost / filledLots);
@@ -500,8 +414,6 @@ export const buildSameFillResolvePlan = (input: SameFillResolveInput): SameFillR
   assertSwapNetAuthorization(offer, giveAmount, wantAmount, resolveEnqueueData.feeAmount, cancelRemainder);
 
   return {
-    accountId: input.accountId,
-    offerId: input.offerId,
     fillPct: (Number((giveAmount * 1_000n) / offer.giveAmount) / 10).toFixed(1),
     cancelRemainder,
     resolveEnqueueData,

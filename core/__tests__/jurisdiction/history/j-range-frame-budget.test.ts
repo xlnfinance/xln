@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { describe, expect, test } from 'bun:test';
 
 import {
@@ -198,7 +199,7 @@ describe('Entity frame J-range budget', () => {
     oversized.from = proposerId;
     const before = cloneEntityState(state);
 
-    await expect(applyJEvent(state, oversized, env))
+    await expect((async () => applyJEvent(createEntityFrameCandidateState(state), oversized, env, { candidateEffects: [] }))())
       .rejects.toThrow(
         `J_RANGE_FRAME_BYTE_LIMIT_EXCEEDED:${MAX_ENTITY_FRAME_J_RANGE_BYTES + 1}:${MAX_ENTITY_FRAME_J_RANGE_BYTES}`,
       );

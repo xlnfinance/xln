@@ -105,8 +105,8 @@ describe('two-validator replay uses Entity-certified jurisdiction height', () =>
       type: 'disputeFinalize',
       data: { counterpartyEntityId: counterpartyId },
     } satisfies Extract<EntityTx, { type: 'disputeFinalize' }>;
-    const lagging = await handleDisputeFinalize(state, tx, envAt(110));
-    const leading = await handleDisputeFinalize(state, tx, envAt(130));
+    const lagging = await handleDisputeFinalize(createEntityFrameCandidateState(state), tx, envAt(110));
+    const leading = await handleDisputeFinalize(createEntityFrameCandidateState(state), tx, envAt(130));
 
     expect(lagging.outputs).toEqual(leading.outputs);
     expect(lagging.newState.jBatchState?.batch.disputeFinalizations).toEqual([]);
@@ -125,14 +125,10 @@ describe('two-validator replay uses Entity-certified jurisdiction height', () =>
     account.counterpartyDisputeProofHanko = '0x1234';
     state.lastFinalizedJHeight = 120;
 
-    const finalized = await handleDisputeFinalize(
-      state,
-      {
+    const finalized = await handleDisputeFinalize(createEntityFrameCandidateState(state), {
         type: 'disputeFinalize',
         data: { counterpartyEntityId: counterpartyId },
-      },
-      envAt(120),
-    );
+      }, envAt(120));
     const proof = finalized.newState.jBatchState?.batch.disputeFinalizations[0];
 
     expect(proof?.finalNonce).toBe(1);
@@ -157,11 +153,11 @@ describe('two-validator replay uses Entity-certified jurisdiction height', () =>
       data: { counterpartyEntityId: counterpartyId },
     } satisfies Extract<EntityTx, { type: 'disputeFinalize' }>;
 
-    const early = await handleDisputeFinalize(state, tx, envAt(120));
+    const early = await handleDisputeFinalize(createEntityFrameCandidateState(state), tx, envAt(120));
     expect(early.newState.jBatchState?.batch.disputeFinalizations).toEqual([]);
 
     state.timestamp = 120_001;
-    const ready = await handleDisputeFinalize(state, tx, envAt(120));
+    const ready = await handleDisputeFinalize(createEntityFrameCandidateState(state), tx, envAt(120));
     expect(ready.newState.jBatchState?.batch.disputeFinalizations[0])
       .toMatchObject({ finalNonce: 2, submitNotBeforeTimestamp: 120 });
   });
@@ -213,12 +209,12 @@ describe('two-validator replay uses Entity-certified jurisdiction height', () =>
     const submitAt = 80 + 86_400 + 1 + 30;
     const submitMs = submitAt * 1_000;
     state.timestamp = submitMs - 1;
-    const early = await handleDisputeFinalize(state, tx, envAt(120));
+    const early = await handleDisputeFinalize(createEntityFrameCandidateState(state), tx, envAt(120));
     expect(early.newState.jBatchState?.batch.disputeFinalizations ?? []).toEqual([]);
     expect(early.newState.crontabState?.hooks.get(`dispute-deadline:${counterpartyId}`)?.triggerAt).toBe(submitMs);
 
     state.timestamp = submitMs;
-    const ready = await handleDisputeFinalize(state, tx, envAt(120));
+    const ready = await handleDisputeFinalize(createEntityFrameCandidateState(state), tx, envAt(120));
     expect(ready.newState.jBatchState?.batch.disputeFinalizations[0])
       .toMatchObject({ finalNonce: 1, submitNotBeforeTimestamp: submitAt });
 
@@ -293,10 +289,7 @@ describe('two-validator replay uses Entity-certified jurisdiction height', () =>
     const exitHook = exitResult.newState.crontabState!.hooks.get(`dispute-deadline:${counterpartyId}`)!;
     expect(exitHook).toBeDefined();
     exitResult.newState.timestamp = 120_000;
-    const wakeEarly = await handleScheduledWakeEntityTx(
-      exitEnv,
-      createEntityFrameCandidateState(exitResult.newState),
-      {
+    const wakeEarly = await handleScheduledWakeEntityTx(createEntityFrameCandidateState(exitResult.newState), {
         type: 'scheduledWake',
         data: {
           version: 1,
@@ -304,18 +297,13 @@ describe('two-validator replay uses Entity-certified jurisdiction height', () =>
           dueAt: 120_000,
           jobs: [{ kind: 'hook', id: exitHook.id, dueAt: 120_000 }],
         },
-      },
-      false,
-    );
+      }, exitEnv, { manualBroadcastInInput: false });
     expect((wakeEarly.approvedEntityTxs ?? []).filter(tx => tx.type === 'j_broadcast')).toHaveLength(0);
     const rearmedHook = wakeEarly.newState.crontabState!.hooks.get(exitHook.id)!;
     expect(rearmedHook.triggerAt).toBe(submitMs);
 
     wakeEarly.newState.timestamp = submitMs;
-    const wakeReady = await handleScheduledWakeEntityTx(
-      exitEnv,
-      createEntityFrameCandidateState(wakeEarly.newState),
-      {
+    const wakeReady = await handleScheduledWakeEntityTx(createEntityFrameCandidateState(wakeEarly.newState), {
         type: 'scheduledWake',
         data: {
           version: 1,
@@ -323,19 +311,13 @@ describe('two-validator replay uses Entity-certified jurisdiction height', () =>
           dueAt: submitMs,
           jobs: [{ kind: 'hook', id: rearmedHook.id, dueAt: submitMs }],
         },
-      },
-      false,
-    );
+      }, exitEnv, { manualBroadcastInInput: false });
     const exitBroadcastTx = wakeReady.approvedEntityTxs?.find(tx => tx.type === 'j_broadcast');
     expect(exitBroadcastTx).toBeDefined();
     if (!exitBroadcastTx || exitBroadcastTx.type !== 'j_broadcast') {
       throw new Error('EXPECTED_EXIT_J_BROADCAST');
     }
-    const broadcastResult = await handleJBroadcast(
-      createEntityFrameCandidateState(wakeReady.newState),
-      exitBroadcastTx,
-      exitEnv,
-    );
+    const broadcastResult = await handleJBroadcast(createEntityFrameCandidateState(wakeReady.newState), exitBroadcastTx, exitEnv);
     expect(broadcastResult.jOutputs).toHaveLength(1);
   });
 
@@ -369,7 +351,7 @@ describe('two-validator replay uses Entity-certified jurisdiction height', () =>
     const askAt = async (seconds: number) => {
       const next = createEntityFrameCandidateState(known);
       next.timestamp = seconds * 1_000;
-      const { newState } = await handleDisputeFinalize(next, { type: 'disputeFinalize', data: { counterpartyEntityId: counterpartyId } }, env);
+      const { newState } = await handleDisputeFinalize(createEntityFrameCandidateState(next), { type: 'disputeFinalize', data: { counterpartyEntityId: counterpartyId } }, env);
       return newState.jBatchState?.batch.disputeFinalizations.length ?? 0;
     };
     expect([await askAt(carryAfter), await askAt(asked - 1), await askAt(asked)]).toEqual([0, 0, 1]);
@@ -381,7 +363,7 @@ describe('two-validator replay uses Entity-certified jurisdiction height', () =>
     const signAt = async (seconds: number) => {
       const next = createEntityFrameCandidateState(behind);
       next.timestamp = seconds * 1_000;
-      const { newState } = await handleJBroadcast(next, { type: 'j_broadcast', data: {} }, env);
+      const { newState } = await handleJBroadcast(createEntityFrameCandidateState(next), { type: 'j_broadcast', data: {} }, env);
       return newState.jBatchState?.sentBatch?.batch.disputeFinalizations.length ?? 0;
     };
     expect([await signAt(carryAfter), await signAt(carryAfter + 1), await signAt(exit - 1), await signAt(exit)]).toEqual([0, 0, 0, 1]);
@@ -435,7 +417,7 @@ describe('two-validator replay uses Entity-certified jurisdiction height', () =>
     } satisfies Extract<EntityTx, { type: 'disputeFinalize' }>;
 
     state.timestamp = timeoutMs;
-    const early = await handleDisputeFinalize(state, tx, envAt(120));
+    const early = await handleDisputeFinalize(createEntityFrameCandidateState(state), tx, envAt(120));
     expect(early.newState.jBatchState?.batch.disputeFinalizations ?? []).toEqual([]);
     expect(early.newState.crontabState?.hooks.get(`dispute-deadline:${counterpartyId}`)?.triggerAt)
       .toBe(Number.MAX_SAFE_INTEGER);
@@ -508,10 +490,7 @@ describe('two-validator replay uses Entity-certified jurisdiction height', () =>
 
     const exitHook = exitResult.newState.crontabState!.hooks.get(`dispute-deadline:${counterpartyId}`)!;
     exitResult.newState.timestamp = timeoutMs;
-    const wakeClamped = await handleScheduledWakeEntityTx(
-      exitEnv,
-      createEntityFrameCandidateState(exitResult.newState),
-      {
+    const wakeClamped = await handleScheduledWakeEntityTx(createEntityFrameCandidateState(exitResult.newState), {
         type: 'scheduledWake',
         data: {
           version: 1,
@@ -519,9 +498,7 @@ describe('two-validator replay uses Entity-certified jurisdiction height', () =>
           dueAt: timeoutMs,
           jobs: [{ kind: 'hook', id: exitHook.id, dueAt: timeoutMs }],
         },
-      },
-      false,
-    );
+      }, exitEnv, { manualBroadcastInInput: false });
     expect((wakeClamped.approvedEntityTxs ?? []).filter(t => t.type === 'j_broadcast')).toHaveLength(0);
     expect(wakeClamped.newState.crontabState?.hooks.get(exitHook.id)?.triggerAt)
       .toBe(Number.MAX_SAFE_INTEGER);
@@ -547,18 +524,8 @@ describe('two-validator replay uses Entity-certified jurisdiction height', () =>
         jobs: [{ kind: 'hook', id: 'deadline', dueAt: 1_000 }],
       },
     } satisfies Extract<EntityTx, { type: 'scheduledWake' }>;
-    const lagging = await handleScheduledWakeEntityTx(
-      envAt(110),
-      createEntityFrameCandidateState(state),
-      tx,
-      false,
-    );
-    const leading = await handleScheduledWakeEntityTx(
-      envAt(130),
-      createEntityFrameCandidateState(state),
-      tx,
-      false,
-    );
+    const lagging = await handleScheduledWakeEntityTx(createEntityFrameCandidateState(state), tx, envAt(110), { manualBroadcastInInput: false });
+    const leading = await handleScheduledWakeEntityTx(createEntityFrameCandidateState(state), tx, envAt(130), { manualBroadcastInInput: false });
 
     expect(lagging.outputs).toEqual(leading.outputs);
     expect(lagging.outputs).toEqual([]);
@@ -599,7 +566,7 @@ describe('two-validator replay uses Entity-certified jurisdiction height', () =>
       },
     } satisfies Extract<EntityTx, { type: 'scheduledWake' }>;
 
-    const result = await handleScheduledWakeEntityTx(envAt(120), state, tx, false);
+    const result = await handleScheduledWakeEntityTx(state, tx, envAt(120), { manualBroadcastInInput: false });
     expect(result.outputs).toHaveLength(0);
     expect(result.approvedEntityTxs?.map(item => item.type)).toEqual([
       'disputeFinalize',
@@ -654,8 +621,8 @@ describe('two-validator replay uses Entity-certified jurisdiction height', () =>
       env.runtimeSeed = signingEnv.runtimeSeed;
       return env;
     };
-    const lagging = await handleDisputeStart(state, tx, envFor(110));
-    const leading = await handleDisputeStart(state, tx, envFor(130));
+    const lagging = await handleDisputeStart(createEntityFrameCandidateState(state), tx, envFor(110));
+    const leading = await handleDisputeStart(createEntityFrameCandidateState(state), tx, envFor(130));
 
     expect(lagging.outputs).toEqual(leading.outputs);
     expect(lagging.newState.accounts.get(peerEntityId)?.activeDispute).toBeUndefined();

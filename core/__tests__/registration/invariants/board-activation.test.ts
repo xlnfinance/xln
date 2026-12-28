@@ -396,7 +396,7 @@ describe('the board of a company comes from its activation on chain', () => {
   const judge = (company: Company, label: string, frame: EntityFrame) => {
     const { env, replica } = company.nodes.get(company.seat(label))!;
     const context = { env, workingReplica: replica } as ApplyEntityInputContext;
-    return validateFrameJRange(context, frame, frame.leader.proposerSignerId, 'PROPOSAL')?.outcome;
+    return validateFrameJRange(context, frame, 'PROPOSAL')?.outcome;
   };
 
   test('a seat that voted to commit a frame of the old board accepts no frame of the new one', async () => {

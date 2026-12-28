@@ -21,6 +21,11 @@ const hasQueuedOrderLifecycleTx = (account: EntityAccountState, offerId: string)
   return (account.mempool ?? []).some(isLifecycleTx) || (account.pendingFrame?.accountTxs ?? []).some(isLifecycleTx);
 };
 
+const COMMITTED_OFFER_TERMS = [
+  'giveTokenId', 'giveTokenDecimals', 'wantTokenId', 'wantTokenDecimals', 'giveAmount', 'wantAmount',
+  'maxFee', 'minNetReceive', 'priceTicks', 'makerIsLeft',
+] as const;
+
 const requireCommittedSwapOffer = (
   state: EntityState,
   offer: NormalizedOrderbookOffer,
@@ -33,34 +38,20 @@ const requireCommittedSwapOffer = (
   if (hasQueuedOrderLifecycleTx(account, offer.offerId)) {
     throw haltRuntimeFailure("ORDERBOOK_ORDER_NOT_READY", `ORDERBOOK_ORDER_NOT_READY: account=${offer.accountId} offer=${offer.offerId}`);
   }
-  if (
-    committedOffer.giveTokenId !== offer.giveTokenId ||
-    committedOffer.giveTokenDecimals !== offer.giveTokenDecimals ||
-    committedOffer.wantTokenId !== offer.wantTokenId ||
-    committedOffer.wantTokenDecimals !== offer.wantTokenDecimals ||
-    committedOffer.giveAmount !== offer.giveAmount ||
-    committedOffer.wantAmount !== offer.wantAmount ||
-    committedOffer.maxFee !== offer.maxFee ||
-    committedOffer.minNetReceive !== offer.minNetReceive ||
-    committedOffer.priceTicks !== offer.priceTicks ||
-    committedOffer.makerIsLeft !== offer.makerIsLeft
-  ) {
+  if (COMMITTED_OFFER_TERMS.some(term => committedOffer[term] !== offer[term])) {
     throw haltRuntimeFailure("ORDERBOOK_ORDER_COMMITTED_MISMATCH", `ORDERBOOK_ORDER_COMMITTED_MISMATCH: account=${offer.accountId} offer=${offer.offerId}`);
   }
   return account;
 };
 
+/** The offer has the terms of the committed one: `requireCommittedSwapOffer` compared them. */
 const assertSameJurisdictionOrderHoldCommitted = (
   account: EntityAccountState,
   offer: NormalizedOrderbookOffer,
 ): void => {
-  const committedOffer = account.state.swapOffers.get(offer.offerId);
-  if (!committedOffer) {
-    throw haltRuntimeFailure("ORDERBOOK_ORDER_NOT_COMMITTED", `ORDERBOOK_ORDER_NOT_COMMITTED: account=${offer.accountId} offer=${offer.offerId}`);
-  }
-  const delta = account.state.deltas?.get(committedOffer.giveTokenId);
-  const requiredHold = committedOffer.giveAmount;
-  const committedHold = committedOffer.makerIsLeft ? (delta?.leftHold ?? 0n) : (delta?.rightHold ?? 0n);
+  const delta = account.state.deltas?.get(offer.giveTokenId);
+  const requiredHold = offer.giveAmount;
+  const committedHold = offer.makerIsLeft ? (delta?.leftHold ?? 0n) : (delta?.rightHold ?? 0n);
   if (requiredHold <= 0n || committedHold < requiredHold) {
     throw haltRuntimeFailure("ORDERBOOK_ORDER_HOLD_NOT_COMMITTED", `ORDERBOOK_ORDER_HOLD_NOT_COMMITTED: account=${offer.accountId} offer=${offer.offerId} ` +
         `required=${requiredHold.toString()} committed=${committedHold.toString()}`);

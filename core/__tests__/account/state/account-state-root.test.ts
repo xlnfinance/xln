@@ -1,10 +1,10 @@
 import { describe, expect, test } from 'bun:test';
+import { encodeAccountStateValueOracle } from '../../helpers/account-state-value-oracle';
 
 import {
   computeAccountStateRoot,
   computeCanonicalKeccakLeafRoot,
   encodeAccountStateValue,
-  encodeAccountStateValueOracle,
 } from '../../../account/commitment/state-root';
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
 import { buildAccountProofBody } from '../../../protocol/dispute/proof-builder';

@@ -130,14 +130,9 @@ describe('duplicate committed Account ACK Hanko reuse', () => {
     const verifyCalls = { count: 0 };
     const before = safeStringify(current);
 
-    const result = await buildDuplicateCommittedAckFrame(
-      current,
-      duplicateInput(current),
-      [],
-      10,
-      current.currentFrame,
-      verifier(ACK_HANKO, verifyCalls),
-    );
+    const result = await buildDuplicateCommittedAckFrame({
+      account: current, input: duplicateInput(current), events: [], securityContext: verifier(ACK_HANKO, verifyCalls),
+    });
 
     expect(result?.ok).toBe(true);
     expect(result?.response?.kind === 'ack' ? result.response.ack.frameHanko : undefined).toBe(ACK_HANKO);
@@ -166,14 +161,9 @@ describe('duplicate committed Account ACK Hanko reuse', () => {
     };
     const verifyCalls = { count: 0 };
 
-    const result = await buildDuplicateCommittedAckFrame(
-      current,
-      duplicateInput(current),
-      [],
-      10,
-      current.currentFrame,
-      verifier(ACK_HANKO, verifyCalls),
-    );
+    const result = await buildDuplicateCommittedAckFrame({
+      account: current, input: duplicateInput(current), events: [], securityContext: verifier(ACK_HANKO, verifyCalls),
+    });
 
     expect(result?.response?.kind === 'ack' ? result.response.ack.frameHanko : undefined).toBe(ACK_HANKO);
     expect(current.currentFrameHanko).toBe(SUCCESSOR_HANKO);
@@ -187,14 +177,9 @@ describe('duplicate committed Account ACK Hanko reuse', () => {
     current.currentFrameHanko = ACK_HANKO;
     const verifyCalls = { count: 0 };
 
-    const result = await buildDuplicateCommittedAckFrame(
-      current,
-      duplicateInput(current),
-      [],
-      10,
-      current.currentFrame,
-      verifier(ACK_HANKO, verifyCalls),
-    );
+    const result = await buildDuplicateCommittedAckFrame({
+      account: current, input: duplicateInput(current), events: [], securityContext: verifier(ACK_HANKO, verifyCalls),
+    });
 
     expect(result?.response?.kind === 'ack' ? result.response.ack.frameHanko : undefined).toBe(ACK_HANKO);
     expect(countDraftSignerCalls(result)).toBe(0);
@@ -215,9 +200,9 @@ describe('duplicate committed Account ACK Hanko reuse', () => {
       currentDisputeProofHanko: SUCCESSOR_HANKO, currentDisputeHash: `0x${'74'.repeat(32)}`,
       currentDisputeProofNonce: 7, currentDisputeProofBodyHash: `0x${body.repeat(32)}`, currentDisputeProofProposerIsLeft: proposerIsLeft,
     });
-    const result = await buildDuplicateCommittedAckFrame(
-      current, duplicateInput(current), [], 10, current.currentFrame, verifier(ACK_HANKO, { count: 0 }),
-    );
+    const result = await buildDuplicateCommittedAckFrame({
+      account: current, input: duplicateInput(current), events: [], securityContext: verifier(ACK_HANKO, { count: 0 }),
+    });
     const ack = result?.response?.kind === 'ack' ? result.response.ack : undefined;
     expect(ack?.disputeHanko?.hanko).toBe(sent ? SUCCESSOR_HANKO : undefined);
   });
@@ -236,14 +221,9 @@ describe('duplicate committed Account ACK Hanko reuse', () => {
         ack: { height: 10, frameHash: FRAME_HASH },
       },
     };
-    await expect(buildDuplicateCommittedAckFrame(
-      missing,
-      duplicateInput(missing),
-      [],
-      10,
-      missing.currentFrame,
-      verifier(ACK_HANKO, { count: 0 }),
-    )).rejects.toThrow('DUPLICATE_ACK_CACHED_HANKO_MISSING:height=10');
+    await expect(buildDuplicateCommittedAckFrame({
+      account: missing, input: duplicateInput(missing), events: [], securityContext: verifier(ACK_HANKO, { count: 0 }),
+    })).rejects.toThrow('DUPLICATE_ACK_CACHED_HANKO_MISSING:height=10');
 
     const corruptCached = account();
     corruptCached.lastOutboundAckFrame = {
@@ -258,14 +238,9 @@ describe('duplicate committed Account ACK Hanko reuse', () => {
         ack: { height: 10, frameHash: FRAME_HASH, frameHanko: ACK_HANKO },
       },
     };
-    const corruptCachedResult = await buildDuplicateCommittedAckFrame(
-      corruptCached,
-      duplicateInput(corruptCached),
-      [],
-      10,
-      corruptCached.currentFrame,
-      verifier(ACK_HANKO, { count: 0 }, false),
-    );
+    const corruptCachedResult = await buildDuplicateCommittedAckFrame({
+      account: corruptCached, input: duplicateInput(corruptCached), events: [], securityContext: verifier(ACK_HANKO, { count: 0 }, false),
+    });
     expect(corruptCachedResult?.ok).toBe(false);
     expect(accountInputPeerRejectionCode(corruptCachedResult!)).toBe('ACCOUNT_INPUT_FRAME_HANKO_INVALID');
     expect(accountInputFailureMessage(corruptCachedResult!)).toBe('DUPLICATE_ACK_CACHED_HANKO_INVALID:height=10');
@@ -273,14 +248,9 @@ describe('duplicate committed Account ACK Hanko reuse', () => {
 
     const corruptCurrent = account();
     corruptCurrent.currentFrameHanko = ACK_HANKO;
-    const corruptCurrentResult = await buildDuplicateCommittedAckFrame(
-      corruptCurrent,
-      duplicateInput(corruptCurrent),
-      [],
-      10,
-      corruptCurrent.currentFrame,
-      verifier(ACK_HANKO, { count: 0 }, false),
-    );
+    const corruptCurrentResult = await buildDuplicateCommittedAckFrame({
+      account: corruptCurrent, input: duplicateInput(corruptCurrent), events: [], securityContext: verifier(ACK_HANKO, { count: 0 }, false),
+    });
     expect(corruptCurrentResult?.ok).toBe(false);
     expect(accountInputPeerRejectionCode(corruptCurrentResult!)).toBe('ACCOUNT_INPUT_FRAME_HANKO_INVALID');
     expect(accountInputFailureMessage(corruptCurrentResult!)).toBe('DUPLICATE_ACK_CURRENT_FRAME_HANKO_INVALID:height=10');

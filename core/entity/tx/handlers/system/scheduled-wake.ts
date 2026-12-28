@@ -1,22 +1,18 @@
-import type { EntityCandidateEffect, EntityState, HashToSign } from '../../../types';
-import type { EntityRuntimeContext } from '../../../runtime-context';
+import type { EntityCandidateEffect, HashToSign } from '../../../types';
 import type { EntityTx } from '../../../../types/entity-tx';
 import { executeCrontab } from '../../../scheduler';
 import { assertScheduledWakeMatchesState } from '../../../scheduler/wake/scheduled-wake-validation';
 import { isExplicitBroadcast } from '../j-batch/automatic-broadcast';
 import { hasRefusedSentBatchOps } from '../../dispute-finalize-guards';
 import { isCollectiveEntityActionTx } from '../../../auth/authorization';
-import type { BookIntentSlotWriter } from '../../../books/book-intents';
+import type { EntityTxHandler } from '../../apply';
 import type { AccountTxTarget } from '../account/orderbook/queue';
 
-type ScheduledWakeTx = Extract<EntityTx, { type: 'scheduledWake' }>;
-
-export const handleScheduledWakeEntityTx = async (
-  env: EntityRuntimeContext,
-  state: EntityState,
-  tx: ScheduledWakeTx,
-  manualBroadcastInInput: boolean,
-  bookIntentSlot?: BookIntentSlotWriter,
+export const handleScheduledWakeEntityTx: EntityTxHandler<'scheduledWake'> = async (
+  state,
+  tx,
+  env,
+  { manualBroadcastInInput = false, bookIntentSlot },
 ) => {
   assertScheduledWakeMatchesState(state, tx);
   if (!state.crontabState) {
@@ -32,7 +28,7 @@ export const handleScheduledWakeEntityTx = async (
   const accountTxs: AccountTxTarget[] = [];
   const outputs = await executeCrontab(env, transition, state.crontabState, {
     manualBroadcastInInput,
-    ...(bookIntentSlot ? { bookIntentSlot } : {}),
+    bookIntentSlot,
     hashesToSign,
     accountChanges,
     candidateEffects,
@@ -60,7 +56,7 @@ export const handleScheduledWakeEntityTx = async (
   // never fire, and a peer that times two deadlines together blocks every later
   // dispute start and finalization of this Entity.
   if (broadcast && !manualBroadcastInInput) {
-    if (state.jBatchState?.sentBatch && !hasRefusedSentBatchOps(state, state.jBatchState)) {
+    if (state.jBatchState?.sentBatch && !hasRefusedSentBatchOps(state)) {
       state.jBatchState.autoBroadcastDraft = true;
     } else {
       approvedEntityTxs.push(broadcast);

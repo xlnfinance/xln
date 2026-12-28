@@ -11,52 +11,38 @@ import {
   cloneIsolatedEntityLeaderCertificate,
   cloneIsolatedProposedEntityFrame,
 } from '../../state/input-clone';
-import type { EntityReplica, EntityState, EntityFrame, EntityCandidate } from '../../types';
+import type { EntityReplica, EntityFrame, EntityCandidate } from '../../types';
 import type { EntityRuntimeContext } from '../../runtime-context';
 import type { EntityTx } from '../../../types/entity-tx';
 import type { HankoString } from '../../../types/hanko';
-import {
-  createEntityFrameHashFromStateRoot,
-  entityFrameEventsEqual,
-} from '../frame';
-import { applyEntityFrame, getEntityFrameShapeError } from '../frame/application';
+import { createEntityFrameHashFromStateRoot } from '../frame';
+import { applyEntityFrame, getEntityFrameShapeError, type EntityFrameResult } from '../frame/application';
+import { buildEntityCandidate, buildFrameState, executeReceivedFrame, verifyExecutedFrame, withFrameLeaderState } from '../frame/replay';
 import { findCounterpartyBoardActivationConflict } from './policy';
 import { FailureDispositionError, rejectFailure } from '../../../protocol/errors/failure-taxonomy';
-import { copyProposableAccounts } from '../account/touched-accounts';
 import {
   buildEntityHashesToSign,
   getEntityHashManifestMismatch,
 } from '../input/hanko-witness';
 import type { ApplyEntityInputContext, ApplyEntityInputResult } from '../input/types';
-import { getEntityLeaderState, getReplicaProposalLeader } from '../leader';
+import { getReplicaProposalLeader } from '../leader';
 import {
   shouldKeepPreparedEntityFrame,
   type EntityProposalSelection,
 } from './selection';
-import {
-  expectedCommittedLeaderState,
-  selectPreparedFrameFromCertificate,
-} from '../leader/certificates';
-import {
-  buildEntityBftVoteBody,
-  cloneEntityBftVote,
-  computeAuthorityBoardHash,
-  signEntityBftVote,
-} from '../leader/bft-votes';
+import { selectPreparedFrameFromCertificate } from '../leader/certificates';
 import {
   advanceBftRound,
   computeSafeAuthorityBoardHash,
-  initBftRoundForProposal,
-  recordLocalBftVote,
+  openLeaderBftRound,
+  sendToOtherValidators,
 } from '../leader/bft-round';
 import { entityLog } from '../entity-log';
 import {
   assertProposerJRangesMatchLocalHistory,
   validateFrameJRange,
 } from '../j-prefix/prefix-round';
-import {
-  getPrevFrameHash,
-} from '../frame/lineage';
+import { getPrevFrameHash } from '../frame/lineage';
 import {
   buildEntityFrameAuthority,
   computeCanonicalEntityConsensusStateHash,
@@ -65,129 +51,53 @@ import {
 import { fitEntityProposalToWireBudget } from './wire-budget';
 import { resolveEntityProposalTimestamp } from './clock';
 import { primeProposalHankos } from './hanko/prime-hankos';
-import { countOp, OP_COUNTERS_ENABLED } from '../../../support/performance/op-counters';
+import { countOp } from '../../../support/performance/op-counters';
 import { assertEstimatedCertifiedEntityFrameWire } from '../frame/validation';
 import { cumulativeMarksToPhases, snapshotPerfPhases } from '../../../support/performance/profile';
-import { assertHtlcPreparedInfraContext, startInboundLayerPriming } from '../../../books/pay/materialize-context';
+import { startInboundLayerPriming } from '../../../books/pay/materialize-context';
 import { requireEntityEncryptionPrivateKey } from '../../auth/crypto';
-import { assertEntityInfraContextAuthority } from '../frame/infra-context-validation';
 import { proposalNeedsHtlcInfra, recordFailedEntityProposal, refusedTxIndexes, repeatFailedEntityProposal } from './infra-context';
-import { collectBoardHashes } from '../authority/account-envelopes';
-import { getActivatedFrameConfig, getFrameAuthorityState, getNextAuthority } from '../authority/board-activation';
+import { getNextAuthority, type FrameLeaderState } from '../authority/board-activation';
 import { finalizeCommitNotification } from '../commit/finalization';
 import { MalformedEntityFrameInputError } from '../../tx/processing/invariant-errors';
 import { commandRefusedEvents } from '../../tx/processing/command-refusal';
-import { entityFrameProfileEnabled, entityFrameSlowMs } from '../frame/profile';
+import {
+  entityFrameProfileEnabled,
+  entityFrameSlowMs,
+  markEntityPhase,
+  type EntityConsensusProfile,
+} from '../frame/profile';
 import { getPerfMs } from '../../../support/time';
 
-type ProposalProfile = {
-  startedAt: number;
-  checkpoints: Record<string, number>;
-  checkpoint: (label: string) => void;
-};
-
-
-const markProposalPhase = (env: EntityRuntimeContext, phase: string): void => {
-  if (env.infrastructure) env.infrastructure.runtimeFramePhase = phase;
-};
-
-const withFrameLeaderState = (
-  state: EntityState,
-  leader: ReturnType<typeof getEntityLeaderState>,
-): EntityState => {
-  const committed = getEntityLeaderState(state);
-  return leader.view > committed.view || leader.activeValidatorId.toLowerCase() !== committed.activeValidatorId.toLowerCase()
-    ? { ...state, leaderState: leader }
-    : state;
-};
-
-const verifyReplayedPreparedFrame = (
-  replica: EntityReplica,
-  frame: EntityFrame,
-  expectedParent: string,
-  frameLeader: ReturnType<typeof getEntityLeaderState>,
-  applied: Awaited<ReturnType<typeof applyEntityFrame>>,
-): EntityCandidate => {
-  if (!entityFrameEventsEqual(applied.events, frame.events)) {
-    throw rejectFailure('ENTITY_PREPARED_EVENTS_MISMATCH');
-  }
-  const state = {
-    ...applied.newState,
-    entityId: replica.state.entityId,
-    height: frame.height,
-    timestamp: frame.timestamp,
-    leaderState: frameLeader,
-  };
-  const stateRoot = computeCanonicalEntityConsensusStateHash(state);
-  if (stateRoot !== frame.stateRoot) {
-    throw rejectFailure('ENTITY_PREPARED_STATE_ROOT_MISMATCH', `ENTITY_PREPARED_STATE_ROOT_MISMATCH:expected=${stateRoot}:received=${frame.stateRoot}`);
-  }
-  const authorityRoot = computeEntityFrameAuthorityRoot(buildEntityFrameAuthority(state));
-  if (authorityRoot !== frame.authorityRoot) {
-    throw rejectFailure('ENTITY_PREPARED_AUTHORITY_ROOT_MISMATCH', `ENTITY_PREPARED_AUTHORITY_ROOT_MISMATCH:expected=${authorityRoot}:received=${frame.authorityRoot}`);
-  }
-  const replayedHash = createEntityFrameHashFromStateRoot(
-    expectedParent, frame.height, frame.timestamp, frame.txs, frame.events,
-    state.entityId, stateRoot, authorityRoot, frame.entityContext, frame.jPrefixCertificate,
-  );
-  if (replayedHash !== frame.hash) {
-    throw rejectFailure('ENTITY_PREPARED_FRAME_HASH_MISMATCH', `ENTITY_PREPARED_FRAME_HASH_MISMATCH:expected=${replayedHash}:received=${frame.hash}`);
-  }
-  const hashesToSign = buildEntityHashesToSign(
-    replica.entityId, frame.height, replayedHash, collectBoardHashes(state, replayedHash, applied.collectedHashes),
-  );
-  const mismatch = getEntityHashManifestMismatch(hashesToSign, frame.hashesToSign);
-  if (mismatch) throw rejectFailure('ENTITY_PREPARED_MANIFEST_MISMATCH', `ENTITY_PREPARED_MANIFEST_MISMATCH:${mismatch}`);
-  return {
-    frameHash: frame.hash,
-    height: frame.height,
-    state,
-    outputs: applied.outputs,
-    jOutputs: applied.jOutputs,
-    hashesToSign,
-    candidateEffects: applied.candidateEffects,
-    storageChanges: applied.storageChanges,
-    proposableAccounts: copyProposableAccounts(applied.proposableAccounts),
-  };
-};
+const rejectPrepared = (code: string, detail?: string): FailureDispositionError =>
+  detail === undefined ? rejectFailure(code) : rejectFailure(code, `${code}:${detail}`);
 
 const replayPreparedFrameForRelay = async (
   env: EntityRuntimeContext,
-  replica: EntityReplica,
+  { state }: EntityReplica,
   frame: EntityFrame,
 ): Promise<EntityCandidate> => {
-  await assertEntityConfigBoardAuthority(env, replica.state.entityId, replica.state.config, replica.state);
-  const expectedParent = getPrevFrameHash(replica.state);
+  await assertEntityConfigBoardAuthority(env, state.entityId, state.config, state);
+  const expectedParent = getPrevFrameHash(state);
   if (frame.parentFrameHash !== expectedParent) {
-    throw rejectFailure(
-      'ENTITY_PREPARED_PARENT_MISMATCH',
-      `ENTITY_PREPARED_PARENT_MISMATCH:expected=${expectedParent}:received=${frame.parentFrameHash}:height=${frame.height}`,
-    );
+    throw rejectPrepared('ENTITY_PREPARED_PARENT_MISMATCH',
+      `expected=${expectedParent}:received=${frame.parentFrameHash}:height=${frame.height}`);
   }
-  if (findCounterpartyBoardActivationConflict(replica.state.entityId, frame.txs)) {
-    throw rejectFailure('ENTITY_PREPARED_COUNTERPARTY_BOARD_ACTIVATION_MIXED');
+  if (findCounterpartyBoardActivationConflict(state.entityId, frame.txs)) {
+    throw rejectPrepared('ENTITY_PREPARED_COUNTERPARTY_BOARD_ACTIVATION_MIXED');
   }
-  const shapeError = getEntityFrameShapeError(replica.state, frame.entityContext, frame.txs);
-  if (shapeError) {
-    throw rejectFailure('ENTITY_PREPARED_FRAME_SHAPE_INVALID', `ENTITY_PREPARED_FRAME_SHAPE_INVALID:${shapeError}`);
-  }
-  const authorityBase = getFrameAuthorityState(env, replica.state, frame.txs, frame.height);
-  const activatesBoard = authorityBase !== replica.state;
-  const frameLeader = expectedCommittedLeaderState(authorityBase, frame);
-  await assertEntityInfraContextAuthority(env, frame.entityContext, replica.state, frame.txs);
-  await assertHtlcPreparedInfraContext({
-    state: { ...replica.state, timestamp: frame.timestamp },
-    proposalTxs: frame.txs,
-    context: frame.entityContext,
-    entityEncryptionPrivateKey: requireEntityEncryptionPrivateKey(env, replica.entityId),
-  });
-  const frameInputState = activatesBoard ? replica.state : withFrameLeaderState(replica.state, frameLeader);
+  const shapeError = getEntityFrameShapeError(state, frame.entityContext, frame.txs);
+  if (shapeError) throw rejectPrepared('ENTITY_PREPARED_FRAME_SHAPE_INVALID', shapeError);
   // Keep halt policy: local bugs or untyped invariants during certified relay replay fail-stop.
-  const applied = await applyEntityFrame(
-    env, frameInputState, frame.entityContext, frame.txs, frame.timestamp,
-    false, 'halt', activatesBoard ? frameLeader : undefined,
-  );
-  return verifyReplayedPreparedFrame(replica, frame, expectedParent, frameLeader, applied);
+  const verified = verifyExecutedFrame(state, frame, await executeReceivedFrame(env, state, frame, 'halt'));
+  if ('mismatch' in verified) {
+    const { part, expected, received } = verified.mismatch;
+    throw rejectPrepared(`ENTITY_PREPARED_${part}_MISMATCH`,
+      expected === undefined ? undefined : `expected=${expected}:received=${received}`);
+  }
+  const manifestMismatch = getEntityHashManifestMismatch(verified.candidate.hashesToSign, frame.hashesToSign);
+  if (manifestMismatch) throw rejectPrepared('ENTITY_PREPARED_MANIFEST_MISMATCH', manifestMismatch);
+  return verified.candidate;
 };
 
 const tryReplayPreparedFrameForRelay = async (
@@ -270,12 +180,27 @@ const resolvePreparedFrameForRelay = (
   return null;
 };
 
+/** Open the leader's round for the frame and send it to the other seats. Returns the hash of the board that votes. */
+const publishProposal = async (
+  context: ApplyEntityInputContext,
+  frame: EntityFrame,
+  { config }: EntityCandidate['state'],
+  equivocationCode: string,
+): Promise<string> => {
+  const boardHash = await openLeaderBftRound(context, frame, config, equivocationCode);
+  context.workingReplica.proposal = frame;
+  sendToOtherValidators(context, config.validators, () => ({
+    proposedFrame: cloneIsolatedProposedEntityFrame(frame),
+  }));
+  return boardHash;
+};
+
 export const relayPreparedFrameIfReady = async (
   context: ApplyEntityInputContext,
   localCanPropose: boolean,
   isSingleSigner: boolean,
 ): Promise<void> => {
-  const { env, entityInput, entityOutbox, workingReplica } = context;
+  const { env, workingReplica } = context;
   const certificate = workingReplica.pendingLeaderCertificate;
   if (
     isSingleSigner ||
@@ -289,9 +214,7 @@ export const relayPreparedFrameIfReady = async (
   if (!preparedFrame) return;
   // The certificate stays pending: this leader relays once its watcher agrees,
   // or the next view picks another leader. A lagging watcher is not corruption.
-  const relayBaseState = getFrameAuthorityState(env, workingReplica.state, preparedFrame.txs, preparedFrame.height);
-  const proposerId = expectedCommittedLeaderState(relayBaseState, preparedFrame).activeValidatorId;
-  if (validateFrameJRange(context, preparedFrame, proposerId, 'RELAY')) return;
+  if (validateFrameJRange(context, preparedFrame, 'RELAY')) return;
   const candidate = await tryReplayPreparedFrameForRelay(env, workingReplica, preparedFrame);
   if (!candidate) return;
   workingReplica.candidate = candidate;
@@ -300,36 +223,7 @@ export const relayPreparedFrameIfReady = async (
   delete relayed.commitQC;
   relayed.collectedSigs = new Map();
   relayed.leader.relayCertificate = cloneIsolatedEntityLeaderCertificate(certificate);
-  const boardHash = computeAuthorityBoardHash(env, candidate.state.config);
-  const prepareVote = await signEntityBftVote(
-    env,
-    workingReplica.signerId,
-    buildEntityBftVoteBody(
-      'prepare',
-      workingReplica.state.entityId,
-      boardHash,
-      relayed.parentFrameHash,
-      relayed.height,
-      certificate.toView,
-      relayed.hash,
-    ),
-  );
-  relayed.leader.prepareSignature = prepareVote.signature;
-  if (!recordLocalBftVote(workingReplica, 'prepare', relayed.height, certificate.toView, relayed.hash)) {
-    throw new Error(`ENTITY_BFT_RELAY_PREPARE_EQUIVOCATION:${relayed.height}:${certificate.toView}`);
-  }
-  workingReplica.proposal = relayed;
-  initBftRoundForProposal(env, workingReplica, relayed, candidate.state.config, boardHash, [
-    cloneEntityBftVote(prepareVote),
-  ]);
-  for (const validatorId of workingReplica.candidate.state.config.validators) {
-    if (validatorId.toLowerCase() === workingReplica.signerId.toLowerCase()) continue;
-    entityOutbox.push({
-      entityId: entityInput.entityId,
-      signerId: validatorId,
-      proposedFrame: cloneIsolatedProposedEntityFrame(relayed),
-    });
-  }
+  const boardHash = await publishProposal(context, relayed, candidate.state, 'ENTITY_BFT_RELAY_PREPARE_EQUIVOCATION');
   entityLog.warn('leader.prepared_frame_relayed', {
     frame: shortHash(preparedFrame.hash),
     relayer: shortId(workingReplica.signerId),
@@ -376,100 +270,33 @@ const shouldStartProposal = (
   );
 };
 
-const buildProposalState = (
-  env: EntityRuntimeContext,
-  replica: EntityReplica,
-  appliedState: EntityState,
-  txs: readonly EntityTx[],
-  height: number,
-  timestamp: number,
-  view: number,
-): EntityState => {
-  const activatesBoard = getActivatedFrameConfig(env, replica.state, txs) !== null;
-  return {
-    ...appliedState,
-    entityId: replica.state.entityId,
-    height,
-    timestamp,
-    leaderState: {
-      activeValidatorId: replica.signerId.toLowerCase(),
-      view,
-      changedAtHeight: activatesBoard || replica.pendingLeaderCertificate?.targetHeight === height
-        ? height
-        : (replica.state.leaderState?.changedAtHeight ?? 0),
-    },
-  };
-};
+type EarlyManifestSignatures = ReadonlyMap<string, string>;
 
-/**
- * Account digests (frame/ack/dispute Hankos) are final once the frame is applied,
- * before the Entity state root, frame hash and output hashes exist. Start
- * that batch on the pool first so secp256k1 overlaps the Patricia root walk;
- * the remainder is signed after the frame hash. Bytes and order are exactly
- * those of one batch over the manifest.
- */
-type EarlyManifestSignatures = Readonly<{
-  hashes: readonly string[];
-  signatures: Promise<string[] | null>;
-}>;
-
-const startEarlyManifestSignatures = (
+/** Same deterministic secp256k1 bytes either way: the pool takes the batch off the main thread, without it we sign here. */
+const signManifestHashes = async (
   env: EntityRuntimeContext,
-  replica: EntityReplica,
-  collectedHashes: ReadonlyArray<{ hash: string }> | undefined,
-): EarlyManifestSignatures | null => {
-  if (!collectedHashes || collectedHashes.length === 0) return null;
-  const hashes = collectedHashes.map(entry => entry.hash);
-  const signatures = signDigestsBatch(env, replica.signerId, hashes);
-  // The rejection (if any) surfaces at the await in signProposalManifest.
-  signatures.catch(() => undefined);
-  return { hashes, signatures };
+  { signerId }: EntityReplica,
+  hashes: readonly string[],
+): Promise<EarlyManifestSignatures> => {
+  const signatures = await signDigestsBatch(env, signerId, hashes)
+    ?? hashes.map(hash => signAccountFrame(env, signerId, hash));
+  return new Map(hashes.map((hash, index) => [hash, signatures[index] ?? '']));
 };
 
 const signProposalManifest = async (
   env: EntityRuntimeContext,
   replica: EntityReplica,
-  state: EntityState,
   hashesToSign: ReturnType<typeof buildEntityHashesToSign>,
-  early: EarlyManifestSignatures | null,
+  early: EarlyManifestSignatures,
 ): Promise<string[]> => {
-  const authorityAt = OP_COUNTERS_ENABLED ? getPerfMs() : 0;
-  await assertEntityConfigBoardAuthority(
-    env,
-    replica.state.entityId,
-    state.config,
-    state,
+  const late = await signManifestHashes(
+    env, replica, hashesToSign.flatMap(({ hash }) => early.has(hash) ? [] : [hash]),
   );
-  countOp('entity.proposal.boardAuthority', 0, OP_COUNTERS_ENABLED ? Math.round((getPerfMs() - authorityAt) * 1_000) : 0);
-  const earlySigned = early ? await early.signatures : null;
-  if (early && earlySigned) {
-    const byHash = new Map<string, string>();
-    early.hashes.forEach((hash, index) => {
-      const signature = earlySigned[index];
-      if (signature === undefined) throw new Error(`ENTITY_EARLY_MANIFEST_SIGNATURE_MISSING:${hash}`);
-      byHash.set(hash, signature);
-    });
-    const remaining = hashesToSign.filter(entry => !byHash.has(entry.hash)).map(entry => entry.hash);
-    const lateSigned = remaining.length === 0
-      ? []
-      : (await signDigestsBatch(env, replica.signerId, remaining))
-        ?? remaining.map(hash => signAccountFrame(env, replica.signerId, hash));
-    remaining.forEach((hash, index) => {
-      const signature = lateSigned[index];
-      if (signature === undefined) throw new Error(`ENTITY_LATE_MANIFEST_SIGNATURE_MISSING:${hash}`);
-      byHash.set(hash, signature);
-    });
-    return hashesToSign.map(entry => {
-      const signature = byHash.get(entry.hash);
-      if (signature === undefined) throw new Error(`ENTITY_MANIFEST_SIGNATURE_MISSING:${entry.hash}`);
-      return signature;
-    });
-  }
-  // Same deterministic secp256k1 bytes either way; the pool takes the batch
-  // off the main thread on a Hub, a single-runtime host signs inline.
-  const pooled = await signDigestsBatch(env, replica.signerId, hashesToSign.map(hash => hash.hash));
-  if (pooled) return pooled;
-  return hashesToSign.map(hash => signAccountFrame(env, replica.signerId, hash.hash));
+  return hashesToSign.map(({ hash }) => {
+    const signature = early.get(hash) ?? late.get(hash);
+    if (!signature) throw new Error(`ENTITY_MANIFEST_SIGNATURE_MISSING:${hash}`);
+    return signature;
+  });
 };
 
 const assertProposalPrefix = (
@@ -494,63 +321,35 @@ const assertProposalPrefix = (
   });
 };
 
-const storeCandidate = (
-  replica: EntityReplica,
-  applied: Awaited<ReturnType<typeof applyEntityFrame>>,
-  state: EntityState,
-  frameHash: string,
-  hashesToSign: ReturnType<typeof buildEntityHashesToSign>,
-  authority: ReturnType<typeof buildEntityFrameAuthority>,
-): EntityCandidate => {
-  replica.candidate = {
-    frameHash,
-    height: state.height,
-    state,
-    outputs: applied.outputs,
-    jOutputs: applied.jOutputs,
-    hashesToSign,
-    candidateEffects: applied.candidateEffects,
-    storageChanges: applied.storageChanges,
-    proposableAccounts: copyProposableAccounts(applied.proposableAccounts),
-    authority,
-  };
-  return replica.candidate;
-};
-
 type PreparedEntityProposal = Readonly<{
-  txs: EntityTx[];
   entityContext: EntityFrame['entityContext'];
-  applied: Awaited<ReturnType<typeof applyEntityFrame>>;
-  leader: ReturnType<typeof getReplicaProposalLeader>;
-  jPrefixCertificate: EntityFrame['jPrefixCertificate'] | undefined;
+  applied: EntityFrameResult;
+  leader: FrameLeaderState;
 }>;
 
 type CertifiedEntityProposal = Readonly<{
   frame: EntityFrame;
-  /** Full secondary proof material lives only across this local commit call. */
+  candidate: EntityCandidate;
+  /** Full secondary proof material of a board with one signer. It lives only across this local commit call. */
   localCommitHankos?: readonly HankoString[];
 }>;
 
 const fitAndApplyEntityProposal = async (
   context: ApplyEntityInputContext,
   selection: EntityProposalSelection,
-  profile: ProposalProfile,
+  profile: EntityConsensusProfile,
 ): Promise<PreparedEntityProposal | null> => {
   const { env, workingReplica } = context;
   const { proposalJPrefixCertificate, proposalTxs } = selection;
   const { replica: authorityReplica, activationHeight } = getNextAuthority(env, workingReplica);
   const leader = getReplicaProposalLeader(authorityReplica);
   assertProposalPrefix(env, workingReplica, authorityReplica, selection, leader.view, leader.activeValidatorId);
-  markProposalPhase(env, 'apply.entity.proposal.wire-fit');
+  markEntityPhase(env, 'apply.entity.proposal.wire-fit');
   const fitted = await fitEntityProposalToWireBudget({
     env,
     replica: workingReplica,
     proposalTxs,
     jPrefixCertificate: proposalJPrefixCertificate ?? undefined,
-    usePersistedReplayContext: context.usePersistedReplayContext,
-    ...(selection.proposalSelection.wirePrefixMeter
-      ? { wirePrefixMeter: selection.proposalSelection.wirePrefixMeter }
-      : {}),
     ...(selection.requiredTxPrefixCount !== undefined
       ? { requiredPrefixCount: selection.requiredTxPrefixCount }
       : {}),
@@ -559,10 +358,9 @@ const fitAndApplyEntityProposal = async (
   profile.checkpoint('wireFit');
   // Hanko recovery for the candidate set started at proposal start; the
   // synchronous verifiers below hit the memo once it lands.
-  markProposalPhase(env, 'apply.entity.proposal.hanko-prime');
-  await (context.hankoPriming ??
-    primeProposalHankos(selection.proposalTxs, env.accountAuthorityEntityStage ? 'frame' : 'frame-and-dispute'));
-  markProposalPhase(env, 'apply.entity.proposal.frame-apply');
+  markEntityPhase(env, 'apply.entity.proposal.hanko-prime');
+  await context.hankoPriming;
+  markEntityPhase(env, 'apply.entity.proposal.frame-apply');
   const activatesBoard = activationHeight !== null;
   const frameInputState = activatesBoard
     ? workingReplica.state
@@ -582,86 +380,7 @@ const fitAndApplyEntityProposal = async (
     await env.accountAuthorityEntityStage?.discardFinishedAttempt?.();
     return null;
   }
-  return {
-    txs: selection.proposalTxs,
-    entityContext: fitted.entityContext,
-    applied,
-    leader,
-    jPrefixCertificate: proposalJPrefixCertificate ?? undefined,
-  };
-};
-
-const signMultiSignerProposalPrepare = async (
-  context: ApplyEntityInputContext,
-  state: EntityState,
-  leaderBody: EntityFrame['leader'],
-  frameBase: Omit<EntityFrame, 'collectedSigs' | 'hankos'>,
-): Promise<void> => {
-  const { env, workingReplica } = context;
-  await assertEntityConfigBoardAuthority(
-    env,
-    workingReplica.state.entityId,
-    state.config,
-    state,
-  );
-  markProposalPhase(env, 'apply.entity.proposal.bft-prepare');
-  const boardHash = computeAuthorityBoardHash(env, state.config);
-  const prepareVote = await signEntityBftVote(
-    env,
-    workingReplica.signerId,
-    buildEntityBftVoteBody(
-      'prepare',
-      workingReplica.state.entityId,
-      boardHash,
-      frameBase.parentFrameHash,
-      frameBase.height,
-      leaderBody.view,
-      frameBase.hash,
-    ),
-  );
-  leaderBody.prepareSignature = prepareVote.signature;
-  if (!recordLocalBftVote(workingReplica, 'prepare', frameBase.height, leaderBody.view, frameBase.hash)) {
-    throw new Error(`ENTITY_BFT_PREPARE_EQUIVOCATION:${frameBase.height}:${leaderBody.view}`);
-  }
-  initBftRoundForProposal(env, workingReplica, frameBase, state.config, boardHash, [
-    cloneEntityBftVote(prepareVote),
-  ]);
-};
-
-const certifySingleSignerProofs = async (
-  context: ApplyEntityInputContext,
-  state: EntityState,
-  height: number,
-  frameHash: string,
-  hashesToSign: ReturnType<typeof buildEntityHashesToSign>,
-  earlySignatures: EarlyManifestSignatures | null,
-  profile: ProposalProfile,
-): Promise<{
-  collectedSigs: Map<string, string[]>;
-  localCommitHankos: readonly HankoString[];
-  entityFrameHanko: HankoString;
-}> => {
-  const { env, workingReplica } = context;
-  markProposalPhase(env, 'apply.entity.proposal.manifest-sign');
-  const selfSigs = await signProposalManifest(env, workingReplica, state, hashesToSign, earlySignatures);
-  profile.checkpoint('manifestSignatures');
-  const localCommitHankos = encodeSingleSignerEntityHankos(
-    env,
-    workingReplica.state.entityId,
-    workingReplica.signerId,
-    selfSigs,
-    state,
-  );
-  const entityFrameHanko = localCommitHankos[0];
-  if (!entityFrameHanko) {
-    throw new Error(`LOCAL_ENTITY_FRAME_HANKO_MISSING:${height}:${frameHash}`);
-  }
-  profile.checkpoint('hankoEncoding');
-  return {
-    collectedSigs: new Map([[workingReplica.signerId.toLowerCase(), selfSigs]]),
-    localCommitHankos,
-    entityFrameHanko,
-  };
+  return { entityContext: fitted.entityContext, applied, leader };
 };
 
 const recordProposalWireMetrics = (txCount: number, estimatedWireBytes: number): void => {
@@ -672,24 +391,43 @@ const recordProposalWireMetrics = (txCount: number, estimatedWireBytes: number):
   }`);
 };
 
+const buildFrameLeader = (
+  { pendingLeaderCertificate: certificate, signerId }: EntityReplica,
+  view: number,
+  height: number,
+): EntityFrame['leader'] => ({
+  proposerSignerId: signerId.toLowerCase(),
+  view,
+  // Only the certificate for this height (getReplicaProposalLeader). A relay
+  // certificate kept after its frame committed is stale: every validator
+  // would fail it and wait for a view change.
+  ...(certificate?.targetHeight === height ? { certificate } : {}),
+});
+
 const certifyEntityProposal = async (
   context: ApplyEntityInputContext,
   selection: EntityProposalSelection,
   prepared: PreparedEntityProposal,
-  profile: ProposalProfile,
+  profile: EntityConsensusProfile,
 ): Promise<CertifiedEntityProposal> => {
   const { env, workingReplica } = context;
-  const { txs, entityContext, applied, leader, jPrefixCertificate } = prepared;
+  const { entityContext, applied, leader } = prepared;
+  const { proposalTxs: txs, isSingleSigner } = selection;
+  const jPrefixCertificate = selection.proposalJPrefixCertificate ?? undefined;
   const height = workingReplica.state.height + 1;
   const timestamp = resolveEntityProposalTimestamp(env, workingReplica.state);
-  markProposalPhase(env, 'apply.entity.proposal.state');
-  const state = buildProposalState(env, workingReplica, applied.newState, txs, height, timestamp, leader.view);
+  markEntityPhase(env, 'apply.entity.proposal.state');
+  const state = buildFrameState(workingReplica.state, { height, timestamp }, applied, leader);
   const parentFrameHash = getPrevFrameHash(workingReplica.state);
   profile.checkpoint('proposalState');
-  const earlySignatures = selection.isSingleSigner
-    ? startEarlyManifestSignatures(env, workingReplica, applied.collectedHashes)
-    : null;
-  markProposalPhase(env, 'apply.entity.proposal.state-root');
+  // Account digests (frame/ack/dispute Hankos) are final once the frame is applied, before the Entity state root,
+  // frame hash and output hashes exist. Sign them first, so that secp256k1 on the pool overlaps the Patricia root walk.
+  const earlySignatures = isSingleSigner
+    ? signManifestHashes(env, workingReplica, applied.collectedHashes.map(({ hash }) => hash))
+    : undefined;
+  // The rejection (if any) surfaces at the await below.
+  earlySignatures?.catch(() => undefined);
+  markEntityPhase(env, 'apply.entity.proposal.state-root');
   const stateRoot = computeCanonicalEntityConsensusStateHash(state);
   profile.checkpoint('stateRoot');
   const authority = buildEntityFrameAuthority(state);
@@ -700,23 +438,9 @@ const certifyEntityProposal = async (
     stateRoot, authorityRoot, entityContext, jPrefixCertificate,
   );
   profile.checkpoint('frameHash');
-  const hashesToSign = buildEntityHashesToSign(
-    workingReplica.state.entityId,
-    height,
-    frameHash,
-    collectBoardHashes(state, frameHash, applied.collectedHashes),
-  );
+  const candidate: EntityCandidate = { ...buildEntityCandidate(applied, state, frameHash), authority };
+  const { hashesToSign } = candidate;
   profile.checkpoint('hashManifest');
-  const leaderBody: EntityFrame['leader'] = {
-    proposerSignerId: workingReplica.signerId.toLowerCase(),
-    view: leader.view,
-    // Only the certificate for this height (getReplicaProposalLeader). A relay
-    // certificate kept after its frame committed is stale: every validator
-    // would fail it and wait for a view change.
-    ...(workingReplica.pendingLeaderCertificate?.targetHeight === height
-      ? { certificate: workingReplica.pendingLeaderCertificate }
-      : {}),
-  };
   const frameBase = {
     height,
     parentFrameHash,
@@ -727,47 +451,47 @@ const certifyEntityProposal = async (
     txs: [...txs],
     events: applied.events,
     hash: frameHash,
-    leader: leaderBody,
+    leader: buildFrameLeader(workingReplica, leader.view, height),
     hashesToSign,
   };
-  const certifiedContext = selection.isSingleSigner ? 'SingleSignerEntityFrame' : 'MultiSignerEntityFrame';
   const estimatedWireBytes = assertEstimatedCertifiedEntityFrameWire(
     jPrefixCertificate ? { ...frameBase, jPrefixCertificate } : frameBase,
     workingReplica.signerId,
-    selection.isSingleSigner,
-    certifiedContext,
+    isSingleSigner,
+    isSingleSigner ? 'SingleSignerEntityFrame' : 'MultiSignerEntityFrame',
   );
   recordProposalWireMetrics(txs.length, estimatedWireBytes);
   profile.checkpoint('wireEstimate');
-  let collectedSigs = new Map<string, string[]>();
-  let localCommitHankos: readonly HankoString[] | undefined;
-  let entityFrameHanko: HankoString | undefined;
-  if (selection.isSingleSigner) {
-    const signed = await certifySingleSignerProofs(
-      context, state, height, frameHash, hashesToSign, earlySignatures, profile,
-    );
-    collectedSigs = signed.collectedSigs;
-    localCommitHankos = signed.localCommitHankos;
-    entityFrameHanko = signed.entityFrameHanko;
-  } else {
-    await signMultiSignerProposalPrepare(context, state, leaderBody, frameBase);
-    profile.checkpoint('manifestSignatures');
-  }
   const frame: EntityFrame = {
     ...frameBase,
     ...(jPrefixCertificate ? { jPrefixCertificate: structuredClone(jPrefixCertificate) } : {}),
-    collectedSigs,
-    ...(entityFrameHanko ? { hankos: [entityFrameHanko] } : {}),
+    collectedSigs: new Map(),
   };
+  let localCommitHankos: readonly HankoString[] | undefined;
+  await assertEntityConfigBoardAuthority(env, workingReplica.state.entityId, state.config, state);
+  if (earlySignatures) {
+    markEntityPhase(env, 'apply.entity.proposal.manifest-sign');
+    const signatures = await signProposalManifest(env, workingReplica, hashesToSign, await earlySignatures);
+    profile.checkpoint('manifestSignatures');
+    localCommitHankos = encodeSingleSignerEntityHankos(
+      env, workingReplica.state.entityId, workingReplica.signerId, signatures, state,
+    );
+    const [entityFrameHanko] = localCommitHankos;
+    if (!entityFrameHanko) throw new Error(`LOCAL_ENTITY_FRAME_HANKO_MISSING:${height}:${frameHash}`);
+    profile.checkpoint('hankoEncoding');
+    frame.collectedSigs = new Map([[workingReplica.signerId.toLowerCase(), signatures]]);
+    frame.hankos = [entityFrameHanko];
+  }
   // This is the owning constructor, not an untrusted wire boundary. The body
   // was already canonically encoded and bounded by createEntityFrameHash*, and
   // the conservative certified-size template above includes every fixed-size
   // signature and a larger-than-canonical single-signer Hanko. Re-decoding the
   // object here encoded the multi-megabyte frame twice more per proposal.
   // Remote/recovered frames still use validateProposedEntityFrame at ingress.
-  storeCandidate(workingReplica, applied, state, frameHash, hashesToSign, authority);
+  workingReplica.candidate = candidate;
   return {
     frame,
+    candidate,
     ...(localCommitHankos ? { localCommitHankos } : {}),
   };
 };
@@ -781,7 +505,7 @@ const certifyEntityProposal = async (
 const buildEntityProposal = async (
   context: ApplyEntityInputContext,
   selection: EntityProposalSelection,
-  profile: ProposalProfile,
+  profile: EntityConsensusProfile,
 ): Promise<CertifiedEntityProposal | null> => {
   const { env, workingReplica } = context;
   // Asked before the wire budget cuts the attempt, so live and replay pair the same attempts with the same records.
@@ -804,9 +528,6 @@ const removeRefusedTxs = (selection: EntityProposalSelection, refused: ReadonlyS
     selection.requiredTxPrefixCount = selection.proposalTxs.slice(0, required).filter(tx => !refused.has(tx)).length;
   }
   selection.proposalTxs = selection.proposalTxs.filter(tx => !refused.has(tx));
-  // The byte meter indexes prefixes of the list it was built for.
-  const { wirePrefixMeter: _staleMeter, ...remainingSelection } = selection.proposalSelection;
-  selection.proposalSelection = remainingSelection;
 };
 
 /**
@@ -824,7 +545,7 @@ const removeRefusedTxs = (selection: EntityProposalSelection, refused: ReadonlyS
 const buildEntityProposalEvictingRejected = async (
   context: ApplyEntityInputContext,
   selection: EntityProposalSelection,
-  profile: ProposalProfile,
+  profile: EntityConsensusProfile,
 ): Promise<CertifiedEntityProposal | null> => {
   // Each round evicts at least one tx and the last one is rethrown, so the
   // initial length bounds the loop. Re-reading the shrinking length here
@@ -887,7 +608,7 @@ let lastPerfSnapshotAtMs = -Infinity;
 const logProposalProfile = (
   context: ApplyEntityInputContext,
   frame: EntityFrame,
-  profile: ProposalProfile,
+  profile: EntityConsensusProfile,
 ): void => {
   const now = getPerfMs();
   const elapsedMs = Math.round(now - profile.startedAt);
@@ -916,7 +637,7 @@ export const startEntityProposalIfReady = async (
   context: ApplyEntityInputContext,
   selection: EntityProposalSelection,
   localCanPropose: boolean,
-  profile: ProposalProfile,
+  profile: EntityConsensusProfile,
 ): Promise<ApplyEntityInputResult | null> => {
   const { workingReplica } = context;
   if (!shouldStartProposal(context.env, workingReplica, selection, localCanPropose)) return null;
@@ -926,7 +647,7 @@ export const startEntityProposalIfReady = async (
   });
   // Pool work for the whole candidate set starts now and overlaps selection,
   // fitting and context materialization on the main thread.
-  markProposalPhase(
+  markEntityPhase(
     context.env,
     `apply.entity.proposal.prime:${selection.proposalTxs.map(tx => tx.type).join('+') || 'empty'}`,
   );
@@ -940,24 +661,23 @@ export const startEntityProposalIfReady = async (
     selection.proposalTxs,
     context.env.accountAuthorityEntityStage ? 'frame' : 'frame-and-dispute',
   );
-  markProposalPhase(context.env, 'apply.entity.proposal.build');
+  markEntityPhase(context.env, 'apply.entity.proposal.build');
   const certified = await buildEntityProposalEvictingRejected(context, selection, profile);
   if (!certified) return null;
-  const { frame } = certified;
-  const candidate = workingReplica.candidate;
-  if (!candidate) throw new Error('ENTITY_PROPOSAL_CANDIDATE_MISSING');
-  if (selection.isSingleSigner) {
-    markProposalPhase(context.env, 'apply.entity.proposal.finalize');
+  const { frame, candidate, localCommitHankos } = certified;
+  if (localCommitHankos) {
+    markEntityPhase(context.env, 'apply.entity.proposal.finalize');
     const result = await finalizeCommitNotification(context, frame, candidate, frame.collectedSigs ?? new Map(), {
-      localProposal: true,
       broadcastCommit: true,
-      ...(certified.localCommitHankos ? { localCommitHankos: certified.localCommitHankos } : {}),
+      localCommitHankos,
     });
     profile.checkpoint('commit');
     logProposalProfile(context, frame, profile);
     return result;
   }
-  workingReplica.proposal = frame;
+  markEntityPhase(context.env, 'apply.entity.proposal.bft-prepare');
+  const boardHash = await publishProposal(context, frame, candidate.state, 'ENTITY_BFT_PREPARE_EQUIVOCATION');
+  profile.checkpoint('manifestSignatures');
   // Recovery rebuilds live proposals from Runtime WAL inputs rather than
   // persisting the proposal envelope. Journal the exact public infra context
   // at creation time; waiting for a later quorum commit is too late for replay.
@@ -967,14 +687,5 @@ export const startEntityProposalIfReady = async (
     txs: frame.txs.length,
     hashes: frame.hashesToSign?.length ?? 0,
   });
-  for (const validatorId of candidate.state.config.validators) {
-    if (validatorId === workingReplica.signerId) continue;
-    context.entityOutbox.push({
-      entityId: context.entityInput.entityId,
-      signerId: validatorId,
-      proposedFrame: cloneIsolatedProposedEntityFrame(frame),
-    });
-  }
-  const boardHash = computeAuthorityBoardHash(context.env, candidate.state.config);
   return advanceBftRound(context, frame, candidate, candidate.state.config, boardHash);
 };

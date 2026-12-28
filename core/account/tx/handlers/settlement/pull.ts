@@ -18,13 +18,8 @@ import { addHold, releaseHold } from '../../hold-utils';
 import { commitDeltaDraft, createDeltaDraft, getOffdeltaRepresentationError } from '../../delta-utils';
 import { deriveTransferOffdeltaChange } from '../../../../protocol/transform/delta-movement';
 import { createDefaultDelta } from '../../../state/delta';
-import { ACCOUNT_TX_REJECTION_CODES, type ApplyAccountTxResult } from '../../apply-types';
-import {
-  accountTxApplied,
-  accountTxExposureCapacityRejected,
-  accountTxRejected,
-  accountTxValidationRejected,
-} from '../../apply-result';
+import type { ApplyAccountTxResult } from '../../apply-types';
+import { accountTxApplied, accountTxRefused, accountTxValidationRejected } from '../../apply-result';
 import { isCrossJOpeningLate } from '../../../../extensions/cross-j/deadlines';
 import { crossJurisdictionOrderTermsError } from '../../../../extensions/cross-j/market';
 import { crossJurisdictionPullBindingError, isOrderIdLive } from '../../../../extensions/cross-j/pull-binding';
@@ -147,39 +142,27 @@ export async function handlePullLock(
   currentTimestamp: number,
 ): Promise<ApplyAccountTxResult> {
   const { leg, route } = accountTx.data;
-  const events: string[] = [];
-
   const admitted = admitOpeningPull(account, accountTx);
   if ('error' in admitted) {
-    return admitted.full
-      ? accountTxExposureCapacityRejected(admitted.error, events)
-      : accountTxValidationRejected(admitted.error, events);
+    return accountTxRefused(admitted.full ? 'exposure_capacity' : 'validation', admitted.error);
   }
   const { pullId, tokenId, signedAmount: amount, fullHash, partialRoot } = admitted.pull;
   // The peer chooses when its ACK arrives, so a lock queued in time may come up late. It is dropped, never a fault.
   if (isCrossJOpeningLate(route, currentTimestamp)) {
-    return accountTxRejected({
-      kind: 'cross_j_opening_late',
-      code: ACCOUNT_TX_REJECTION_CODES.crossJOpeningLate,
-      message: 'Cross-j opening is too late',
-    }, events);
+    return accountTxRefused('cross_j_opening_late', 'Cross-j opening is too late');
   }
   const roomError = getPullCapacityError(account, tokenId, amount) ?? getPullLockDisputeGasError(account, accountTx, tokenId);
-  if (roomError) return accountTxExposureCapacityRejected(roomError, events);
-  const absAmount = absBigInt(amount);
+  if (roomError) return accountTxRefused('exposure_capacity', roomError);
 
-  const beneficiaryIsLeft = amount > 0n;
-  const loserIsLeft = !beneficiaryIsLeft;
   // Either side may propose a pull. A proposal signed only by its proposer is
   // pending bilateral state: it cannot become enforceable or resolvable until
   // the counterparty validates the exact frame and returns its ACK/Hanko. This
   // is what lets a cross-j Hub propose the source pull while the User Runtime
   // atomically decides whether to ACK it beside the matching target pull.
-
   const delta = createDeltaDraft(account, tokenId);
-
-  const holdError = addHold(delta, loserIsLeft ? 'left' : 'right', absAmount);
-  if (holdError) return accountTxValidationRejected(holdError, events);
+  // A positive amount goes to the left side, so the right side pays it.
+  const holdError = addHold(delta, amount > 0n ? 'right' : 'left', absBigInt(amount));
+  if (holdError) return accountTxValidationRejected(holdError);
 
   commitDeltaDraft(account, delta);
   account.pulls.put(pullId, {
@@ -193,8 +176,7 @@ export async function handlePullLock(
     createdTimestamp: currentTimestamp,
   });
 
-  events.push(`🪝 Pull locked: ${pullId.slice(0, 8)}... amount ${amount} token${tokenId}`);
-  return accountTxApplied(events);
+  return accountTxApplied([`🪝 Pull locked: ${pullId.slice(0, 8)}... amount ${amount} token${tokenId}`]);
 }
 
 export async function handleCrossPullClose(
@@ -203,33 +185,32 @@ export async function handleCrossPullClose(
   byLeft: boolean,
 ): Promise<ApplyAccountTxResult> {
   const { pullId, binary, crossJurisdiction, executionAmount } = accountTx.data;
-  const events: string[] = [];
   const pull = account.pulls?.get(pullId);
   if (!pull) {
-    return accountTxValidationRejected(`Cross-j close pull missing: ${pullId.slice(0, 8)}...`, events);
+    return accountTxValidationRejected(`Cross-j close pull missing: ${pullId.slice(0, 8)}...`);
   }
   const binding = pull.crossJurisdiction;
   if (safeStringify(crossJurisdiction) !== safeStringify(binding)) {
-    return accountTxValidationRejected('Cross-j close binding does not match pull', events);
+    return accountTxValidationRejected('Cross-j close binding does not match pull');
   }
   // The peer chooses `binary`, so a wrong one is this tx's refusal, never a fault. Both engines read the same shape.
-  if (!/^0x(?:[0-9a-fA-F]{2})*$/.test(binary)) return accountTxValidationRejected('Invalid cross-j close binary', events);
+  if (!/^0x(?:[0-9a-fA-F]{2})*$/.test(binary)) return accountTxValidationRejected('Invalid cross-j close binary');
   let ratio: number;
   try {
     ratio = verifyHashLadderBinary(pull, binary).fillRatio;
   } catch (error) {
     return accountTxValidationRejected(
-      `Invalid cross-j close binary: ${error instanceof Error ? error.message : String(error)}`, events);
+      `Invalid cross-j close binary: ${error instanceof Error ? error.message : String(error)}`);
   }
 
-  const beneficiaryIsLeft = pull.amount > 0n;
+  const payerIsLeft = pull.amount <= 0n;
   // Cross-j close economics are authored by the Hub Runtime as one exact
   // source+target cohort. The source Hub is the source-pull beneficiary; the
   // target Hub is the target-pull payer. Letting the target User (beneficiary)
   // propose its own close would let it close one leg without the other.
-  const authorizedHubIsLeft = binding.leg === 'source' ? beneficiaryIsLeft : !beneficiaryIsLeft;
+  const authorizedHubIsLeft = binding.leg === 'source' ? !payerIsLeft : payerIsLeft;
   if (byLeft !== authorizedHubIsLeft) {
-    return accountTxValidationRejected(`Only the ${binding.leg} Hub can close cross-j pull`, events);
+    return accountTxValidationRejected(`Only the ${binding.leg} Hub can close cross-j pull`);
   }
 
   const absAmount = absBigInt(pull.amount);
@@ -238,27 +219,21 @@ export async function handleCrossPullClose(
   const ladderAmount = projectCrossJurisdictionFill(absAmount, ratio);
   if (executionAmount !== undefined
     && (binding.leg !== 'source' || executionAmount <= 0n || executionAmount > ladderAmount)) {
-    return accountTxValidationRejected('Cross-j cooperative execution amount invalid', events);
+    return accountTxValidationRejected('Cross-j cooperative execution amount invalid');
   }
   const applied = executionAmount ?? ladderAmount;
   const delta = createDeltaDraft(account, pull.tokenId);
-  const payerIsLeft = !beneficiaryIsLeft;
-  const holdError = releaseHold(
-    delta,
-    payerIsLeft ? 'left' : 'right',
-    absAmount,
-    () => `Pull ${payerIsLeft ? 'left' : 'right'} hold underflow`,
-  );
-  if (holdError) return accountTxValidationRejected(holdError, events);
+  const payer = payerIsLeft ? 'left' : 'right';
+  const holdError = releaseHold(delta, payer, absAmount, () => `Pull ${payer} hold underflow`);
+  if (holdError) return accountTxValidationRejected(holdError);
   if (applied > 0n) {
     delta.offdelta += deriveTransferOffdeltaChange(payerIsLeft, applied);
   }
   const representationError = getOffdeltaRepresentationError(account, delta);
-  if (representationError) return accountTxValidationRejected(representationError, events);
+  if (representationError) return accountTxValidationRejected(representationError);
   commitDeltaDraft(account, delta);
   account.pulls.del(pullId);
-  events.push(
+  return accountTxApplied([
     `🪝 Cross-j pull closed: ${pullId.slice(0, 8)}... ratio ${ratio}/${HASHLADDER_MAX_FILL_RATIO} claimed ${applied} released ${absAmount - applied}`,
-  );
-  return accountTxApplied(events);
+  ]);
 }

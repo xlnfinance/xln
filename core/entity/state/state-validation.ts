@@ -9,6 +9,7 @@ import {
 } from '../../protocol/boundary/validation-primitives';
 import { PersistentEntityAccountMap } from './persistent-account-map';
 import type { ConsensusConfig, EntityState } from '../types';
+import { validateCounter } from '../integer-validation';
 import { validateEntityAccountMetadata } from '../account/account-metadata-validation';
 import { validateEntityCommandState } from '../command/command-state-validation';
 import { validateConsensusConfig } from '../consensus/config-validation';
@@ -29,20 +30,9 @@ const validateLeaderState = (
     leader['activeValidatorId'],
     `${context}.leaderState.activeValidatorId`,
   ).toLowerCase();
-  const view = validateNumber(leader['view'], `${context}.leaderState.view`);
-  const changedAtHeight = validateNumber(
-    leader['changedAtHeight'],
-    `${context}.leaderState.changedAtHeight`,
-  );
-  if (
-    !Number.isSafeInteger(view) ||
-    view < 0 ||
-    !Number.isSafeInteger(changedAtHeight) ||
-    changedAtHeight < 0
-  ) {
-    throw new FinancialDataCorruptionError(
-      `${context}.leaderState counters must be non-negative safe integers`,
-    );
+  for (const counter of ['view', 'changedAtHeight']) {
+    validateCounter(leader[counter], `${context}.leaderState.${counter}`, 0,
+      `${context}.leaderState counters must be non-negative safe integers`);
   }
   if (
     !config.validators.some(
@@ -61,21 +51,15 @@ const validateCertifiedBoardState = (
 ): void => {
   if (value === undefined) return;
   const state = validateObject(value, `${context}.certifiedBoardState`);
-  const height = validateNumber(
-    state['finalizedJHeight'],
-    `${context}.certifiedBoardState.finalizedJHeight`,
-  );
+  validateCounter(state['finalizedJHeight'], `${context}.certifiedBoardState.finalizedJHeight`, 0,
+    `${context}.certifiedBoardState invalid`);
   const hashes = [
     state['stackKey'],
     state['boardRegistryRoot'],
     state['finalizedJBlockHash'],
     state['eventHistoryRoot'],
   ];
-  if (
-    hashes.some((hash) => !/^0x[0-9a-f]{64}$/.test(String(hash ?? ''))) ||
-    !Number.isSafeInteger(height) ||
-    height < 0
-  ) {
+  if (hashes.some(hash => !/^0x[0-9a-f]{64}$/.test(String(hash ?? '')))) {
     throw new FinancialDataCorruptionError(
       `${context}.certifiedBoardState invalid`,
     );

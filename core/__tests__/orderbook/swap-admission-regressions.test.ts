@@ -214,7 +214,7 @@ test('TS/Rust capacity parity: consume once, cancel unfunded maker, continue nex
     if (tx.data.offerId === 'unfunded') expect(tx.data.comment).toBe('counterparty-capacity');
     const account = accounts.get(accountId)!;
     const transition = beginAccountTransition(account);
-    const settled = await handleSwapResolve(accountTransitionView(transition), tx, true, 2);
+    const settled = await handleSwapResolve(accountTransitionView(transition), tx, true);
     if (!settled.ok) discardAccountTransition(transition);
     expect(settled.ok).toBe(true);
     if (settled.ok) publishAccountTransition(account, transition);

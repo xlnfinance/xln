@@ -1,4 +1,4 @@
-import { haltRuntimeFailure } from "../../../../protocol/errors/failure-taxonomy";
+import { halt } from '../../processing/failures';
 
 import type { AccountReplica } from '../../../../types/account';
 import type { EntityState } from '../../../types';
@@ -8,6 +8,9 @@ import { addMessage } from '../../../frame-events';
 import {
   assertDisputeArgumentsWithinContractLimits,
   assertDisputeProofBodyWithinContractLimits,
+  batchAddCounterDispute,
+  initJBatch,
+  type JBatch,
 } from '../../../../jurisdiction/machine/batch';
 import {
   createDisputeProofHashWithNonce,
@@ -18,217 +21,109 @@ import {
   buildAccountProofBodyFromJurisdictions,
   requireAccountClauseEvaluatorAddress,
 } from '../../../../account/consensus/helpers';
-import type { DisputeArgumentSide } from '../../../../protocol/dispute/arguments';
 import { buildDisputeArgumentsForCurrentState } from '../../../dispute-arguments';
 import { beatsDisputeProof } from '../../../../account/consensus/dispute/hanko';
-import { hasNonEmptyHanko } from '../../../../account/tx/handlers/j-events/finality';
-import { checkDisputeProofHankoFreshnessSync, classifyCounterProofRoute } from './start-hanko';
+import { hasNonEmptyHanko, heldPeerDisputeProofs } from '../../../../account/tx/handlers/j-events/finality';
+import { classifyCounterProofRoute, disputeProofFreshness, isUsableFreshness, type CompleteDisputeProof } from './start-hanko';
 import { shortId } from '../../../../support/logger';
 import {
   canonicalizeProofBodyStruct,
   disputeLog,
+  queuedForPeer,
   reportOptionalArgumentWarnings,
   resolveDepositoryHankoDomain,
 } from './shared';
 
+type ActiveDispute = NonNullable<AccountReplica['activeDispute']>;
+type CounterProof = Readonly<CompleteDisputeProof & { disputeHash?: string }>;
+
 export type FinalProofSelection = {
   finalNonce: number;
-  finalNonceSource: string;
   finalizeSig: string;
   finalProofbody: ProofBodyStruct;
   finalProofbodyHash: string;
   shouldUseCounterProof: boolean;
   proposerIsLeft: boolean;
-  callerSide: DisputeArgumentSide;
   counterDisputeHash?: string;
 };
 
-export type FinalProofPayload = {
-  counterentity: string;
-  initialNonce: number;
-  finalNonce: number;
-  proposerIsLeft: boolean;
-  initialProofbodyHash: string;
-  finalProofbody: ProofBodyStruct;
-  starterArguments: string;
-  otherArguments: string;
-  sig: string;
-  startedByLeft: boolean;
-  cooperative: false;
-  submitNotBeforeTimestamp?: number;
-};
-
-type CounterProofCandidate =
-  | Readonly<{ usable: false; blocked: boolean }>
-  | Readonly<{
-      usable: true;
-      blocked: false;
-      nonce: number;
-      proposerIsLeft: boolean;
-      hash: string;
-      hanko: string;
-      disputeHash?: string;
-    }>;
-
-type StrongerCounterProofEntry = Readonly<{
-  nonce: number;
-  proposerIsLeft: boolean;
-  hash: string;
-  hanko: string;
-  disputeHash?: string;
-}>;
+export const isDisputeStarter = (
+  state: EntityState,
+  { state: { leftEntity } }: AccountReplica,
+  active: ActiveDispute,
+): boolean => (leftEntity === state.entityId) === active.startedByLeft;
 
 /**
  * Stronger peer-signed dispute proofs (highest-first: un-adopted `postSettlementDisputeProof`
  * before stored `counterpartyDisputeProof*`) that beat the on-chain `activeDispute` starter proof.
  */
-export const listStrongerCounterProofCandidates = (
-  account: AccountReplica,
-  active: NonNullable<AccountReplica['activeDispute']>,
-): StrongerCounterProofEntry[] => {
+export const listStrongerCounterProofCandidates = (account: AccountReplica, active: ActiveDispute): CounterProof[] => {
   const starter = { nonce: active.initialNonce, proposerIsLeft: active.initialProposerIsLeft };
-  const candidates: StrongerCounterProofEntry[] = [];
-  const localIsLeft = account.proofHeader.fromEntity.toLowerCase() === account.state.leftEntity.toLowerCase();
-  const post = account.state.settlementWorkspace?.postSettlementDisputeProof;
-  const postHanko = localIsLeft ? post?.rightHanko : post?.leftHanko;
-  if (
-    post
-    && hasNonEmptyHanko(postHanko)
-    && post.nonce > Number(account.counterpartyDisputeProofNonce ?? 0)
-    && typeof post.proposerIsLeft === 'boolean'
-    && post.proofBodyHash
-    && beatsDisputeProof({ nonce: post.nonce, proposerIsLeft: post.proposerIsLeft }, starter)
-  ) {
-    candidates.push({
-      nonce: post.nonce,
-      proposerIsLeft: post.proposerIsLeft,
-      hash: post.proofBodyHash,
-      hanko: postHanko,
-      ...(post.disputeHash ? { disputeHash: post.disputeHash } : {}),
-    });
-  }
-  const nonce = account.counterpartyDisputeProofNonce;
-  const proposerIsLeft = account.counterpartyDisputeProofProposerIsLeft;
-  const hash = account.counterpartyDisputeProofBodyHash;
-  const hanko = account.counterpartyDisputeProofHanko;
-  if (
-    hasNonEmptyHanko(hanko)
-    && nonce !== undefined
-    && typeof proposerIsLeft === 'boolean'
-    && hash
-    && beatsDisputeProof({ nonce, proposerIsLeft }, starter)
-  ) {
-    candidates.push({
-      nonce,
-      proposerIsLeft,
-      hash,
-      hanko,
-      ...(account.counterpartyDisputeHash ? { disputeHash: account.counterpartyDisputeHash } : {}),
-    });
-  }
-  return candidates;
+  return heldPeerDisputeProofs(account).flatMap(({ nonce, proposerIsLeft, proofBodyHash, hanko, disputeHash }) =>
+    hasNonEmptyHanko(hanko) && nonce !== undefined && typeof proposerIsLeft === 'boolean' && proofBodyHash
+      && beatsDisputeProof({ nonce, proposerIsLeft }, starter)
+      ? [{ nonce, proposerIsLeft, proofBodyHash, hanko, ...(disputeHash ? { disputeHash } : {}) }]
+      : []);
 };
 
-const resolveCounterProofCandidate = (
+/** The newer proof that ends this dispute, undefined when the starter's does, or null while its body is not here. */
+const resolveCounterProof = (
   state: EntityState,
   account: AccountReplica,
   counterpartyId: string,
-  active: NonNullable<AccountReplica['activeDispute']>,
+  active: ActiveDispute,
   env: EntityRuntimeContext,
-): CounterProofCandidate => {
-  const selectedNonce = active.selectedCounterNonce;
-  if (selectedNonce !== undefined) {
-    const hash = active.selectedCounterProofbodyHash;
-    const proposerIsLeft = active.selectedCounterProposerIsLeft;
-    if (typeof proposerIsLeft === 'boolean' && hash) {
-      return {
-        usable: true,
-        blocked: false,
-        nonce: selectedNonce,
-        proposerIsLeft,
-        hash,
-        hanko: '0x',
-      };
-    }
-    addMessage(state, `⏳ Selected counter-proof N${selectedNonce} body is not locally available yet`);
-    return { usable: false, blocked: true };
+): CounterProof | undefined | null => {
+  const nonce = active.selectedCounterNonce;
+  if (nonce !== undefined) {
+    const { selectedCounterProofbodyHash: proofBodyHash, selectedCounterProposerIsLeft: proposerIsLeft } = active;
+    if (typeof proposerIsLeft === 'boolean' && proofBodyHash) return { nonce, proposerIsLeft, proofBodyHash, hanko: '0x' };
+    addMessage(state, `⏳ Selected counter-proof N${nonce} body is not locally available yet`);
+    return null;
   }
-  const callerIsStarter = (account.state.leftEntity === state.entityId) === active.startedByLeft;
-  if (callerIsStarter) return { usable: false, blocked: false };
+  if (isDisputeStarter(state, account, active)) return undefined;
   const candidates = listStrongerCounterProofCandidates(account, active);
-  let chosen = candidates[0];
-  if (!chosen) return { usable: false, blocked: false };
+  if (candidates.length < 2) return candidates[0];
   // Prefer the highest-nonce proof whose Hanko passes current/7d-grace verification
   // both before and at/after T (so a stale post-settlement N+1 never shadows a fresh stored N).
-  if (candidates.length > 1) {
-    const fresh = candidates.find(candidate => {
-      const freshness = checkDisputeProofHankoFreshnessSync(
-        state,
-        account,
-        counterpartyId,
-        candidate.nonce,
-        candidate.proposerIsLeft,
-        candidate.hash,
-        candidate.hanko,
-        env,
-      );
-      return freshness === 'current' || freshness === 'grace';
-    });
-    if (fresh) chosen = fresh;
-  }
-  return { usable: true, blocked: false, ...chosen };
+  return candidates.find(proof => isUsableFreshness(disputeProofFreshness(state, account, counterpartyId, proof, env)))
+    ?? candidates[0];
 };
 
 export const selectFinalProof = (
-  sourceState: EntityState,
   state: EntityState,
   account: AccountReplica,
   counterpartyId: string,
   env: EntityRuntimeContext,
 ): FinalProofSelection | null => {
-  const activeDispute = account.activeDispute;
-  if (!activeDispute) {
-    throw haltRuntimeFailure('DISPUTE_FINALIZE_ACTIVE_MISSING', `DISPUTE_FINALIZE_ACTIVE_MISSING:${counterpartyId}`);
-  }
-  const currentProof = buildAccountProofBodyFromJurisdictions(env.state, account);
-  const counter = resolveCounterProofCandidate(state, account, counterpartyId, activeDispute, env);
-  if (counter.blocked) return null;
-  const finalNonce = counter.usable ? counter.nonce : activeDispute.initialNonce;
-  const proposerIsLeft = counter.usable
-    ? counter.proposerIsLeft
-    : activeDispute.initialProposerIsLeft;
-  const finalNonceSource = counter.usable
-    ? 'counterpartyDisputeProof'
-    : 'initialNonce (unilateral)';
+  const active = account.activeDispute;
+  if (!active) throw halt('DISPUTE_FINALIZE_ACTIVE_MISSING', counterpartyId);
+  const committed = buildAccountProofBodyFromJurisdictions(env.state, account);
+  const counter = resolveCounterProof(state, account, counterpartyId, active, env);
+  if (counter === null) return null;
+  const { nonce: finalNonce, proposerIsLeft, proofBodyHash: finalProofbodyHash, hanko: finalizeSig } = counter ?? {
+    nonce: active.initialNonce,
+    proposerIsLeft: active.initialProposerIsLeft,
+    proofBodyHash: active.initialProofbodyHash,
+    hanko: '0x',
+  };
   if (finalNonce <= 0) {
     addMessage(state, `❌ Invalid dispute finalNonce=${finalNonce} — must be > 0`);
-    disputeLog.error('finalize.nonce_invalid', {
-      counterparty: shortId(counterpartyId),
-      finalNonce,
-      finalNonceSource,
-    });
+    disputeLog.error('finalize.nonce_invalid', { counterparty: shortId(counterpartyId), finalNonce });
     return null;
   }
-  const currentBody = canonicalizeProofBodyStruct(
-    currentProof.proofBodyStruct,
-    sourceState.entityId,
-    counterpartyId,
-    'current',
+  const finalProofbody = canonicalizeProofBodyStruct(
+    committed.proofBodyStruct, state.entityId, counterpartyId, 'current',
   );
-  const finalProofbodyHash = counter.usable ? counter.hash : activeDispute.initialProofbodyHash;
-  if (currentProof.proofBodyHash.toLowerCase() !== finalProofbodyHash.toLowerCase()) {
+  if (committed.proofBodyHash.toLowerCase() !== finalProofbodyHash.toLowerCase()) {
     // Only our stored counterparty proof must sign our committed body. A body
     // the chain chose (the starter's initial body or an on-chain selected
     // counter) may be our own signed-but-unACKed frame or an older state. The
     // state holds no bytes for it: the exit queued at its event closes the
     // dispute, else its holder does, and DisputeFinalized reconciles us.
     // Halting here was permanent (every replay re-halts).
-    if (counter.usable && activeDispute.selectedCounterNonce === undefined) {
-      throw haltRuntimeFailure(
-        'DISPUTE_FROZEN_ACCOUNT_STATE_MISMATCH',
-        `DISPUTE_FROZEN_ACCOUNT_STATE_MISMATCH:finalize:${counterpartyId}:` +
-        `${finalProofbodyHash}:${currentProof.proofBodyHash}`,
-      );
+    if (counter && active.selectedCounterNonce === undefined) {
+      throw halt('DISPUTE_FROZEN_ACCOUNT_STATE_MISMATCH', `finalize:${counterpartyId}:${finalProofbodyHash}:${committed.proofBodyHash}`);
     }
     addMessage(
       state,
@@ -237,26 +132,23 @@ export const selectFinalProof = (
     disputeLog.warn('finalize.body_not_committed', {
       counterparty: shortId(counterpartyId),
       finalProofbodyHash,
-      committedProofbodyHash: currentProof.proofBodyHash,
+      committedProofbodyHash: committed.proofBodyHash,
     });
     return null;
   }
-  const shouldUseCounterProof = counter.usable;
   return {
     finalNonce,
-    finalNonceSource,
-    finalizeSig: counter.usable ? counter.hanko : '0x',
-    finalProofbody: currentBody,
+    finalizeSig,
+    finalProofbody,
     finalProofbodyHash,
-    shouldUseCounterProof,
+    shouldUseCounterProof: counter !== undefined,
     proposerIsLeft,
-    callerSide: account.state.leftEntity === state.entityId ? 'left' : 'right',
-    ...(counter.usable && counter.disputeHash ? { counterDisputeHash: counter.disputeHash } : {}),
+    ...(counter?.disputeHash ? { counterDisputeHash: counter.disputeHash } : {}),
   };
 };
 
 export const verifyCounterProofIdentity = (
-  sourceState: EntityState,
+  state: EntityState,
   account: AccountReplica,
   counterpartyId: string,
   selection: FinalProofSelection,
@@ -269,13 +161,10 @@ export const verifyCounterProofIdentity = (
   ) return;
   const storedHash = selection.counterDisputeHash;
   if (!storedHash) {
-    throw haltRuntimeFailure(
-      'DISPUTE_COUNTER_FINALIZE_HASH_MISSING',
-      `DISPUTE_COUNTER_FINALIZE_HASH_MISSING:${counterpartyId}:${selection.finalNonce}`,
-    );
+    throw halt('DISPUTE_COUNTER_FINALIZE_HASH_MISSING', counterpartyId, selection.finalNonce);
   }
-  const domain = resolveDepositoryHankoDomain(sourceState);
-  if (!domain) throw haltRuntimeFailure("DISPUTE_COUNTER_FINALIZE_DEPOSITORY_MISSING", 'DISPUTE_COUNTER_FINALIZE_DEPOSITORY_MISSING');
+  const domain = resolveDepositoryHankoDomain(state);
+  if (!domain) throw halt('DISPUTE_COUNTER_FINALIZE_DEPOSITORY_MISSING');
   const expectedHash = createDisputeProofHashWithNonce(
     account.state,
     selection.finalProofbodyHash,
@@ -284,44 +173,63 @@ export const verifyCounterProofIdentity = (
     selection.proposerIsLeft,
   );
   if (storedHash.toLowerCase() !== expectedHash.toLowerCase()) {
-    throw haltRuntimeFailure("DISPUTE_COUNTER_FINALIZE_HASH_MISMATCH", `DISPUTE_COUNTER_FINALIZE_HASH_MISMATCH:${counterpartyId}:` +
-      `${storedHash}:${expectedHash}`);
+    throw halt('DISPUTE_COUNTER_FINALIZE_HASH_MISMATCH', counterpartyId, storedHash, expectedHash);
   }
 };
 
 export const isInitialBodyExitFinalization = (
   entry: Readonly<{ sig: string; finalNonce: number }>,
-  active: NonNullable<AccountReplica['activeDispute']>,
+  active: ActiveDispute,
 ): boolean => entry.sig === '0x' && entry.finalNonce === active.initialNonce;
 
-export const hasActiveQueuedCounterDispute = (
-  state: EntityState,
-  accountId: string,
-  nowSec: number,
-  timeoutSec: number,
-): boolean => {
-  // Unmined counterDisputes can no longer register at/after T on Court.sol.
-  if (timeoutSec > 0 && nowSec >= timeoutSec) return false;
-  const accountIdNorm = accountId.toLowerCase();
-  const draft = state.jBatchState?.batch?.counterDisputes || [];
-  const sent = state.jBatchState?.sentBatch?.batch?.counterDisputes || [];
-  return draft.some(entry => String(entry?.counterentity || '').toLowerCase() === accountIdNorm)
-    || sent.some(entry => String(entry?.counterentity || '').toLowerCase() === accountIdNorm);
-};
-
 /**
- * True when a stronger counter-proof keeps the exact same `proofBodyHash` as the
- * starter's initial body AND contains zero transformers (clauses). Swap-bearing
- * same-body proofs (`transformers.length > 0`) MUST route through `counterDispute`
+ * The newer peer proof this non-starter may use on its own now, and the way the chain takes it. None while
+ * the chain selected one or a queued counter-dispute may still register, and none when the starter's body
+ * says the same: a stronger proof with the exact same `proofBodyHash` and zero transformers (clauses).
+ * Swap-bearing same-body proofs (`transformers.length > 0`) MUST route through `counterDispute`
  * or direct counter finalize so the non-starter attaches `otherArguments` rather
  * than letting the starter finalize at `T` with empty arguments (zero-fill).
  */
-export const isIdenticalClauseFreeDisputeBody = (
+export const findOpenCounterProof = (
+  env: EntityRuntimeContext,
+  state: EntityState,
+  account: AccountReplica,
+  accountId: string,
+  nowSec: number,
+): { active: ActiveDispute; selection: FinalProofSelection; route: ReturnType<typeof classifyCounterProofRoute> } | null => {
+  const active = account.activeDispute;
+  if (!active || active.selectedCounterNonce !== undefined) return null;
+  // Unmined counterDisputes can no longer register at/after T on Court.sol.
+  if (active.disputeTimeout <= 0 || nowSec < active.disputeTimeout) {
+    const { draft, sent } = queuedForPeer(state, accountId, 'counterDisputes');
+    if (draft.length + sent.length > 0) return null;
+  }
+  if (isDisputeStarter(state, account, active) || env.state.jReplicas.size === 0) return null;
+  const selection = selectFinalProof(state, account, accountId, env);
+  if (
+    !selection?.shouldUseCounterProof
+    || (selection.finalProofbodyHash.toLowerCase() === active.initialProofbodyHash.toLowerCase()
+      && selection.finalProofbody.transformers.length === 0)
+  ) return null;
+  const clauseEvaluator = requireAccountClauseEvaluatorAddress(env.state, account.state);
+  return { active, selection, route: classifyCounterProofRoute(state, account, accountId, selection, env, clauseEvaluator) };
+};
+
+/** Register the newer proof on chain before T. */
+export const queueCounterDispute = (
+  state: EntityState,
+  counterentity: string,
+  active: ActiveDispute,
   selection: FinalProofSelection,
-  active: NonNullable<AccountReplica['activeDispute']>,
-): boolean =>
-  selection.finalProofbodyHash.toLowerCase() === active.initialProofbodyHash.toLowerCase()
-  && selection.finalProofbody.transformers.length === 0;
+): void => batchAddCounterDispute(state.jBatchState ??= initJBatch(), {
+  counterentity,
+  initialNonce: active.initialNonce,
+  initialProofbodyHash: active.initialProofbodyHash,
+  counterNonce: selection.finalNonce,
+  proposerIsLeft: selection.proposerIsLeft,
+  counterProofbody: selection.finalProofbody,
+  sig: selection.finalizeSig,
+});
 
 /**
  * Shared predicate for `dispute-deadline-hook`, `finalize-admission`, and `j-broadcast`:
@@ -333,76 +241,51 @@ export const isIdenticalClauseFreeDisputeBody = (
 export const canSupersedeInitialBodyExitWithDirectFinalize = (
   env: EntityRuntimeContext,
   state: EntityState,
-  visible: AccountReplica,
+  account: AccountReplica,
   accountId: string,
   nowSec: number,
-  timeoutSec: number,
 ): boolean => {
-  const activeDispute = visible.activeDispute;
-  if (!activeDispute || activeDispute.selectedCounterNonce !== undefined) return false;
-  if (hasActiveQueuedCounterDispute(state, accountId, nowSec, timeoutSec)) return false;
-  if ((visible.state.leftEntity === state.entityId) === activeDispute.startedByLeft) return false;
-  if (env.state.jReplicas.size === 0) return false;
-  const selection = selectFinalProof(state, state, visible, accountId, env);
-  if (
-    !selection?.shouldUseCounterProof
-    || isIdenticalClauseFreeDisputeBody(selection, activeDispute)
-  ) return false;
-  const clauseEvaluator = requireAccountClauseEvaluatorAddress(env.state, visible.state);
-  const route = classifyCounterProofRoute(state, visible, accountId, selection, env, clauseEvaluator);
-  return nowSec < timeoutSec ? !route.needsCounterLockBeforeT : !route.blockedAfterTWithoutLock;
+  const open = findOpenCounterProof(env, state, account, accountId, nowSec);
+  if (!open) return false;
+  const { active, route } = open;
+  return nowSec < active.disputeTimeout ? !route.needsCounterLockBeforeT : !route.blockedAfterTWithoutLock;
 };
 
 export const buildFinalProofPayload = (
+  state: EntityState,
   account: AccountReplica,
-  counterpartyId: string,
+  active: ActiveDispute,
+  counterentity: string,
   selection: FinalProofSelection,
   env: EntityRuntimeContext,
-): FinalProofPayload => {
-  const activeDispute = account.activeDispute;
-  if (!activeDispute) {
-    throw haltRuntimeFailure('DISPUTE_FINALIZE_ACTIVE_MISSING', `DISPUTE_FINALIZE_ACTIVE_MISSING:${counterpartyId}`);
+): JBatch['disputeFinalizations'][number] => {
+  const { finalNonce, proposerIsLeft, finalProofbody, finalProofbodyHash, finalizeSig: sig } = selection;
+  const { initialNonce, initialProofbodyHash, startedByLeft } = active;
+  const starterArguments = starterArgumentsFor(active, finalProofbodyHash);
+  let otherArguments = '0x';
+  if (!isDisputeStarter(state, account, active)) {
+    const built = buildDisputeArgumentsForCurrentState(account, env.state, finalProofbodyHash);
+    reportOptionalArgumentWarnings(env, counterentity, built.warnings);
+    otherArguments = startedByLeft ? built.rightArguments : built.leftArguments;
   }
-  const callerIsStarter = selection.callerSide ===
-    (activeDispute.startedByLeft ? 'left' : 'right');
-  const builtArguments = callerIsStarter
-    ? { leftArguments: '0x', rightArguments: '0x', warnings: [] }
-    : buildDisputeArgumentsForCurrentState(account, env.state, selection.finalProofbodyHash);
-  reportOptionalArgumentWarnings(env, counterpartyId, builtArguments.warnings);
-  const starterArguments = starterArgumentsFor(activeDispute, selection.finalProofbodyHash);
-  const otherArguments = callerIsStarter
-    ? '0x'
-    : activeDispute.startedByLeft
-      ? builtArguments.rightArguments
-      : builtArguments.leftArguments;
-  assertDisputeProofBodyWithinContractLimits(
-    selection.finalProofbody,
-    'disputeFinalize.final',
-  );
-  const recomputedHash = hashProofBodyStruct(selection.finalProofbody);
-  if (recomputedHash.toLowerCase() !== selection.finalProofbodyHash.toLowerCase()) {
-    throw haltRuntimeFailure("DISPUTE_FINALIZE_PROOFBODY_HASH_MISMATCH", `DISPUTE_FINALIZE_PROOFBODY_HASH_MISMATCH:${counterpartyId}:` +
-      `${selection.finalProofbodyHash}:${recomputedHash}`);
+  assertDisputeProofBodyWithinContractLimits(finalProofbody, 'disputeFinalize.final');
+  const recomputedHash = hashProofBodyStruct(finalProofbody);
+  if (recomputedHash.toLowerCase() !== finalProofbodyHash.toLowerCase()) {
+    throw halt('DISPUTE_FINALIZE_PROOFBODY_HASH_MISMATCH', counterentity, finalProofbodyHash, recomputedHash);
   }
-  assertDisputeArgumentsWithinContractLimits(
-    [starterArguments],
-    'disputeFinalize.starterArguments',
-  );
-  assertDisputeArgumentsWithinContractLimits(
-    [otherArguments],
-    'disputeFinalize.otherArguments',
-  );
+  assertDisputeArgumentsWithinContractLimits([starterArguments], 'disputeFinalize.starterArguments');
+  assertDisputeArgumentsWithinContractLimits([otherArguments], 'disputeFinalize.otherArguments');
   return {
-    counterentity: counterpartyId,
-    initialNonce: activeDispute.initialNonce,
-    finalNonce: selection.finalNonce,
-    proposerIsLeft: selection.proposerIsLeft,
-    initialProofbodyHash: activeDispute.initialProofbodyHash,
-    finalProofbody: selection.finalProofbody,
+    counterentity,
+    initialNonce,
+    finalNonce,
+    proposerIsLeft,
+    initialProofbodyHash,
+    finalProofbody,
     starterArguments,
     otherArguments,
-    sig: selection.finalizeSig,
-    startedByLeft: activeDispute.startedByLeft,
+    sig,
+    startedByLeft,
     cooperative: false,
   };
 };

@@ -1,14 +1,9 @@
-import type { EntityState } from './types';
-import type { LendingLoan, LendingSavings, LendingState } from '../types/finance/lending';
-import {
-  cloneCrossJurisdictionRoute,
-} from '../extensions/cross-j';
-import { cloneJBatch, type JBatchState } from '../jurisdiction/machine/batch';
-import { structuredCloneOrThrow } from '../protocol/serialization/structured-clone';
+import type { EntityState, PaybookEntry } from './types';
+import { cloneCrossJurisdictionRoute } from '../extensions/cross-j';
+import { cloneIsolatedProtocolValue } from '../protocol/state/isolated-value-clone';
 import {
   commitEntityAccountCandidate,
   commitEntityOrderbookCandidate,
-  createEntityAccountCandidateMap,
   createEntityOrderbookCandidate,
 } from './state/candidate-map';
 import {
@@ -20,176 +15,12 @@ import {
 } from './state/persistent-collection-map';
 import type { ScheduledHook } from './scheduler/types';
 
-const cloneJBatchState = (state: JBatchState): JBatchState => {
-  const cloned: JBatchState = {
-    batch: cloneJBatch(state.batch),
-    jurisdiction: state.jurisdiction,
-    lastBroadcast: state.lastBroadcast,
-    broadcastCount: state.broadcastCount,
-    failedAttempts: state.failedAttempts,
-    status: state.status,
-  };
-  if (state.sentBatch) {
-    cloned.sentBatch = {
-      ...state.sentBatch,
-      batch: cloneJBatch(state.sentBatch.batch),
-    };
-  }
-  if (state.recoveryBatches) {
-    cloned.recoveryBatches = state.recoveryBatches.map(cloneJBatch);
-  }
-  if (state.supersededBatches) {
-    cloned.supersededBatches = state.supersededBatches.map(sent => ({ ...sent, batch: cloneJBatch(sent.batch) }));
-  }
-  if (state.entityNonce !== undefined) cloned.entityNonce = state.entityNonce;
-  if (state.autoBroadcastDraft !== undefined) {
-    cloned.autoBroadcastDraft = state.autoBroadcastDraft;
-  }
-  if (state.ordinaryNext) cloned.ordinaryNext = true;
-  return cloned;
-};
-
-const cloneLendingPosition = (
-  position: LendingSavings,
-): LendingSavings => ({ ...position });
-
-const cloneLendingLoan = (loan: LendingLoan): LendingLoan => ({
-  ...loan,
-  ...(loan.approval === undefined ? {} : { approval: { ...loan.approval } }),
-});
-
-const cloneLendingState = (lending: LendingState): LendingState => ({
-  savings: new Map(
-    Array.from(lending.savings.entries()).map(([id, position]) => [
-      id,
-      cloneLendingPosition(position),
-    ]),
-  ),
-  loans: new Map(
-    Array.from(lending.loans.entries()).map(([id, loan]) => [
-      id,
-      cloneLendingLoan(loan),
-    ]),
-  ),
-  ...(lending.terms === undefined ? {} : { terms: new Map(lending.terms) }),
-  ...(lending.facilities === undefined ? {} : { facilities: new Map(lending.facilities) }),
-  ...(lending.requests === undefined ? {} : { requests: new Map(lending.requests) }),
-});
-
-const cloneCrossJurisdictionState = (
-  target: EntityState,
-  source: EntityState,
-): void => {
-  if (source.crossJurisdictionSwaps) {
-    target.crossJurisdictionSwaps = new EntityCollectionCandidateMap(
-      source.crossJurisdictionSwaps,
-      cloneCrossJurisdictionRoute,
-    );
-  }
-  if (source.crossJurisdictionAuthorizations) {
-    target.crossJurisdictionAuthorizations = new EntityCollectionCandidateMap(
-      source.crossJurisdictionAuthorizations,
-      cloneCrossJurisdictionRoute,
-    );
-  }
-};
-
-const forkPaybookEntry = (
-  entry: EntityState['paybook']['entries'] extends Map<string, infer Value> ? Value : never,
-) => ({
-  ...entry,
-});
+const forkPaybookEntry = (entry: PaybookEntry): PaybookEntry => ({ ...entry });
 
 const forkScheduledHook = <Hook extends ScheduledHook>(hook: Hook): Hook => ({
   ...hook,
   data: { ...hook.data },
 });
-
-const installGrowingEntityCollections = (
-  target: EntityState,
-  source: EntityState,
-): void => {
-  target.paybook = {
-    entries: new EntityCollectionCandidateMap(
-      source.paybook.entries,
-      forkPaybookEntry,
-      'paybookHashlock',
-    ),
-    feesEarned: source.paybook.feesEarned,
-  };
-  if (source.crontabState) {
-    target.crontabState = {
-      tasks: new Map([...source.crontabState.tasks].map(([method, task]) => [
-        method,
-        { ...task, params: { ...task.params } },
-      ])),
-      hooks: new EntityCollectionCandidateMap<ScheduledHook>(
-        source.crontabState.hooks,
-        forkScheduledHook,
-      ),
-    };
-  }
-  if (source.deferredAccountProposals) {
-    target.deferredAccountProposals = new EntityCollectionCandidateMap(
-      source.deferredAccountProposals,
-      value => value,
-    );
-  }
-  if (source.settlementContinuations) {
-    target.settlementContinuations = new EntityCollectionCandidateMap(
-      source.settlementContinuations,
-      continuation => ({
-        ...continuation,
-        actions: continuation.actions.map(action => ({ ...action })),
-      }),
-    );
-  }
-  cloneCrossJurisdictionState(target, source);
-};
-
-/**
- * Isolate only the bounded Entity-frame shell.
- *
- * Accounts, Books, HTLC routes and cross-j indexes can contain millions of
- * leaves, so they are removed before this bounded copy and reattached as
- * Patricia-backed candidates below. The shell contains only fixed records and
- * bounded control queues; copying it provides rollback without traversing the
- * financial graph or hiding writes behind Proxy state.
- */
-const isolateEntityFrameShell = (
-  source: EntityState,
-): EntityState => {
-  const {
-    accounts: _accounts,
-    orderbookExt: _orderbookExt,
-    paybook: _paybook,
-    crontabState: _crontabState,
-    jBatchState: _jBatchState,
-    lending: _lending,
-    crossJurisdictionSwaps: _crossJurisdictionSwaps,
-    crossJurisdictionAuthorizations: _crossJurisdictionAuthorizations,
-    deferredAccountProposals: _deferredAccountProposals,
-    settlementContinuations: _settlementContinuations,
-    ...boundedShell
-  } = source;
-  const isolatedShell = structuredCloneOrThrow(
-    boundedShell,
-    'ENTITY_FRAME_SHELL_ISOLATION_FAILED',
-  );
-  const isolated: EntityState = {
-    ...isolatedShell,
-    // These shared roots are replaced by frame-owned candidates before the
-    // shell escapes. Keeping their exact types here makes the boundary honest.
-    accounts: source.accounts,
-    paybook: source.paybook,
-  };
-  if (isolated.entityId !== source.entityId) {
-    throw new Error('ENTITY_FRAME_SHELL_ID_MISMATCH');
-  }
-  if (source.jBatchState) isolated.jBatchState = cloneJBatchState(source.jBatchState);
-  if (source.lending) isolated.lending = cloneLendingState(source.lending);
-  return isolated;
-};
 
 /**
  * Entity frame replay already owns an isolated candidate. Standalone callers
@@ -204,28 +35,70 @@ export const prepareEntityTxState = (
   mutableFrameState ? state : createEntityFrameCandidateState(state);
 
 /**
- * Begin the Entity-frame overlay. Bounded shell is isolated; growing
- * collections are dirty Patricia candidates. Rejection drops this object.
+ * Begin the Entity-frame overlay. Rejection drops this object.
+ *
+ * Accounts, Books, HTLC routes and cross-j indexes can contain millions of
+ * leaves, so they become dirty Patricia candidates. What remains is a shell of
+ * fixed records and bounded control queues; copying it provides rollback without
+ * traversing the financial graph or hiding writes behind Proxy state.
  */
 export const createEntityFrameCandidateState = (
   source: EntityState,
 ): EntityState => {
-  const accountBase = source.accounts instanceof EntityAccountCandidateMap
-    ? source.accounts.snapshotCandidate()
-    : source.accounts;
+  const {
+    accounts,
+    orderbookExt,
+    paybook,
+    crontabState,
+    crossJurisdictionSwaps,
+    crossJurisdictionAuthorizations,
+    deferredAccountProposals,
+    settlementContinuations,
+    jBatchState,
+    lending,
+    ...boundedShell
+  } = source;
+  const accountBase = accounts instanceof EntityAccountCandidateMap ? accounts.snapshotCandidate() : accounts;
   if (!(accountBase instanceof PersistentEntityAccountMap)) {
     throw new Error('ENTITY_FRAME_CANDIDATE_ACCOUNTS_INVALID');
   }
-  const candidate = isolateEntityFrameShell(source);
-  candidate.accounts = createEntityAccountCandidateMap(accountBase);
-  if (source.orderbookExt) {
-    candidate.orderbookExt = createEntityOrderbookCandidate(
-      source.orderbookExt,
-    );
-  }
-  installGrowingEntityCollections(candidate, source);
-  return candidate;
+  return {
+    ...structuredClone(boundedShell),
+    ...(jBatchState && { jBatchState: cloneIsolatedProtocolValue(jBatchState, 'ENTITY_FRAME_SHELL') }),
+    ...(lending && { lending: cloneIsolatedProtocolValue(lending, 'ENTITY_FRAME_SHELL') }),
+    accounts: new EntityAccountCandidateMap(accountBase),
+    paybook: {
+      entries: new EntityCollectionCandidateMap(paybook.entries, forkPaybookEntry, 'paybookHashlock'),
+      feesEarned: paybook.feesEarned,
+    },
+    ...(orderbookExt && { orderbookExt: createEntityOrderbookCandidate(orderbookExt) }),
+    ...(crontabState && {
+      crontabState: {
+        tasks: cloneIsolatedProtocolValue(crontabState.tasks, 'ENTITY_FRAME_SHELL'),
+        hooks: new EntityCollectionCandidateMap<ScheduledHook>(crontabState.hooks, forkScheduledHook),
+      },
+    }),
+    ...(deferredAccountProposals && {
+      deferredAccountProposals: new EntityCollectionCandidateMap(deferredAccountProposals, value => value),
+    }),
+    ...(settlementContinuations && {
+      settlementContinuations: new EntityCollectionCandidateMap(settlementContinuations, continuation => ({
+        ...continuation,
+        actions: continuation.actions.map(action => ({ ...action })),
+      })),
+    }),
+    ...(crossJurisdictionSwaps && {
+      crossJurisdictionSwaps: new EntityCollectionCandidateMap(crossJurisdictionSwaps, cloneCrossJurisdictionRoute),
+    }),
+    ...(crossJurisdictionAuthorizations && {
+      crossJurisdictionAuthorizations:
+        new EntityCollectionCandidateMap(crossJurisdictionAuthorizations, cloneCrossJurisdictionRoute),
+    }),
+  };
 };
+
+const sealCollection = <Value>(collection: Map<string, Value>): Map<string, Value> =>
+  collection instanceof EntityCollectionCandidateMap ? collection.sealCandidate() : collection;
 
 /** Fold the Entity overlay into this same state object. Hash stays lazy until state-root. */
 export const commitEntityFrameCandidateState = (state: EntityState): EntityState => {
@@ -233,23 +106,13 @@ export const commitEntityFrameCandidateState = (state: EntityState): EntityState
   if (state.orderbookExt) {
     state.orderbookExt = commitEntityOrderbookCandidate(state.orderbookExt);
   }
-  if (state.paybook.entries instanceof EntityCollectionCandidateMap) {
-    state.paybook.entries = state.paybook.entries.sealCandidate();
-  }
-  if (state.crontabState?.hooks instanceof EntityCollectionCandidateMap) {
-    state.crontabState.hooks = state.crontabState.hooks.sealCandidate();
-  }
-  if (state.deferredAccountProposals instanceof EntityCollectionCandidateMap) {
-    state.deferredAccountProposals = state.deferredAccountProposals.sealCandidate();
-  }
-  if (state.settlementContinuations instanceof EntityCollectionCandidateMap) {
-    state.settlementContinuations = state.settlementContinuations.sealCandidate();
-  }
-  if (state.crossJurisdictionSwaps instanceof EntityCollectionCandidateMap) {
-    state.crossJurisdictionSwaps = state.crossJurisdictionSwaps.sealCandidate();
-  }
-  if (state.crossJurisdictionAuthorizations instanceof EntityCollectionCandidateMap) {
-    state.crossJurisdictionAuthorizations = state.crossJurisdictionAuthorizations.sealCandidate();
+  state.paybook.entries = sealCollection(state.paybook.entries);
+  if (state.crontabState) state.crontabState.hooks = sealCollection(state.crontabState.hooks);
+  if (state.deferredAccountProposals) state.deferredAccountProposals = sealCollection(state.deferredAccountProposals);
+  if (state.settlementContinuations) state.settlementContinuations = sealCollection(state.settlementContinuations);
+  if (state.crossJurisdictionSwaps) state.crossJurisdictionSwaps = sealCollection(state.crossJurisdictionSwaps);
+  if (state.crossJurisdictionAuthorizations) {
+    state.crossJurisdictionAuthorizations = sealCollection(state.crossJurisdictionAuthorizations);
   }
   return state;
 };

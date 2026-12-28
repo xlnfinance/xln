@@ -123,7 +123,7 @@ const settle = async (accounts: Map<string, AccountReplica>, { accountId, tx }: 
   const account = accounts.get(accountId);
   assert(account, `Missing account for resolution of ${tx.data.offerId}`);
   const transition = beginAccountTransition(account);
-  expect((await handleSwapResolve(accountTransitionView(transition), tx, true, 2)).ok).toBe(true);
+  expect((await handleSwapResolve(accountTransitionView(transition), tx, true)).ok).toBe(true);
   publishAccountTransition(account, transition);
   return tx;
 };

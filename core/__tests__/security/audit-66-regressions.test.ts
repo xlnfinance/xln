@@ -355,11 +355,11 @@ describe('Audit 66-item closing regressions', () => {
       },
     };
     const env = createEmptyEnv('audit-c1-scrub');
-    expect(hasRefusedSentBatchOps(state, state.jBatchState)).toBe(true);
-    const scrubbed = scrubRefusedSentBatch(env, state, state.jBatchState);
+    expect(hasRefusedSentBatchOps(state)).toBe(true);
+    const scrubbed = scrubRefusedSentBatch(env, state);
     expect(scrubbed).toBeGreaterThan(0);
     expect(state.jBatchState.sentBatch).toBeUndefined();
-    expect(hasRefusedSentBatchOps(state, state.jBatchState)).toBe(false);
+    expect(hasRefusedSentBatchOps(state)).toBe(false);
   });
 
   test('H5 assertAccountLendingCovenants rejects duplicate or out-of-range external subcontract deltaIndex', () => {
@@ -1431,8 +1431,8 @@ describe('Audit 66-item closing regressions', () => {
         status: 'sent',
       },
     } as never;
-    expect(hasRefusedSentBatchOps(state, state.jBatchState)).toBe(false);
-    expect(scrubRefusedSentBatch({} as never, state, state.jBatchState)).toBe(0);
+    expect(hasRefusedSentBatchOps(state)).toBe(false);
+    expect(scrubRefusedSentBatch({} as never, state)).toBe(0);
     expect(state.jBatchState.sentBatch).toBeDefined();
   });
 
@@ -1463,7 +1463,7 @@ describe('Audit 66-item closing regressions', () => {
       submitAttempts: 1,
     };
     state.jBatchState = lane;
-    expect(scrubRefusedSentBatch({} as never, state, lane)).toBe(2);
+    expect(scrubRefusedSentBatch({} as never, state)).toBe(2);
     expect(lane.sentBatch).toBeUndefined();
     expect(lane.batch.revealSecrets).toEqual(batch.revealSecrets);
     expect(lane.batch.reserveToCollateral).toHaveLength(0);
@@ -1504,8 +1504,8 @@ describe('Audit 66-item closing regressions', () => {
       accounts: new Map(),
       jBatchState: makeSent(),
     } as never;
-    expect(hasRefusedSentBatchOps(missingAccount, missingAccount.jBatchState)).toBe(false);
-    expect(scrubRefusedSentBatch({} as never, missingAccount, missingAccount.jBatchState)).toBe(0);
+    expect(hasRefusedSentBatchOps(missingAccount)).toBe(false);
+    expect(scrubRefusedSentBatch({} as never, missingAccount)).toBe(0);
 
     const finalizedAccount = {
       entityId: entityHex(0x80),
@@ -1513,8 +1513,8 @@ describe('Audit 66-item closing regressions', () => {
       accounts: new Map([[peer, { state: { jNonce: 0 }, activeDispute: undefined } as never]]),
       jBatchState: makeSent(),
     } as never;
-    expect(hasRefusedSentBatchOps(finalizedAccount, finalizedAccount.jBatchState)).toBe(true);
-    expect(scrubRefusedSentBatch({} as never, finalizedAccount, finalizedAccount.jBatchState)).toBe(1);
+    expect(hasRefusedSentBatchOps(finalizedAccount)).toBe(true);
+    expect(scrubRefusedSentBatch({} as never, finalizedAccount)).toBe(1);
     expect(finalizedAccount.jBatchState.sentBatch).toBeUndefined();
   });
 
@@ -1681,7 +1681,6 @@ describe('Audit 66-item closing regressions', () => {
         ownerEntityId: owner,
         ownerSignerId: signer,
         occurrence: { kind: 'local-event', ordinal: 1 },
-        deferProposal: false,
       },
       async () => {
         const stage = (host as { accountAuthorityEntityStage: any }).accountAuthorityEntityStage;
@@ -2014,13 +2013,7 @@ describe('Audit 66-item closing regressions', () => {
     state.crossJurisdictionSwaps!.set('order-rc11-disputed', route as never);
 
     const env = createEmptyEnv('rc11-disputed-clear');
-    const result = handleRequestCrossJurisdictionClearEntityTx(
-      env as never,
-      state,
-      { type: 'requestCrossJurisdictionClear', data: { orderId: 'order-rc11-disputed' } } as never,
-      [],
-      true,
-    );
+    const result = handleRequestCrossJurisdictionClearEntityTx(state, { type: 'requestCrossJurisdictionClear', data: { orderId: 'order-rc11-disputed' } } as never, env as never, { storageChanges: [] });
     expect(result.newState.crossJurisdictionSwaps?.get('order-rc11-disputed')?.status).toBe('clear_requested');
   });
 });

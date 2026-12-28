@@ -45,7 +45,6 @@ test('resident proposal selection does not claim an unchanged Account for writin
         ownerSignerId: signerId,
         provider: authority.provider,
         occurrence: { kind: 'runtime-input', inputIndex: 0 },
-        deferProposal: false,
       },
       async () => {
         const stage = env.accountAuthorityEntityStage;
@@ -69,13 +68,7 @@ test('resident proposal selection does not claim an unchanged Account for writin
           accounts: state.accounts,
           accountForWrite,
           createInboundAccount: input => {
-            const resolution = resolveInboundAccount(
-              state,
-              input,
-              Boolean(accountInputAck(input)),
-              Boolean(accountInputProposal(input)),
-              entityTokenUsdAnchors(state.config.jurisdiction),
-            );
+            const resolution = resolveInboundAccount(state, input);
             return {
               account: resolution.account,
               clauseEvaluator: requireAccountClauseEvaluatorAddress(context, resolution.account.state),

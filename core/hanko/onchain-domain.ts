@@ -72,6 +72,7 @@ export type BoardProposalCancelAuthorization = Readonly<{
 }>;
 
 export const DEPOSITORY_BATCH_HANKO_DOMAIN = ethers.keccak256(ethers.toUtf8Bytes('XLN_DEPOSITORY_HANKO_V1'));
+const ABI_CODER = ethers.AbiCoder.defaultAbiCoder();
 const WATCHTOWER_COUNTER_DISPUTE_HANKO_DOMAIN = ethers.keccak256(
   ethers.toUtf8Bytes('XLN_WATCHTOWER_COUNTER_DISPUTE_V1'),
 );
@@ -92,12 +93,11 @@ export const ENTITY_REGISTRY_ACTION_KIND = Object.freeze({
 const MAX_ENTITY_REGISTRY_ACTION_KIND = BigInt(ENTITY_REGISTRY_ACTION_KIND.watchtowerPairMinSequence);
 
 export const encodeSingleSignerFoundationBoardPayload = (recipientAddress: string): string =>
-  ethers.AbiCoder.defaultAbiCoder().encode(
+  ABI_CODER.encode(
     ['tuple(uint16,bytes32[],uint16[],uint32,uint32,uint32)'],
     [[1, [ethers.zeroPadValue(requireAddress(recipientAddress, 'FOUNDATION_RECIPIENT'), 32)], [1], 0, 0, 0]],
   );
 
-const ABI_CODER = ethers.AbiCoder.defaultAbiCoder();
 // Flat parameter lists go through the direct encoder (byte-identical to
 // AbiCoder, differential-tested); inline tuple arrays stay on ethers.
 const FAST_ABI_SCHEMAS = new Map<string, AbiSchema[]>();
@@ -132,31 +132,31 @@ const requireBytes32 = (value: string, label: string): string => {
   return value;
 };
 
-const requireBoardAuthority = (value: number | bigint, label: string): bigint => {
-  const authority = requireUint(value, label);
-  if (authority > 3n) throw new Error(`INVALID_HANKO_${label}:${authority.toString()}`);
-  return authority;
+const requireUintUpTo = (value: number | bigint, max: bigint, label: string): bigint => {
+  const normalized = requireUint(value, label);
+  if (normalized > max) throw new Error(`INVALID_HANKO_${label}:${normalized}`);
+  return normalized;
+};
+const requireBoardAuthority = (value: number | bigint, label: string): bigint => requireUintUpTo(value, 3n, label);
+
+const requireChainId = (value: number | bigint): bigint => {
+  const chainId = requireUint(value, 'DOMAIN_CHAIN_ID');
+  if (chainId === 0n) throw new Error('INVALID_HANKO_DOMAIN_CHAIN_ID:0');
+  return chainId;
 };
 
 const requireDepositoryDomain = (
   domain: DepositoryHankoDomain,
-): readonly [chainId: bigint, depositoryAddress: string] => {
-  const chainId = requireUint(domain.chainId, 'DOMAIN_CHAIN_ID');
-  if (chainId === 0n) throw new Error('INVALID_HANKO_DOMAIN_CHAIN_ID:0');
-  return [chainId, requireAddress(domain.depositoryAddress, 'DEPOSITORY_ADDRESS')] as const;
-};
+): readonly [chainId: bigint, depositoryAddress: string] =>
+  [requireChainId(domain.chainId), requireAddress(domain.depositoryAddress, 'DEPOSITORY_ADDRESS')];
 
 const requireEntityRegistryDomain = (
   domain: EntityRegistryHankoDomain,
-): readonly [chainId: bigint, entityRegistryAddress: string, boardEpoch: bigint] => {
-  const chainId = requireUint(domain.chainId, 'DOMAIN_CHAIN_ID');
-  if (chainId === 0n) throw new Error('INVALID_HANKO_DOMAIN_CHAIN_ID:0');
-  return [
-    chainId,
-    requireAddress(domain.entityRegistryAddress, 'ENTITY_REGISTRY_ADDRESS'),
-    requireUint(domain.boardEpoch, 'BOARD_EPOCH'),
-  ] as const;
-};
+): readonly [chainId: bigint, entityRegistryAddress: string, boardEpoch: bigint] => [
+  requireChainId(domain.chainId),
+  requireAddress(domain.entityRegistryAddress, 'ENTITY_REGISTRY_ADDRESS'),
+  requireUint(domain.boardEpoch, 'BOARD_EPOCH'),
+];
 
 export type CooperativeUpdateForgiveness = Readonly<{
   leftIsDebtor: boolean;
@@ -356,16 +356,10 @@ export const encodeCancelEntityRegistryActionHankoPayload = (
   authorization: CancelEntityRegistryActionAuthorization,
 ): string => {
   const [chainId, entityRegistryAddress, boardEpoch] = requireEntityRegistryDomain(domain);
-  const cancelledActionKind = requireUint(authorization.cancelledActionKind, 'CANCELLED_ACTION_KIND');
-  if (cancelledActionKind > MAX_ENTITY_REGISTRY_ACTION_KIND) {
-    throw new Error(`INVALID_HANKO_CANCELLED_ACTION_KIND:${cancelledActionKind.toString()}`);
-  }
-  if (
-    !/^0x[0-9a-fA-F]{64}$/.test(authorization.cancelledActionHash) ||
-    authorization.cancelledActionHash.toLowerCase() === `0x${'00'.repeat(32)}`
-  ) {
-    throw new Error(`INVALID_HANKO_CANCELLED_ACTION_HASH:${authorization.cancelledActionHash}`);
-  }
+  const cancelledActionKind = requireUintUpTo(
+    authorization.cancelledActionKind, MAX_ENTITY_REGISTRY_ACTION_KIND, 'CANCELLED_ACTION_KIND',
+  );
+  const cancelledActionHash = requireBytes32(authorization.cancelledActionHash, 'CANCELLED_ACTION_HASH');
   return ethers.solidityPacked(
     ['string', 'uint256', 'address', 'uint256', 'uint256', 'uint256', 'bytes32', 'uint8'],
     [
@@ -375,7 +369,7 @@ export const encodeCancelEntityRegistryActionHankoPayload = (
       requireUint(authorization.entityNumber, 'ENTITY_NUMBER'),
       boardEpoch,
       requireUint(authorization.actionNonce, 'ACTION_NONCE'),
-      authorization.cancelledActionHash,
+      cancelledActionHash,
       cancelledActionKind,
     ],
   );
@@ -422,43 +416,18 @@ export const encodeBoardProposalCancelHankoPayload = (
   );
 };
 
-export const hashCooperativeUpdateHankoPayload = (
-  ...args: Parameters<typeof encodeCooperativeUpdateHankoPayload>
-): string => keccakHexHash(encodeCooperativeUpdateHankoPayload(...args));
+/** The digest a Hanko signs for each payload above. */
+const digestOf = <Args extends unknown[]>(encode: (...args: Args) => string) =>
+  (...args: Args): string => keccakHexHash(encode(...args));
 
-export const hashDisputeProofHankoPayload = (...args: Parameters<typeof encodeDisputeProofHankoPayload>): string =>
-  keccakHexHash(encodeDisputeProofHankoPayload(...args));
-
-export const hashFinalDisputeProofHankoPayload = (
-  ...args: Parameters<typeof encodeFinalDisputeProofHankoPayload>
-): string => keccakHexHash(encodeFinalDisputeProofHankoPayload(...args));
-
-export const hashCooperativeDisputeProofHankoPayload = (
-  ...args: Parameters<typeof encodeCooperativeDisputeProofHankoPayload>
-): string => keccakHexHash(encodeCooperativeDisputeProofHankoPayload(...args));
-
-export const hashDepositoryBatchHankoPayload = (
-  ...args: Parameters<typeof encodeDepositoryBatchHankoPayload>
-): string => keccakHexHash(encodeDepositoryBatchHankoPayload(...args));
-
-export const hashWatchtowerCounterDisputeHankoPayload = (
-  ...args: Parameters<typeof encodeWatchtowerCounterDisputeHankoPayload>
-): string => keccakHexHash(encodeWatchtowerCounterDisputeHankoPayload(...args));
-
-export const hashEntityTransferHankoPayload = (...args: Parameters<typeof encodeEntityTransferHankoPayload>): string =>
-  keccakHexHash(encodeEntityTransferHankoPayload(...args));
-
-export const hashReleaseControlSharesHankoPayload = (
-  ...args: Parameters<typeof encodeReleaseControlSharesHankoPayload>
-): string => keccakHexHash(encodeReleaseControlSharesHankoPayload(...args));
-
-export const hashCancelEntityRegistryActionHankoPayload = (
-  ...args: Parameters<typeof encodeCancelEntityRegistryActionHankoPayload>
-): string => keccakHexHash(encodeCancelEntityRegistryActionHankoPayload(...args));
-
-export const hashBoardProposalHankoPayload = (...args: Parameters<typeof encodeBoardProposalHankoPayload>): string =>
-  keccakHexHash(encodeBoardProposalHankoPayload(...args));
-
-export const hashBoardProposalCancelHankoPayload = (
-  ...args: Parameters<typeof encodeBoardProposalCancelHankoPayload>
-): string => keccakHexHash(encodeBoardProposalCancelHankoPayload(...args));
+export const hashCooperativeUpdateHankoPayload = digestOf(encodeCooperativeUpdateHankoPayload);
+export const hashDisputeProofHankoPayload = digestOf(encodeDisputeProofHankoPayload);
+export const hashFinalDisputeProofHankoPayload = digestOf(encodeFinalDisputeProofHankoPayload);
+export const hashCooperativeDisputeProofHankoPayload = digestOf(encodeCooperativeDisputeProofHankoPayload);
+export const hashDepositoryBatchHankoPayload = digestOf(encodeDepositoryBatchHankoPayload);
+export const hashWatchtowerCounterDisputeHankoPayload = digestOf(encodeWatchtowerCounterDisputeHankoPayload);
+export const hashEntityTransferHankoPayload = digestOf(encodeEntityTransferHankoPayload);
+export const hashReleaseControlSharesHankoPayload = digestOf(encodeReleaseControlSharesHankoPayload);
+export const hashCancelEntityRegistryActionHankoPayload = digestOf(encodeCancelEntityRegistryActionHankoPayload);
+export const hashBoardProposalHankoPayload = digestOf(encodeBoardProposalHankoPayload);
+export const hashBoardProposalCancelHankoPayload = digestOf(encodeBoardProposalCancelHankoPayload);

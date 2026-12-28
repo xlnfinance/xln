@@ -7,7 +7,7 @@
  * Wire format: ephemeralPub (32) + nonce (12) + ciphertext (data + 16 tag)
  */
 
-import { x25519PublicKey, x25519RandomSecretKey, x25519SharedSecret } from './fast/fast-x25519';
+import { clampX25519Scalar, x25519PublicKey, x25519RandomSecretKey, x25519SharedSecret } from './fast/fast-x25519';
 export { x25519SharedSecret } from './fast/fast-x25519';
 import { aead } from './fast/fast-aead';
 import { hkdf } from '@noble/hashes/hkdf.js';
@@ -24,10 +24,7 @@ function deriveSealedBoxKey(
   ephemeralPub: Uint8Array,
   recipientPubKey: Uint8Array,
 ): Uint8Array {
-  const salt = new Uint8Array(64);
-  salt.set(ephemeralPub, 0);
-  salt.set(recipientPubKey, 32);
-  return hkdf(sha256, sharedSecret, salt, SEALED_BOX_INFO, 32);
+  return hkdf(sha256, sharedSecret, concatBytes(ephemeralPub, recipientPubKey), SEALED_BOX_INFO, 32);
 }
 
 export type P2PKeyPair = {
@@ -42,82 +39,30 @@ export type P2PKeyPair = {
 export function deriveEncryptionKeyPair(seed: Uint8Array | string): P2PKeyPair {
   const seedBytes = typeof seed === 'string' ? new TextEncoder().encode(seed) : seed;
   const domain = new TextEncoder().encode('xln-p2p-encryption-v1');
-  const privateKey = new Uint8Array(sha256(concatBytes(domain, seedBytes)));
-  privateKey[0] = (privateKey[0] ?? 0) & 248;
-  privateKey[31] = ((privateKey[31] ?? 0) & 127) | 64;
+  const privateKey = clampX25519Scalar(sha256(concatBytes(domain, seedBytes)));
   return { publicKey: x25519PublicKey(privateKey), privateKey };
 }
 
 /**
- * Encrypt message for recipient (ephemeral sender ECDH + AES-256-GCM).
+ * Seal a transport value for a recipient (ephemeral sender ECDH + AES-256-GCM).
  * Per-message ephemeral sender keys ensure unique ciphertexts; receiver forward
  * secrecy requires ephemeral session keys (direct runtime transport).
- *
- * Wire format: ephemeralPub (32) + nonce (12) + ciphertext (data.length + 16)
- */
-function encryptMessage(
-  plaintext: Uint8Array,
-  recipientPubKey: Uint8Array
-): Uint8Array {
-  const ephemeralPriv = x25519RandomSecretKey();
-  const ephemeralPub = x25519PublicKey(ephemeralPriv);
-
-  // ECDH + HKDF-SHA256 bound to (ephemeralPub, recipientPubKey)
-  const sharedSecret = x25519SharedSecret(ephemeralPriv, recipientPubKey);
-  const key = deriveSealedBoxKey(sharedSecret, ephemeralPub, recipientPubKey);
-
-  // Random nonce (12 bytes for AES-256-GCM)
-  const nonce = crypto.getRandomValues(new Uint8Array(12));
-
-  // Encrypt
-  const ciphertext = aead(key, nonce).encrypt(plaintext);
-
-  // Pack: ephemeralPub (32) + nonce (12) + ciphertext
-  const packed = new Uint8Array(32 + 12 + ciphertext.length);
-  packed.set(ephemeralPub, 0);
-  packed.set(nonce, 32);
-  packed.set(ciphertext, 44);
-
-  return packed;
-}
-
-/**
- * Decrypt message with our private key
- */
-function decryptMessage(
-  packed: Uint8Array,
-  privateKey: Uint8Array
-): Uint8Array {
-  if (packed.length < 44 + 16) {
-    throw new Error('P2P_DECRYPT_ERROR: Message too short');
-  }
-
-  // Zero-copy views via subarray
-  const ephemeralPub = packed.subarray(0, 32);
-  const nonce = packed.subarray(32, 44);
-  const ciphertext = packed.subarray(44);
-
-  // ECDH + HKDF-SHA256 bound to (ephemeralPub, recipientPubKey)
-  const sharedSecret = x25519SharedSecret(privateKey, ephemeralPub);
-  const key = deriveSealedBoxKey(sharedSecret, ephemeralPub, x25519PublicKey(privateKey));
-
-  // Decrypt
-  const plaintext = aead(key, nonce).decrypt(ciphertext);
-
-  return plaintext;
-}
-
-/**
- * Seal a transport value for a recipient (ephemeral ECDH sealed box).
  * Plaintext is MessagePack (exact bigint/bytes round trip), never JSON text;
  * the ciphertext travels as raw bytes inside the MessagePack ws envelope.
  */
 export function encryptPayload(data: unknown, recipientPubKey: Uint8Array): Uint8Array {
-  return encryptMessage(packTransportValue(data), recipientPubKey);
+  const { privateKey, publicKey } = generateEphemeralKeyPair();
+  const key = deriveSealedBoxKey(x25519SharedSecret(privateKey, recipientPubKey), publicKey, recipientPubKey);
+  const nonce = crypto.getRandomValues(new Uint8Array(12));
+  return concatBytes(publicKey, nonce, aead(key, nonce).encrypt(packTransportValue(data)));
 }
 
 export function decryptPayload(encrypted: Uint8Array, privateKey: Uint8Array): unknown {
-  return unpackTransportValue(decryptMessage(encrypted, privateKey));
+  if (encrypted.length < 44 + 16) throw new Error('P2P_DECRYPT_ERROR: Message too short');
+  // Zero-copy views via subarray
+  const ephemeralPub = encrypted.subarray(0, 32);
+  const key = deriveSealedBoxKey(x25519SharedSecret(privateKey, ephemeralPub), ephemeralPub, x25519PublicKey(privateKey));
+  return unpackTransportValue(aead(key, encrypted.subarray(32, 44)).decrypt(encrypted.subarray(44)));
 }
 
 /** Fresh ephemeral X25519 keypair for one transport session. */

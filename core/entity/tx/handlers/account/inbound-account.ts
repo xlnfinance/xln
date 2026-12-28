@@ -1,4 +1,4 @@
-import type { EntityTokenUsdAnchors } from '../../../../jurisdiction/machine/jurisdiction-runtime';
+import { entityTokenUsdAnchors } from '../../../../jurisdiction/machine/jurisdiction-runtime';
 import { normalizeEntityRef } from '../../account-key';
 import type { AccountInput, AccountReplica } from '../../../../types/account';
 import { PersistentAccountStateMap } from '../../../../account/state/persistent-state-map';
@@ -6,7 +6,6 @@ import type { EntityState } from '../../../types';
 import {
   accountStateDomainFromJurisdiction,
   computeAccountStateRoot,
-  EMPTY_ACCOUNT_STATE_ROOT,
   normalizeAccountStateDomain,
   sameAccountStateDomain,
 } from '../../../../account/commitment/state-root';
@@ -15,9 +14,7 @@ import {
   DEFAULT_ACCOUNT_TOKEN_IDS,
   resolveJurisdictionRebalanceDefaults,
 } from '../../../../account/config/defaults';
-import {
-  accountInputReferenceHeight,
-} from '../../../../account/consensus/flush';
+import { accountInputAck, accountInputProposal, accountInputReferenceHeight } from '../../../../account/consensus/flush';
 import { getAccountInputEnvelopeError } from '../../../../account/input';
 import {
   AccountInputEvidenceError,
@@ -33,6 +30,7 @@ import {
 } from '../../../../account/config/dispute-config';
 import type { EntityTx } from '../../../../types/entity-tx';
 import { MalformedEntityFrameInputError } from '../../processing/invariant-errors';
+import { createGenesisAccount } from './lifecycle/genesis';
 
 const accountHandlerLog = createStructuredLogger('account.handler');
 const rejectAccountInput = (code: AccountInputRejectionCode, reason: string): never => {
@@ -43,14 +41,6 @@ type InboundAccountResolution = {
   account: AccountReplica;
   counterpartyId: string;
   createdAccount: boolean;
-};
-
-const findAccountKey = (
-  accounts: ReadonlyMap<string, AccountReplica>,
-  counterpartyId: string,
-): string | null => {
-  const target = normalizeEntityRef(counterpartyId);
-  return accounts.has(target) ? target : null;
 };
 
 const assertAccountInputParticipants = (
@@ -109,18 +99,16 @@ const assertUnknownAccountGenesis = (
   state: EntityState,
   input: AccountInput,
   counterpartyId: string,
-  hasAck: boolean,
-  hasProposal: boolean,
 ): void => {
+  const hasProposal = accountInputProposal(input) !== undefined;
   const runtimeKind = (input as { kind?: unknown }).kind;
   if (!['ack', 'ack_frame', 'dispute', 'board_hanko_refresh'].includes(String(runtimeKind))) {
-    const error =
-      `ACCOUNT_GENESIS_FRAME_REQUIRED: entity=${shortId(state.entityId)} ` +
+    const error = `ACCOUNT_GENESIS_FRAME_REQUIRED: entity=${shortId(state.entityId)} ` +
       `counterparty=${shortId(counterpartyId)} inputHeight=0`;
     addMessage(state, error);
     throw new Error(error);
   }
-  if ((hasAck && !hasProposal) || input.kind === 'board_hanko_refresh') {
+  if ((accountInputAck(input) !== undefined && !hasProposal) || input.kind === 'board_hanko_refresh') {
     const code = input.kind === 'board_hanko_refresh'
       ? 'ACCOUNT_BOARD_HANKO_REFRESH_UNKNOWN_ACCOUNT'
       : 'ACCOUNT_INPUT_ACK_FOR_UNKNOWN_ACCOUNT';
@@ -138,79 +126,6 @@ const assertUnknownAccountGenesis = (
     `${code}: entity=${shortId(state.entityId)} ` +
     `counterparty=${shortId(counterpartyId)} inputHeight=${incomingFrameHeight}`;
   return rejectAccountInput('ACCOUNT_INPUT_FRAME_CHAIN_INVALID', error);
-};
-
-const createInboundAccountState = (
-  state: EntityState,
-  counterpartyId: string,
-  domain: AccountReplica['state']['domain'],
-  watchSeed: string,
-  disputeConfig: AccountReplica['state']['disputeConfig'],
-  anchorOf: EntityTokenUsdAnchors,
-): AccountReplica => {
-  const leftEntity = isLeftEntity(state.entityId, counterpartyId)
-    ? state.entityId
-    : counterpartyId;
-  const rightEntity = isLeftEntity(state.entityId, counterpartyId)
-    ? counterpartyId
-    : state.entityId;
-  const account: AccountReplica = {
-    state: {
-      leftEntity,
-      rightEntity,
-      domain,
-      watchSeed,
-      deltas: PersistentAccountStateMap.empty('deltas'),
-      locks: PersistentAccountStateMap.empty('locks'),
-      swapOffers: PersistentAccountStateMap.empty('swapOffers'),
-      pulls: PersistentAccountStateMap.empty('pulls'),
-      pendingJClaims: PersistentAccountStateMap.empty('pendingJClaims'),
-      lastFinalizedJHeight: 0,
-      disputeConfig: canonicalAccountDisputeConfig(disputeConfig),
-      jNonce: 0,
-      requestedRebalance: PersistentAccountStateMap.empty('requestedRebalance'),
-      requestedRebalanceFeeState: PersistentAccountStateMap.empty('requestedRebalanceFeeState'),
-    },
-    status: 'active',
-    mempool: [],
-    currentFrame: {
-      height: 0,
-      timestamp: 0,
-      jHeight: 0,
-      accountTxs: [],
-      prevFrameHash: '',
-      accountStateRoot: EMPTY_ACCOUNT_STATE_ROOT,
-      stateHash: '',
-    },
-    currentHeight: 0,
-    rollbackCount: 0,
-    proofHeader: {
-      fromEntity: state.entityId,
-      toEntity: counterpartyId,
-      nextProofNonce: 1,
-    },
-    pendingWithdrawals: PersistentAccountStateMap.empty('pendingWithdrawals'),
-    shadow: {
-      rebalance: {
-        policy: PersistentAccountStateMap.fromEntries(
-          'rebalanceShadowPolicy',
-          // Same rule as the opener (seedOpenAccountPolicies): no default policy for an unanchored token.
-          DEFAULT_ACCOUNT_TOKEN_IDS.flatMap(tokenId => {
-            const anchor = anchorOf(tokenId);
-            return anchor.kind === 'anchored'
-              ? [[tokenId, resolveJurisdictionRebalanceDefaults(state.config.jurisdiction, anchor)] as const]
-              : [];
-          }),
-        ),
-        submittedAtByToken: PersistentAccountStateMap.empty('rebalanceShadowSubmitted'),
-      },
-    },
-  };
-  // The inbound replica knows its complete genesis Account state, so it can
-  // commit accountStateRoot immediately. It still has no signed Account frame:
-  // stateHash remains empty until bilateral consensus accepts H=1.
-  account.currentFrame.accountStateRoot = computeAccountStateRoot(account.state, undefined, 'inboundGenesis');
-  return account;
 };
 
 /**
@@ -250,22 +165,17 @@ const resolveInboundDisputeConfig = (
 export const resolveInboundAccount = (
   state: EntityState,
   input: AccountInput,
-  hasAck: boolean,
-  hasProposal: boolean,
-  anchorOf: EntityTokenUsdAnchors,
   authorityPrepared = false,
 ): InboundAccountResolution => {
   const counterpartyId = assertAccountInputParticipants(state, input);
-  const existingKey = findAccountKey(state.accounts, counterpartyId);
-  const existing = existingKey ? getEntityAccountForWrite(state.accounts, existingKey) : undefined;
+  const existing = state.accounts.has(counterpartyId)
+    ? getEntityAccountForWrite(state.accounts, counterpartyId) : undefined;
   if (existing) {
-    if (!authorityPrepared) {
-      const envelopeError = getAccountInputEnvelopeError(existing.state, input);
-      if (envelopeError) return rejectAccountInput(envelopeError.code, envelopeError.reason);
-    }
+    const envelopeError = authorityPrepared ? null : getAccountInputEnvelopeError(existing.state, input);
+    if (envelopeError) return rejectAccountInput(envelopeError.code, envelopeError.reason);
     return { account: existing, counterpartyId, createdAccount: false };
   }
-  assertUnknownAccountGenesis(state, input, counterpartyId, hasAck, hasProposal);
+  assertUnknownAccountGenesis(state, input, counterpartyId);
   const domain = resolveInboundAccountDomain(state, input, counterpartyId);
   if (!isAccountWatchSeed(input.watchSeed)) {
     return rejectAccountInput(
@@ -273,20 +183,33 @@ export const resolveInboundAccount = (
       `ACCOUNT_INPUT:ACCOUNT_WATCH_SEED_INVALID:${counterpartyId}`,
     );
   }
-  const watchSeed = input.watchSeed.toLowerCase();
-  const disputeConfig = resolveInboundDisputeConfig(state, input, counterpartyId);
-  accountHandlerLog.debug('machine.create', { counterparty: shortId(counterpartyId) });
-  const account = createInboundAccountState(
-    state,
-    counterpartyId,
+  const account = createGenesisAccount(state.entityId, counterpartyId, {
     domain,
-    watchSeed,
-    disputeConfig,
-    anchorOf,
+    watchSeed: input.watchSeed.toLowerCase(),
+    disputeConfig: resolveInboundDisputeConfig(state, input, counterpartyId),
+  });
+  const { jurisdiction } = state.config;
+  const anchorOf = entityTokenUsdAnchors(jurisdiction);
+  account.shadow.rebalance.policy = PersistentAccountStateMap.fromEntries(
+    'rebalanceShadowPolicy',
+    // Same rule as the opener (seedOpenAccountPolicies): no default policy for an unanchored token.
+    DEFAULT_ACCOUNT_TOKEN_IDS.flatMap(tokenId => {
+      const anchor = anchorOf(tokenId);
+      return anchor.kind === 'anchored'
+        ? [[tokenId, resolveJurisdictionRebalanceDefaults(jurisdiction, anchor)] as const]
+        : [];
+    }),
   );
+  // The inbound replica knows its complete genesis Account state, so it can
+  // commit accountStateRoot immediately. It still has no signed Account frame:
+  // stateHash remains empty until bilateral consensus accepts H=1.
+  account.currentFrame.accountStateRoot = computeAccountStateRoot(account.state, undefined, 'inboundGenesis');
   accountHandlerLog.debug('machine.candidate_created', { counterparty: shortId(counterpartyId) });
   return { account, counterpartyId, createdAccount: true };
 };
+
+export const evidenceRejection = ({ code, message }: AccountInputEvidenceError): MalformedEntityFrameInputError =>
+  new MalformedEntityFrameInputError('accountInput', `ACCOUNT_INPUT_EVIDENCE_REJECTED:${code}:${message}`);
 
 /**
  * The Account worker stage creates inbound genesis accounts before the per-tx
@@ -300,10 +223,7 @@ export const inboundAccountEvidenceFrameRejection = (
   entityTxs: readonly EntityTx[],
 ): unknown => {
   if (!(error instanceof AccountInputEvidenceError)) return error;
-  const rejected = new MalformedEntityFrameInputError(
-    'accountInput',
-    `ACCOUNT_INPUT_EVIDENCE_REJECTED:${error.code}:${error.message}`,
-  );
+  const rejected = evidenceRejection(error);
   const owner = entityTxs.find(tx => tx.type === 'accountInput' && tx.data === input);
   if (owner) rejected.frameTx = owner;
   return rejected;

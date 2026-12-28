@@ -230,7 +230,7 @@ test('co-validators reject a proposed payment over a hop that does not advertise
   const deferred: EntityTx = { ...payment, data: { ...payment.data, amount: 11n } };
   const replayed = await fitEntityProposalToWireBudget({
     env: proposer.env, replica: { ...validator.replica, signerId: voterId },
-    proposalTxs: [payment, deferred], usePersistedReplayContext: true,
+    proposalTxs: [payment, deferred],
   });
   expect(replayed.txs).toEqual([payment]);
   delete infrastructure.replayEntityContexts;

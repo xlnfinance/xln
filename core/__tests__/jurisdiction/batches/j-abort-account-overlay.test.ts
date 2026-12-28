@@ -1,4 +1,4 @@
-import { commitEntityFrameCandidateState } from "../../../entity/state-clone";
+import { commitEntityFrameCandidateState, createEntityFrameCandidateState } from '../../../entity/state-clone';
 import { expect, test } from 'bun:test';
 
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
@@ -79,14 +79,10 @@ const submitted = (state: EntityState, accountId: string): number | undefined =>
 
 test('dropping a batch claims an Account overlay without mutating the certified base', async () => {
   const { state, counterpartyId, certifiedRoot } = signedBatch();
-  const result = await handleJAbortSentBatch(
-    state,
-    {
+  const result = await handleJAbortSentBatch(createEntityFrameCandidateState(state), {
       type: 'j_abort_sent_batch',
       data: { reason: 'submit_failed', requeueToCurrent: false },
-    },
-    createEmptyEnv('j-abort-account-overlay'),
-  );
+    }, createEmptyEnv('j-abort-account-overlay'));
 
   expect(submitted(state, counterpartyId)).toBe(900);
   expect(state.accounts.rootHash()).toBe(certifiedRoot);
@@ -136,14 +132,12 @@ test.each(['abort', 'clear'])('no command drops the queued steps of an open disp
   };
   if (command === 'clear') {
     Object.assign(state.jBatchState!, { batch, sentBatch: undefined, status: 'accumulating' });
-    const { newState: { jBatchState } } = await handleJClearBatch(state, { type: 'j_clear_batch', data: {} }, env);
+    const { newState: { jBatchState } } = await handleJClearBatch(createEntityFrameCandidateState(state), { type: 'j_clear_batch', data: {} }, env);
     expect(jBatchState).toMatchObject({ status: 'accumulating' });
     expect(jBatchState!.batch as unknown).toEqual(kept);
     return;
   }
-  const { newState: { jBatchState }, outputs } = await handleJAbortSentBatch(
-    state, { type: 'j_abort_sent_batch', data: { requeueToCurrent: false } }, env,
-  );
+  const { newState: { jBatchState }, outputs } = await handleJAbortSentBatch(createEntityFrameCandidateState(state), { type: 'j_abort_sent_batch', data: { requeueToCurrent: false } }, env);
   expect(jBatchState!.batch as unknown).toEqual(kept);
   expect(outputs.flatMap(output => output.entityTxs)).toEqual([{ type: 'j_broadcast', data: { automatic: true } }]);
 });
@@ -174,7 +168,7 @@ test('an answer that waits behind a signed end leaves before it once the person 
   batches.batch = { ...createEmptyBatch(), counterDisputes: [{
     counterentity, initialNonce, initialProofbodyHash, counterNonce: 6, proposerIsLeft: false, counterProofbody, sig: '0x',
   }] };
-  const aborted = await handleJAbortSentBatch(state, {
+  const aborted = await handleJAbortSentBatch(createEntityFrameCandidateState(state), {
     type: 'j_abort_sent_batch', data: { requeueToCurrent: true, reason: 'sign-again' },
   }, createEmptyEnv('abort-answer-first'));
   const next = nextBroadcast(aborted.newState.jBatchState!, 1_700_000_200, true)!;

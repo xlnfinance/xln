@@ -1,3 +1,4 @@
+import { createEntityFrameCandidateState } from '../../../../entity/state-clone';
 import { handleJBroadcast } from '../../../../entity/tx/handlers/j-batch/j-broadcast';
 import { createEmptyEnv } from '../../../../runtime';
 import { addr, entity, installJurisdictions, makeJurisdiction, makeState } from '../../../helpers/cross-j';
@@ -896,7 +897,7 @@ test('q61: wallet Speed up commits payer authorization before rebroadcast; stale
       replica.state.config.jurisdiction!.depositoryAddress = `0x${'22'.repeat(20)}`;
       replica.state.config.jurisdiction!.entityRegistryAddress = `0x${'23'.repeat(20)}`;
       env.state.jReplicas.get(jurisdictionName)!.contracts!.entityRegistry = `0x${'23'.repeat(20)}`;
-      const result = await handleJRebroadcast(replica.state, { type: 'j_rebroadcast', data: { gasBumpBps } }, env);
+      const result = await handleJRebroadcast(createEntityFrameCandidateState(replica.state), { type: 'j_rebroadcast', data: { gasBumpBps } }, env);
       replica.state = result.newState;
       expect(result.jOutputs).toHaveLength(1);
       env.state.timestamp += 60000;
@@ -1193,9 +1194,9 @@ test('sending again without a new approval keeps the signed price', async () => 
   state.jBatchState = initJBatch();
   batchAddReserveToReserve(state.jBatchState, entity('22'), 1, 5n);
   const feeOverrides = { maxFeePerGasWei: '30', maxPriorityFeePerGasWei: '2' };
-  await handleJBroadcast(state, { type: 'j_broadcast', data: { feeOverrides } }, env, true);
+  await handleJBroadcast(state, { type: 'j_broadcast', data: { feeOverrides } }, env);
   const again = async (data: { gasBumpBps?: number }) => {
-    const { jOutputs } = await handleJRebroadcast(state, { type: 'j_rebroadcast', data }, env);
+    const { jOutputs } = await handleJRebroadcast(createEntityFrameCandidateState(state), { type: 'j_rebroadcast', data }, env);
     const tx = jOutputs![0]!.jTxs[0]!;
     return tx.type === 'batch' ? tx.data.feeOverrides : null;
   };

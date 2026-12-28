@@ -212,12 +212,7 @@ test('bad board Hanko refresh account cannot block good output and re-arms only 
   installBoardHankoRefreshHook(env, state, activation(sourceEntityId));
 
   const evidenceBeforeFirst = captureAccountBoardHankoRefreshEvidence(state, new Set([badId]));
-  const first = await handleScheduledWakeEntityTx(
-    env,
-    createEntityFrameCandidateState(state),
-    scheduledWakeForHook(state, signerId),
-    false,
-  );
+  const first = await handleScheduledWakeEntityTx(createEntityFrameCandidateState(state), scheduledWakeForHook(state, signerId), env, { manualBroadcastInInput: false });
   expect(first.outputs.map(output => output.entityId)).toEqual([goodId]);
   expect(first.accountChanges).toEqual([badId, goodId].sort());
   expect(first.hashesToSign).toEqual([expect.objectContaining({ hash: digest(202), type: 'accountFrame' })]);
@@ -253,12 +248,7 @@ test('bad board Hanko refresh account cannot block good output and re-arms only 
     new Set([badId]),
   );
   expect(first.newState.crontabState?.hooks.has(BOARD_HANKO_REFRESH_HOOK_ID)).toBe(true);
-  const second = await handleScheduledWakeEntityTx(
-    env,
-    first.newState,
-    scheduledWakeForHook(first.newState, signerId),
-    false,
-  );
+  const second = await handleScheduledWakeEntityTx(first.newState, scheduledWakeForHook(first.newState, signerId), env, { manualBroadcastInInput: false });
   expect(second.outputs.map(output => output.entityId)).toEqual([badId]);
   expect(second.accountChanges).toEqual([badId]);
   expect(second.hashesToSign?.map(entry => entry.hash).sort()).toEqual([digest(201), digest(211)].sort());
@@ -290,12 +280,7 @@ test('Account advance re-arms the same activation and issues the current frame b
   putCommittedAccount(state, fixture.counterpartyId, fixture.account);
   installBoardHankoRefreshHook(env, state, activation(sourceEntityId, 7));
 
-  const first = await handleScheduledWakeEntityTx(
-    env,
-    createEntityFrameCandidateState(state),
-    scheduledWakeForHook(state, signerId),
-    false,
-  );
+  const first = await handleScheduledWakeEntityTx(createEntityFrameCandidateState(state), scheduledWakeForHook(state, signerId), env, { manualBroadcastInInput: false });
   expect(first.outputs).toHaveLength(1);
   expect(first.newState.crontabState?.hooks.has(BOARD_HANKO_REFRESH_HOOK_ID)).toBe(false);
 
@@ -334,12 +319,7 @@ test('Account advance re-arms the same activation and issues the current frame b
   );
   expect(first.newState.crontabState?.hooks.has(BOARD_HANKO_REFRESH_HOOK_ID)).toBe(true);
 
-  const second = await handleScheduledWakeEntityTx(
-    env,
-    first.newState,
-    scheduledWakeForHook(first.newState, signerId),
-    false,
-  );
+  const second = await handleScheduledWakeEntityTx(first.newState, scheduledWakeForHook(first.newState, signerId), env, { manualBroadcastInInput: false });
   const accountInput = second.outputs[0]?.entityTxs?.[0];
   expect(accountInput).toMatchObject({
     type: 'accountInput',
@@ -396,12 +376,7 @@ test('1000 board Hanko refreshes drain in deterministic 32-account frames across
       .sort()
       .slice(0, 32);
     state.timestamp = hook.triggerAt;
-    const result = await handleScheduledWakeEntityTx(
-      env,
-      createEntityFrameCandidateState(state),
-      scheduledWakeForHook(state, signerId),
-      false,
-    );
+    const result = await handleScheduledWakeEntityTx(createEntityFrameCandidateState(state), scheduledWakeForHook(state, signerId), env, { manualBroadcastInInput: false });
     expect(result.outputs.length).toBeGreaterThan(0);
     expect(result.accountChanges).toEqual(nextIds);
     expect(result.outputs.length).toBeLessThanOrEqual(32);
@@ -460,12 +435,7 @@ test('missing counterparty board Hanko refresh starts canonical dispute preparat
   });
   state.timestamp += COUNTERPARTY_BOARD_HANKO_REFRESH_DEADLINE_MS;
 
-  const result = await handleScheduledWakeEntityTx(
-    env,
-    createEntityFrameCandidateState(state),
-    scheduledWakeForId(state, signerId, hookId),
-    false,
-  );
+  const result = await handleScheduledWakeEntityTx(createEntityFrameCandidateState(state), scheduledWakeForId(state, signerId, hookId), env, { manualBroadcastInInput: false });
 
   expect(result.outputs).toEqual([]);
   expect(result.approvedEntityTxs).toEqual([
@@ -507,12 +477,7 @@ test('fresh counterparty board Hanko refresh satisfies every older activation de
     data: { accountId: counterpartyId, boardEpoch: 1 },
   });
 
-  const result = await handleScheduledWakeEntityTx(
-    env,
-    createEntityFrameCandidateState(state),
-    scheduledWakeForId(state, signerId, hookId),
-    false,
-  );
+  const result = await handleScheduledWakeEntityTx(createEntityFrameCandidateState(state), scheduledWakeForId(state, signerId, hookId), env, { manualBroadcastInInput: false });
 
   expect(result.outputs).toEqual([]);
   expect(result.approvedEntityTxs).toBeUndefined();
@@ -544,12 +509,7 @@ test('board Hanko refresh deadlines beyond the J batch dispute-start cap re-arm,
   }
   const jobs = [...hookIds].sort().map(id => ({ kind: 'hook' as const, id, dueAt: state.timestamp }));
 
-  const result = await handleScheduledWakeEntityTx(
-    env,
-    createEntityFrameCandidateState(state),
-    { type: 'scheduledWake', data: { version: 1, proposerSignerId: signerId, dueAt: state.timestamp, jobs } },
-    false,
-  );
+  const result = await handleScheduledWakeEntityTx(createEntityFrameCandidateState(state), { type: 'scheduledWake', data: { version: 1, proposerSignerId: signerId, dueAt: state.timestamp, jobs } }, env, { manualBroadcastInInput: false });
 
   const prepared = (result.approvedEntityTxs ?? []).filter(tx => tx.type === 'prepareDispute');
   expect(prepared).toHaveLength(J_BATCH_CONTRACT_LIMITS.maxDisputeStarts);
@@ -588,12 +548,7 @@ test('stale height counterparty refresh does not disarm deadline watchdog after 
     data: { accountId: counterpartyId, boardEpoch: 1 },
   });
 
-  const result = await handleScheduledWakeEntityTx(
-    env,
-    createEntityFrameCandidateState(state),
-    scheduledWakeForId(state, signerId, hookId),
-    false,
-  );
+  const result = await handleScheduledWakeEntityTx(createEntityFrameCandidateState(state), scheduledWakeForId(state, signerId, hookId), env, { manualBroadcastInInput: false });
 
   const prepared = (result.approvedEntityTxs ?? []).filter(tx => tx.type === 'prepareDispute');
   expect(prepared).toEqual([{

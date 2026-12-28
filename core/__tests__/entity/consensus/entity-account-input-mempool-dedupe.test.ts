@@ -58,7 +58,6 @@ const admissionContext = (
   storageChanges: [],
   frameHash: 'genesis',
   promoteCandidateState: true,
-  usePersistedReplayContext: false,
 });
 
 describe('Entity AccountInput mempool identity', () => {

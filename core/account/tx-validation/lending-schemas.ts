@@ -1,3 +1,4 @@
+import type { AccountTx } from '../../types/account';
 import type { AccountTxDataSchema } from './fields';
 
 const TERM_IDS = ['1h', '1d', '1m'] as const;
@@ -47,4 +48,4 @@ export const ACCOUNT_TX_LENDING_SCHEMAS = {
       tokenId: 'tokenId', amount: 'bigint',
     },
   },
-} as const satisfies Readonly<Record<string, AccountTxDataSchema>>;
+} as const satisfies Partial<Record<AccountTx['type'], AccountTxDataSchema>>;

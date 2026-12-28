@@ -1,4 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useApp } from '../runtime/store';
 import { useServedEntities } from '../runtime/entities';
 import { entityRows } from '../runtime/entity-rows';
@@ -6,6 +7,7 @@ import { isNumbered } from '../runtime/financial/ownership';
 import { useSwitchEntity } from '../runtime/open-forms';
 import { entityChoice } from './choices';
 import { EntityBalance, EntityNote } from './EntityFacts';
+import { Icon } from './Icons';
 import { Identicon } from './Identicon';
 import { NetworkMark } from './Marks';
 import { Picker } from './Picker';
@@ -18,11 +20,12 @@ import { Picker } from './Picker';
  * one. The list stands by network, companies under the person who signs for
  * them. The trigger names it and says whether it is a hub; picking another
  * re-points the whole wallet. An account or a half-filled payment belongs to
- * the entity we left and waits there.
+ * the entity we left and waits there. Under the list a new entity can be created.
  */
 export function EntitySwitcher({ name, status }: { name: string; status: ReactNode }) {
 	const activeEntityId = useApp(s => s.activeEntityId);
 	const switchTo = useSwitchEntity();
+	const navigate = useNavigate();
 	const [open, setOpen] = useState(false);
 	const entities = useServedEntities(open);
 	const choices = useMemo(() => entityRows(entities, activeEntityId, isNumbered).map(row => {
@@ -50,6 +53,12 @@ export function EntitySwitcher({ name, status }: { name: string; status: ReactNo
 			wide
 			hint="Balances: Accounts and Reserve, without External on-chain"
 			empty="You have no other entity here yet."
+			foot={close => (
+				<button type="button" className="picker-create" data-testid="entity-switcher-create"
+					onClick={() => { close(); navigate('/ownership', { state: { create: true } }); }}>
+					<Icon name="plus" size={16} />Create a new entity
+				</button>
+			)}
 			className="entity-switch"
 			placeholder={name}
 			face={

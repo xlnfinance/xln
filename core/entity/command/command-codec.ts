@@ -7,7 +7,12 @@ import { ethers } from 'ethers';
 import { LIMITS } from '../../config/constants';
 
 import type { EntityTx, SignedEntityCommandV1 } from '../../types/entity-tx';
-import { canonicalEntityBoardSignerId, isEntityProtocolTx, snapshotOwnDataFields } from '../auth/authorization';
+import {
+  assertTxBatchStructure,
+  canonicalEntityBoardSignerId,
+  isEntityProtocolTx,
+  snapshotOwnDataFields,
+} from '../auth/authorization';
 import { EntityCommandRejectionError } from '../tx/processing/invariant-errors';
 
 const ENTITY_COMMAND_DOMAIN = 'xln:entity-command:binary' as const;
@@ -49,26 +54,12 @@ export const canonicalEntityCommandBoardEpoch = (value: unknown): number => {
   return value;
 };
 
-/** User commands cannot smuggle protocol messages under an author signature. */
-export const isEntityCommandForbiddenTx = (tx: EntityTx): boolean => isEntityProtocolTx(tx);
-
-export function assertEntityCommandTxs(txs: unknown): asserts txs is EntityTx[] {
-  encodeEntityCommandTxs(txs);
-}
-
 /** Structure-check, encode once, bound the bytes; size check and hash share them. */
 const encodeEntityCommandTxs = (txs: unknown): Uint8Array => {
-  if (!Array.isArray(txs) || txs.length === 0 || txs.length > LIMITS.MEMPOOL_SIZE) {
-    throw new Error(`ENTITY_COMMAND_TX_COUNT_INVALID:${Array.isArray(txs) ? txs.length : 'not-array'}`);
-  }
-  for (const tx of txs) {
-    if (!tx || typeof tx !== 'object' || typeof (tx as { type?: unknown }).type !== 'string') {
-      throw new Error('ENTITY_COMMAND_TX_INVALID');
-    }
-    if (isEntityCommandForbiddenTx(tx as EntityTx)) {
-      throw new Error(`ENTITY_COMMAND_PROTOCOL_TX_FORBIDDEN:${String((tx as { type: unknown }).type)}`);
-    }
-  }
+  // User commands cannot smuggle protocol messages under an author signature.
+  assertTxBatchStructure(txs, 'ENTITY_COMMAND', tx => {
+    if (isEntityProtocolTx(tx)) throw new Error(`ENTITY_COMMAND_PROTOCOL_TX_FORBIDDEN:${tx.type}`);
+  });
   const bytes = encodeCanonicalConsensusBytes({ version: ENTITY_COMMAND_DOMAIN, txs });
   if (bytes.byteLength > MAX_ENTITY_COMMAND_BYTES) {
     throw new Error(`ENTITY_COMMAND_BYTE_LIMIT_EXCEEDED:${bytes.byteLength}:${MAX_ENTITY_COMMAND_BYTES}`);
@@ -94,29 +85,40 @@ export const assertEntityCommandAuthorBindings = (authorSignerId: string, txs: E
     }
   };
   for (const tx of txs) {
-    if (tx.type === 'chat') assertBound('chat.from', tx.data.from);
-    if (tx.type === 'materializeCrossJurisdictionSwap') {
-      assertBound('materializeCrossJurisdictionSwap.proposerSignerId', tx.data.proposerSignerId);
+    switch (tx.type) {
+      case 'chat':
+        assertBound('chat.from', tx.data.from);
+        break;
+      case 'materializeCrossJurisdictionSwap':
+      case 'materializeCrossJurisdictionClear':
+        assertBound(`${tx.type}.proposerSignerId`, tx.data.proposerSignerId);
+        break;
+      case 'propose':
+        assertBound('propose.proposer', tx.data.proposer);
+        break;
+      case 'vote':
+        assertBound('vote.voter', tx.data.voter);
+        break;
     }
-    if (tx.type === 'materializeCrossJurisdictionClear') {
-      assertBound('materializeCrossJurisdictionClear.proposerSignerId', tx.data.proposerSignerId);
-    }
-    if (tx.type === 'propose') assertBound('propose.proposer', tx.data.proposer);
-    if (tx.type === 'vote') assertBound('vote.voter', tx.data.voter);
   }
 };
 
-export const hashEntityCommandTxs = (txs: EntityTx[]): string =>
+export const hashEntityCommandTxs = (txs: unknown): string =>
   keccakBytesHash(encodeEntityCommandTxs(txs));
 
-const normalizeEntityCommandBody = (command: EntityCommandBody): EntityCommandBody => {
+function assertEntityCommandTxsHash(txs: unknown, txsHash: string): asserts txs is EntityTx[] {
+  const computed = hashEntityCommandTxs(txs);
+  if (txsHash !== computed) throw new Error(`ENTITY_COMMAND_TXS_HASH_MISMATCH:${txsHash}:${computed}`);
+}
+
+/** Check and own every field of an untrusted or locally built body. */
+const normalizeEntityCommandBody = (command: Readonly<Record<keyof EntityCommandBody, unknown>>): EntityCommandBody => {
   if (command.version !== 1) throw new Error(`ENTITY_COMMAND_VERSION_INVALID:${String(command.version)}`);
   if (typeof command.nonce !== 'bigint' || command.nonce < 1n) {
     throw new Error(`ENTITY_COMMAND_NONCE_INVALID:${String(command.nonce)}`);
   }
-  // The owned clone (not the caller's value) is structure/size-checked and hashed.
-  const body: EntityCommandBody = {
-    version: 1,
+  const scalars = {
+    version: 1 as const,
     entityId: canonicalEntityCommandEntityId(command.entityId),
     stackKey: canonicalEntityCommandBytes32(command.stackKey, 'ENTITY_COMMAND_STACK_KEY_INVALID'),
     boardHash: canonicalEntityCommandBytes32(command.boardHash, 'ENTITY_COMMAND_BOARD_HASH_INVALID'),
@@ -125,13 +127,11 @@ const normalizeEntityCommandBody = (command: EntityCommandBody): EntityCommandBo
     authorSigner: canonicalEntityCommandAddress(command.authorSigner, 'ENTITY_COMMAND_AUTHOR_SIGNER_INVALID'),
     nonce: command.nonce,
     txsHash: canonicalEntityCommandBytes32(command.txsHash, 'ENTITY_COMMAND_TXS_HASH_INVALID'),
-    txs: structuredClone(command.txs),
   };
-  const computedTxsHash = hashEntityCommandTxs(body.txs);
-  if (body.txsHash !== computedTxsHash) {
-    throw new Error(`ENTITY_COMMAND_TXS_HASH_MISMATCH:${body.txsHash}:${computedTxsHash}`);
-  }
-  return body;
+  // The owned clone (not the caller's value) is structure/size-checked and hashed.
+  const txs: unknown = structuredClone(command.txs);
+  assertEntityCommandTxsHash(txs, scalars.txsHash);
+  return { ...scalars, txs };
 };
 
 // One signed command is hashed by admission, disposition, signature check
@@ -141,67 +141,31 @@ const commandHashMemo = new RecencyMemo<EntityCommandBody, string>(4_096);
 export const hashEntityCommand = (command: EntityCommandBody): string => {
   const memoized = commandHashMemo.get(command);
   if (memoized !== undefined) return memoized;
-  const hash = hashEntityCommandUncached(command);
-  commandHashMemo.set(command, hash);
-  return hash;
+  // The signature covers the transactions through txsHash.
+  const { txs: _hashed, ...header } = normalizeEntityCommandBody(command);
+  return commandHashMemo.set(command, keccakBytesHash(
+    encodeCanonicalConsensusBytes({ domain: ENTITY_COMMAND_DOMAIN, ...header }),
+  ));
 };
 
-const hashEntityCommandUncached = (command: EntityCommandBody): string => {
-  const body = normalizeEntityCommandBody(command);
-  return keccakBytesHash(
-    encodeCanonicalConsensusBytes({
-      domain: ENTITY_COMMAND_DOMAIN,
-      version: body.version,
-      entityId: body.entityId,
-      stackKey: body.stackKey,
-      boardHash: body.boardHash,
-      boardEpoch: body.boardEpoch,
-      authorSignerId: body.authorSignerId,
-      authorSigner: body.authorSigner,
-      nonce: body.nonce,
-      txsHash: body.txsHash,
-    }),
-  );
-};
-
-const exactCommandKeys = new Set([
-  'version',
-  'entityId',
-  'stackKey',
-  'boardHash',
-  'boardEpoch',
-  'authorSignerId',
-  'authorSigner',
-  'nonce',
-  'txsHash',
-  'txs',
-  'signature',
+const COMMAND_FIELDS: ReadonlySet<string> = new Set<keyof SignedEntityCommandV1>([
+  'version', 'entityId', 'stackKey', 'boardHash', 'boardEpoch',
+  'authorSignerId', 'authorSigner', 'nonce', 'txsHash', 'txs', 'signature',
 ]);
 
 export const normalizeSignedEntityCommand = (value: unknown): SignedEntityCommandV1 => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('ENTITY_COMMAND_INVALID');
   const raw = snapshotOwnDataFields(value, 'ENTITY_COMMAND_FIELDS_INVALID');
   const keys = Object.keys(raw);
-  const unexpected = keys.find(key => !exactCommandKeys.has(key));
-  if (unexpected || keys.length !== exactCommandKeys.size) {
+  const unexpected = keys.find(key => !COMMAND_FIELDS.has(key));
+  if (unexpected || keys.length !== COMMAND_FIELDS.size) {
     throw new Error(`ENTITY_COMMAND_FIELDS_INVALID:${unexpected ?? `count=${keys.length}`}`);
   }
   // Scalars are coerced below; an object could run toString/valueOf code.
   const nonPrimitive = keys.find(key =>
     key !== 'txs' && ((typeof raw[key] === 'object' && raw[key] !== null) || typeof raw[key] === 'function'));
   if (nonPrimitive) throw new Error(`ENTITY_COMMAND_FIELDS_INVALID:non-primitive:${nonPrimitive}`);
-  const body = normalizeEntityCommandBody({
-    version: raw['version'] as 1,
-    entityId: String(raw['entityId'] ?? ''),
-    stackKey: String(raw['stackKey'] ?? ''),
-    boardHash: String(raw['boardHash'] ?? ''),
-    boardEpoch: raw['boardEpoch'] as number,
-    authorSignerId: String(raw['authorSignerId'] ?? ''),
-    authorSigner: String(raw['authorSigner'] ?? ''),
-    nonce: raw['nonce'] as bigint,
-    txsHash: String(raw['txsHash'] ?? ''),
-    txs: raw['txs'] as EntityTx[],
-  });
+  const body = normalizeEntityCommandBody(raw as Record<keyof EntityCommandBody, unknown>);
   const signature = String(raw['signature'] ?? '')
     .trim()
     .toLowerCase();
@@ -218,9 +182,9 @@ export const signedEntityCommandTx = (command: SignedEntityCommandV1): EntityTx 
   data: command,
 });
 
-/** Exact retries are idempotent; same author/board/nonce with other bytes is equivocation. */
+/** The first command of one author/board/nonce stays, an exact retry and a rewrite alike are dropped. */
 export const mergeEntityCommandTransactions = (txs: EntityTx[]): EntityTx[] => {
-  const commands = new Map<string, string>();
+  const slots = new Set<string>();
   const merged: EntityTx[] = [];
   for (const tx of txs) {
     if (tx.type !== 'entityCommand') {
@@ -229,14 +193,11 @@ export const mergeEntityCommandTransactions = (txs: EntityTx[]): EntityTx[] => {
     }
     const command = normalizeSignedEntityCommand(tx.data);
     const slot = `${command.entityId}|${command.stackKey}|${command.boardHash}|${command.boardEpoch}|${command.authorSignerId}|${command.nonce}`;
-    const identity = keccakBytesHash(encodeCanonicalConsensusBytes(command));
-    const prior = commands.get(slot);
-    if (prior === identity) continue;
     // Nonces only grow: a rewritten same-slot command is cancelled in favor of
     // the bytes already in this batch; a loud error here evicted whole legs on
     // rebuilt retries and stranded the sender's account frames.
-    if (prior !== undefined) continue;
-    commands.set(slot, identity);
+    if (slots.has(slot)) continue;
+    slots.add(slot);
     merged.push({ type: 'entityCommand', data: command });
   }
   return merged;

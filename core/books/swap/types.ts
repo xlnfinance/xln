@@ -27,6 +27,7 @@ export {
   MAX_ORDERBOOK_QTY_LOTS,
 } from './core';
 
+import type { BookState } from './core';
 import {
   getSwapPairOrientation,
   getSwapPairPolicyForDimensions,
@@ -90,9 +91,8 @@ export const equalSwapPairDimensions = (
   left.quoteTokenDecimals === right.quoteTokenDecimals;
 
 /** Preserve six decimal places of base-asset precision in book quantities. */
-export const getSwapLotScale = (baseTokenId: number): bigint => {
-  return getSwapLotScaleForDecimals(getTokenInfo(baseTokenId).decimals);
-};
+export const getSwapLotScale = (baseTokenId: number): bigint =>
+  getSwapLotScaleForDecimals(getTokenInfo(baseTokenId).decimals);
 
 export const getSwapLotScaleForDecimals = (decimals: number): bigint =>
   10n ** BigInt(Math.max(0, requireTokenDecimals(decimals) - 6));
@@ -230,15 +230,10 @@ export function computeSwapPriceTicks(
   giveAmount: bigint,
   wantAmount: bigint,
 ): bigint {
+  // A preview with an empty amount has no price, also for a token without static metadata.
   if (giveAmount <= 0n || wantAmount <= 0n) return 0n;
-
-  const side = deriveSide(giveTokenId, wantTokenId);
-  const rawBaseAmount = side === 1 ? giveAmount : wantAmount;
-  const rawQuoteAmount = side === 1 ? wantAmount : giveAmount;
-  if (rawBaseAmount <= 0n || rawQuoteAmount <= 0n) return 0n;
-
-  const { base, quote } = canonicalPair(giveTokenId, wantTokenId);
-  return computePriceTicksForBaseQuote(side, base, quote, rawBaseAmount, rawQuoteAmount);
+  const dimensions = getStaticSwapTokenDimensions(giveTokenId, wantTokenId);
+  return computeSwapPriceTicksForDimensions(giveTokenId, wantTokenId, giveAmount, wantAmount, dimensions);
 }
 
 export function computeSwapPriceTicksForDimensions(
@@ -250,18 +245,14 @@ export function computeSwapPriceTicksForDimensions(
 ): bigint {
   if (giveAmount <= 0n || wantAmount <= 0n) return 0n;
   const side = dimensions.side ?? deriveSide(giveTokenId, wantTokenId);
-  const rawBaseAmount = side === 1 ? giveAmount : wantAmount;
-  const rawQuoteAmount = side === 1 ? wantAmount : giveAmount;
   const { base, quote } = canonicalPair(giveTokenId, wantTokenId);
-  const decimals = getSwapPairDimensions(side, dimensions);
-  return computePriceTicksForBaseQuoteDecimals(
+  return computePriceTicksForBaseQuote(
     side,
     base,
     quote,
-    rawBaseAmount,
-    rawQuoteAmount,
-    decimals.baseTokenDecimals,
-    decimals.quoteTokenDecimals,
+    side === 1 ? giveAmount : wantAmount,
+    side === 1 ? wantAmount : giveAmount,
+    getSwapPairDimensions(side, dimensions),
   );
 }
 
@@ -271,26 +262,10 @@ export function computePriceTicksForBaseQuote(
   quoteTokenId: number,
   rawBaseAmount: bigint,
   rawQuoteAmount: bigint,
-): bigint {
-  return computePriceTicksForBaseQuoteDecimals(
-    side,
-    baseTokenId,
-    quoteTokenId,
-    rawBaseAmount,
-    rawQuoteAmount,
-    getTokenInfo(baseTokenId).decimals,
-    getTokenInfo(quoteTokenId).decimals,
-  );
-}
-
-function computePriceTicksForBaseQuoteDecimals(
-  side: 0 | 1,
-  baseTokenId: number,
-  quoteTokenId: number,
-  rawBaseAmount: bigint,
-  rawQuoteAmount: bigint,
-  baseTokenDecimals: number,
-  quoteTokenDecimals: number,
+  { baseTokenDecimals, quoteTokenDecimals }: SwapPairDimensions = {
+    baseTokenDecimals: getTokenInfo(baseTokenId).decimals,
+    quoteTokenDecimals: getTokenInfo(quoteTokenId).decimals,
+  },
 ): bigint {
   if (rawBaseAmount <= 0n || rawQuoteAmount <= 0n) return 0n;
 
@@ -304,17 +279,9 @@ function computePriceTicksForBaseQuoteDecimals(
 
   const numerator = rawQuoteAmount * tokenScaleForDecimals(baseTokenDecimals) * ORDERBOOK_PRICE_SCALE;
   const denominator = rawBaseAmount * tokenScaleForDecimals(quoteTokenDecimals);
-  const remainder = numerator % denominator;
-  let priceTicks = numerator / denominator;
-  if (side === 1) {
-    if (remainder > 0n) {
-      priceTicks += 1n;
-    }
-    priceTicks = ((priceTicks + stepTicks - 1n) / stepTicks) * stepTicks;
-  } else {
-    priceTicks = (priceTicks / stepTicks) * stepTicks;
-  }
-  return priceTicks > 0n ? priceTicks : 0n;
+  if (side === 0) return (numerator / denominator / stepTicks) * stepTicks;
+  const priceTicks = (numerator + denominator - 1n) / denominator;
+  return ((priceTicks + stepTicks - 1n) / stepTicks) * stepTicks;
 }
 
 /** Lot granularity for swap order quantization (shared with frontend) */
@@ -351,22 +318,21 @@ export interface PreparedSwapOrder {
  * - mapped effective give/want amounts
  * - honest leftover reporting for max-spend UX
  */
-const prepareSwapOrderWithDimensions = (
+export function prepareSwapOrderForDimensions(
   giveTokenId: number,
   wantTokenId: number,
   giveAmount: bigint,
   wantAmount: bigint,
   dimensions: SwapTokenDimensions,
-): PreparedSwapOrder | null => {
+): PreparedSwapOrder | null {
   if (giveAmount <= 0n || wantAmount <= 0n) return null;
 
   const side = dimensions.side ?? deriveSide(giveTokenId, wantTokenId);
   const rawBaseAmount = side === 1 ? giveAmount : wantAmount;
-  const rawQuoteAmount = side === 1 ? wantAmount : giveAmount;
   const { base, quote } = canonicalPair(giveTokenId, wantTokenId);
   const decimals = getSwapPairDimensions(side, dimensions);
   const lotScale = getSwapLotScaleForDecimals(decimals.baseTokenDecimals);
-  if (rawBaseAmount < lotScale || rawQuoteAmount <= 0n) return null;
+  if (rawBaseAmount < lotScale) return null;
 
   const priceTicks = computeSwapPriceTicksForDimensions(
     giveTokenId,
@@ -375,28 +341,9 @@ const prepareSwapOrderWithDimensions = (
     wantAmount,
     dimensions,
   );
-  if (priceTicks <= 0n) return null;
-
-  const exactQuoteLots = getSwapExactQuoteLotMultipleAtPriceForDimensions(
-    decimals.baseTokenDecimals,
-    decimals.quoteTokenDecimals,
-    priceTicks,
-  );
-  const executionLotScale = lotScale * exactQuoteLots;
-  const quantizedBaseAmount = (rawBaseAmount / executionLotScale) * executionLotScale;
-  if (quantizedBaseAmount <= 0n) return null;
-
-  const quantizedQuoteAmount = quoteAmountAtPriceForDecimals(
-    decimals.baseTokenDecimals,
-    decimals.quoteTokenDecimals,
-    quantizedBaseAmount,
-    priceTicks,
-  );
-  if (quantizedQuoteAmount <= 0n) return null;
-
-  const effectiveGive = side === 1 ? quantizedBaseAmount : quantizedQuoteAmount;
-  const effectiveWant = side === 1 ? quantizedQuoteAmount : quantizedBaseAmount;
-  const unspentGiveAmount = giveAmount > effectiveGive ? giveAmount - effectiveGive : 0n;
+  const quantized = quantizeBaseAtPrice(side, decimals, rawBaseAmount, priceTicks);
+  if (!quantized) return null;
+  const { effectiveGive, effectiveWant } = quantized;
 
   return {
     side,
@@ -405,42 +352,45 @@ const prepareSwapOrderWithDimensions = (
     priceTicks,
     lotScale,
     rawBaseAmount,
-    rawQuoteAmount,
-    quantizedBaseAmount,
-    quantizedQuoteAmount,
+    rawQuoteAmount: side === 1 ? wantAmount : giveAmount,
+    quantizedBaseAmount: side === 1 ? effectiveGive : effectiveWant,
+    quantizedQuoteAmount: side === 1 ? effectiveWant : effectiveGive,
     effectiveGive,
     effectiveWant,
-    unspentGiveAmount,
+    unspentGiveAmount: giveAmount > effectiveGive ? giveAmount - effectiveGive : 0n,
   };
+}
+
+/** Whole executable base lots at one price and their exact quote; null when either leg becomes zero. */
+const quantizeBaseAtPrice = (
+  side: 0 | 1,
+  { baseTokenDecimals, quoteTokenDecimals }: SwapPairDimensions,
+  baseAmount: bigint,
+  priceTicks: bigint,
+): { effectiveGive: bigint; effectiveWant: bigint } | null => {
+  if (baseAmount <= 0n || priceTicks <= 0n) return null;
+  const quantum = getSwapLotScaleForDecimals(baseTokenDecimals) *
+    getSwapExactQuoteLotMultipleAtPriceForDimensions(baseTokenDecimals, quoteTokenDecimals, priceTicks);
+  const base = (baseAmount / quantum) * quantum;
+  const quote = quoteAmountAtPriceForDecimals(baseTokenDecimals, quoteTokenDecimals, base, priceTicks);
+  if (quote <= 0n) return null;
+  return side === 1
+    ? { effectiveGive: base, effectiveWant: quote }
+    : { effectiveGive: quote, effectiveWant: base };
 };
 
-export function prepareSwapOrderForDimensions(
+export const prepareSwapOrder = (
   giveTokenId: number,
   wantTokenId: number,
   giveAmount: bigint,
   wantAmount: bigint,
-  dimensions: SwapTokenDimensions,
-): PreparedSwapOrder | null {
-  return prepareSwapOrderWithDimensions(
-    giveTokenId,
-    wantTokenId,
-    giveAmount,
-    wantAmount,
-    dimensions,
-  );
-}
-
-export function prepareSwapOrder(
-  giveTokenId: number,
-  wantTokenId: number,
-  giveAmount: bigint,
-  wantAmount: bigint,
-): PreparedSwapOrder | null {
-  return prepareSwapOrderWithDimensions(giveTokenId, wantTokenId, giveAmount, wantAmount, {
-    giveTokenDecimals: getTokenInfo(giveTokenId).decimals,
-    wantTokenDecimals: getTokenInfo(wantTokenId).decimals,
-  });
-}
+): PreparedSwapOrder | null => prepareSwapOrderForDimensions(
+  giveTokenId,
+  wantTokenId,
+  giveAmount,
+  wantAmount,
+  getStaticSwapTokenDimensions(giveTokenId, wantTokenId),
+);
 
 /**
  * Quantize a swap order to lot granularity — canonical single source of truth.
@@ -467,63 +417,6 @@ export function quantizeSwapOrder(
  * Re-quantize the remaining leg of an existing order while preserving its priceTicks.
  * This keeps subsequent partial fills aligned to lot granularity.
  */
-const requantizeRemainingSwapWithDimensions = (
-  giveTokenId: number,
-  wantTokenId: number,
-  remainingGiveAmount: bigint,
-  priceTicks: bigint,
-  dimensions: SwapTokenDimensions,
-): { effectiveGive: bigint; effectiveWant: bigint; releasedGiveDust: bigint } | null => {
-  if (remainingGiveAmount <= 0n || priceTicks <= 0n) return null;
-
-  const side = dimensions.side ?? deriveSide(giveTokenId, wantTokenId);
-  const decimals = getSwapPairDimensions(side, dimensions);
-  const lotScale = getSwapLotScaleForDecimals(decimals.baseTokenDecimals);
-  const executionLotScale = lotScale * getSwapExactQuoteLotMultipleAtPriceForDimensions(
-    decimals.baseTokenDecimals,
-    decimals.quoteTokenDecimals,
-    priceTicks,
-  );
-  if (side === 1) {
-    const quantizedBaseAmount = (remainingGiveAmount / executionLotScale) * executionLotScale;
-    if (quantizedBaseAmount <= 0n) return null;
-    const quantizedQuoteAmount = quoteAmountAtPriceForDecimals(
-      decimals.baseTokenDecimals,
-      decimals.quoteTokenDecimals,
-      quantizedBaseAmount,
-      priceTicks,
-    );
-    if (quantizedQuoteAmount <= 0n) return null;
-    return {
-      effectiveGive: quantizedBaseAmount,
-      effectiveWant: quantizedQuoteAmount,
-      releasedGiveDust: remainingGiveAmount - quantizedBaseAmount,
-    };
-  }
-
-  const remainingQuoteAmount = remainingGiveAmount;
-  const rawBaseAmount = baseAmountAtPriceForDecimals(
-    decimals.baseTokenDecimals,
-    decimals.quoteTokenDecimals,
-    remainingQuoteAmount,
-    priceTicks,
-  );
-  const quantizedBaseAmount = (rawBaseAmount / executionLotScale) * executionLotScale;
-  if (quantizedBaseAmount <= 0n) return null;
-  const quantizedQuoteAmount = quoteAmountAtPriceForDecimals(
-    decimals.baseTokenDecimals,
-    decimals.quoteTokenDecimals,
-    quantizedBaseAmount,
-    priceTicks,
-  );
-  if (quantizedQuoteAmount <= 0n) return null;
-  return {
-    effectiveGive: quantizedQuoteAmount,
-    effectiveWant: quantizedBaseAmount,
-    releasedGiveDust: remainingGiveAmount > quantizedQuoteAmount ? remainingGiveAmount - quantizedQuoteAmount : 0n,
-  };
-};
-
 export function requantizeRemainingSwapAtPriceForDimensions(
   giveTokenId: number,
   wantTokenId: number,
@@ -531,13 +424,21 @@ export function requantizeRemainingSwapAtPriceForDimensions(
   priceTicks: bigint,
   dimensions: SwapTokenDimensions,
 ): { effectiveGive: bigint; effectiveWant: bigint; releasedGiveDust: bigint } | null {
-  return requantizeRemainingSwapWithDimensions(
-    giveTokenId,
-    wantTokenId,
-    remainingGiveAmount,
-    priceTicks,
-    dimensions,
-  );
+  if (remainingGiveAmount <= 0n || priceTicks <= 0n) return null;
+  const side = dimensions.side ?? deriveSide(giveTokenId, wantTokenId);
+  const decimals = getSwapPairDimensions(side, dimensions);
+  const baseAmount = side === 1
+    ? remainingGiveAmount
+    : baseAmountAtPriceForDecimals(
+        decimals.baseTokenDecimals,
+        decimals.quoteTokenDecimals,
+        remainingGiveAmount,
+        priceTicks,
+      );
+  const quantized = quantizeBaseAtPrice(side, decimals, baseAmount, priceTicks);
+  if (!quantized) return null;
+  const dust = remainingGiveAmount - quantized.effectiveGive;
+  return { ...quantized, releasedGiveDust: dust > 0n ? dust : 0n };
 }
 
 /**
@@ -556,44 +457,21 @@ export function requantizeRemainingSwapBaseAtPriceForDimensions(
 ): { effectiveGive: bigint; effectiveWant: bigint } | null {
   if (remainingBaseAmount <= 0n || priceTicks <= 0n) return null;
   const side = dimensions.side ?? deriveSide(giveTokenId, wantTokenId);
-  const decimals = getSwapPairDimensions(side, dimensions);
-  const baseQuantum = getSwapLotScaleForDecimals(decimals.baseTokenDecimals) *
-    getSwapExactQuoteLotMultipleAtPriceForDimensions(
-      decimals.baseTokenDecimals,
-      decimals.quoteTokenDecimals,
-      priceTicks,
-    );
-  const quantizedBaseAmount = (remainingBaseAmount / baseQuantum) * baseQuantum;
-  if (quantizedBaseAmount <= 0n) return null;
-  const quantizedQuoteAmount = quoteAmountAtPriceForDecimals(
-    decimals.baseTokenDecimals,
-    decimals.quoteTokenDecimals,
-    quantizedBaseAmount,
-    priceTicks,
-  );
-  if (quantizedQuoteAmount <= 0n) return null;
-  return side === 1
-    ? { effectiveGive: quantizedBaseAmount, effectiveWant: quantizedQuoteAmount }
-    : { effectiveGive: quantizedQuoteAmount, effectiveWant: quantizedBaseAmount };
+  return quantizeBaseAtPrice(side, getSwapPairDimensions(side, dimensions), remainingBaseAmount, priceTicks);
 }
 
-export function requantizeRemainingSwapAtPrice(
+export const requantizeRemainingSwapAtPrice = (
   giveTokenId: number,
   wantTokenId: number,
   remainingGiveAmount: bigint,
   priceTicks: bigint,
-): { effectiveGive: bigint; effectiveWant: bigint; releasedGiveDust: bigint } | null {
-  return requantizeRemainingSwapWithDimensions(
-    giveTokenId,
-    wantTokenId,
-    remainingGiveAmount,
-    priceTicks,
-    {
-      giveTokenDecimals: getTokenInfo(giveTokenId).decimals,
-      wantTokenDecimals: getTokenInfo(wantTokenId).decimals,
-    },
-  );
-}
+): ReturnType<typeof requantizeRemainingSwapAtPriceForDimensions> => requantizeRemainingSwapAtPriceForDimensions(
+  giveTokenId,
+  wantTokenId,
+  remainingGiveAmount,
+  priceTicks,
+  getStaticSwapTokenDimensions(giveTokenId, wantTokenId),
+);
 
 // ============================================================================
 // Spread Distribution (Hub Profile)
@@ -659,8 +537,6 @@ export interface EntityReferral {
 // ============================================================================
 // Hub Orderbook Extension State
 // ============================================================================
-
-import type { BookState } from './core';
 
 /**
  * Hub's orderbook extension state

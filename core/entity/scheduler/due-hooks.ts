@@ -1,4 +1,7 @@
 import { automaticBroadcast } from '../tx/handlers/j-batch/automatic-broadcast';
+import type { AccountReplica } from '../../types/account';
+import type { EntityTx } from '../../types/entity-tx';
+import type { BookIntentSlotWriter } from '../books/book-intents';
 import type { EntityOutput } from '../types';
 import type { EntityRuntimeContext } from '../runtime-context';
 import type {
@@ -13,7 +16,12 @@ import { awaitsOnChainReveal, type DerivedDeadline, type DerivedSecretAckTimeout
 import { J_BATCH_CONTRACT_LIMITS, batchAddRevealSecret, initJBatch } from '../../jurisdiction/machine/batch';
 import { isFrozenForDispute } from '../../account/consensus/dispute/policy';
 import { resolveUsableCounterpartyDisputeProof } from '../tx/handlers/dispute/start-hanko';
-import { awaitsInboundSecretAck, isDisputeReadyPayment, isSecretAckPendingPayment } from '../../books/pay/views';
+import {
+  awaitsInboundSecretAck,
+  isDisputeReadyPayment,
+  isSecretAckPendingPayment,
+  type SecretAckPendingPayment,
+} from '../../books/pay/views';
 import { requireAccountClauseEvaluatorAddress } from '../../account/consensus/helpers';
 import { createDueHookPlan, type DueHookPlan } from './due-hook-types';
 import { processDisputeDeadlineHook } from './dispute-deadline-hook';
@@ -23,106 +31,75 @@ import { scheduleHook } from './hook-state';
 
 const crontabLog = createStructuredLogger('entity.crontab');
 
+/** One drain of the due hooks: what every handler reads, and the plan that they fill together. */
+type DueHookPass = Readonly<{
+  env: EntityRuntimeContext;
+  replica: EntityTransitionContext;
+  context: CrontabExecutionContext;
+  plan: DueHookPlan;
+}>;
+
+type SecretAckPayment = Readonly<{ account: AccountReplica; route: SecretAckPendingPayment }>;
+
 // disputeStart halts the Runtime when the J batch already carries
 // maxDisputeStarts, and every planned prepare starts in this one input. Many
 // deadlines can fire in one tick; the ones that cannot fit re-arm and fire
 // after the batch flushes.
-const disputeStartsFull = (
-  replica: EntityTransitionContext,
-  plan: DueHookPlan,
-  counterpartyEntityId: string,
-): boolean => {
+const disputeStartsFull = ({ replica, plan }: DueHookPass, counterpartyEntityId: string): boolean => {
   if (plan.disputePrepareCounterparties.has(counterpartyEntityId)) return false;
   const queuedStarts = replica.state.jBatchState?.batch.disputeStarts.length ?? 0;
   return queuedStarts + plan.disputePrepareCounterparties.size >= J_BATCH_CONTRACT_LIMITS.maxDisputeStarts;
 };
 
-const SECRET_ACK_STALE_HANKO_RETRY_MS = 60_000;
-const SECRET_ACK_DISPUTE_STARTS_FULL_RETRY_MS = 1_000;
+const BLOCKED_RETRY_MS = 60_000;
+const DISPUTE_STARTS_FULL_RETRY_MS = 1_000;
+
+/** A batch that failed for good waits for an operator, so nothing behind it needs a look every second. */
+const retryAfterFullStarts = ({ replica }: DueHookPass): number =>
+  replica.state.jBatchState?.sentBatch?.terminalFailure !== undefined ? BLOCKED_RETRY_MS : DISPUTE_STARTS_FULL_RETRY_MS;
+
+const queueSecretReveal = ({ env, replica, plan }: DueHookPass, { account, route }: SecretAckPayment): void => {
+  batchAddRevealSecret(
+    replica.state.jBatchState ??= initJBatch(),
+    requireAccountClauseEvaluatorAddress(env.state, account.state),
+    route.secret,
+  );
+  plan.shouldBroadcastQueuedDisputeFinalizations = true;
+};
 
 const deferSecretAckRetry = (
-  env: EntityRuntimeContext,
-  replica: EntityTransitionContext,
-  account: Parameters<typeof awaitsOnChainReveal>[1],
-  route: Parameters<typeof awaitsOnChainReveal>[2],
-  hashlock: string,
-  bookIntentSlot: NonNullable<CrontabExecutionContext['bookIntentSlot']>,
-  plan: DueHookPlan,
+  pass: DueHookPass,
+  payment: SecretAckPayment,
+  bookIntentSlot: BookIntentSlotWriter,
   retryMs: number,
 ): void => {
-  if (env.state.jReplicas.size > 0 && awaitsOnChainReveal(replica.state, account, route)) {
-    batchAddRevealSecret(
-      replica.state.jBatchState ??= initJBatch(),
-      requireAccountClauseEvaluatorAddress(env.state, account.state),
-      route.secret,
-    );
-    plan.shouldBroadcastQueuedDisputeFinalizations = true;
-  }
-  const pending = bookIntentSlot.getPaybookEntryForWrite(replica.state, hashlock);
+  const { env, replica: { state } } = pass;
+  const { account, route } = payment;
+  if (env.state.jReplicas.size > 0 && awaitsOnChainReveal(state, account, route)) queueSecretReveal(pass, payment);
+  const pending = bookIntentSlot.getPaybookEntryForWrite(state, route.hashlock);
   if (!pending) return;
-  const quarantined = replica.state.jBatchState?.sentBatch?.terminalFailure !== undefined;
-  const effectiveRetryMs = quarantined ? Math.max(retryMs, SECRET_ACK_STALE_HANKO_RETRY_MS) : retryMs;
   // Advance both fields (secretAckTriggerAt floors at secretAckStartedAt) and clamp below timelock.
-  const rawNext = replica.state.timestamp + effectiveRetryMs;
-  const lock = account.state.locks?.get(hashlock);
-  const timelockMs = lock && lock.timelock > 0n ? Number(lock.timelock) : null;
-  const nextTriggerAt = timelockMs !== null && Number.isSafeInteger(timelockMs) && replica.state.timestamp < timelockMs - 1_000
-    ? Math.min(rawNext, timelockMs - 1_000)
-    : rawNext;
+  const retryAt = state.timestamp + retryMs;
+  const lastMoment = Number(account.state.locks.get(route.hashlock)?.timelock ?? 0n) - 1_000;
+  const nextTriggerAt = Number.isSafeInteger(lastMoment) && state.timestamp < lastMoment
+    ? Math.min(retryAt, lastMoment)
+    : retryAt;
   pending.secretAckStartedAt = nextTriggerAt;
   pending.secretAckDeadlineAt = nextTriggerAt;
 };
 
-const deferIfStalePeerHanko = (
-  env: EntityRuntimeContext,
-  replica: EntityTransitionContext,
-  account: Parameters<typeof awaitsOnChainReveal>[1],
-  route: Parameters<typeof awaitsOnChainReveal>[2],
-  counterpartyEntityId: string,
-  hashlock: string,
-  bookIntentSlot: NonNullable<CrontabExecutionContext['bookIntentSlot']>,
-  plan: DueHookPlan,
-): boolean => {
-  const resolved = resolveUsableCounterpartyDisputeProof(
-    replica.state,
-    account,
-    counterpartyEntityId,
-    env,
-  );
-  if (resolved.usable) return false;
-  deferSecretAckRetry(env, replica, account, route, hashlock, bookIntentSlot, plan, SECRET_ACK_STALE_HANKO_RETRY_MS);
-  crontabLog.warn('htlc_secret_ack_timeout.stale_peer_hanko_deferred', {
-    counterparty: shortId(counterpartyEntityId),
-    hashlock: shortHash(hashlock),
-    freshness: resolved.freshness,
-  });
-  return true;
-};
-
-const processSecretAckTimeout = (
-  env: EntityRuntimeContext,
-  hook: DerivedSecretAckTimeout,
-  replica: EntityTransitionContext,
-  context: CrontabExecutionContext,
-  plan: DueHookPlan,
-): void => {
+const processSecretAckTimeout = (pass: DueHookPass, hook: DerivedSecretAckTimeout): void => {
+  const { env, replica: { state }, context: { bookIntentSlot }, plan } = pass;
   const { hashlock, counterpartyEntityId } = hook.data;
-  const bookIntentSlot = context.bookIntentSlot;
   if (!bookIntentSlot) throw new Error('SCHEDULED_WAKE_BOOK_INTENT_SLOT_REQUIRED');
-  const route = bookIntentSlot.getPaybookEntry(replica.state, hashlock);
+  const route = bookIntentSlot.getPaybookEntry(state, hashlock);
   if (!route) return;
-  const account = replica.state.accounts.get(counterpartyEntityId);
+  const account = state.accounts.get(counterpartyEntityId);
   if (isSecretAckPendingPayment(route) && account && isFrozenForDispute(account)) {
-    if (!awaitsOnChainReveal(replica.state, account, route)) return;
-    batchAddRevealSecret(
-      replica.state.jBatchState ??= initJBatch(),
-      requireAccountClauseEvaluatorAddress(env.state, account.state),
-      route.secret,
-    );
-    plan.shouldBroadcastQueuedDisputeFinalizations = true;
+    if (awaitsOnChainReveal(state, account, route)) queueSecretReveal(pass, { account, route });
     return;
   }
-  if (!isDisputeReadyPayment(route, replica.state.timestamp, hook.triggerAt)) {
+  if (!isDisputeReadyPayment(route, state.timestamp, hook.triggerAt)) {
     if (awaitsInboundSecretAck(route)) {
       throw new Error(`HTLC_SECRET_ACK_ROUTE_INVALID:${hashlock}`);
     }
@@ -130,48 +107,65 @@ const processSecretAckTimeout = (
   }
   if (!account) return;
   if (bookIntentSlot.secretAcks?.deferTimeout(counterpartyEntityId, hashlock)) return;
-  if (!account.state.locks?.has(hashlock)) {
-    programPaymentTermination(replica.state, hashlock, bookIntentSlot);
+  if (!account.state.locks.has(hashlock)) {
+    programPaymentTermination(state, hashlock, bookIntentSlot);
     return;
   }
-  if (deferIfStalePeerHanko(env, replica, account, route, counterpartyEntityId, hashlock, bookIntentSlot, plan)) return;
-  if (disputeStartsFull(replica, plan, counterpartyEntityId)) {
-    deferSecretAckRetry(
-      env,
-      replica,
-      account,
-      route,
-      hashlock,
-      bookIntentSlot,
-      plan,
-      SECRET_ACK_DISPUTE_STARTS_FULL_RETRY_MS,
-    );
+  const names = { counterparty: shortId(counterpartyEntityId), hashlock: shortHash(hashlock) };
+  const peerProof = resolveUsableCounterpartyDisputeProof(state, account, counterpartyEntityId, env);
+  if (!peerProof.usable) {
+    deferSecretAckRetry(pass, { account, route }, bookIntentSlot, BLOCKED_RETRY_MS);
+    crontabLog.warn('htlc_secret_ack_timeout.stale_peer_hanko_deferred', { ...names, freshness: peerProof.freshness });
+    return;
+  }
+  if (disputeStartsFull(pass, counterpartyEntityId)) {
+    deferSecretAckRetry(pass, { account, route }, bookIntentSlot, retryAfterFullStarts(pass));
     plan.shouldBroadcastQueuedDisputeFinalizations = true;
-    crontabLog.warn('htlc_secret_ack_timeout.deferred', {
-      counterparty: shortId(counterpartyEntityId),
-      hashlock: shortHash(hashlock),
-    });
+    crontabLog.warn('htlc_secret_ack_timeout.deferred', names);
     return;
   }
   plan.disputePrepareCounterparties.set(
     counterpartyEntityId,
     'auto-prepare-dispute-after-secret-ack-timeout',
   );
-  crontabLog.warn('htlc_secret_ack_timeout', {
-    counterparty: shortId(counterpartyEntityId),
-    hashlock: shortHash(hashlock),
-  });
+  crontabLog.warn('htlc_secret_ack_timeout', names);
+};
+
+const processCounterpartyRefreshDeadline = (
+  pass: DueHookPass,
+  hook: Extract<ScheduledHook, { type: 'counterparty_board_hanko_refresh_deadline' }>,
+): void => {
+  const { replica: { state }, plan } = pass;
+  const { accountId, boardEpoch } = hook.data;
+  const account = state.accounts.get(accountId);
+  if (!account || Number(account.currentHeight) < 1) return;
+  const refresh = account.counterpartyBoardHankoRefresh;
+  if (
+    refresh
+    && refresh.boardEpoch >= boardEpoch
+    && refresh.frameHeight === Number(account.currentHeight)
+    && refresh.frameHash.toLowerCase() === String(account.currentFrame.stateHash || '').toLowerCase()
+  ) return;
+  if (account.activeDispute || account.disputePrepare) return;
+  if (disputeStartsFull(pass, accountId)) {
+    // One-shot hooks are removed before they fire; re-arm this one.
+    if (!state.crontabState) throw new Error('COUNTERPARTY_BOARD_HANKO_REFRESH_CRONTAB_MISSING');
+    scheduleHook(state.crontabState, { ...hook, triggerAt: state.timestamp + retryAfterFullStarts(pass) });
+    plan.shouldBroadcastQueuedDisputeFinalizations = true;
+    crontabLog.warn('counterparty_board_hanko_refresh_deadline.deferred', { counterparty: shortId(accountId) });
+    return;
+  }
+  plan.disputePrepareCounterparties.set(accountId, 'counterparty-board-hanko-refresh-deadline-expired');
+  crontabLog.warn('counterparty_board_hanko_refresh_deadline.expired', { counterparty: shortId(accountId), boardEpoch });
 };
 
 const processDueHook = (
-  env: EntityRuntimeContext,
+  pass: DueHookPass,
   hook: ScheduledHook | DerivedDeadline,
-  replica: EntityTransitionContext,
-  context: CrontabExecutionContext,
-  plan: DueHookPlan,
-  firstValidator: string,
+  queueOutput: (entityTxs: EntityTx[]) => void,
   currentJBlock: number,
 ): void => {
+  const { env, replica, context, plan } = pass;
   crontabLog.debug('hook.fired', { type: hook.type, id: shortHash(hook.id) });
   switch (hook.type) {
     case 'htlc_timeout': {
@@ -185,7 +179,7 @@ const processDueHook = (
       processDisputeDeadlineHook(env, hook, replica, context, currentJBlock, plan);
       return;
     case 'htlc_secret_ack_timeout':
-      processSecretAckTimeout(env, hook, replica, context, plan);
+      processSecretAckTimeout(pass, hook);
       return;
     case 'lending_renewal':
       // Wake the Entity; post-book servicing owns Account rate admission, after withdrawals.
@@ -211,117 +205,41 @@ const processDueHook = (
     case 'board_hanko_refresh':
       processBoardHankoRefreshHook(env, hook, replica, context, plan);
       return;
-    case 'counterparty_board_hanko_refresh_deadline': {
-      const account = replica.state.accounts.get(hook.data.accountId);
-      if (!account || Number(account.currentHeight) < 1) return;
-      const boardHankoRefresh = account.counterpartyBoardHankoRefresh;
-      const currentFrameHash = String(account.currentFrame.stateHash || '').toLowerCase();
-      const hasCurrentBoardHankoRefresh = Boolean(
-        boardHankoRefresh
-        && boardHankoRefresh.boardEpoch >= hook.data.boardEpoch
-        && boardHankoRefresh.frameHeight === Number(account.currentHeight)
-        && boardHankoRefresh.frameHash.toLowerCase() === currentFrameHash,
-      );
-      if (hasCurrentBoardHankoRefresh || account.activeDispute || account.disputePrepare) return;
-      if (disputeStartsFull(replica, plan, hook.data.accountId)) {
-        // One-shot hooks are removed before they fire; re-arm this one.
-        const crontabState = replica.state.crontabState;
-        if (!crontabState) throw new Error('COUNTERPARTY_BOARD_HANKO_REFRESH_CRONTAB_MISSING');
-        const quarantined = replica.state.jBatchState?.sentBatch?.terminalFailure !== undefined;
-        const retryMs = quarantined ? SECRET_ACK_STALE_HANKO_RETRY_MS : SECRET_ACK_DISPUTE_STARTS_FULL_RETRY_MS;
-        scheduleHook(crontabState, { ...hook, triggerAt: replica.state.timestamp + retryMs });
-        plan.shouldBroadcastQueuedDisputeFinalizations = true;
-        crontabLog.warn('counterparty_board_hanko_refresh_deadline.deferred', {
-          counterparty: shortId(hook.data.accountId),
-        });
-        return;
-      }
-      plan.disputePrepareCounterparties.set(
-        hook.data.accountId,
-        'counterparty-board-hanko-refresh-deadline-expired',
-      );
-      crontabLog.warn('counterparty_board_hanko_refresh_deadline.expired', {
-        counterparty: shortId(hook.data.accountId),
-        boardEpoch: hook.data.boardEpoch,
-      });
+    case 'counterparty_board_hanko_refresh_deadline':
+      processCounterpartyRefreshDeadline(pass, hook);
       return;
-    }
     case 'cross_j_orderbook_sweep':
-      plan.outputs.push({
-        entityId: replica.entityId,
-        signerId: firstValidator,
-        entityTxs: [{
-          type: 'orderbookSweepCrossJurisdiction',
-          data: { orderId: hook.data.orderId },
-        }],
-      });
+      queueOutput([{ type: 'orderbookSweepCrossJurisdiction', data: { orderId: hook.data.orderId } }]);
       return;
   }
 };
 
-const appendBatchedHookOutputs = (
-  replica: EntityTransitionContext,
-  plan: DueHookPlan,
-  firstValidator: string,
-): void => {
+const appendBatchedHookOutputs = (plan: DueHookPlan, queueOutput: (entityTxs: EntityTx[]) => void): void => {
   if (plan.htlcTimeoutLocks.length > 0) {
-    plan.outputs.push({
-      entityId: replica.entityId,
-      signerId: firstValidator,
-      entityTxs: [{
-        type: 'processHtlcTimeouts',
-        data: { expiredLocks: plan.htlcTimeoutLocks },
-      }],
-    });
-    crontabLog.debug('htlc_timeout.queued', {
-      locks: plan.htlcTimeoutLocks.length,
-    });
+    queueOutput([{ type: 'processHtlcTimeouts', data: { expiredLocks: plan.htlcTimeoutLocks } }]);
+    crontabLog.debug('htlc_timeout.queued', { locks: plan.htlcTimeoutLocks.length });
   }
   if (plan.disputePrepareCounterparties.size > 0) {
-    plan.outputs.push({
-      entityId: replica.entityId,
-      signerId: firstValidator,
-      entityTxs: [
-        ...[...plan.disputePrepareCounterparties].map(([counterpartyEntityId, description]) => ({
-          type: 'prepareDispute' as const,
-          data: {
-            counterpartyEntityId,
-            description,
-          },
-        })),
-        automaticBroadcast(),
-      ],
-    });
-    crontabLog.debug('dispute_prepare.queued', {
-      accounts: plan.disputePrepareCounterparties.size,
-    });
+    queueOutput([
+      ...[...plan.disputePrepareCounterparties].map(([counterpartyEntityId, description]) => ({
+        type: 'prepareDispute' as const,
+        data: { counterpartyEntityId, description },
+      })),
+      automaticBroadcast(),
+    ]);
+    crontabLog.debug('dispute_prepare.queued', { accounts: plan.disputePrepareCounterparties.size });
   }
   if (plan.disputeFinalizeCounterparties.size > 0) {
-    plan.outputs.push({
-      entityId: replica.entityId,
-      signerId: firstValidator,
-      entityTxs: [
-        ...[...plan.disputeFinalizeCounterparties].map(counterpartyEntityId => ({
-          type: 'disputeFinalize' as const,
-          data: {
-            counterpartyEntityId,
-            description: 'auto-finalize-after-timeout',
-          },
-        })),
-        automaticBroadcast(),
-      ],
-    });
-    crontabLog.debug('dispute_finalize.queued', {
-      accounts: plan.disputeFinalizeCounterparties.size,
-    });
-    return;
-  }
-  if (plan.shouldBroadcastQueuedDisputeFinalizations) {
-    plan.outputs.push({
-      entityId: replica.entityId,
-      signerId: firstValidator,
-      entityTxs: [automaticBroadcast()],
-    });
+    queueOutput([
+      ...[...plan.disputeFinalizeCounterparties].map(counterpartyEntityId => ({
+        type: 'disputeFinalize' as const,
+        data: { counterpartyEntityId, description: 'auto-finalize-after-timeout' },
+      })),
+      automaticBroadcast(),
+    ]);
+    crontabLog.debug('dispute_finalize.queued', { accounts: plan.disputeFinalizeCounterparties.size });
+  } else if (plan.shouldBroadcastQueuedDisputeFinalizations) {
+    queueOutput([automaticBroadcast()]);
     crontabLog.debug('j_broadcast.queued_for_drafted_finalize');
   }
 };
@@ -335,18 +253,11 @@ export const processDueHooks = (
   const firstValidator = replica.state.config.validators?.[0];
   if (!firstValidator) return [];
   const plan = createDueHookPlan();
+  const queueOutput = (entityTxs: EntityTx[]): void => {
+    plan.outputs.push({ entityId: replica.entityId, signerId: firstValidator, entityTxs });
+  };
   const currentJBlock = getEntityCertifiedJurisdictionHeight(replica.state);
-  for (const hook of hooks) {
-    processDueHook(
-      env,
-      hook,
-      replica,
-      context,
-      plan,
-      firstValidator,
-      currentJBlock,
-    );
-  }
-  appendBatchedHookOutputs(replica, plan, firstValidator);
+  for (const hook of hooks) processDueHook({ env, replica, context, plan }, hook, queueOutput, currentJBlock);
+  appendBatchedHookOutputs(plan, queueOutput);
   return plan.outputs;
 };

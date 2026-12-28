@@ -6,27 +6,29 @@ import {
   type PreFreezeSwapCandidate,
 } from '../dispute-arguments';
 import { queueKnownProofBodyPaymentReveals } from '../dispute-payment-reveals';
-import type { EntityCandidateEffect, EntityInput, EntityState, HashToSign } from '../types';
+import type { EntityCandidateEffect, EntityInput, EntityState } from '../types';
+import type { AccountTxTarget } from './handlers/account';
+import type { EntityTxExecutionOptions, EntityTxHandler, EntityTxReducerResult } from './apply';
 import type { EntityRuntimeContext } from '../runtime-context';
-import type { AccountReplica, RuntimeOverlayRecord } from '../../types/account';
+import type { AccountReplica } from '../../types/account';
 import type { CrossJurisdictionSwapRoute } from '../../types/cross-jurisdiction';
 import type { AccountConsensusContext } from '../../account/consensus/context';
 import type { DisputeFinalizationEvidence, JurisdictionEvent, JurisdictionEventData } from '../../types/jurisdiction-events';
 import type { ProofBodyStruct } from '../../protocol/dispute/proof-body';
-import { prepareEntityTxState } from '../state-clone';
 import { normalizeEntityRef } from '../../support/boundary-guards';
 import { getEntityAccountForWrite } from '../state/persistent-account-map';
 import { getEntityCollectionValueForWrite } from '../state/persistent-collection-map';
 import { addMessage } from '../frame-events';
+import { halt } from './processing/failures';
 import { FailureDispositionError, haltRuntimeFailure } from '../../protocol/errors/failure-taxonomy';
-import { cancelHook, scheduleHook } from '../scheduler';
+import { cancelDisputeDeadline, scheduleDisputeDeadline } from '../scheduler';
 import {
-  releaseSubmittedDeposits,
   scrubDisputeFinalizationsForCounterparty,
-  scrubDisputeStartsForCounterparty,
-  scrubCounterDisputesForActiveStart,
   scrubCounterDisputesForCounterparty,
+  scrubAllBatches,
+  scrubOpsRefusedByStart,
   scrubOpsSupersededByObservedCounter,
+  scrubSentBatch,
   scrubSettlementOpsForCounterparty,
   scrubSourceHashLadderRegistrationsForCounterparty,
 } from './dispute-finalize-guards';
@@ -38,15 +40,13 @@ import { starterArgumentsFor } from '../../protocol/dispute/dispute-hash';
 import { buildAccountProofBodyFromJurisdictions, requireAccountClauseEvaluatorAddress } from '../../account/consensus/helpers';
 import {
   assertDisputeProofBodyWithinContractLimits,
-  batchAddCounterDispute,
-  cloneJBatch,
-  editRecoveryBatches,
   initJBatch,
-  supersedeSentBatch,
+  type JBatch,
 } from '../../jurisdiction/machine/batch';
 import { canonicalizeProofBodyStruct, removeDisputedAccountOrdersFromBook } from './handlers/dispute';
 import { createStructuredLogger, shortHash, shortId } from '../../support/logger';
 import {
+  applyKnownHtlcSecret,
   queueCrossJurisdictionSiblingDisputeFanout,
   queueSourceHubClaimRegistrationsForAccount,
 } from './j-events-htlc';
@@ -59,7 +59,6 @@ import { routeLegOfRegistrySlot } from '../../protocol/htlc/registry-slot';
 import { transitionTargetLegTerminal } from './handlers/account-cross-j-followups';
 import { sourceAccountOf } from './j-events-htlc/cross-jurisdiction-helpers';
 import { mergeJEventClaimOps } from './j-events-account';
-import type { JEventApplyResult, JEventAccountTx } from './j-events-types';
 import { adoptMinedBatch, applyHankoBatchProcessedEvent, queueLocalJBatchBroadcast } from './j-events-batch';
 import {
   applyEntityRegistryActionCancelled,
@@ -73,12 +72,11 @@ import {
 } from '../../jurisdiction/machine/local-history';
 import { assertEntityFrameJRangeBudget } from '../../jurisdiction/machine/range-budget';
 import { getEntityLeaderState } from '../consensus/leader';
-import { withBoardAuthority, type ActivatedBoard } from '../consensus/authority/board-activation';
+import { withBoardAuthority } from '../consensus/authority/board-activation';
 import { pruneExternalWalletNonSigners } from '../auth/signer-wallet';
 import { advanceCertifiedBoardFinality } from '../../jurisdiction/machine/board-registry';
 import { validateJEventRangeEnvelope } from '../../jurisdiction/machine/j-event-range-validation';
 import { applyEntityAccountEnvelopeUpdate } from '../account-envelope-update';
-import type { AccountDisputeFinalityResult } from '../../account/settlement/j-finality';
 import { createAccountDisputeFinalityInput, createAccountDisputeStartedInput } from '../../account/input';
 import { applyCertifiedBoardJEvent } from './j-events-board';
 import { applyAccountSettledJEvent } from './j-events-account-settled';
@@ -86,11 +84,10 @@ import {
   applyDebtJEvent,
   applyExternalWalletJEvent,
   applyReserveUpdatedJEvent,
-  applySecretRevealedJEvent,
   reserveReceivedEvents,
 } from './j-events-observations';
 import { requireBoundaryUint } from '../../protocol/boundary-validation';
-import { toUnixMs, toUnixS, unixMsToUnixSFloor, type UnixS } from '../../protocol/units';
+import { toUnixMs, toUnixS, unixMsToUnixSFloor } from '../../protocol/units';
 import { getJurisdictionStackId } from '../../jurisdiction/machine/jurisdiction-runtime';
 import {
   resolveFinalizedCrossJurisdictionRouteLeg,
@@ -98,9 +95,11 @@ import {
 } from '../../account/pull-registry-settlement';
 import {
   listStrongerCounterProofCandidates,
+  queueCounterDispute,
   selectFinalProof,
   verifyCounterProofIdentity,
 } from './handlers/dispute/finalize-proof';
+import { queuedForPeer } from './handlers/dispute/shared';
 import { proofBodyRevealDeadline } from './handlers/dispute/start-admission';
 import type { BookIntentSlotWriter } from '../books/book-intents';
 import { retireDisputedLendingClaims } from '../../books/lend/lifecycle';
@@ -114,61 +113,32 @@ const ACCOUNT_NONCE_EPOCH = 2 ** 40;
 const nextAccountNonceEpoch = (settledNonce: number): number =>
   Math.min((Math.floor(settledNonce / ACCOUNT_NONCE_EPOCH) + 1) * ACCOUNT_NONCE_EPOCH, Number.MAX_SAFE_INTEGER);
 
-const invalidateSettlementIntentAfterDisputeFinality = (
-  state: EntityState,
-  counterpartyId: string,
-  accountResult: AccountDisputeFinalityResult,
-): void => {
-  const removedDeferred = state.deferredAccountProposals?.delete(counterpartyId) ?? false;
-  if (
-    accountResult.hadSettlementWorkspace ||
-    removedDeferred ||
-    accountResult.removedSettlementTxs > 0
-  ) {
-    addMessage(
-      state,
-      `🧹 Invalidated stale settlement intent after dispute finality with ${counterpartyId.slice(-4)}`,
-    );
-  }
+type JEventOf<T extends JurisdictionEvent['type']> = Extract<JurisdictionEvent, { type: T }>;
+
+/** The handlers of a J range change `newState` and add what follows from each event here, in the order of the events. */
+export type FinalizedJEventContext = {
+  newState: EntityState;
+  env: EntityRuntimeContext;
+  accountConsensusContext: AccountConsensusContext;
+  bookIntentSlot: BookIntentSlotWriter;
+  candidateEffects: EntityCandidateEffect[];
+  accountTxs: AccountTxTarget[];
+  outputs: EntityInput[];
+  dirtyAccounts: Set<string>;
+  blockNumber: number;
+  transactionHash: string;
+  disputeFinalizationEvidence: readonly DisputeFinalizationEvidence[];
+  /** The own signed batch was mined in this block, so its HankoBatchProcessed event ends it. */
+  ownSentBatchWillAck: boolean;
 };
 
-const syncJBatchEntityNonceFromEvent = (
-  state: EntityState,
-  eventEntityId: string,
-  localEntityId: string,
-  batchNonce: number | undefined,
-): void => {
-  if (String(eventEntityId || '').toLowerCase() !== String(localEntityId || '').toLowerCase()) return;
+const syncJBatchEntityNonceFromEvent = (state: EntityState, batchNonce: number | undefined): void => {
   if (batchNonce === undefined || batchNonce <= 0 || !state.jBatchState) return;
   const current = state.jBatchState.entityNonce || 0;
   if (batchNonce > current) {
     state.jBatchState.entityNonce = batchNonce;
     addMessage(state, `↻ Synced J batch nonce from event (${current} → ${batchNonce})`);
   }
-};
-
-const retireSentBatchInvalidatedByDisputeFinality = (
-  state: EntityState,
-  counterpartyId: string,
-  postEpochNonce: number,
-): number => {
-  const jBatchState = state.jBatchState;
-  const sentBatch = jBatchState?.sentBatch;
-  if (!jBatchState || !sentBatch) return 0;
-  const remainingBatch = cloneJBatch(sentBatch.batch);
-  const removed = scrubDisputeFinalizationsForCounterparty(remainingBatch, counterpartyId)
-    + scrubCounterDisputesForCounterparty(remainingBatch, counterpartyId)
-    + scrubSourceHashLadderRegistrationsForCounterparty(state, remainingBatch, counterpartyId)
-    + scrubSettlementOpsForCounterparty(remainingBatch, state.entityId, counterpartyId, {
-      maxNonce: postEpochNonce,
-    }).removed;
-  if (removed === 0) return 0;
-
-  // The editable draft and recovered sent remainder are independently valid
-  // batches. Keep them separate: blindly merging can exceed contract limits
-  // and reject the authoritative finality event itself.
-  supersedeSentBatch(jBatchState, remainingBatch);
-  return removed;
 };
 
 export const sentBatchOwnsDisputeFinalityAck = (
@@ -182,100 +152,23 @@ export const sentBatchOwnsDisputeFinalityAck = (
     !sent || batchNonce === undefined || !Number.isSafeInteger(batchNonce)
     || batchNonce <= 0 || sent.entityNonce !== batchNonce
   ) return false;
-  const counterparty = normalizeEntityId(counterpartyId);
-  const initialHash = String(initialProofbodyHash || '').toLowerCase();
   return sent.batch.disputeFinalizations.some(finalization =>
-    normalizeEntityId(finalization.counterentity) === counterparty
-    && String(finalization.initialProofbodyHash || '').toLowerCase() === initialHash
-  );
-};
-
-const retireSentBatchInvalidatedByDisputeStart = (
-  env: EntityRuntimeContext,
-  state: EntityState,
-  counterpartyId: string,
-  initialProofbodyHash: string,
-): number => {
-  const jBatchState = state.jBatchState;
-  const sentBatch = jBatchState?.sentBatch;
-  if (!jBatchState || !sentBatch) return 0;
-  const remainingBatch = cloneJBatch(sentBatch.batch);
-  const settlementScrub = scrubSettlementOpsForCounterparty(
-    remainingBatch,
-    state.entityId,
-    counterpartyId,
-    { includeDeposits: true },
-  );
-  const removed = scrubDisputeStartsForCounterparty(remainingBatch, counterpartyId)
-    + scrubCounterDisputesForActiveStart(remainingBatch, counterpartyId, initialProofbodyHash)
-    + settlementScrub.removed;
-  if (removed === 0) return 0;
-
-  // The competing start is already final, so this sealed transaction can only
-  // revert with E6. Requeue every still-valid operation, especially the Target
-  // registration whose lazy authority is the newly active exact ProofBody.
-  supersedeSentBatch(jBatchState, remainingBatch);
-  releaseSubmittedDeposits(env, state, settlementScrub.droppedDeposits);
-  return removed;
-};
-
-const retireSentBatchSupersededByCounterDispute = (
-  state: EntityState,
-  counterpartyId: string,
-  observedNonce: number,
-  observedProposerIsLeft: boolean,
-  observedProofbodyHash: string,
-): number => {
-  const jBatchState = state.jBatchState;
-  const sentBatch = jBatchState?.sentBatch;
-  if (!jBatchState || !sentBatch) return 0;
-  const remainingBatch = cloneJBatch(sentBatch.batch);
-  const removed = scrubOpsSupersededByObservedCounter(
-    remainingBatch,
-    counterpartyId,
-    observedNonce,
-    observedProposerIsLeft,
-    observedProofbodyHash,
-    true,
-  );
-  if (removed === 0) return 0;
-  supersedeSentBatch(jBatchState, remainingBatch);
-  return removed;
-};
-
-type AppliedJRange = {
-  state: EntityState;
-  accountTxs: JEventAccountTx[];
-  outputs: EntityInput[];
-  hashesToSign: HashToSign[];
-  dirtyAccounts: Set<string>;
-  storageChanges: RuntimeOverlayRecord[];
-  certifiedPrefixRoot: string;
+    finalization.counterentity.toLowerCase() === counterpartyId.toLowerCase()
+    && finalization.initialProofbodyHash.toLowerCase() === initialProofbodyHash.toLowerCase());
 };
 
 const applyJRangeBlocks = async (
-  entityState: EntityState,
   range: Extract<ReconciledJEventRange, { kind: 'suffix' }>,
   jurisdictionRef: string,
-  env: EntityRuntimeContext,
-  accountConsensusContext: AccountConsensusContext,
-  candidateEffects: EntityCandidateEffect[],
-  mutableFrameState: boolean,
-  bookIntentSlot?: BookIntentSlotWriter,
-): Promise<AppliedJRange> => {
-  let state = prepareEntityTxState(entityState, mutableFrameState);
-  const applied: AppliedJRange = {
-    state,
-    accountTxs: [],
-    outputs: [],
-    hashesToSign: [],
-    dirtyAccounts: new Set(),
-    storageChanges: [],
-    certifiedPrefixRoot: finalizedJHistoryRoot(entityState),
-  };
+  shared: Omit<
+    FinalizedJEventContext, 'blockNumber' | 'transactionHash' | 'disputeFinalizationEvidence' | 'ownSentBatchWillAck'
+  >,
+): Promise<void> => {
+  const { newState: state, candidateEffects } = shared;
+  let certifiedPrefixRoot = finalizedJHistoryRoot(state);
   const disputeRecords = createDisputeRecorder();
   for (const block of range.blocks) {
-    applied.certifiedPrefixRoot = foldJHistoryRoot(applied.certifiedPrefixRoot, [{
+    certifiedPrefixRoot = foldJHistoryRoot(certifiedPrefixRoot, [{
       jurisdictionRef,
       jHeight: block.blockNumber,
       jBlockHash: block.blockHash,
@@ -288,44 +181,36 @@ const applyJRangeBlocks = async (
     // Every event of a transaction is judged against the batch that was mined, not against its replacement.
     for (const event of block.events) adoptMinedBatch(state, event);
     const pendingSent = state.jBatchState?.sentBatch;
-    const ownSentBatchWillAck = Boolean(pendingSent && block.events.some(ev =>
-      ev.type === 'HankoBatchProcessed'
-      && String(ev.data.entityId).toLowerCase() === state.entityId.toLowerCase()
-      && Number(ev.data.nonce) === Number(pendingSent.entityNonce)
-      && String(ev.data.batchHash).toLowerCase() === pendingSent.batchHash.toLowerCase(),
-    ));
+    const ownSentBatchWillAck = pendingSent !== undefined && block.events.some(({ type, data }) =>
+      type === 'HankoBatchProcessed'
+      && data.entityId.toLowerCase() === state.entityId.toLowerCase()
+      && data.nonce === pendingSent.entityNonce
+      && data.batchHash.toLowerCase() === pendingSent.batchHash.toLowerCase());
     for (const event of block.events) {
       candidateEffects.push(...reserveReceivedEvents(state, event, block.events), ...disputeRecords(state, event, block.events));
-      const result = await applyFinalizedJEvent(
-        state,
-        event,
-        env,
-        accountConsensusContext,
-        block.disputeFinalizationEvidence ?? [],
-        candidateEffects,
-        true,
-        bookIntentSlot,
+      await applyFinalizedJEvent({
+        ...shared,
+        blockNumber: event.blockNumber ?? 0,
+        transactionHash: event.transactionHash || 'unknown',
+        disputeFinalizationEvidence: block.disputeFinalizationEvidence ?? [],
         ownSentBatchWillAck,
-      );
-      state = applied.state = result.newState;
-      applied.accountTxs.push(...result.accountTxs);
-      applied.outputs.push(...result.outputs);
-      if (result.hashesToSign) applied.hashesToSign.push(...result.hashesToSign);
-      if (result.storageChanges) applied.storageChanges.push(...result.storageChanges);
-      for (const accountId of result.dirtyAccounts) applied.dirtyAccounts.add(accountId);
+      }, event);
     }
   }
-  return applied;
+  if (certifiedPrefixRoot !== range.eventHistoryRoot) {
+    throw new Error(
+      `J_HISTORY_FINALITY_ROOT_CORRUPTION:expected=${certifiedPrefixRoot}:certified=${range.eventHistoryRoot}`,
+    );
+  }
 };
 
 const commitJRangeFinality = (
-  entityState: EntityState,
   state: EntityState,
   range: Extract<ReconciledJEventRange, { kind: 'suffix' }>,
   jurisdictionRef: string,
   signerId: string,
   signature: string,
-): EntityState => {
+): void => {
   state.lastFinalizedJHeight = range.scannedThroughHeight;
   state.jHistoryFinality = {
     jurisdictionRef,
@@ -335,7 +220,7 @@ const commitJRangeFinality = (
     eventHistoryRoot: range.eventHistoryRoot,
     proposerSignerId: signerId,
     proposerSignature: signature,
-    entityHeight: entityState.height + 1,
+    entityHeight: state.height + 1,
   };
   const jurisdiction = state.config.jurisdiction;
   if (!jurisdiction) throw new Error('CERTIFIED_BOARD_ENTITY_JURISDICTION_MISSING');
@@ -346,19 +231,16 @@ const commitJRangeFinality = (
     range.tipBlockHash,
     range.eventHistoryRoot,
   );
-  return state;
 };
 
 export const applyJEvent = async (
   entityState: EntityState,
   data: JurisdictionEventData,
   env: EntityRuntimeContext,
-  accountConsensusContext: AccountConsensusContext,
-  candidateEffects: EntityCandidateEffect[] = [],
-  mutableFrameState = false,
-  bookIntentSlot?: BookIntentSlotWriter,
-  activatedBoard?: ActivatedBoard,
-): Promise<JEventApplyResult> => {
+  { accountConsensusContext, bookIntentSlot, candidateEffects, activatedBoard }: Pick<
+    EntityTxExecutionOptions, 'accountConsensusContext' | 'bookIntentSlot' | 'candidateEffects' | 'activatedBoard'
+  >,
+): Promise<EntityTxReducerResult> => {
   const leaderViewState = activatedBoard ? { ...entityState, ...activatedBoard } : entityState;
   const activeProposerId = normalizeEntityRef(getEntityLeaderState(leaderViewState).activeValidatorId);
   // Reject unauthorized senders before canonicalizing attacker-controlled bytes.
@@ -389,120 +271,69 @@ export const applyJEvent = async (
   // never replayed or consulted as authority.
   const reconciled = reconcileJEventRangeWithFinalizedState(entityState, canonicalData);
 
-  if (reconciled.kind === 'noop') {
-    return { newState: entityState, accountTxs: [], outputs: [], dirtyAccounts: [] };
-  }
-  const applied = await applyJRangeBlocks(
-    entityState,
-    reconciled,
-    jurisdictionRef,
-    env,
-    accountConsensusContext,
-    candidateEffects,
-    mutableFrameState,
-    bookIntentSlot,
-  );
-  if (applied.certifiedPrefixRoot !== reconciled.eventHistoryRoot) {
-    throw new Error(
-      `J_HISTORY_FINALITY_ROOT_CORRUPTION:` +
-      `expected=${applied.certifiedPrefixRoot}:certified=${reconciled.eventHistoryRoot}`,
-    );
-  }
-  const state = commitJRangeFinality(
-    entityState,
-    applied.state,
-    reconciled,
-    jurisdictionRef,
-    signerId,
-    signature,
-  );
+  const accountTxs: AccountTxTarget[] = [];
+  const outputs: EntityInput[] = [];
+  if (reconciled.kind === 'noop') return { newState: entityState, accountTxs, outputs };
+  const dirtyAccounts = new Set<string>();
+  await applyJRangeBlocks(reconciled, jurisdictionRef, {
+    newState: entityState, env, accountConsensusContext, bookIntentSlot, candidateEffects, accountTxs, outputs, dirtyAccounts,
+  });
+  commitJRangeFinality(entityState, reconciled, jurisdictionRef, signerId, signature);
   if (activatedBoard) {
     // The new board certifies this very frame. Only the board changes hands: the mode and the
     // jurisdiction stay, and wallet permissions of signers who left end here.
     const { config, leaderState } = withBoardAuthority(entityState, activatedBoard.config);
-    Object.assign(state, { config, leaderState });
-    pruneExternalWalletNonSigners(state);
+    Object.assign(entityState, { config, leaderState });
+    pruneExternalWalletNonSigners(entityState);
   }
-  mergeJEventClaimOps(applied.accountTxs);
+  mergeJEventClaimOps(accountTxs);
   jEventLog.info('history.finalized_by_entity', {
     range: `${reconciled.baseHeight + 1}-${reconciled.scannedThroughHeight}`,
     eventBlocks: reconciled.blocks.length,
     root: shortHash(reconciled.eventHistoryRoot),
     proposer: shortId(signerId),
   });
-  return {
-    newState: state,
-    accountTxs: applied.accountTxs,
-    outputs: applied.outputs,
-    dirtyAccounts: [...applied.dirtyAccounts],
-    ...(applied.hashesToSign.length > 0 ? { hashesToSign: applied.hashesToSign } : {}),
-    ...(applied.storageChanges.length > 0 ? { storageChanges: applied.storageChanges } : {}),
-  };
+  return { newState: entityState, accountTxs, outputs, accountChanges: [...dirtyAccounts] };
 };
 
-export type FinalizedJEventContext = {
-  entityState: EntityState;
-  newState: EntityState;
-  event: JurisdictionEvent;
-  env: EntityRuntimeContext;
-  accountConsensusContext: AccountConsensusContext;
-  blockNumber: number;
-  transactionHash: string;
-  accountTxs: JEventAccountTx[];
-  outputs: EntityInput[];
-  dirtyAccounts: Set<string>;
-  storageChanges: RuntimeOverlayRecord[];
-  bookIntentSlot?: BookIntentSlotWriter;
-};
-
-type DisputeAccountContext = {
-  senderStr: string;
-  counterentityStr: string;
-  entityIdNorm: string;
-  candidateCounterpartyId: string;
-  counterpartyId: string;
-  account: AccountReplica | undefined;
-};
-
-const normalizeEntityId = (id: unknown): string => String(id).toLowerCase();
-
-function resolveDisputeAccountContext(
-  state: EntityState,
-  sender: string,
-  counterentity: string,
-): DisputeAccountContext {
-  const senderStr = normalizeEntityId(sender);
-  const counterentityStr = normalizeEntityId(counterentity);
-  const entityIdNorm = normalizeEntityId(state.entityId);
-  const candidateCounterpartyId = senderStr === entityIdNorm ? counterentityStr : senderStr;
-  const counterpartyId = candidateCounterpartyId;
-  const account = getEntityAccountForWrite(state.accounts, counterpartyId);
-  return {
-    senderStr,
-    counterentityStr,
-    entityIdNorm,
-    candidateCounterpartyId,
-    counterpartyId,
-    account,
-  };
-}
-
-const normalizeFinalProofbodyHash = (value: unknown, counterpartyId: string): string => {
-  const hash = String(value || '').trim().toLowerCase();
-  if (!/^0x[0-9a-f]{64}$/.test(hash)) {
-    throw haltRuntimeFailure("J_EVENT_DISPUTE_FINAL_PROOFBODY_HASH_INVALID", `J_EVENT_DISPUTE_FINAL_PROOFBODY_HASH_INVALID:${counterpartyId}:${hash || 'missing'}`);
+export const handleJEventEntityTx: EntityTxHandler<'j_event'> = (newState, { data }, env, options) => {
+  const { entityId } = newState;
+  // Not validated yet: a malformed range must reach applyJEvent, which names the fault.
+  const received = [...data.blocks ?? []].flatMap(({ blockNumber, events }) => [...events ?? []].map(event => ({
+    ...event.data, entityId, eventType: event.type, blockNumber, txHash: event.transactionHash,
+  })));
+  for (const notice of received.length > 0 ? received : [{ entityId, eventType: 'liveness' }]) {
+    options.candidateEffects.push({ kind: 'runtimeEvent', eventName: 'JEventReceived', data: notice });
   }
-  return hash;
+  return applyJEvent(newState, data, env, options);
 };
 
-const requireOnchainProofBodyEvidence = (
+/** A dispute event names the Entity that acted and the other side; `peer` is the side that is not this Entity. */
+const disputeSides = (state: EntityState, { sender, counterentity }: { sender: string; counterentity: string }) => {
+  const [actor, other] = [sender.toLowerCase(), counterentity.toLowerCase()];
+  const byUs = actor === state.entityId.toLowerCase();
+  const peer = byUs ? other : actor;
+  return { actor, other, byUs, peer, account: getEntityAccountForWrite(state.accounts, peer) };
+};
+
+const warnAccountMissing = (event: string, state: EntityState, peer: string): void =>
+  jEventLog.warn(`${event}.account_missing`, { account: shortId(peer), entity: shortId(state.entityId) });
+
+const isLeftOf = (account: AccountReplica, state: EntityState): boolean =>
+  account.state.leftEntity.toLowerCase() === state.entityId.toLowerCase();
+
+/** The body that the chain reports, checked against its hash, so that everything after it may rely on it. */
+const requireOnchainProofBody = (
   account: AccountReplica,
   rawProofbody: ProofBodyStruct,
-  finalProofbodyHashRaw: unknown,
+  rawHash: string,
   counterpartyId: string,
   context: string,
-): { finalProofbodyHash: string; proofbody: ProofBodyStruct; tokenIds: number[] } => {
-  const finalProofbodyHash = normalizeFinalProofbodyHash(finalProofbodyHashRaw, counterpartyId);
+): { hash: string; proofbody: ProofBodyStruct; tokenIds: number[] } => {
+  const hash = rawHash.trim().toLowerCase();
+  if (!/^0x[0-9a-f]{64}$/.test(hash)) {
+    throw halt('J_EVENT_DISPUTE_FINAL_PROOFBODY_HASH_INVALID', counterpartyId, hash || 'missing');
+  }
   let proofbody: ProofBodyStruct;
   let computedHash: string;
   try {
@@ -516,63 +347,34 @@ const requireOnchainProofBodyEvidence = (
     computedHash = hashProofBodyStruct(proofbody).toLowerCase();
   } catch (error) {
     if (error instanceof FailureDispositionError) throw error;
-    throw haltRuntimeFailure("J_EVENT_DISPUTE_FINAL_PROOFBODY_INVALID", `J_EVENT_DISPUTE_FINAL_PROOFBODY_INVALID:${counterpartyId}:${finalProofbodyHash}`, error);
+    throw haltRuntimeFailure(
+      'J_EVENT_DISPUTE_FINAL_PROOFBODY_INVALID',
+      `J_EVENT_DISPUTE_FINAL_PROOFBODY_INVALID:${counterpartyId}:${hash}`,
+      error,
+    );
   }
-  if (computedHash !== finalProofbodyHash) {
-    throw haltRuntimeFailure("J_EVENT_DISPUTE_FINAL_PROOFBODY_HASH_MISMATCH", `J_EVENT_DISPUTE_FINAL_PROOFBODY_HASH_MISMATCH:${counterpartyId}:${finalProofbodyHash}:${computedHash}`);
+  if (computedHash !== hash) {
+    throw halt('J_EVENT_DISPUTE_FINAL_PROOFBODY_HASH_MISMATCH', counterpartyId, hash, computedHash);
   }
   const tokenIds = proofbody.tokenIds.map((value, index) => {
     const tokenIdBigInt = BigInt(value);
     if (tokenIdBigInt < 0n || tokenIdBigInt > BigInt(Number.MAX_SAFE_INTEGER)) {
-      throw haltRuntimeFailure("J_EVENT_DISPUTE_FINAL_TOKEN_ID_INVALID", `J_EVENT_DISPUTE_FINAL_TOKEN_ID_INVALID:${counterpartyId}:${index}:${String(value)}`);
+      throw halt('J_EVENT_DISPUTE_FINAL_TOKEN_ID_INVALID', counterpartyId, index, String(value));
     }
     return Number(tokenIdBigInt);
   });
-  return { finalProofbodyHash, proofbody, tokenIds };
-};
-
-type DisputeStartedEventData = {
-  sender: string;
-  counterentity: string;
-  nonce: string;
-  proposerIsLeft: boolean;
-  proofbodyHash: string;
-  starterInitialArguments: string;
-  starterCounterArguments: string;
-  starterCounterProofbodyHash: string;
-  initialProofbody: ProofBodyStruct;
-  watchSeed?: unknown;
-  batchNonce?: number;
-  disputeTimeout?: number;
-  disputeStartTimestamp?: number;
-  leftResponseSeconds?: number;
-  rightResponseSeconds?: number;
-  jNonce?: unknown;
-};
-
-type StartedDispute = {
-  counterpartyId: string;
-  weAreStarter: boolean;
-  disputeTimeout: UnixS;
-  counterProofQueued: boolean;
-  strongerProofHeld: boolean;
-  initialProofbody: ProofBodyStruct;
-  canonicalClauseEvaluatorAddress: string;
+  return { hash, proofbody, tokenIds };
 };
 
 /** Returns how many reveals are new; the caller asks for their broadcast. */
 const queueDisputedPaymentReveals = (
-  context: FinalizedJEventContext,
+  { newState, bookIntentSlot }: FinalizedJEventContext,
   counterpartyId: string,
   proofbody: ProofBodyStruct,
   clauseEvaluator: string,
-): number => {
-  const { newState, bookIntentSlot } = context;
-  return queueKnownProofBodyPaymentReveals(
-    newState, counterpartyId, proofbody, clauseEvaluator,
-    bookIntentSlot && (hashlock => bookIntentSlot.getPaybookEntry(newState, hashlock)),
-  );
-};
+): number => queueKnownProofBodyPaymentReveals(
+  newState, counterpartyId, proofbody, clauseEvaluator, hashlock => bookIntentSlot.getPaybookEntry(newState, hashlock),
+);
 
 /** The peer signed a state for us that beats the one it started with. Only the side that did not start may use it. */
 const holdsStrongerProof = (account: AccountReplica, callerIsLeft: boolean): boolean => {
@@ -586,46 +388,27 @@ const queueSelectedCounterProof = (
   account: AccountReplica,
   counterpartyId: string,
 ): 'queued' | 'missed' | 'none' => {
+  const { newState, env } = context;
   const active = account.activeDispute;
   if (!active) return 'none';
-  const callerIsLeft = account.state.leftEntity.toLowerCase() === context.newState.entityId.toLowerCase();
   // Without a stronger proof the chain's body may be our own unACKed frame,
   // which selectFinalProof cannot rebuild from state.
-  if (!holdsStrongerProof(account, callerIsLeft)) return 'none';
-  const selection = selectFinalProof(
-    context.entityState,
-    context.newState,
-    account,
-    counterpartyId,
-    context.env,
-  );
+  if (!holdsStrongerProof(account, isLeftOf(account, newState))) return 'none';
+  const selection = selectFinalProof(newState, account, counterpartyId, env);
   if (!selection?.shouldUseCounterProof) return 'none';
-  const clauseEvaluator = requireAccountClauseEvaluatorAddress(
-    context.env.state,
-    account.state,
-  );
-  const route = classifyCounterProofRoute(
-    context.newState,
-    account,
-    counterpartyId,
-    selection,
-    context.env,
-    clauseEvaluator,
-  );
+  const clauseEvaluator = requireAccountClauseEvaluatorAddress(env.state, account.state);
+  const route = classifyCounterProofRoute(newState, account, counterpartyId, selection, env, clauseEvaluator);
   if (!route.needsCounterLockBeforeT) return 'none';
-  verifyCounterProofIdentity(context.newState, account, counterpartyId, selection);
-  const nowSec = unixMsToUnixSFloor(toUnixMs(Number(context.newState.timestamp || 0)));
+  verifyCounterProofIdentity(newState, account, counterpartyId, selection);
+  const nowSec = unixMsToUnixSFloor(toUnixMs(newState.timestamp));
   if (nowSec >= active.disputeTimeout) {
     // At/after T, reveal-free `'grace'` proofs remain eligible for 1-tx finalize on Court.sol:583.
-    // Return `'none'` so initializeStartedDispute keeps the initial-body reserve exit in draft
+    // Return `'none'` so applyDisputeStartedJEvent keeps the initial-body reserve exit in draft
     // (held back by handleJBroadcast's canBroadcastFinalization) until dispute-deadline replaces it.
     if (!route.blockedAfterTWithoutLock) return 'none';
     // Missing the signed response period is an economic outcome, not a reason
     // to reject the authoritative DisputeStarted J event and halt the replica.
-    addMessage(
-      context.newState,
-      `❌ Counter-proof ${selection.finalNonce} missed T=${active.disputeTimeout}`,
-    );
+    addMessage(newState, `❌ Counter-proof ${selection.finalNonce} missed T=${active.disputeTimeout}`);
     jEventLog.error('counter_dispute.deadline_missed', {
       counterparty: shortId(counterpartyId),
       finalNonce: selection.finalNonce,
@@ -634,35 +417,19 @@ const queueSelectedCounterProof = (
     });
     return 'missed';
   }
-  context.newState.jBatchState ??= initJBatch();
-  batchAddCounterDispute(context.newState.jBatchState, {
-    counterentity: counterpartyId,
-    initialNonce: active.initialNonce,
-    initialProofbodyHash: active.initialProofbodyHash,
-    counterNonce: selection.finalNonce,
-    proposerIsLeft: selection.proposerIsLeft,
-    counterProofbody: selection.finalProofbody,
-    sig: selection.finalizeSig,
-  });
+  queueCounterDispute(newState, counterpartyId, active, selection);
   queueDisputedPaymentReveals(context, counterpartyId, selection.finalProofbody, clauseEvaluator);
   // The selected proof is already authenticated locally and the registry
   // write is processed after counterDisputes in the same processBatch. Queue
   // its Source evidence now: waiting for CounterDisputeRegistered would let a
   // valid counter-proof consume the Hub's shorter Source window before the
   // first immutable registry write can be mined.
-  queueSourceHubClaimRegistration(
-    context,
-    counterpartyId,
-    selection.finalProofbody,
-    clauseEvaluator,
-  );
-  addMessage(
-    context.newState,
-    `🛡️ Locked newer state N${selection.finalNonce} before dispute T`,
-  );
+  queueSourceHubClaimRegistration(context, counterpartyId, selection.finalProofbody, clauseEvaluator);
+  addMessage(newState, `🛡️ Locked newer state N${selection.finalNonce} before dispute T`);
   return 'queued';
 };
 
+/** Returns how many operations left the signed batch, which must then be sent again. */
 const retireStartedDisputeBatchOps = (
   env: EntityRuntimeContext,
   state: EntityState,
@@ -670,43 +437,20 @@ const retireStartedDisputeBatchOps = (
   initialProofbodyHash: string,
   weAreStarter: boolean,
 ): number => {
-  const jBatchState = state.jBatchState;
-  const scrubStart = (batch: NonNullable<EntityState['jBatchState']>['batch']): number => {
-    const settlement = scrubSettlementOpsForCounterparty(
-      batch,
-      state.entityId,
-      counterpartyId,
-      { includeDeposits: true },
-    );
-    releaseSubmittedDeposits(env, state, settlement.droppedDeposits);
-    return scrubDisputeStartsForCounterparty(batch, counterpartyId)
-      + scrubCounterDisputesForActiveStart(batch, counterpartyId, initialProofbodyHash)
-      + settlement.removed;
-  };
-  const removedDraft = jBatchState
-    ? scrubStart(jBatchState.batch) + editRecoveryBatches(jBatchState, scrubStart)
-    : 0;
-  const counterpartyKey = counterpartyId.toLowerCase();
-  const proofKey = initialProofbodyHash.toLowerCase();
-  const observedStartIsInOwnSentBatch = weAreStarter && Boolean(
-    state.jBatchState?.sentBatch?.batch.disputeStarts.some(start =>
-      String(start.counterentity || '').toLowerCase() === counterpartyKey
-      && String(start.proofbodyHash || '').toLowerCase() === proofKey
-    ),
-  );
   // Keep a matching locally-originated sent batch until HankoBatchProcessed
   // acknowledges the whole transaction. Any competing start — including one
   // sent by our Entity with a different valid proof — makes every local start
-  // for this Account fail E6. Independent reveal registrations remain valid
-  // and are preserved while the start is retired deterministically.
-  const removedSent = observedStartIsInOwnSentBatch
-    ? 0
-    : retireSentBatchInvalidatedByDisputeStart(
-      env,
-      state,
-      counterpartyId,
-      initialProofbodyHash,
-    );
+  // for this Account fail E6, so the sealed transaction can only revert.
+  // Independent reveal registrations remain valid: requeue every still-valid
+  // operation, especially the Target registration whose lazy authority is the
+  // newly active exact ProofBody.
+  const observedStartIsInOwnSentBatch = weAreStarter && Boolean(
+    state.jBatchState?.sentBatch?.batch.disputeStarts.some(start =>
+      start.counterentity.toLowerCase() === counterpartyId.toLowerCase()
+      && start.proofbodyHash.toLowerCase() === initialProofbodyHash.toLowerCase()),
+  );
+  const { removedDraft, removedSent } = scrubAllBatches(state, observedStartIsInOwnSentBatch, batch =>
+    scrubOpsRefusedByStart(env, state, batch, counterpartyId, initialProofbodyHash));
   const removed = removedDraft + removedSent;
   if (removed === 0) return 0;
   jEventLog.info('dispute_started.stale_batch_ops_removed', {
@@ -714,56 +458,39 @@ const retireStartedDisputeBatchOps = (
     removedDraft,
     removedSent,
   });
-  addMessage(
-    state,
-    `🧹 Removed ${removed} stale dispute-start op(s) for ${counterpartyId.slice(-4)}`,
-  );
+  addMessage(state, `🧹 Removed ${removed} stale dispute-start op(s) for ${counterpartyId.slice(-4)}`);
   return removedSent;
 };
 
-const applyStartedDisputeAccountInput = async (
-  context: FinalizedJEventContext,
+const applyStartedDisputeAccountInput = (
+  { newState, env, blockNumber }: FinalizedJEventContext,
   account: AccountReplica,
-  entityIdNorm: string,
-  senderStr: string,
+  starterEntityId: string,
   counterpartyId: string,
-  data: DisputeStartedEventData,
-): Promise<void> => {
+  data: JEventOf<'DisputeStarted'>['data'],
+): void => {
   const initialNonce = requireBoundaryUint(data.nonce, 'J_EVENT_DISPUTE_NONCE_INVALID');
-  const jNonce = requireBoundaryUint(
-    data.jNonce ?? data.nonce,
-    'J_EVENT_DISPUTE_J_NONCE_INVALID',
-  );
-  const accountInput = createAccountDisputeStartedInput(account.state, entityIdNorm, {
+  const { finality } = createAccountDisputeStartedInput(account.state, newState.entityId.toLowerCase(), {
     kind: 'dispute_started',
-    starterEntityId: senderStr,
-    initialProofbodyHash: String(data.proofbodyHash),
+    starterEntityId,
+    initialProofbodyHash: data.proofbodyHash,
     initialNonce,
     initialProposerIsLeft: data.proposerIsLeft,
-    disputeTimeout: toUnixS(Number(data.disputeTimeout)),
-    disputeStartTimestamp: toUnixS(Number(data.disputeStartTimestamp)),
-    leftResponseSeconds: requireBoundaryUint(
-      data.leftResponseSeconds,
-      'J_EVENT_DISPUTE_LEFT_RESPONSE_SECONDS_INVALID',
-    ),
-    rightResponseSeconds: requireBoundaryUint(
-      data.rightResponseSeconds,
-      'J_EVENT_DISPUTE_RIGHT_RESPONSE_SECONDS_INVALID',
-    ),
-    jNonce,
-    starterInitialArguments: data.starterInitialArguments || '0x',
-    starterCounterArguments: data.starterCounterArguments || '0x',
+    disputeTimeout: toUnixS(data.disputeTimeout),
+    disputeStartTimestamp: toUnixS(data.disputeStartTimestamp),
+    leftResponseSeconds: data.leftResponseSeconds,
+    rightResponseSeconds: data.rightResponseSeconds,
+    jNonce: initialNonce,
+    starterInitialArguments: data.starterInitialArguments,
+    starterCounterArguments: data.starterCounterArguments,
     starterCounterProofbodyHash: data.starterCounterProofbodyHash,
-    observedBlockNumber: Number(context.blockNumber || 0),
+    observedBlockNumber: blockNumber,
     ...(data.batchNonce !== undefined ? { batchNonce: data.batchNonce } : {}),
   });
-  if (accountInput.finality.kind !== 'dispute_started') {
-    throw new Error(`ACCOUNT_DISPUTE_STARTED_INPUT_KIND:${accountInput.finality.kind}`);
+  if (finality.kind !== 'dispute_started') {
+    throw new Error(`ACCOUNT_DISPUTE_STARTED_INPUT_KIND:${finality.kind}`);
   }
-  applyEntityAccountEnvelopeUpdate(context.env, counterpartyId, account, {
-    type: 'applyDisputeStarted',
-    finality: accountInput.finality,
-  });
+  applyEntityAccountEnvelopeUpdate(env, counterpartyId, account, { type: 'applyDisputeStarted', finality });
 };
 
 // The certified event supplies the exact body selected by the chain. Match the
@@ -771,7 +498,7 @@ const applyStartedDisputeAccountInput = async (
 // freeze clears it. Bob can withhold the ACK and then disappear: Alice must keep
 // the exit bytes in Entity J-batch consensus, never Account state or a watcher
 // cache. Do not pair the committed N7 state's positional arguments with N8.
-const matchesPendingDispute = (account: AccountReplica, data: DisputeStartedEventData): boolean => {
+const matchesPendingDispute = (account: AccountReplica, data: JEventOf<'DisputeStarted'>['data']): boolean => {
   const pending = account.pendingAccountInput?.proposal.disputeHanko;
   return pending !== undefined
     && pending.proofNonce === Number(data.nonce)
@@ -808,13 +535,11 @@ const queueChosenBodyExit = (
   state.jBatchState ??= initJBatch();
   const clauseEvaluator = requireAccountClauseEvaluatorAddress(context.env.state, account.state);
   const revealDeadline = proofBodyRevealDeadline(chosenBody, clauseEvaluator, active.disputeStartTimestamp);
-  const callerIsLeft = account.state.leftEntity.toLowerCase() === state.entityId.toLowerCase();
+  const callerIsLeft = isLeftOf(account, state);
   const callerIsStarter = callerIsLeft === active.startedByLeft;
   const baseSubmitAt = revealDeadline !== undefined ? Math.max(active.disputeTimeout, revealDeadline) + 1 : active.disputeTimeout;
   const nonStarterGrace = unknown || (callerIsStarter && revealDeadline !== undefined)
-    ? (active.startedByLeft
-        ? Number(chosenBody.rightResponseSeconds || 0)
-        : Number(chosenBody.leftResponseSeconds || 0))
+    ? Number((active.startedByLeft ? chosenBody.rightResponseSeconds : chosenBody.leftResponseSeconds) || 0)
     : 0;
   const submitNotBeforeTimestamp = baseSubmitAt + nonStarterGrace;
   state.jBatchState.batch.disputeFinalizations.push({
@@ -836,215 +561,90 @@ const queueChosenBodyExit = (
   // The existing deadline hook drains this draft; no pending candidate survives.
 };
 
-const initializeStartedDispute = async (
+const armDisputeDeadline = (state: EntityState, accountId: string, delayMs: number): void => {
+  if (state.crontabState) scheduleDisputeDeadline(state.crontabState, accountId, state.timestamp + delayMs);
+};
+
+const applyDisputeStartedJEvent = async (
   context: FinalizedJEventContext,
-  data: DisputeStartedEventData,
-  candidateEffects: EntityCandidateEffect[],
-): Promise<StartedDispute | null> => {
-  const { newState, env, dirtyAccounts } = context;
-  const { sender, counterentity, proofbodyHash } = data;
-  const { senderStr, entityIdNorm, candidateCounterpartyId, counterpartyId, account } =
-    resolveDisputeAccountContext(newState, sender, counterentity);
-  if (!account) {
-    jEventLog.warn('dispute_started.account_missing', { account: shortId(candidateCounterpartyId), entity: shortId(entityIdNorm) });
-    return null;
-  }
+  { data }: JEventOf<'DisputeStarted'>,
+): Promise<void> => {
+  const { newState, env, outputs, candidateEffects, bookIntentSlot } = context;
+  const { actor, byUs, peer, account } = disputeSides(newState, data);
+  if (!account) return warnAccountMissing('dispute_started', newState, peer);
 
   // A valid older signed state can start the dispute. Bind its body to the
   // certified chain event, then challenge with our newer signed Account state;
   // requiring equality here lets a stale-state starter halt the responder.
-  const initialProofbody = requireOnchainProofBodyEvidence(
-    account,
-    data.initialProofbody,
-    data.proofbodyHash,
-    counterpartyId,
-    'jEvent.disputeStarted',
-  ).proofbody;
-
+  const { proofbody } = requireOnchainProofBody(
+    account, data.initialProofbody, data.proofbodyHash, peer, 'jEvent.disputeStarted',
+  );
   const ownPendingSelected = matchesPendingDispute(account, data);
-  const weAreStarter = senderStr === entityIdNorm;
-  const callerIsLeft = account.state.leftEntity.toLowerCase() === entityIdNorm;
-  const preFreezeSwapFills = weAreStarter
+  const callerIsLeft = isLeftOf(account, newState);
+  const preFreezeSwapFills = byUs
     ? []
     : await captureDisputeStartedPreFreezeSwapFills(
       account, callerIsLeft, ownPendingSelected, context.accountConsensusContext,
     );
-  const disputeTimeout = toUnixS(Number(data.disputeTimeout));
-  const dropped = endWorkDroppedByFreeze(newState, counterpartyId, account, [], context.bookIntentSlot);
-  candidateEffects.push(...paymentsInDoubt(newState.entityId, counterpartyId, account), ...dropped.candidateEffects);
+  const dropped = endWorkDroppedByFreeze(newState, peer, account, [], bookIntentSlot);
+  candidateEffects.push(...paymentsInDoubt(newState.entityId, peer, account), ...dropped.candidateEffects);
   context.accountTxs.push(...dropped.accountTxs);
-  await applyStartedDisputeAccountInput(context, account, entityIdNorm, senderStr, counterpartyId, data);
+  applyStartedDisputeAccountInput(context, account, actor, peer, data);
 
-  syncJBatchEntityNonceFromEvent(newState, senderStr, entityIdNorm, data.batchNonce);
-  const activeDispute = account.activeDispute;
-  if (!activeDispute) {
-    throw new Error(`ACCOUNT_DISPUTE_STARTED_STATE_MISSING:${counterpartyId}`);
-  }
-  const removedSigned = retireStartedDisputeBatchOps(
-    env,
-    newState,
-    counterpartyId,
-    String(proofbodyHash),
-    weAreStarter,
-  );
-  const counterProof = queueSelectedCounterProof(context, account, counterpartyId);
+  if (byUs) syncJBatchEntityNonceFromEvent(newState, data.batchNonce);
+  const removedSigned = retireStartedDisputeBatchOps(env, newState, peer, data.proofbodyHash, byUs);
+  const counterProof = queueSelectedCounterProof(context, account, peer);
   const counterProofQueued = counterProof === 'queued';
   // From T the chain takes a reveal-bearing answer only if it registered in time, else only the body it was started
   // with. A queued answer can still miss T behind another batch, and a starter that never returns must not keep the
   // Account, so this exit waits beside the answer until CounterDisputeRegistered retires it.
-  const strongerProofHeld = !weAreStarter && holdsStrongerProof(account, callerIsLeft);
+  const strongerProofHeld = !byUs && holdsStrongerProof(account, callerIsLeft);
   const outranked = counterProof !== 'none' || strongerProofHeld;
-  const canonicalClauseEvaluatorAddress = requireAccountClauseEvaluatorAddress(
-    env.state,
-    account.state,
-  );
+  const clauseEvaluator = requireAccountClauseEvaluatorAddress(env.state, account.state);
   // The starter may disappear, and nobody else could close the dispute then.
-  const unknown = !ownPendingSelected && !strongerProofHeld && isUnknownBody(context, account, proofbodyHash);
+  const unknown = !ownPendingSelected && !strongerProofHeld && isUnknownBody(context, account, data.proofbodyHash);
   if (outranked || ownPendingSelected || unknown) {
-    queueChosenBodyExit(context, account, counterpartyId, initialProofbody, { outranked, unknown }, preFreezeSwapFills);
+    queueChosenBodyExit(context, account, peer, proofbody, { outranked, unknown }, preFreezeSwapFills);
   }
   // No periodic scheduler sends an accumulating batch, so what is queued or requeued here asks for its broadcast
   // itself, after all of it is queued.
-  if (removedSigned > 0 || counterProofQueued) {
-    queueLocalJBatchBroadcast(newState, context.outputs);
-  }
-  dirtyAccounts.add(counterpartyId.toLowerCase());
-  return {
-    counterpartyId,
-    weAreStarter,
-    disputeTimeout,
-    counterProofQueued,
-    strongerProofHeld,
-    initialProofbody,
-    canonicalClauseEvaluatorAddress,
-  };
-};
+  if (removedSigned > 0 || counterProofQueued) queueLocalJBatchBroadcast(newState, outputs);
+  context.dirtyAccounts.add(peer);
 
-const armDisputeDeadline = (state: EntityState, counterpartyId: string, delayMs: number): void => {
-  if (!state.crontabState) return;
-  const timestamp = Number(state.timestamp);
-  const logicalTimestamp = Number.isFinite(timestamp) && timestamp >= 0 ? timestamp : 0;
-  scheduleHook(state.crontabState, {
-    id: `dispute-deadline:${counterpartyId.toLowerCase()}`,
-    triggerAt: logicalTimestamp + delayMs,
-    type: 'dispute_deadline',
-    data: { accountId: counterpartyId },
-  });
-};
-
-const applyStartedDisputeFollowups = (
-  context: FinalizedJEventContext,
-  dispute: StartedDispute,
-): void => {
-  const { newState, outputs } = context;
-  const {
-    counterpartyId,
-    weAreStarter,
-    disputeTimeout,
-    counterProofQueued,
-    strongerProofHeld,
-    initialProofbody,
-    canonicalClauseEvaluatorAddress,
-  } = dispute;
-  if (queueDisputedPaymentReveals(context, counterpartyId, initialProofbody, canonicalClauseEvaluatorAddress) > 0) {
+  if (queueDisputedPaymentReveals(context, peer, proofbody, clauseEvaluator) > 0) {
     queueLocalJBatchBroadcast(newState, outputs);
   }
-  if (!weAreStarter) {
-    const disputedAccount = newState.accounts.get(counterpartyId);
-    if (disputedAccount) {
-      removeDisputedAccountOrdersFromBook(newState, outputs, counterpartyId, disputedAccount, context.storageChanges);
-    }
-  }
+  // Known gap: nobody stores the changed book rows of these orders, so the records of their removal end here.
+  if (!byUs) removeDisputedAccountOrdersFromBook(newState, outputs, peer, account, []);
   // Never publish the obsolete initial body while superseding it. The selected
   // body's Source registration was queued beside the counterDispute above, so
   // Depository locks the selected nonce/hash before consuming its registry
   // evidence in the same processBatch. CounterDisputeRegistered is only an
   // idempotent confirmation path; waiting for it would lose the shorter Source
   // window.
-  if (!counterProofQueued) {
-    queueSourceHubClaimRegistration(
-      context,
-      counterpartyId,
-      initialProofbody,
-      canonicalClauseEvaluatorAddress,
-    );
-  }
+  if (!counterProofQueued) queueSourceHubClaimRegistration(context, peer, proofbody, clauseEvaluator);
   // Any local dispute on a live cross-j leg starts the sibling clock too.
-  queueCrossJurisdictionSiblingDisputeFanout(newState, outputs, counterpartyId);
+  queueCrossJurisdictionSiblingDisputeFanout(newState, outputs, peer);
 
   addMessage(
     newState,
-    `⚔️ DISPUTE ${weAreStarter ? 'STARTED' : 'vs us'} with ` +
-      `${counterpartyId.slice(-4)}, timeout: unix ${disputeTimeout}`,
+    `⚔️ DISPUTE ${byUs ? 'STARTED' : 'vs us'} with ${peer.slice(-4)}, timeout: unix ${data.disputeTimeout}`,
   );
-  const nowSec = unixMsToUnixSFloor(toUnixMs(Number(newState.timestamp || 0)));
-  armDisputeDeadline(
-    newState,
-    counterpartyId,
-    weAreStarter || nowSec >= disputeTimeout || (!counterProofQueued && strongerProofHeld) ? 1 : 5000,
-  );
+  const isOver = unixMsToUnixSFloor(toUnixMs(newState.timestamp)) >= data.disputeTimeout;
+  armDisputeDeadline(newState, peer, byUs || isOver || (!counterProofQueued && strongerProofHeld) ? 1 : 5000);
 };
-
-async function applyDisputeStartedJEvent(
-  context: FinalizedJEventContext,
-  candidateEffects: EntityCandidateEffect[],
-): Promise<void> {
-  const data = context.event.data as DisputeStartedEventData;
-  const dispute = await initializeStartedDispute(context, data, candidateEffects);
-  if (dispute) applyStartedDisputeFollowups(context, dispute);
-}
-
-type DisputeFinalizedEventData = {
-  sender: string;
-  counterentity: string;
-  initialNonce: string;
-  initialProofbodyHash: string;
-  finalProofbodyHash: string;
-  finalizationEvidenceHash: string;
-  finalProofbody: ProofBodyStruct;
-  batchNonce?: number;
-};
-
-type CounterDisputeRegisteredEventData = {
-  sender: string;
-  counterentity: string;
-  nonce: number;
-  proposerIsLeft: boolean;
-  proofbodyHash: string;
-  counterProofbody: ProofBodyStruct;
-};
-
-type ResolvedDisputeAccount = ReturnType<typeof resolveDisputeAccountContext>;
 
 const selectObservedCounterDispute = (
-  context: FinalizedJEventContext,
-  resolved: ResolvedDisputeAccount,
-  data: CounterDisputeRegisteredEventData,
-  nonce: number,
+  env: EntityRuntimeContext,
+  account: AccountReplica,
+  active: NonNullable<AccountReplica['activeDispute']>,
+  counterpartyId: string,
+  { nonce, proposerIsLeft }: JEventOf<'CounterDisputeRegistered'>['data'],
   proofbodyHash: string,
-): { account: AccountReplica; proofbody: ProofBodyStruct } => {
-  const account = resolved.account;
-  if (!account?.activeDispute) {
-    throw new Error(`COUNTER_DISPUTE_ACTIVE_ACCOUNT_MISSING:${resolved.candidateCounterpartyId}`);
-  }
-  // The counter body is the peer's signed state, which need not be our
-  // committed one: it may carry a frame we proposed and they never ACKed.
-  // Bind it to the certified chain event only, as DisputeStarted does;
-  // requiring equality let the peer halt us on every replay.
-  const selectedProofbody = requireOnchainProofBodyEvidence(
-    account,
-    data.counterProofbody,
-    proofbodyHash,
-    resolved.counterpartyId,
-    'jEvent.counterDisputeRegistered',
-  ).proofbody;
-  const active = account.activeDispute;
+): void => {
   if (
     nonce < active.initialNonce ||
-    (
-      nonce === active.initialNonce &&
-      (!data.proposerIsLeft || active.initialProposerIsLeft)
-    )
+    (nonce === active.initialNonce && (!proposerIsLeft || active.initialProposerIsLeft))
   ) {
     throw new Error(`COUNTER_DISPUTE_NONCE_STALE:${nonce}:${active.initialNonce}`);
   }
@@ -1052,381 +652,184 @@ const selectObservedCounterDispute = (
     if (nonce < active.selectedCounterNonce) {
       throw new Error(`COUNTER_DISPUTE_NONCE_REGRESSION:${nonce}:${active.selectedCounterNonce}`);
     }
-    if (
-      nonce === active.selectedCounterNonce
-      && data.proposerIsLeft === active.selectedCounterProposerIsLeft
-      && proofbodyHash !== active.selectedCounterProofbodyHash?.toLowerCase()
-    ) {
-      throw new Error(`COUNTER_DISPUTE_HASH_CONFLICT:${nonce}`);
-    }
-    if (
-      nonce === active.selectedCounterNonce
-      && data.proposerIsLeft !== active.selectedCounterProposerIsLeft
-      && !data.proposerIsLeft
-    ) {
-      throw new Error(`COUNTER_DISPUTE_ROLE_REGRESSION:${nonce}`);
+    if (nonce === active.selectedCounterNonce) {
+      if (proposerIsLeft === active.selectedCounterProposerIsLeft) {
+        if (proofbodyHash !== active.selectedCounterProofbodyHash?.toLowerCase()) {
+          throw new Error(`COUNTER_DISPUTE_HASH_CONFLICT:${nonce}`);
+        }
+      } else if (!proposerIsLeft) throw new Error(`COUNTER_DISPUTE_ROLE_REGRESSION:${nonce}`);
     }
   }
   active.selectedCounterNonce = nonce;
   active.selectedCounterProofbodyHash = proofbodyHash;
-  active.selectedCounterProposerIsLeft = data.proposerIsLeft;
-  applyEntityAccountEnvelopeUpdate(context.env, resolved.counterpartyId, account, {
+  active.selectedCounterProposerIsLeft = proposerIsLeft;
+  applyEntityAccountEnvelopeUpdate(env, counterpartyId, account, {
     type: 'replaceDisputeLifecycle',
     status: account.status,
     ...(account.disputePrepare ? { disputePrepare: account.disputePrepare } : {}),
     activeDispute: active,
   });
-  return { account, proofbody: selectedProofbody };
 };
 
-const retireObservedCounterDisputeOperations = (
+const applyCounterDisputeRegisteredJEvent = (
   context: FinalizedJEventContext,
-  resolved: ResolvedDisputeAccount,
-  nonce: number,
-  proposerIsLeft: boolean,
-  proofbodyHash: string,
-): number => {
-  const batchState = context.newState.jBatchState;
-  const removedDraft = scrubOpsSupersededByObservedCounter(
-    batchState?.batch,
-    resolved.counterpartyId,
-    nonce,
-    proposerIsLeft,
-    proofbodyHash,
-    false,
-  );
-  const removedSent = retireSentBatchSupersededByCounterDispute(
-    context.newState,
-    resolved.counterpartyId,
-    nonce,
-    proposerIsLeft,
-    proofbodyHash,
-  );
-  if (removedSent > 0) queueLocalJBatchBroadcast(context.newState, context.outputs);
-  return removedDraft + removedSent;
-};
-
-const applyCounterDisputeRegisteredJEvent = (context: FinalizedJEventContext): void => {
-  const data = context.event.data as CounterDisputeRegisteredEventData;
-  const resolved = resolveDisputeAccountContext(context.newState, data.sender, data.counterentity);
+  { data }: JEventOf<'CounterDisputeRegistered'>,
+): void => {
+  const { newState, env, outputs } = context;
+  const { peer, account } = disputeSides(newState, data);
   // As DisputeStarted and the Rust kernel (dispute_account): an Entity with no
   // Account for the pair, e.g. a mnemonic re-imported without a checkpoint, has
   // no dispute state to select into. An Account without activeDispute still halts.
-  if (!resolved.account) {
-    jEventLog.warn('counter_dispute.account_missing', { account: shortId(resolved.candidateCounterpartyId), entity: shortId(resolved.entityIdNorm) });
-    return;
-  }
+  if (!account) return warnAccountMissing('counter_dispute', newState, peer);
   const nonce = requireBoundaryUint(data.nonce, 'COUNTER_DISPUTE_NONCE_INVALID');
-  const proofbodyHash = String(data.proofbodyHash || '').toLowerCase();
-  const hadFinalizeQueued = Boolean(resolved.account.activeDispute?.finalizeQueued);
-  const selected = selectObservedCounterDispute(
-    context,
-    resolved,
-    data,
-    nonce,
-    proofbodyHash,
+  const active = account.activeDispute;
+  if (!active) throw new Error(`COUNTER_DISPUTE_ACTIVE_ACCOUNT_MISSING:${peer}`);
+  const hadFinalizeQueued = Boolean(active.finalizeQueued);
+  // The counter body is the peer's signed state, which need not be our
+  // committed one: it may carry a frame we proposed and they never ACKed.
+  // Bind it to the certified chain event only, as DisputeStarted does;
+  // requiring equality let the peer halt us on every replay.
+  const { hash, proofbody } = requireOnchainProofBody(
+    account, data.counterProofbody, data.proofbodyHash, peer, 'jEvent.counterDisputeRegistered',
   );
-  const canonicalClauseEvaluatorAddress = requireAccountClauseEvaluatorAddress(context.env.state, selected.account.state);
-  if (queueDisputedPaymentReveals(
-    context, resolved.counterpartyId, selected.proofbody, canonicalClauseEvaluatorAddress,
-  ) > 0) queueLocalJBatchBroadcast(context.newState, context.outputs);
-  queueSourceHubClaimRegistration(
-    context,
-    resolved.counterpartyId,
-    selected.proofbody,
-    canonicalClauseEvaluatorAddress,
-  );
-  const removedQueued = retireObservedCounterDisputeOperations(
-    context,
-    resolved,
-    nonce,
-    data.proposerIsLeft,
-    proofbodyHash,
-  );
+  selectObservedCounterDispute(env, account, active, peer, data, hash);
+  const clauseEvaluator = requireAccountClauseEvaluatorAddress(env.state, account.state);
+  if (queueDisputedPaymentReveals(context, peer, proofbody, clauseEvaluator) > 0) {
+    queueLocalJBatchBroadcast(newState, outputs);
+  }
+  queueSourceHubClaimRegistration(context, peer, proofbody, clauseEvaluator);
+  // A signed batch keeps an exact repeat of the observed answer: the batch may be the one that registered it.
+  const scrub = (batch: JBatch, preserveExact: boolean): number =>
+    scrubOpsSupersededByObservedCounter(batch, peer, nonce, data.proposerIsLeft, hash, preserveExact);
+  const removedDraft = newState.jBatchState ? scrub(newState.jBatchState.batch, false) : 0;
+  const removedSent = scrubSentBatch(newState.jBatchState, batch => scrub(batch, true));
+  if (removedSent > 0) queueLocalJBatchBroadcast(newState, outputs);
+  const removedQueued = removedDraft + removedSent;
   // This event is the last time that we see the bytes of an unknown body. Without them only the side that registered it
   // could close the dispute, and it may disappear.
-  const { account } = selected;
-  const waiting = context.newState.jBatchState?.batch.disputeFinalizations.some(({ counterentity }) =>
-    normalizeEntityId(counterentity) === normalizeEntityId(resolved.counterpartyId));
-  const exits = !waiting && isUnknownBody(context, account, proofbodyHash);
-  if (exits) {
-    queueChosenBodyExit(context, account, resolved.counterpartyId, selected.proofbody, { outranked: false, unknown: true }, []);
-  }
-  if (exits || !hadFinalizeQueued || removedQueued > 0) {
-    armDisputeDeadline(context.newState, resolved.counterpartyId, 1);
-  }
+  const isWaiting = queuedForPeer(newState, peer, 'disputeFinalizations').draft.length > 0;
+  const exits = !isWaiting && isUnknownBody(context, account, hash);
+  if (exits) queueChosenBodyExit(context, account, peer, proofbody, { outranked: false, unknown: true }, []);
+  if (exits || !hadFinalizeQueued || removedQueued > 0) armDisputeDeadline(newState, peer, 1);
   if (removedQueued > 0) {
-    addMessage(
-      context.newState,
-      `🧹 Retired ${removedQueued} superseded counter-proof operation(s)`,
-    );
+    addMessage(newState, `🧹 Retired ${removedQueued} superseded counter-proof operation(s)`);
   }
-  context.dirtyAccounts.add(resolved.counterpartyId.toLowerCase());
-  addMessage(
-    context.newState,
-    `🛡️ Counter-proof N${nonce} locked for ${resolved.counterpartyId.slice(-4)}`,
-  );
+  context.dirtyAccounts.add(peer);
+  addMessage(newState, `🛡️ Counter-proof N${nonce} locked for ${peer.slice(-4)}`);
 };
 
-const resolveFinalizationEvidence = (
-  account: AccountReplica,
-  data: DisputeFinalizedEventData,
-  senderStr: string,
-  counterentityStr: string,
+/**
+ * The nonce that the finalization settled: the one of the proof that the event evidence names, else the one that opened
+ * the dispute, which the chain reports with an empty evidence hash and the unchanged initial body.
+ */
+const resolveSettledNonce = (
+  data: JEventOf<'DisputeFinalized'>['data'],
+  actor: string,
+  other: string,
   finalProofbodyHash: string,
-  evidenceList: DisputeFinalizationEvidence[],
-): {
-  finalizedJNonce: number;
-  initialNonce: number;
-} => {
-  const evidence = evidenceList.filter((item) =>
-    normalizeEntityId(item.sender) === senderStr &&
-    normalizeEntityId(item.counterentity) === counterentityStr &&
-    String(item.initialNonce) === String(data.initialNonce) &&
-    String(item.initialProofbodyHash).toLowerCase() ===
-      data.initialProofbodyHash.toLowerCase() &&
-    String(item.finalProofbodyHash).toLowerCase() === finalProofbodyHash.toLowerCase()
-  );
-  if (evidence.length > 1) {
-    throw haltRuntimeFailure("J_EVENT_DISPUTE_FINALIZATION_EVIDENCE_AMBIGUOUS", `J_EVENT_DISPUTE_FINALIZATION_EVIDENCE_AMBIGUOUS:` +
-      `${senderStr}:${counterentityStr}:${String(data.initialNonce)}`);
+  evidenceList: readonly DisputeFinalizationEvidence[],
+): { initialNonce: number; settledNonce: number } => {
+  const initialProofbodyHash = data.initialProofbodyHash.toLowerCase();
+  const [evidence, second] = evidenceList.filter(item =>
+    item.sender.toLowerCase() === actor &&
+    item.counterentity.toLowerCase() === other &&
+    item.initialNonce === data.initialNonce &&
+    item.initialProofbodyHash.toLowerCase() === initialProofbodyHash &&
+    item.finalProofbodyHash.toLowerCase() === finalProofbodyHash);
+  if (second) throw halt('J_EVENT_DISPUTE_FINALIZATION_EVIDENCE_AMBIGUOUS', actor, other, data.initialNonce);
+  const initialNonce = requireBoundaryUint(data.initialNonce, 'J_EVENT_DISPUTE_INITIAL_NONCE_INVALID');
+  if (evidence) {
+    return { initialNonce, settledNonce: requireBoundaryUint(evidence.finalNonce, 'J_EVENT_DISPUTE_FINAL_NONCE_INVALID') };
   }
-  const primary = evidence[0];
-  const initialNonce = requireBoundaryUint(
-    data.initialNonce,
-    'J_EVENT_DISPUTE_INITIAL_NONCE_INVALID',
-  );
-  const evidenceSig = String(primary?.sig ?? '').toLowerCase();
-  const evidenceIsUnsigned = evidenceSig === '' || evidenceSig === '0x';
-  const finalProofMatchesInitial =
-    finalProofbodyHash.toLowerCase() === String(data.initialProofbodyHash || '').toLowerCase();
-  const active = account.activeDispute;
-  const evidenceHash = String(data.finalizationEvidenceHash ?? '').toLowerCase();
-  const validEvidenceHash = /^0x[0-9a-f]{64}$/.test(evidenceHash);
-  const isZeroEvidenceHash = evidenceHash === `0x${'00'.repeat(32)}`;
-  if (!primary && (!validEvidenceHash || !isZeroEvidenceHash || !finalProofMatchesInitial)) {
-    throw haltRuntimeFailure(
-      'J_EVENT_DISPUTE_FINALIZATION_EVIDENCE_MISSING',
-      `J_EVENT_DISPUTE_FINALIZATION_EVIDENCE_MISSING:${senderStr}:${counterentityStr}:${String(data.initialNonce)}`,
-    );
+  const isEmptyEvidence = data.finalizationEvidenceHash.toLowerCase() === `0x${'00'.repeat(32)}`;
+  if (!isEmptyEvidence || finalProofbodyHash !== initialProofbodyHash) {
+    throw halt('J_EVENT_DISPUTE_FINALIZATION_EVIDENCE_MISSING', actor, other, data.initialNonce);
   }
-  let settledNonce = initialNonce;
-  if (primary) {
-    const finalNonce = requireBoundaryUint(
-      primary.finalNonce,
-      'J_EVENT_DISPUTE_FINAL_NONCE_INVALID',
-    );
-    const matchesSelectedCounter =
-      active?.selectedCounterNonce === finalNonce &&
-      active.selectedCounterProposerIsLeft === primary.proposerIsLeft &&
-      active.selectedCounterProofbodyHash?.toLowerCase() === finalProofbodyHash.toLowerCase();
-    const exactInitialUnilateral =
-      evidenceIsUnsigned &&
-      !matchesSelectedCounter &&
-      finalNonce === initialNonce &&
-      primary.proposerIsLeft === active?.initialProposerIsLeft &&
-      finalProofMatchesInitial;
-    // Solidity adopts a selected/signed branch by the full
-    // (nonce, proposer role, body hash) identity. Signature presence alone is
-    // insufficient: a registered counter-proof may be executed with empty sig,
-    // and equal-nonce LEFT must still replace an initial RIGHT branch.
-    settledNonce = exactInitialUnilateral ? initialNonce : finalNonce;
-  }
-  const eventJNonce = nextAccountNonceEpoch(settledNonce);
-  return {
-    finalizedJNonce: Math.max(Number(account.state.jNonce ?? 0), eventJNonce),
-    initialNonce,
-  };
+  return { initialNonce, settledNonce: initialNonce };
 };
 
-const retireFinalizedDisputeState = (
-  context: FinalizedJEventContext,
-  counterpartyId: string,
-  candidateCounterpartyId: string,
-  senderStr: string,
-  entityIdNorm: string,
-  initialProofbodyHash: string,
-  batchNonce: number | undefined,
+const retireFinalizedDisputeOps = (
+  { newState, outputs, blockNumber }: FinalizedJEventContext,
+  peer: string,
+  byUs: boolean,
+  { initialProofbodyHash, batchNonce }: JEventOf<'DisputeFinalized'>['data'],
   postEpochNonce: number,
 ): void => {
-  const { newState, blockNumber } = context;
-  const weAreFinalizer = senderStr === entityIdNorm;
   // `sender == self` is not sufficient: a delegated watchtower finalizes on
   // behalf of our Entity but emits no HankoBatchProcessed acknowledgement.
   // Keep a sealed batch only when this exact finalization and nonce prove the
   // event came from that batch; otherwise retire stale E5/E2 operations and
   // preserve the unrelated remainder for one deterministic rebroadcast.
-  const ownSentBatchWillAck = weAreFinalizer && sentBatchOwnsDisputeFinalityAck(
-    newState,
-    candidateCounterpartyId,
-    initialProofbodyHash,
-    batchNonce,
-  );
-  const jBatchState = newState.jBatchState;
-  const scrubFinal = (batch: NonNullable<EntityState['jBatchState']>['batch']): number =>
-    scrubDisputeFinalizationsForCounterparty(batch, candidateCounterpartyId)
-    + scrubCounterDisputesForCounterparty(batch, candidateCounterpartyId)
-    + scrubSourceHashLadderRegistrationsForCounterparty(newState, batch, candidateCounterpartyId)
-    + scrubSettlementOpsForCounterparty(batch, newState.entityId, candidateCounterpartyId, { maxNonce: postEpochNonce }).removed;
-  const removedDraft = jBatchState
-    ? scrubFinal(jBatchState.batch) + editRecoveryBatches(jBatchState, scrubFinal)
-    : 0;
-  const removedSent = ownSentBatchWillAck
-    ? 0
-    : retireSentBatchInvalidatedByDisputeFinality(
-      newState,
-      candidateCounterpartyId,
-      postEpochNonce,
-    );
-  const removed = removedDraft + removedSent;
-  const broadcastQueued = removedSent > 0
-    ? queueLocalJBatchBroadcast(newState, context.outputs)
-    : false;
+  const ownSentBatchWillAck = byUs && sentBatchOwnsDisputeFinalityAck(newState, peer, initialProofbodyHash, batchNonce);
+  const { removedDraft, removedSent } = scrubAllBatches(newState, ownSentBatchWillAck, batch =>
+    scrubDisputeFinalizationsForCounterparty(batch, peer)
+    + scrubCounterDisputesForCounterparty(batch, peer)
+    + scrubSourceHashLadderRegistrationsForCounterparty(newState, batch, peer)
+    + scrubSettlementOpsForCounterparty(batch, newState.entityId, peer, postEpochNonce));
+  const broadcastQueued = removedSent > 0 && queueLocalJBatchBroadcast(newState, outputs);
   jEventLog.info('dispute_finalized.applied', {
-    entity: shortId(entityIdNorm),
-    counterparty: shortId(counterpartyId),
-    sender: shortId(senderStr),
+    entity: shortId(newState.entityId),
+    counterparty: shortId(peer),
+    byUs,
     ownSentBatchWillAck,
-    block: Number(blockNumber || 0),
+    block: blockNumber,
     removedDraft,
     removedSent,
     broadcastQueued,
   });
+  const removed = removedDraft + removedSent;
   if (removed > 0) {
-    addMessage(
-      newState,
-      `🧹 Removed ${removed} stale dispute-finalize op(s) for ${counterpartyId.slice(-4)}`,
-    );
+    addMessage(newState, `🧹 Removed ${removed} stale dispute-finalize op(s) for ${peer.slice(-4)}`);
   }
 };
 
-async function applyDisputeFinalizedJEvent(
+const applyDisputeFinalizedJEvent = (
   context: FinalizedJEventContext,
-  disputeFinalizationEvidence: DisputeFinalizationEvidence[],
-): Promise<void> {
-  const { newState, event } = context;
-  const data = event.data as DisputeFinalizedEventData;
-  const accountContext = resolveDisputeAccountContext(
-    newState,
-    data.sender,
-    data.counterentity,
-  );
-  const {
-    senderStr,
-    counterentityStr,
-    entityIdNorm,
-    candidateCounterpartyId,
-    counterpartyId,
-    account,
-  } = accountContext;
-  if (!account) {
-    jEventLog.warn('dispute_finalized.account_missing', {
-      account: shortId(candidateCounterpartyId),
-      entity: shortId(entityIdNorm),
-    });
-    return;
-  }
+  { data }: JEventOf<'DisputeFinalized'>,
+): void => {
+  const { newState, env } = context;
+  const { actor, other, byUs, peer, account } = disputeSides(newState, data);
+  if (!account) return warnAccountMissing('dispute_finalized', newState, peer);
   // Depository settles only tokenIds from this exact winning body. It may be
   // older (an unanswered stale start) or newer (our unACKed frame) than our
   // committed state; finality reconciles either (reconcileFinalizedDeltas).
-  const finalizedProof = requireOnchainProofBodyEvidence(
-    account,
-    data.finalProofbody,
-    data.finalProofbodyHash,
-    counterpartyId,
-    'jEvent.disputeFinalized',
+  const { hash, proofbody, tokenIds } = requireOnchainProofBody(
+    account, data.finalProofbody, data.finalProofbodyHash, peer, 'jEvent.disputeFinalized',
   );
-  const resolved = resolveFinalizationEvidence(
-    account,
-    data,
-    senderStr,
-    counterentityStr,
-    finalizedProof.finalProofbodyHash,
-    disputeFinalizationEvidence,
+  const { initialNonce, settledNonce } = resolveSettledNonce(
+    data, actor, other, hash, context.disputeFinalizationEvidence,
   );
-  await applyResolvedDisputeFinality(
-    context,
-    account,
-    counterpartyId,
-    senderStr,
-    entityIdNorm,
-    data.batchNonce,
-    finalizedProof,
-    resolved,
+  const finalizedJNonce = Math.max(account.state.jNonce ?? 0, nextAccountNonceEpoch(settledNonce));
+  if (byUs) syncJBatchEntityNonceFromEvent(newState, data.batchNonce);
+  context.dirtyAccounts.add(peer);
+  // Capture exact Pull economics before Account external finality retires the
+  // active dispute clock and signed ProofBody evidence.
+  const crossJSettlements = resolveCrossJurisdictionFinalitySettlements(
+    newState, account, peer, proofbody, requireAccountClauseEvaluatorAddress(env.state, account.state),
   );
-  retireFinalizedDisputeState(
-    context,
-    counterpartyId,
-    candidateCounterpartyId,
-    senderStr,
-    entityIdNorm,
-    data.initialProofbodyHash,
-    data.batchNonce,
-    resolved.finalizedJNonce,
+  const { finality } = createAccountDisputeFinalityInput(
+    account.state, newState.entityId.toLowerCase(), finalizedJNonce, tokenIds,
   );
-}
-
-const applyResolvedDisputeFinality = async (
-  context: FinalizedJEventContext,
-  account: AccountReplica,
-  counterpartyId: string,
-  senderStr: string,
-  entityIdNorm: string,
-  batchNonce: number | undefined,
-  finalizedProof: ReturnType<typeof requireOnchainProofBodyEvidence>,
-  resolved: ReturnType<typeof resolveFinalizationEvidence>,
-): Promise<void> => {
-  const { newState, dirtyAccounts } = context;
-  syncJBatchEntityNonceFromEvent(newState, senderStr, entityIdNorm, batchNonce);
-  dirtyAccounts.add(counterpartyId.toLowerCase());
+  if (finality.kind !== 'dispute_finalized') throw new Error(`ACCOUNT_DISPUTE_FINALITY_INPUT_KIND:${finality.kind}`);
+  retireDisputedLendingClaims(newState, account);
+  const accountFinality = applyEntityAccountEnvelopeUpdate(env, peer, account, { type: 'applyDisputeFinality', finality });
+  if (!accountFinality) throw new Error(`ACCOUNT_DISPUTE_FINALITY_RESULT_MISSING:${peer}`);
   // A finalized dispute changes the authoritative Account epoch. Any
   // settlement drafted or Hanko-authorized against the previous epoch is unusable even
   // when its numeric nonce is higher; retaining it would strand holds or let a
   // delayed retry resurrect pre-dispute state.
-  // Capture exact Pull economics before Account external finality retires the
-  // active dispute clock and signed ProofBody evidence.
-  const canonicalClauseEvaluatorAddress = requireAccountClauseEvaluatorAddress(context.env.state, account.state);
-  const crossJSettlements = resolveCrossJurisdictionFinalitySettlements(
-    newState,
-    account,
-    entityIdNorm,
-    counterpartyId,
-    finalizedProof.proofbody,
-    canonicalClauseEvaluatorAddress,
-  );
-  const accountInput = createAccountDisputeFinalityInput(
-    account.state,
-    entityIdNorm,
-    resolved.finalizedJNonce,
-    finalizedProof.tokenIds,
-  );
-  if (accountInput.finality.kind !== 'dispute_finalized') {
-    throw new Error(`ACCOUNT_DISPUTE_FINALITY_INPUT_KIND:${accountInput.finality.kind}`);
+  const removedDeferred = newState.deferredAccountProposals?.delete(peer) ?? false;
+  if (accountFinality.hadSettlementWorkspace || removedDeferred || accountFinality.removedSettlementTxs > 0) {
+    addMessage(newState, `🧹 Invalidated stale settlement intent after dispute finality with ${peer.slice(-4)}`);
   }
-  retireDisputedLendingClaims(newState, account);
-  const accountFinality = applyEntityAccountEnvelopeUpdate(
-    context.env,
-    counterpartyId,
-    account,
-    { type: 'applyDisputeFinality', finality: accountInput.finality },
-  );
-  if (!accountFinality) {
-    throw new Error(`ACCOUNT_DISPUTE_FINALITY_RESULT_MISSING:${counterpartyId}`);
-  }
-  invalidateSettlementIntentAfterDisputeFinality(newState, counterpartyId, accountFinality);
   if (accountFinality.hadActiveDispute) {
-    addMessage(
-      newState,
-      `✅ DISPUTE FINALIZED with ${counterpartyId.slice(-4)} ` +
-      `(nonce ${resolved.initialNonce})`,
-    );
-    if (newState.crontabState) {
-      cancelHook(newState.crontabState, `dispute-deadline:${counterpartyId.toLowerCase()}`);
-    }
+    addMessage(newState, `✅ DISPUTE FINALIZED with ${peer.slice(-4)} (nonce ${initialNonce})`);
+    if (newState.crontabState) cancelDisputeDeadline(newState.crontabState, peer);
   } else {
-    jEventLog.warn('dispute_finalized.no_active_dispute', { counterparty: shortId(counterpartyId) });
+    jEventLog.warn('dispute_finalized.no_active_dispute', { counterparty: shortId(peer) });
   }
   terminalizeCrossJurisdictionRoutesOnFinality(newState, crossJSettlements);
+  retireFinalizedDisputeOps(context, peer, byUs, data, finalizedJNonce);
 };
 
 /**
@@ -1442,18 +845,14 @@ type CrossJurisdictionFinalitySettlement = Readonly<{
 const resolveCrossJurisdictionFinalitySettlements = (
   state: EntityState,
   account: AccountReplica,
-  entityId: string,
-  counterpartyId: string,
+  counterparty: string,
   finalProofbody: ProofBodyStruct,
   canonicalClauseEvaluatorAddress: string,
 ): CrossJurisdictionFinalitySettlement[] => {
-  const self = entityId.toLowerCase();
-  const counterparty = counterpartyId.toLowerCase();
-  const localStack = state.config.jurisdiction
-    ? getJurisdictionStackId(state.config.jurisdiction)
-    : undefined;
+  const self = state.entityId.toLowerCase();
+  const localStack = state.config.jurisdiction && getJurisdictionStackId(state.config.jurisdiction);
   const settlements: CrossJurisdictionFinalitySettlement[] = [];
-  for (const route of state.crossJurisdictionSwaps?.values?.() ?? []) {
+  for (const route of state.crossJurisdictionSwaps?.values() ?? []) {
     if (isCrossJurisdictionTerminalStatus(route.status)) continue;
     const role = resolveFinalizedCrossJurisdictionRouteLeg({
       route,
@@ -1473,7 +872,7 @@ const resolveCrossJurisdictionFinalitySettlements = (
         settlements.push({ route, settledRatio: 0 });
         continue;
       }
-      throw haltRuntimeFailure("CROSS_J_FINALITY_PULL_MISSING", `CROSS_J_FINALITY_PULL_MISSING:${route.orderId}:${role}`);
+      throw halt('CROSS_J_FINALITY_PULL_MISSING', route.orderId, role);
     }
     settlements.push({
       route,
@@ -1501,17 +900,11 @@ export const terminalizeCrossJurisdictionRoutesOnFinality = (
   for (const { route, settledRatio } of settlements) {
     const routes = newState.crossJurisdictionSwaps;
     if (!routes) {
-      throw haltRuntimeFailure(
-        'CROSS_J_FINALITY_COLLECTION_MISSING',
-        `CROSS_J_FINALITY_COLLECTION_MISSING:${route.orderId}`,
-      );
+      throw halt('CROSS_J_FINALITY_COLLECTION_MISSING', route.orderId);
     }
     const writable = getEntityCollectionValueForWrite(routes, route.orderId);
     if (!writable) {
-      throw haltRuntimeFailure(
-        'CROSS_J_FINALITY_ROUTE_FORK_MISSING',
-        `CROSS_J_FINALITY_ROUTE_FORK_MISSING:${route.orderId}`,
-      );
+      throw halt('CROSS_J_FINALITY_ROUTE_FORK_MISSING', route.orderId);
     }
     // Depository emits DisputeFinalized before HankoBatchProcessed for the
     // same processBatch transaction. Registry evidence remains independently
@@ -1519,22 +912,14 @@ export const terminalizeCrossJurisdictionRoutesOnFinality = (
     // finality, so retaining deferred work would be useless state and gas.
     delete writable.sourceReveal;
     if (writable.status === 'intent' && !writable.sourcePull && !writable.targetPull) {
-      transitionCrossJurisdictionRouteStatus(
-        writable,
-        'cancelled',
-        Number(newState.timestamp || 0),
-      );
+      transitionCrossJurisdictionRouteStatus(writable, 'cancelled', newState.timestamp);
       routes.set(writable.orderId, writable);
       addMessage(newState, `🌉 Cross-j route ${writable.orderId} cancelled before Pull lock on Account finality`);
       continue;
     }
     // The chain has decided what this leg paid.
     writable.cumulativeFillRatio = settledRatio;
-    const terminal = transitionTargetLegTerminal(
-      writable,
-      Number(newState.timestamp || 0),
-      settledRatio,
-    );
+    const terminal = transitionTargetLegTerminal(writable, newState.timestamp, settledRatio);
     routes.set(writable.orderId, writable);
     addMessage(newState, `🌉 Cross-j route ${writable.orderId} terminal after dispute finality: ${terminal}`);
   }
@@ -1549,10 +934,9 @@ export const terminalizeCrossJurisdictionRoutesOnFinality = (
  * open and reads the slot. Copying the Source ratio to Target is not a transition: the reveal carrier reads both slots itself.
  */
 const applyHashLadderRevealRegisteredJEvent = (
-  context: FinalizedJEventContext,
-  data: Extract<JurisdictionEvent, { type: 'HashLadderRevealRegistered' }>['data'],
+  { newState }: FinalizedJEventContext,
+  { data }: JEventOf<'HashLadderRevealRegistered'>,
 ): void => {
-  const { newState } = context;
   const routes = newState.crossJurisdictionSwaps;
   const stackId = getJurisdictionStackId(newState.config.jurisdiction);
   for (const found of routes?.values?.() ?? []) {
@@ -1572,10 +956,7 @@ const applyHashLadderRevealRegisteredJEvent = (
     }
     const route = getEntityCollectionValueForWrite(routes, found.orderId);
     if (!route) {
-      throw haltRuntimeFailure(
-        'CROSS_J_REGISTRY_ROUTE_FORK_MISSING',
-        `CROSS_J_REGISTRY_ROUTE_FORK_MISSING:${found.orderId}`,
-      );
+      throw halt('CROSS_J_REGISTRY_ROUTE_FORK_MISSING', found.orderId);
     }
     route[field] = isLate ? 0 : data.fillRatio;
   }
@@ -1607,105 +988,46 @@ const queueSourceHubClaimRegistration = (
   }
 };
 
-const dispatchFinalizedJEvent = async (
-  context: FinalizedJEventContext,
-  disputeFinalizationEvidence: DisputeFinalizationEvidence[],
-  candidateEffects: EntityCandidateEffect[],
-  ownSentBatchWillAck: boolean,
-): Promise<void> => {
-  const { event, newState, blockNumber, outputs } = context;
+const applyFinalizedJEvent = async (context: FinalizedJEventContext, event: JurisdictionEvent): Promise<void> => {
+  const { newState, blockNumber, outputs } = context;
   switch (event.type) {
     case 'FoundationBootstrapped':
     case 'EntityRegistered':
     case 'BoardActivated':
-      applyCertifiedBoardJEvent(context);
-      return;
+      return applyCertifiedBoardJEvent(context, event);
     case 'ReserveUpdated':
-      applyReserveUpdatedJEvent(context);
-      return;
+      return applyReserveUpdatedJEvent(context, event);
     case 'ExternalWalletSnapshot':
     case 'ExternalWalletDelta':
-      applyExternalWalletJEvent(context);
+      return applyExternalWalletJEvent(context, event);
+    case 'SecretRevealed': {
+      const { hashlock, secret } = event.data;
+      applyKnownHtlcSecret(newState, context.accountTxs, hashlock, secret, blockNumber, context.bookIntentSlot);
       return;
-    case 'SecretRevealed':
-      applySecretRevealedJEvent(context);
-      return;
+    }
     case 'AccountSettled':
-      applyAccountSettledJEvent(context, candidateEffects, ownSentBatchWillAck);
-      return;
+      return applyAccountSettledJEvent(context, event);
     case 'DebtCreated':
     case 'DebtEnforced':
     case 'DebtForgiven':
-      applyDebtJEvent(context);
-      return;
+      return applyDebtJEvent(context, event);
     case 'DisputeStarted':
-      await applyDisputeStartedJEvent(context, candidateEffects);
-      return;
+      return applyDisputeStartedJEvent(context, event);
     case 'CounterDisputeRegistered':
-      applyCounterDisputeRegisteredJEvent(context);
-      return;
+      return applyCounterDisputeRegisteredJEvent(context, event);
     case 'DisputeFinalized':
-      await applyDisputeFinalizedJEvent(context, disputeFinalizationEvidence);
-      return;
+      return applyDisputeFinalizedJEvent(context, event);
     case 'HashLadderRevealRegistered':
-      applyHashLadderRevealRegisteredJEvent(context, event.data);
-      return;
+      return applyHashLadderRevealRegisteredJEvent(context, event);
     case 'HankoBatchProcessed':
-      await applyHankoBatchProcessedEvent({ newState, event, blockNumber, outputs });
-      return;
+      return applyHankoBatchProcessedEvent({ newState, event, blockNumber, outputs });
     case 'EntityRegistryActionExecuted':
-      applyEntityRegistryActionExecuted(newState, event.data, blockNumber);
-      return;
+      return applyEntityRegistryActionExecuted(newState, event.data, blockNumber);
     case 'EntityRegistryActionCancelled':
-      applyEntityRegistryActionCancelled(newState, event.data, blockNumber);
-      return;
+      return applyEntityRegistryActionCancelled(newState, event.data, blockNumber);
     default: {
       const unhandledEvent: never = event;
       throw new Error(`FINALIZED_J_EVENT_HANDLER_MISSING:${String(unhandledEvent)}`);
     }
   }
 };
-
-async function applyFinalizedJEvent(
-  entityState: EntityState,
-  event: JurisdictionEvent,
-  env: EntityRuntimeContext,
-  accountConsensusContext: AccountConsensusContext,
-  disputeFinalizationEvidence: DisputeFinalizationEvidence[] = [],
-  candidateEffects: EntityCandidateEffect[] = [],
-  mutableFrameState = false,
-  bookIntentSlot?: BookIntentSlotWriter,
-  ownSentBatchWillAck = false,
-): Promise<JEventApplyResult> {
-  const blockNumber = event.blockNumber ?? 0;
-  const transactionHash = event.transactionHash || 'unknown';
-  const newState = prepareEntityTxState(entityState, mutableFrameState);
-  const accountTxs: JEventAccountTx[] = [];
-  const outputs: EntityInput[] = [];
-  const hashesToSign: HashToSign[] = [];
-  const dirtyAccounts = new Set<string>();
-  const storageChanges: RuntimeOverlayRecord[] = [];
-  const context: FinalizedJEventContext = {
-    entityState,
-    newState,
-    event,
-    env,
-    accountConsensusContext,
-    blockNumber,
-    transactionHash,
-    accountTxs,
-    outputs,
-    dirtyAccounts,
-    storageChanges,
-    ...(bookIntentSlot ? { bookIntentSlot } : {}),
-  };
-  await dispatchFinalizedJEvent(context, disputeFinalizationEvidence, candidateEffects, ownSentBatchWillAck);
-  return {
-    newState,
-    accountTxs,
-    outputs,
-    dirtyAccounts: Array.from(dirtyAccounts),
-    ...(hashesToSign.length > 0 ? { hashesToSign } : {}),
-    ...(storageChanges.length > 0 ? { storageChanges } : {}),
-  };
-}

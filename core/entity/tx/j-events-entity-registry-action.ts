@@ -32,132 +32,80 @@ const currentActionState = (state: EntityState): EntityRegistryActionState => {
   return current;
 };
 
-const parseActionNonce = (value: string | bigint): bigint => {
-  const nonce = typeof value === 'bigint' ? value : BigInt(String(value));
-  if (nonce < 1n || nonce > MAX_UINT256) {
-    throw new Error(`ENTITY_REGISTRY_ACTION_EVENT_NONCE_INVALID:${nonce.toString()}`);
-  }
-  return nonce;
-};
+type ExecutableAction = { hash: string; kind: 0 | 1 | 2 | 3 };
 
-const executableIdentity = (
-  pending: EntityRegistryActionIntent,
-): { actionHash: string; actionKind: 0 | 1 | 2 | 3 } => {
-  if (pending.payload.kind === 'cancelPendingAction') {
-    return {
-      actionHash: pending.payload.cancel.cancelledActionHash.toLowerCase(),
-      actionKind: pending.payload.cancel.cancelledActionKind,
-    };
+const executableIdentity = ({ actionHash, payload }: EntityRegistryActionIntent): ExecutableAction =>
+  payload.kind === 'cancelPendingAction'
+    ? { hash: payload.cancel.cancelledActionHash.toLowerCase(), kind: payload.cancel.cancelledActionKind }
+    : { hash: actionHash.toLowerCase(), kind: entityRegistryActionKindCode(payload.kind) };
+
+/**
+ * Executing or cancelling an action uses its nonce up. The event must name the next nonce, and exactly the action that
+ * waits here, if one does. `cancelHash` is the hash of the cancellation itself; our own one must be the one that waited.
+ */
+const finishRegistryAction = (
+  state: EntityState,
+  code: 'ENTITY_REGISTRY_ACTION' | 'ENTITY_REGISTRY_CANCEL',
+  event: { entityId: string; actionNonce: string | bigint; action: ExecutableAction; cancelHash?: string },
+): bigint => {
+  const { action, cancelHash } = event;
+  const entityId = bytes32(event.entityId, `${code}_EVENT_ENTITY_INVALID`);
+  if (entityId !== state.entityId.toLowerCase()) {
+    throw new Error(`${code}_EVENT_ENTITY_MISMATCH:${entityId}:${state.entityId}`);
   }
-  return {
-    actionHash: pending.actionHash.toLowerCase(),
-    actionKind: entityRegistryActionKindCode(pending.payload.kind),
-  };
+  if (![0, 1, 2, 3].includes(action.kind)) throw new Error(`${code}_EVENT_KIND_INVALID:${String(action.kind)}`);
+  const actionNonce = BigInt(event.actionNonce);
+  if (actionNonce < 1n || actionNonce > MAX_UINT256) {
+    throw new Error(`ENTITY_REGISTRY_ACTION_EVENT_NONCE_INVALID:${actionNonce}`);
+  }
+  const { confirmedNonce, generation, pending } = currentActionState(state);
+  if (actionNonce !== confirmedNonce + 1n) {
+    throw new Error(`${code}_EVENT_NONCE_MISMATCH:${actionNonce}:${confirmedNonce + 1n}`);
+  }
+  if (pending) {
+    const expected = executableIdentity(pending);
+    const ownCancel = cancelHash !== undefined && pending.payload.kind === 'cancelPendingAction'
+      ? pending.actionHash.toLowerCase() : undefined;
+    if (
+      pending.actionNonce !== actionNonce ||
+      expected.hash !== action.hash ||
+      expected.kind !== action.kind ||
+      (ownCancel !== undefined && ownCancel !== cancelHash)
+    ) {
+      const facts = (nonce: bigint, { hash, kind }: ExecutableAction, cancel: string): string =>
+        `${nonce}:${hash}:${kind}${cancelHash === undefined ? '' : `:${cancel}`}`;
+      throw new Error(
+        `${code}_RECEIPT_MISMATCH:` +
+        `expected=${facts(pending.actionNonce, expected, ownCancel ?? 'external-cancel')}:` +
+        `received=${facts(actionNonce, action, cancelHash ?? '')}`,
+      );
+    }
+  }
+  state.entityRegistryActionState = { version: 1, confirmedNonce: actionNonce, generation };
+  return actionNonce;
 };
 
 export const applyEntityRegistryActionExecuted = (
   state: EntityState,
-  data: EntityRegistryActionExecutedData,
+  { entityId, actionNonce, actionHash, actionKind }: EntityRegistryActionExecutedData,
   blockNumber: number,
 ): void => {
-  const eventEntityId = bytes32(data.entityId, 'ENTITY_REGISTRY_ACTION_EVENT_ENTITY_INVALID');
-  if (eventEntityId !== state.entityId.toLowerCase()) {
-    throw new Error(`ENTITY_REGISTRY_ACTION_EVENT_ENTITY_MISMATCH:${eventEntityId}:${state.entityId}`);
-  }
-  if (data.actionKind !== 0 && data.actionKind !== 1 && data.actionKind !== 2 && data.actionKind !== 3) {
-    throw new Error(`ENTITY_REGISTRY_ACTION_EVENT_KIND_INVALID:${String(data.actionKind)}`);
-  }
-  const actionHash = bytes32(data.actionHash, 'ENTITY_REGISTRY_ACTION_EVENT_HASH_INVALID');
-  const actionNonce = parseActionNonce(data.actionNonce);
-  const current = currentActionState(state);
-  const expectedNonce = current.confirmedNonce + 1n;
-  if (actionNonce !== expectedNonce) {
-    throw new Error(
-      `ENTITY_REGISTRY_ACTION_EVENT_NONCE_MISMATCH:${actionNonce.toString()}:${expectedNonce.toString()}`,
-    );
-  }
-  const pending = current.pending;
-  if (pending) {
-    const expected = executableIdentity(pending);
-    if (
-      pending.actionNonce !== actionNonce ||
-      expected.actionHash !== actionHash ||
-      expected.actionKind !== data.actionKind
-    ) {
-      throw new Error(
-        `ENTITY_REGISTRY_ACTION_RECEIPT_MISMATCH:` +
-        `expected=${pending.actionNonce.toString()}:${expected.actionHash}:${expected.actionKind}:` +
-        `received=${actionNonce.toString()}:${actionHash}:${data.actionKind}`,
-      );
-    }
-  }
-  state.entityRegistryActionState = {
-    version: 1,
-    confirmedNonce: actionNonce,
-    generation: current.generation,
-  };
-  addMessage(
-    state,
-    `✅ EntityRegistry action finalized (nonce ${actionNonce.toString()}) | Block ${blockNumber}`,
-  );
+  const hash = bytes32(actionHash, 'ENTITY_REGISTRY_ACTION_EVENT_HASH_INVALID');
+  const nonce = finishRegistryAction(state, 'ENTITY_REGISTRY_ACTION', {
+    entityId, actionNonce, action: { hash, kind: actionKind },
+  });
+  addMessage(state, `✅ EntityRegistry action finalized (nonce ${nonce}) | Block ${blockNumber}`);
 };
 
 export const applyEntityRegistryActionCancelled = (
   state: EntityState,
-  data: EntityRegistryActionCancelledData,
+  { entityId, actionNonce, cancelledActionHash, cancelledActionKind, cancelHash }: EntityRegistryActionCancelledData,
   blockNumber: number,
 ): void => {
-  const eventEntityId = bytes32(data.entityId, 'ENTITY_REGISTRY_CANCEL_EVENT_ENTITY_INVALID');
-  if (eventEntityId !== state.entityId.toLowerCase()) {
-    throw new Error(`ENTITY_REGISTRY_CANCEL_EVENT_ENTITY_MISMATCH:${eventEntityId}:${state.entityId}`);
-  }
-  if (
-    data.cancelledActionKind !== 0 &&
-    data.cancelledActionKind !== 1 &&
-    data.cancelledActionKind !== 2 &&
-    data.cancelledActionKind !== 3
-  ) {
-    throw new Error(`ENTITY_REGISTRY_CANCEL_EVENT_KIND_INVALID:${String(data.cancelledActionKind)}`);
-  }
-  const actionNonce = parseActionNonce(data.actionNonce);
-  const cancelledActionHash = bytes32(
-    data.cancelledActionHash,
-    'ENTITY_REGISTRY_CANCEL_EVENT_ACTION_HASH_INVALID',
-  );
-  const cancelHash = bytes32(data.cancelHash, 'ENTITY_REGISTRY_CANCEL_EVENT_HASH_INVALID');
-  const current = currentActionState(state);
-  const expectedNonce = current.confirmedNonce + 1n;
-  if (actionNonce !== expectedNonce) {
-    throw new Error(
-      `ENTITY_REGISTRY_CANCEL_EVENT_NONCE_MISMATCH:${actionNonce.toString()}:${expectedNonce.toString()}`,
-    );
-  }
-  const pending = current.pending;
-  if (pending) {
-    const executable = executableIdentity(pending);
-    const cancelIntentMatches = pending.payload.kind !== 'cancelPendingAction' ||
-      pending.actionHash.toLowerCase() === cancelHash;
-    if (
-      pending.actionNonce !== actionNonce ||
-      executable.actionHash !== cancelledActionHash ||
-      executable.actionKind !== data.cancelledActionKind ||
-      !cancelIntentMatches
-    ) {
-      throw new Error(
-        `ENTITY_REGISTRY_CANCEL_RECEIPT_MISMATCH:` +
-        `expected=${pending.actionNonce.toString()}:${executable.actionHash}:${executable.actionKind}:` +
-        `${pending.payload.kind === 'cancelPendingAction' ? pending.actionHash : 'external-cancel'}:` +
-        `received=${actionNonce.toString()}:${cancelledActionHash}:${data.cancelledActionKind}:${cancelHash}`,
-      );
-    }
-  }
-  state.entityRegistryActionState = {
-    version: 1,
-    confirmedNonce: actionNonce,
-    generation: current.generation,
-  };
-  addMessage(
-    state,
-    `🛑 EntityRegistry action cancelled (nonce ${actionNonce.toString()}) | Block ${blockNumber}`,
-  );
+  const hash = bytes32(cancelledActionHash, 'ENTITY_REGISTRY_CANCEL_EVENT_ACTION_HASH_INVALID');
+  const nonce = finishRegistryAction(state, 'ENTITY_REGISTRY_CANCEL', {
+    entityId, actionNonce, action: { hash, kind: cancelledActionKind },
+    cancelHash: bytes32(cancelHash, 'ENTITY_REGISTRY_CANCEL_EVENT_HASH_INVALID'),
+  });
+  addMessage(state, `🛑 EntityRegistry action cancelled (nonce ${nonce}) | Block ${blockNumber}`);
 };

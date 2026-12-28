@@ -1,4 +1,4 @@
-import { haltRuntimeFailure } from '../../../../../../protocol/errors/failure-taxonomy';
+import { halt } from '../../../../processing/failures';
 import { buildCrossMarketOfferFromBookOrder } from '../helpers';
 import { forkBookState, type BookState } from '../../../../../../books/swap';
 import {
@@ -22,6 +22,12 @@ export const createCrossOrderbookPass = (
   speculativeTradePairs: new Set(),
 });
 
+/** The book row is never refreshed from route data, so an admitted route that does not match it is a broken state. */
+export const crossProjectionFailure = (
+  { accountId, offerId }: CrossJurisdictionWorkingOrderbookOffer,
+  reason: string,
+): Error => halt('ORDERBOOK_LIVE_PROJECTION_REJECT', ` account=${accountId} offer=${offerId} reason=${reason}`);
+
 export const getCrossMarketOffer = (
   pass: CrossOrderbookPass,
   offer: CrossJurisdictionWorkingOrderbookOffer,
@@ -42,7 +48,7 @@ export const getCrossMarketOffer = (
 /** Market terms of an order that this pass has just seen or that already rests in the book. */
 export const requireCrossMarketOffer = (pass: CrossOrderbookPass, orderId: string): CrossMarketOffer => {
   const meta = pass.crossLiveOfferMeta.get(orderId) ?? buildCrossMarketOfferFromBookOrder(pass.hubState, orderId);
-  if (!meta) throw haltRuntimeFailure('ORDERBOOK_CROSS_J_SNAPSHOT_MISSING', `ORDERBOOK_CROSS_J_SNAPSHOT_MISSING:order=${orderId}`);
+  if (!meta) throw halt('ORDERBOOK_CROSS_J_SNAPSHOT_MISSING', `order=${orderId}`);
   pass.crossLiveOfferMeta.set(orderId, meta);
   return meta;
 };

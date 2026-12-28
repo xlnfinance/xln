@@ -27,7 +27,6 @@ import {
   canonicalEntityCommandSignerId,
   hashEntityCommand,
   hashEntityCommandTxs,
-  isEntityCommandForbiddenTx,
   mergeEntityCommandTransactions,
   normalizeSignedEntityCommand,
   signedEntityCommandTx,
@@ -40,7 +39,7 @@ import {
   assertIndividualEntityCommandTxs,
   assertSiblingDisputeAuthor,
   buildCollectiveEntityProposalTx,
-  isCollectiveEntityActionTx,
+  isEntityProtocolTx,
   isIndividualEntityCommandTx,
   resolveCanonicalEntityBoardShares,
 } from '../auth/authorization';
@@ -57,33 +56,24 @@ type ResolvedEntityCommandBoard = Readonly<{
   members: readonly ResolvedBoardMember[];
 }>;
 
-type ResolvedEntityCommandAuthor = Readonly<{
-  boardHash: string;
-  boardEpoch: number;
-  signerId: string;
-  signer: string;
-}>;
+const resolvedBoardHashes = new RecencyMemo<string, string>(1_024);
 
-const resolveEntityBoardMembers = (
+export const resolveEntityCommandBoard = (
   env: EntityRuntimeContext,
   state: EntityState,
-): Readonly<{ boardHash: string; members: readonly ResolvedBoardMember[] }> => {
-  const canonicalShares = resolveCanonicalEntityBoardShares(state.config);
-  const aliases = new Set<string>();
+): ResolvedEntityCommandBoard => {
+  // One entry for each validator, and no two validators of one canonical id.
+  const { bySigner } = resolveCanonicalEntityBoardShares(state.config);
   const members = state.config.validators.map((rawSignerId): ResolvedBoardMember => {
     const signerId = canonicalEntityCommandSignerId(rawSignerId);
-    if (aliases.has(signerId)) throw new Error(`ENTITY_COMMAND_BOARD_DUPLICATE_ALIAS:${signerId}`);
-    aliases.add(signerId);
     const resolvedSigner = getSignerAddress(env, signerId);
     if (!resolvedSigner) throw new Error(`ENTITY_COMMAND_BOARD_SIGNER_UNAVAILABLE:${signerId}`);
     const signer = canonicalEntityCommandAddress(resolvedSigner, 'ENTITY_COMMAND_BOARD_SIGNER_INVALID');
     if (/^0x[0-9a-f]{40}$/.test(signerId) && signer !== signerId) {
       throw new Error(`ENTITY_COMMAND_BOARD_EOA_ALIAS_MISMATCH:${signerId}:${signer}`);
     }
-    const share = canonicalShares.bySigner.get(signerId);
-    if (share === undefined) {
-      throw new Error(`ENTITY_COMMAND_BOARD_SHARE_MISSING:${signerId}`);
-    }
+    const share = bySigner.get(signerId);
+    if (share === undefined) throw new Error(`ENTITY_COMMAND_BOARD_SHARE_MISSING:${signerId}`);
     return { signerId, signer, share };
   });
   // ABI-encoding and hashing the board is a function of the resolved
@@ -100,34 +90,14 @@ const resolveEntityBoardMembers = (
     })).toLowerCase();
     resolvedBoardHashes.set(boardKey, boardHash);
   }
-  return { boardHash, members };
-};
-const resolvedBoardHashes = new RecencyMemo<string, string>(1_024);
-
-export const resolveEntityCommandBoard = (
-  env: EntityRuntimeContext,
-  state: EntityState,
-): ResolvedEntityCommandBoard => {
-  const { boardHash, members } = resolveEntityBoardMembers(env, state);
   const entityId = canonicalEntityCommandEntityId(state.entityId);
-  const boardEpoch = (() => {
-    if (entityId === boardHash) return 0;
-    const record = resolveObserverCertifiedBoardRecord(
-      state,
-      getCertifiedBoardNodeStore(env),
-      entityId,
-    );
-    if (!record) throw new Error(`ENTITY_COMMAND_CERTIFIED_BOARD_REQUIRED:${entityId}`);
-    if (record.boardHash !== boardHash) {
-      throw new Error(`ENTITY_COMMAND_CERTIFIED_BOARD_CONFIG_MISMATCH:${record.boardHash}:${boardHash}`);
-    }
-    return canonicalEntityCommandBoardEpoch(record.boardEpoch);
-  })();
-  return {
-    boardHash,
-    boardEpoch,
-    members,
-  };
+  if (entityId === boardHash) return { boardHash, boardEpoch: 0, members };
+  const record = resolveObserverCertifiedBoardRecord(state, getCertifiedBoardNodeStore(env), entityId);
+  if (!record) throw new Error(`ENTITY_COMMAND_CERTIFIED_BOARD_REQUIRED:${entityId}`);
+  if (record.boardHash !== boardHash) {
+    throw new Error(`ENTITY_COMMAND_CERTIFIED_BOARD_CONFIG_MISMATCH:${record.boardHash}:${boardHash}`);
+  }
+  return { boardHash, boardEpoch: canonicalEntityCommandBoardEpoch(record.boardEpoch), members };
 };
 
 /**
@@ -136,20 +106,11 @@ export const resolveEntityCommandBoard = (
  * participant registry can broaden authors without changing the codec,
  * nonce fence, or validator replay path.
  */
-const resolveEntityCommandAuthor = (
-  env: EntityRuntimeContext,
-  state: EntityState,
-  rawSignerId: string,
-  board: ResolvedEntityCommandBoard = resolveEntityCommandBoard(env, state),
-): ResolvedEntityCommandAuthor => {
+const resolveEntityCommandAuthor = (board: ResolvedEntityCommandBoard, rawSignerId: string): ResolvedBoardMember => {
   const signerId = canonicalEntityCommandSignerId(rawSignerId);
   const author = board.members.find(member => member.signerId === signerId);
-  if (!author) {
-    throw new EntityCommandRejectionError(
-      `ENTITY_COMMAND_AUTHOR_NOT_ON_BOARD:${signerId}`,
-    );
-  }
-  return { boardHash: board.boardHash, boardEpoch: board.boardEpoch, signerId, signer: author.signer };
+  if (!author) throw new EntityCommandRejectionError(`ENTITY_COMMAND_AUTHOR_NOT_ON_BOARD:${signerId}`);
+  return author;
 };
 
 const getEntityCommandStackKey = (state: EntityState): string =>
@@ -162,8 +123,9 @@ const canonicalCommandNonceState = (
   currentBoardHash: string,
   currentBoardEpoch: number,
 ): EntityCommandNonceState => {
+  const empty = { version: 1 as const, boardHash: currentBoardHash, boardEpoch: currentBoardEpoch, bySigner: new Map() };
   const stored = state.entityCommandNonces;
-  if (!stored) return { version: 1, boardHash: currentBoardHash, boardEpoch: currentBoardEpoch, bySigner: new Map() };
+  if (!stored) return empty;
   if (stored.version !== 1 || !(stored.bySigner instanceof Map)) {
     throw new Error('ENTITY_COMMAND_NONCE_STATE_INVALID');
   }
@@ -200,12 +162,9 @@ const canonicalCommandNonceState = (
     );
     bySigner.set(signerId, { nonce: record.nonce, commandHash });
   }
-  if (!isCurrentBoard) {
-    // A certified board rotation changes the nonce namespace. The old bounded
-    // fence is fully validated above before being deterministically discarded.
-    return { version: 1, boardHash: currentBoardHash, boardEpoch: currentBoardEpoch, bySigner: new Map() };
-  }
-  return { version: 1, boardHash: currentBoardHash, boardEpoch: currentBoardEpoch, bySigner };
+  // A certified board rotation changes the nonce namespace. The old bounded
+  // fence is fully validated above before being deterministically discarded.
+  return isCurrentBoard ? { ...empty, bySigner } : empty;
 };
 
 export const normalizeEntityCommandNonceBoard = (
@@ -238,6 +197,12 @@ export const nextEntityCommandNonce = (
 
 export type EntityCommandDisposition = 'next' | 'retry' | 'cancel';
 
+const requireCommandMatch = (code: string, claimed: string | number | bigint, expected: string | number | bigint): void => {
+  if (claimed !== expected) {
+    throw new EntityCommandRejectionError(`ENTITY_COMMAND_${code}_MISMATCH:${claimed}:${expected}`);
+  }
+};
+
 /** Classify only against the bounded latest slot for this board member. */
 export const getEntityCommandDisposition = (
   state: EntityState,
@@ -245,15 +210,6 @@ export const getEntityCommandDisposition = (
 ): EntityCommandDisposition => {
   const nonceState = canonicalCommandNonceState(state, command.boardHash, command.boardEpoch);
   const latest = nonceState.bySigner.get(command.authorSignerId);
-  if (!latest) {
-    if (command.nonce !== 1n) {
-      throw new EntityCommandRejectionError(
-        `ENTITY_COMMAND_NONCE_MISMATCH:${command.nonce.toString()}:1`,
-      );
-    }
-    return 'next';
-  }
-  const commandHash = hashEntityCommand(command);
   // Entity-command nonces only grow. A nonce that is not strictly the next
   // expected one is a cancel: the committed slot already stands, and whatever
   // bytes arrive for an old (or same, rewritten) slot are dropped without
@@ -261,16 +217,10 @@ export const getEntityCommandDisposition = (
   // delivery. Only an exact byte retry is acknowledged as idempotent. A gap
   // above the frontier stays a loud mismatch: it means a signed command went
   // missing between two committed nonces.
-  if (command.nonce === latest.nonce) {
-    return commandHash === latest.commandHash ? 'retry' : 'cancel';
+  if (latest && command.nonce <= latest.nonce) {
+    return command.nonce === latest.nonce && hashEntityCommand(command) === latest.commandHash ? 'retry' : 'cancel';
   }
-  if (command.nonce < latest.nonce) return 'cancel';
-  const expectedNonce = latest.nonce + 1n;
-  if (command.nonce !== expectedNonce) {
-    throw new EntityCommandRejectionError(
-      `ENTITY_COMMAND_NONCE_MISMATCH:${command.nonce.toString()}:${expectedNonce.toString()}`,
-    );
-  }
+  requireCommandMatch('NONCE', command.nonce, (latest?.nonce ?? 0n) + 1n);
   return 'next';
 };
 
@@ -280,35 +230,13 @@ export const assertSignedEntityCommand = (
   value: unknown,
 ): SignedEntityCommandV1 => {
   const command = normalizeSignedEntityCommand(value);
-  const entityId = canonicalEntityCommandEntityId(state.entityId);
-  if (command.entityId !== entityId) {
-    throw new EntityCommandRejectionError(
-      `ENTITY_COMMAND_ENTITY_MISMATCH:${command.entityId}:${entityId}`,
-    );
-  }
-  const stackKey = getEntityCommandStackKey(state);
-  if (command.stackKey !== stackKey) {
-    throw new EntityCommandRejectionError(
-      `ENTITY_COMMAND_STACK_MISMATCH:${command.stackKey}:${stackKey}`,
-    );
-  }
+  requireCommandMatch('ENTITY', command.entityId, canonicalEntityCommandEntityId(state.entityId));
+  requireCommandMatch('STACK', command.stackKey, getEntityCommandStackKey(state));
   const board = resolveEntityCommandBoard(env, state);
-  if (command.boardHash !== board.boardHash) {
-    throw new EntityCommandRejectionError(
-      `ENTITY_COMMAND_BOARD_MISMATCH:${command.boardHash}:${board.boardHash}`,
-    );
-  }
-  if (command.boardEpoch !== board.boardEpoch) {
-    throw new EntityCommandRejectionError(
-      `ENTITY_COMMAND_EPOCH_MISMATCH:${command.boardEpoch}:${board.boardEpoch}`,
-    );
-  }
-  const author = resolveEntityCommandAuthor(env, state, command.authorSignerId, board);
-  if (command.authorSigner !== author.signer) {
-    throw new EntityCommandRejectionError(
-      `ENTITY_COMMAND_AUTHOR_EOA_MISMATCH:${command.authorSigner}:${author.signer}`,
-    );
-  }
+  requireCommandMatch('BOARD', command.boardHash, board.boardHash);
+  requireCommandMatch('EPOCH', command.boardEpoch, board.boardEpoch);
+  const author = resolveEntityCommandAuthor(board, command.authorSignerId);
+  requireCommandMatch('AUTHOR_EOA', command.authorSigner, author.signer);
   assertEntityCommandAuthorBindings(command.authorSignerId, command.txs);
   assertIndividualEntityCommandTxs(command.txs);
   assertSiblingDisputeAuthor(state, command.authorSignerId, command.txs);
@@ -325,8 +253,7 @@ export const advanceEntityCommandNonce = (
   state: EntityState,
   command: SignedEntityCommandV1,
 ): EntityState => {
-  const disposition = getEntityCommandDisposition(state, command);
-  if (disposition !== 'next') return state;
+  if (getEntityCommandDisposition(state, command) !== 'next') return state;
   const nonceState = canonicalCommandNonceState(state, command.boardHash, command.boardEpoch);
   const bySigner = new Map(nonceState.bySigner);
   bySigner.set(command.authorSignerId, {
@@ -353,19 +280,18 @@ export const buildSignedEntityCommand = (
   // Hashing performs the same structure and byte-limit checks before signing.
   const txsHash = hashEntityCommandTxs(txs);
   const board = resolveEntityCommandBoard(env, state);
-  const author = resolveEntityCommandAuthor(env, state, authorSignerId, board);
-  const signerId = author.signerId;
+  const { signerId, signer } = resolveEntityCommandAuthor(board, authorSignerId);
   assertEntityCommandAuthorBindings(signerId, txs);
   assertIndividualEntityCommandTxs(txs);
   const unsigned: EntityCommandBody = {
     version: 1,
     entityId: canonicalEntityCommandEntityId(state.entityId),
     stackKey: getEntityCommandStackKey(state),
-    boardHash: author.boardHash,
-    boardEpoch: author.boardEpoch,
+    boardHash: board.boardHash,
+    boardEpoch: board.boardEpoch,
     authorSignerId: signerId,
-    authorSigner: author.signer,
-    nonce: nextEntityCommandNonce(state, author.boardHash, author.boardEpoch, signerId),
+    authorSigner: signer,
+    nonce: nextEntityCommandNonce(state, board.boardHash, board.boardEpoch, signerId),
     txsHash,
     txs: structuredClone(txs),
   };
@@ -402,12 +328,6 @@ const materializeLocallyAuthoredEntityTx = (
       })
     : normalizeAccountWatchSeed(tx.data.watchSeed, 'OPEN_ACCOUNT');
   return { ...tx, data: { ...tx.data, disputeConfig, accountDomain: committedDomain, watchSeed } };
-};
-
-const entityTxAuthorizationKind = (tx: EntityTx): 'individual' | 'collective' => {
-  if (isIndividualEntityCommandTx(tx)) return 'individual';
-  if (isCollectiveEntityActionTx(tx)) return 'collective';
-  throw new Error(`ENTITY_TX_AUTHORIZATION_CLASS_MISSING:${tx.type}`);
 };
 
 /**
@@ -480,12 +400,12 @@ export const prepareLocallyAuthoredEntityTxs = (
       cursor = advanceEntityCommandNonce(cursor, command);
       continue;
     }
-    if (isEntityCommandForbiddenTx(tx)) {
+    if (isEntityProtocolTx(tx)) {
       flushUserRun();
       prepared.push(tx);
       continue;
     }
-    const kind = entityTxAuthorizationKind(tx);
+    const kind = isIndividualEntityCommandTx(tx) ? 'individual' : 'collective';
     // Opening an Account fails for reasons of the other side. Alone it takes no other request with it.
     const alone = tx.type === 'openAccount' && isSingleSignerBoard(state.config);
     if (alone || (userRunKind !== null && userRunKind !== kind)) flushUserRun();
@@ -512,16 +432,6 @@ export const signIntoEntityQueue = (env: EntityRuntimeContext, replica: EntityRe
 };
 
 /**
- * Sign the waiting commands of this seat again when another one took their number, or left its own free. Otherwise the
- * Entity would drop them for the fault of another one. Returns what each moved command became.
- *
- * On a board of one a command leaves the queue only inside a committed frame, so nobody has seen the first signature.
- * A larger board has sent its commands out. A command that this signer made on another device keeps its bytes: the
- * original could run later, and the request would run twice. It keeps its place too. A number that is taken drops it,
- * and one that does not follow is refused by name: it means "after what my device saw", which is not the case here.
- * Parity: Rust `numbers_of_waiting_requests` states the rule.
- */
-/**
  * INVARIANT(member-sync-prune-commands): Full-state catch-up skips intermediate frames, so
  * removeCommittedTxsFromMempool never ran for them. Drop entityCommands whose nonce is already
  * at or below the installed frontier for the exact same boardHash/boardEpoch so stale commands
@@ -545,6 +455,16 @@ export const pruneExecutedCommands = (state: EntityState, replica: EntityReplica
   }
 };
 
+/**
+ * Sign the waiting commands of this seat again when another one took their number, or left its own free. Otherwise the
+ * Entity would drop them for the fault of another one. Returns what each moved command became.
+ *
+ * On a board of one a command leaves the queue only inside a committed frame, so nobody has seen the first signature.
+ * A larger board has sent its commands out. A command that this signer made on another device keeps its bytes: the
+ * original could run later, and the request would run twice. It keeps its place too. A number that is taken drops it,
+ * and one that does not follow is refused by name: it means "after what my device saw", which is not the case here.
+ * Parity: Rust `numbers_of_waiting_requests` states the rule.
+ */
 export const renumberEntityQueue = (
   env: EntityRuntimeContext,
   replica: EntityReplica,
