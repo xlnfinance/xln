@@ -7,8 +7,18 @@ import { Glyph } from './TimeMachine';
 const GROUPS = [['story', 'Explained step by step'], ['load', 'Live runs'], ['scenario', 'Checks of the engine']] as const;
 
 /** What to watch: this wallet as it runs, a recording, a drawn example or a file of one's own. */
-export function Library(props: { entries: readonly RecordingEntry[]; title: string; chosen: string; onChoose(id: string): void; onFile(file: File): void; onLive: (() => void) | null; live: boolean; /** Why there is no public list here. */ unlisted: string }) {
-	const { entries, title, chosen, onChoose, onFile, onLive, live, unlisted } = props;
+export function Library(props: {
+	entries: readonly RecordingEntry[];
+	title: string;
+	chosen: string;
+	onChoose(id: string): void;
+	onFile(file: File): void;
+	onLive: (() => void) | null;
+	live: boolean;
+	unlisted: string;
+	onRetryList(): void;
+}) {
+	const { entries, title, chosen, onChoose, onFile, onLive, live, unlisted, onRetryList } = props;
 	const navigate = useNavigate();
 	const [open, setOpen] = useState(false);
 	const [wanted, setWanted] = useState('');
@@ -35,6 +45,12 @@ export function Library(props: { entries: readonly RecordingEntry[]; title: stri
 				<div className="nv-menu nv-glass" role="listbox" aria-label="Recordings">
 					{entries.length > 8 && <input autoFocus type="search" placeholder="Find a recording" value={wanted} onChange={event => setWanted(event.target.value)} />}
 					<div className="nv-menu-list">
+						{unlisted && (
+							<div role="alert">
+								<p>The public recordings are not available here. <code>{unlisted}</code></p>
+								<button type="button" className="nv-open" onClick={onRetryList}>Retry list</button>
+							</div>
+						)}
 						{onLive && matches('my wallet live now') && (
 							<section>
 								<h3>Now</h3>
@@ -66,7 +82,6 @@ export function Library(props: { entries: readonly RecordingEntry[]; title: stri
 								))}
 							</section>
 						)}
-						{unlisted && <p role="alert">The public recordings are not available here. <code>{unlisted}</code></p>}
 						{!unlisted && found.length === 0 && drawn.length === 0 && <p>Nothing with these words.</p>}
 					</div>
 					<button type="button" className="nv-open" data-testid="network-open-file" onClick={() => file.current?.click()}>Open a file…</button>

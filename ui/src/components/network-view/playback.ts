@@ -135,6 +135,7 @@ export const createPlayback = (recording: OpenRecording): Playback => {
 	const runtimes = new Map(recording.runtimes.map(({ name, trail }) => [trail.runtimeId.toLowerCase(), { name, trail }]));
 	if (runtimes.size !== recording.runtimes.length) throw new Error('RECORDING_RUNTIME_DUPLICATE');
 	const events = mergeRuntimeTimelineIndexes(recording.runtimes.map(({ trail }) => trail.index)).map(({ changed }) => must(changed[0], 'event'));
+	if (!events.length) throw new Error('RECORDING_NO_FRAMES');
 	const cues = recording.runtimes.flatMap(({ trail }) => trail.cues ?? []);
 	const frameOf = (event: RuntimeTimelineFrame): RuntimeAdapterGraphFrame => {
 		const frame = runtimes.get(event.runtimeId)?.trail.frames[String(event.height)];

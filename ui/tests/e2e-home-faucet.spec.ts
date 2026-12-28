@@ -116,6 +116,11 @@ test(
     await page.getByTestId('network-view').locator('input[type=file]').setInputFiles(fromDisk);
     await expect(page.getByTestId('network-library')).toHaveText('Alice pays Bob through a hub');
     await expect(page).not.toHaveURL(/live=1/);
+    await page.goBack();
+    await expect(page).toHaveURL(/live=1/);
+    await expect(page.getByTestId('network-inspector')).toContainText('100 USDC', { timeout: 20_000 });
+    await page.goForward();
+    await expect(page.getByTestId('network-library')).toHaveText('Alice pays Bob through a hub');
     await page.getByTestId('network-library').click();
     await page.getByTestId('recording-bank-default').click();
     await expect(page).toHaveURL(/recording=bank-default/);
@@ -127,6 +132,20 @@ test(
     await page.screenshot({ path: 'tests/test-results/home-mobile.png', fullPage: true });
   },
 );
+
+test('a live link waits for a wallet without loading an example', { tag: '@functional' }, async ({ page }) => {
+  const recordings: string[] = [];
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith('/recordings/') && path.endsWith('.xln')) recordings.push(path);
+  });
+  await page.goto('./graph3d?live=1');
+  await expect(page.getByTestId('network-view').getByRole('status')).toHaveText('Waiting for your wallet to connect…');
+  await expect(page.getByTestId('network-library')).toHaveText('My wallet, live');
+  await page.getByTestId('network-library').click();
+  await expect(page.getByTestId('recording-ahb')).toBeVisible();
+  expect(recordings).toEqual([]);
+});
 
 test('the recordings menu recovers after losing the network on a phone', { tag: '@functional' }, async ({ page, context }) => {
   await page.setViewportSize({ width: 390, height: 844 });

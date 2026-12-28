@@ -99,7 +99,7 @@
 .nv-legend { display: flex; flex-wrap: wrap; gap: 2px 20px; margin-top: 12px !important; list-style: none; font-size: 13px; color: var(--nv-quiet); }
 .nv-wait, .nv-drop { position: absolute; inset: 0; display: grid; place-items: center; color: var(--nv-quiet); }
 .nv-drop { z-index: 5; margin: 16px; border-radius: 24px; border: 2px dashed var(--nv-ink); background: color-mix(in srgb, var(--nv-paper) 80%, transparent); color: var(--nv-ink); font-size: 20px; font-weight: 600; pointer-events: none; }
-.nv-failure { position: absolute; z-index: 4; left: 50%; top: 40%; width: min(420px, calc(100vw - 32px)); padding: 20px; border-radius: 24px; transform: translate(-50%, -50%); }
+.nv-failure { position: absolute; z-index: 2; left: 50%; top: 40%; width: min(420px, calc(100vw - 32px)); padding: 20px; border-radius: 24px; transform: translate(-50%, -50%); }
 .nv-failure p { font-weight: 600; } .nv-failure code { display: block; margin: 8px 0 12px; font-size: 13px; color: var(--nv-quiet); overflow-wrap: anywhere; }
 .nv .nv-failure button { height: 38px; padding: 0 16px; border-radius: 16px; background: var(--nv-press); font-weight: 600; }
 

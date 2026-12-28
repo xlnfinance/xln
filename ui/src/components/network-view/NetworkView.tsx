@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { captionAt, compose, sceneAt } from './composition';
 import { Inspector } from './Inspector';
 import { Library } from './Library';
@@ -27,23 +27,38 @@ const messageOf = (error: unknown): string => (error instanceof Error ? error.me
 
 export function NetworkView({ connected }: { connected: boolean }) {
 	const navigate = useNavigate();
+	const location = useLocation();
 	const [query, setQuery] = useSearchParams();
-	const [file, openLocal] = useState<File | null>(null);
+	const [local, openLocal] = useState<{ from: string; file: File } | null>(null);
 	const [entries, setEntries] = useState<RecordingEntry[]>([]);
 	const [dropping, setDropping] = useState(false);
 	const [listError, setListError] = useState('');
+	const [listRetry, setListRetry] = useState(0);
 	const [retry, setRetry] = useState(0);
-	const ownFile = file !== null;
-	const live = !ownFile && connected && query.get('live') === '1';
+	const live = query.get('live') === '1';
+	// History carries only the entry key. The selected file stays in memory for Back and Forward.
+	const from: unknown = location.state?.recordingFrom;
+	const ownFile = !live && !query.has('recording') && typeof from === 'string';
+	const file = ownFile && local && local.from === from ? local.file : null;
+	const reselect = ownFile && !file;
 	const wanted = query.get('recording') ?? FIRST;
-	const { recording, error } = useLiveRecording(live, retry);
+	const { recording, error } = useLiveRecording(live && connected, retry);
 	const [opened, setOpened] = useState<Loaded | null>(null);
 	const [fileError, setFileError] = useState('');
-	const loaded = useMemo(() => live
-		? recording && { recording, playback: createPlayback(recording) }
-		: opened, [live, recording, opened]);
-	const failure = live ? error : fileError;
+	const { loaded, failure } = useMemo(() => {
+		if (reselect || (live && !connected)) return { loaded: null, failure: '' };
+		if (!live) return { loaded: opened, failure: fileError };
+		try {
+			return { loaded: recording && { recording, playback: createPlayback(recording) }, failure: error };
+		} catch (cause) {
+			return { loaded: null, failure: messageOf(cause) };
+		}
+	}, [live, connected, recording, error, opened, fileError, reselect]);
 
+	const retryList = (): void => {
+		setListError('');
+		setListRetry(previous => previous + 1);
+	};
 	useEffect(() => {
 		let active = true;
 		listRecordings().then(
@@ -51,13 +66,13 @@ export function NetworkView({ connected }: { connected: boolean }) {
 			cause => { if (active) setListError(messageOf(cause)); },
 		);
 		return () => { active = false; };
-	}, []);
+	}, [listRetry]);
 
 	// One selection owns both the success and failure of its read. Never fetch a demo over a local file.
 	useEffect(() => {
 		setOpened(null);
 		setFileError('');
-		if (live) return;
+		if (live || reselect) return;
 		let active = true;
 		const read = file
 			? file.arrayBuffer().then(bytes => readRecording(new Uint8Array(bytes)))
@@ -66,16 +81,16 @@ export function NetworkView({ connected }: { connected: boolean }) {
 			if (active) setOpened({ recording, playback: createPlayback(recording) });
 		}).catch(cause => { if (active) setFileError(messageOf(cause)); });
 		return () => { active = false; };
-	}, [file, wanted, live, retry]);
+	}, [file, wanted, live, retry, reselect]);
 
 	const openFile = (selection: File): void => {
-		openLocal(selection);
-		setQuery({}, { replace: true });
+		openLocal({ from: location.key, file: selection });
+		setQuery({}, { state: { recordingFrom: location.key } });
 	};
 	const choose = (next: { live: string } | { recording: string }): void => {
-		openLocal(null);
-		setQuery(next);
-		setRetry(previous => previous + 1);
+		const same = 'live' in next ? live : !live && !ownFile && wanted === next.recording;
+		if (same) setRetry(previous => previous + 1);
+		else setQuery(next);
 	};
 	const drop = (event: DragEvent): void => {
 		event.preventDefault();
@@ -85,7 +100,8 @@ export function NetworkView({ connected }: { connected: boolean }) {
 	};
 	const library = (
 		<Library
-			entries={entries} unlisted={listError} title={loaded?.recording.title ?? 'Recordings'} chosen={ownFile || live ? '' : loaded?.recording.id ?? ''} live={live}
+			entries={entries} unlisted={listError} onRetryList={retryList}
+			title={live ? 'My wallet, live' : loaded?.recording.title ?? 'Recordings'} chosen={ownFile || live ? '' : loaded?.recording.id ?? ''} live={live}
 			onLive={connected ? () => choose({ live: '1' }) : null} onFile={openFile}
 			onChoose={id => choose({ recording: id })}
 		/>
@@ -102,12 +118,21 @@ export function NetworkView({ connected }: { connected: boolean }) {
 					<button type="button" className="nv-text" onClick={() => navigate('/')}>Back</button>
 					{library}
 				</div></div>}
-			{!loaded && !failure && <p className="nv-wait">{live ? 'Reading your wallet…' : 'Opening the recording…'}</p>}
+			{!loaded && !failure && (
+				<p className="nv-wait" role="status">
+					{reselect ? 'Choose the local file again from Recordings.'
+						: !live ? 'Opening the recording…'
+						: connected ? 'Reading your wallet…' : 'Waiting for your wallet to connect…'}
+				</p>
+			)}
 			{failure ? (
 				<div className="nv-failure nv-glass" role="alert">
 					<p>{live ? 'The wallet could not be read.' : 'This recording could not be opened.'}</p>
 					<code>{failure}</code>
-					<button type="button" onClick={() => setRetry(previous => previous + 1)}>Retry</button>
+					<button type="button" onClick={() => {
+						if (listError) retryList();
+						setRetry(previous => previous + 1);
+					}}>Retry</button>
 				</div>
 			) : null}
 			{dropping && <div className="nv-drop">Drop a recording to open it</div>}
