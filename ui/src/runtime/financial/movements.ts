@@ -12,6 +12,11 @@ import { walletMovements, type Movement } from './movement-projection';
 import { useDirectTransfers, withDirectTransfers } from './direct-transfers';
 
 type ActivityPage = RuntimeAdapterActivityPage & { availability: 'complete' | 'partial'; unavailableThroughHeight: number };
+/** What the fate of a move is read from. A search, a time range or an older page leaves these records out. */
+const FATE_TYPES = ['j_batch', 'j_event', 'settlement'];
+const FATE_LIMIT = 200;
+const NOTHING_KNOWN = { events: [], fromHeight: Number.POSITIVE_INFINITY };
+
 type Cursored = { events: RuntimeActivityEvent[]; limit: number; nextBeforeHeight: number | null };
 
 /**
@@ -45,10 +50,18 @@ export function useMovements(
 	const query = useMemo(() => ({ ...filters, limit, types: [...types], ...(entityId ? { entityId } : {}) }), [entityId, limit, types, filters]);
 	const page = useAdapterRead<ActivityPage>(entityId ? 'activity' : null, query);
 	const data = useMemo(() => page.data && wholeFrames(page.data), [page.data]);
+	const cut = Object.keys(filters).some(key => key !== 'scanLimit') || FATE_TYPES.some(type => !types.includes(type));
+	const fateQuery = useMemo(() => ({ limit: FATE_LIMIT, types: FATE_TYPES, ...(entityId ? { entityId } : {}) }), [entityId]);
+	const fatePage = useAdapterRead<ActivityPage>(entityId && cut ? 'activity' : null, fateQuery);
+	const fates = useMemo(() => {
+		if (!cut) return undefined;
+		const known = fatePage.data && wholeFrames(fatePage.data);
+		return known ? { events: known.events, fromHeight: known.nextBeforeHeight ?? 0 } : NOTHING_KNOWN;
+	}, [cut, fatePage.data]);
 	const accountsKey = accountIds.join(',');
 	const recorded = useMemo(
-		() => walletMovements(data?.events ?? [], entityId, accountsKey ? accountsKey.split(',') : []),
-		[data, entityId, accountsKey],
+		() => walletMovements(data?.events ?? [], entityId, accountsKey ? accountsKey.split(',') : [], fates),
+		[data, entityId, accountsKey, fates],
 	);
 	const direct = useDirectTransfers(types.includes('j_batch') ? entityId : null);
 	const movements = useMemo(

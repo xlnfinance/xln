@@ -166,6 +166,10 @@ test('a withdrawal is one money row that follows its batch to the chain transact
   expect(money([withdraw]).map(row => row.state)).toEqual(['not sent yet']);
   expect(money([sent, withdraw]).map(row => row.state)).toEqual(['confirming']);
   expect(money([processed, sent, withdraw])).toMatchObject([{ title: 'Withdrew', address, counterpartyId: null, txHash: '0xfeed', tone: 'settled' }]);
+  // A search or an older page holds the move alone: its fate comes from the batch records, and without them nobody says "not sent yet".
+  const alone = (fates: { events: RuntimeActivityEvent[]; fromHeight: number }) => walletMovements([withdraw], 'self', [], fates).map(row => row.state);
+  expect(alone({ events: [processed, sent], fromHeight: 0 })).toEqual(['done']);
+  expect(alone({ events: [], fromHeight: withdraw.height + 1 })).toEqual(['result not loaded']);
   // A fee bump and the end of a batch sent before this one prove nothing about it.
   const earlier = { ...sent, id: 'earlier', height: 5 };
   expect(money([processed, sent, withdraw, earlier]).map(row => row.state)).toEqual(['not sent yet']);

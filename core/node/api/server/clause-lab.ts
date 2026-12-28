@@ -1,4 +1,4 @@
-import { compileCustomContract } from '../../../runtime/clause-lab/compiler';
+import { compileInProcess } from '../../../runtime/clause-lab/compile-process';
 import { simulateCustomContract } from '../../../runtime/clause-lab/simulation';
 import { CUSTOM_CONTRACT_TEMPLATES } from '../../../runtime/clause-lab/templates';
 import { requireBoundaryRecord } from '../../../protocol/boundary-validation';
@@ -82,7 +82,7 @@ export const handleCustomContractsApi = async (req: Request, path: string, env: 
   try {
     const body = await readBody(req);
     if (typeof body['source'] !== 'string' || typeof body['contractName'] !== 'string') throw new Error('CLAUSE_SOURCE_REQUIRED');
-    const artifact = await compileCustomContract(body['source'], body['contractName']);
+    const artifact = await compileInProcess(body['source'], body['contractName']);
     if (path.endsWith('/compile')) return reply({ success: true, artifact });
     const result = await simulateCustomContract({ artifact, ...simulationInput(body, env) });
     return reply({ success: true, ...result, codeHash: artifact.codeHash });

@@ -1,6 +1,7 @@
 import { describe, expect, test, beforeAll } from 'bun:test';
 import { AbiCoder } from 'ethers';
 import { compileCustomContract } from '../../runtime/clause-lab/compiler';
+import { compileInProcess } from '../../runtime/clause-lab/compile-process';
 import { CUSTOM_CONTRACT_TEMPLATES } from '../../runtime/clause-lab/templates';
 import { simulateCustomContract } from '../../runtime/clause-lab/simulation';
 import { encodeClauseFields } from '../../protocol/dispute/clause-abi';
@@ -35,5 +36,21 @@ describe('wallet-authored Solidity compilation and Int768 execution', () => {
     const template = CUSTOM_CONTRACT_TEMPLATES[0];
     await expect(compileCustomContract(template.source.replace('contract ConditionalPayment {', 'contract ConditionalPayment { constructor() {}'), template.contractName)).rejects.toThrow('CLAUSE_CONSTRUCTOR_NOT_SUPPORTED');
     await expect(compileCustomContract(template.source.replace('contract ConditionalPayment {', 'contract ConditionalPayment { uint256 stored;'), template.contractName)).rejects.toThrow('CLAUSE_STATE_VARIABLE_NOT_SUPPORTED');
+  });
+});
+
+describe('the compiler runs beside the server, not inside it', () => {
+  const [template] = CUSTOM_CONTRACT_TEMPLATES;
+  test('timers of the server keep firing while a contract compiles, and the artifact is the same', async () => {
+    let ticks = 0;
+    const timer = setInterval(() => { ticks += 1; }, 10);
+    try { expect(await compileInProcess(template.source, template.contractName)).toEqual(conditional); }
+    finally { clearInterval(timer); }
+    expect(ticks).toBeGreaterThan(5);
+  });
+  test('a compile over the limit is ended, and the next one works', async () => {
+    await expect(compileInProcess(template.source, template.contractName, 1)).rejects.toThrow('CLAUSE_COMPILE_TIMEOUT:1');
+    await expect(compileInProcess('contract Broken {', 'Broken')).rejects.toThrow('CLAUSE_COMPILE_FAILED');
+    expect((await compileInProcess(template.source, template.contractName)).codeHash).toBe(conditional.codeHash);
   });
 });

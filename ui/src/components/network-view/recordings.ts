@@ -25,11 +25,12 @@ const fetched = async (path: string): Promise<Response> => {
 	return response;
 };
 
-export const listRecordings = async (): Promise<RecordingEntry[]> => {
-	const list: unknown = await (await fetched('index.json')).json();
+export const parseRecordingList = (list: unknown): RecordingEntry[] => {
 	if (!Array.isArray(list) || !list.every(isEntry)) throw new Error('RECORDING_LIST_INVALID');
 	return list;
 };
+
+export const listRecordings = async (): Promise<RecordingEntry[]> => parseRecordingList(await (await fetched('index.json')).json());
 
 export const readRecording = (bytes: Uint8Array): Promise<OpenRecording> => decodeRecording(bytes, decodeNetworkTrail);
 

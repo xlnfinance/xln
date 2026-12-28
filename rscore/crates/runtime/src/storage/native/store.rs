@@ -8,7 +8,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use rusty_leveldb::{CompressorId as _, DB, LdbIterator, Options, WriteBatch, compressor::SnappyCompressor};
+use rusty_leveldb::{
+    CompressorId as _, DB, LdbIterator, Options, WriteBatch, compressor::SnappyCompressor,
+};
 use sha2::{Digest as _, Sha256};
 use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 
@@ -31,6 +33,9 @@ use crate::storage::outbox_index::{
     OutputIndex, output_body_key, output_index_key, plan_output_rows,
 };
 
+/// Every stored machine key with the size of its row and, when known, the digest of the value.
+type RuntimeMachineKeys = BTreeMap<Vec<u8>, (usize, Option<[u8; 32]>)>;
+
 pub struct NativeRuntimeStore {
     pub(super) database: DB,
     path: PathBuf,
@@ -49,7 +54,7 @@ pub struct NativeRuntimeStore {
     /// keys), and the SHA-256 digest of its last written logical value. A
     /// restart performs one bounded scan without digests so the first
     /// checkpoint refreshes hashes; later checkpoints skip unchanged leaves.
-    pub(super) runtime_machine_keys: Option<BTreeMap<Vec<u8>, (usize, Option<[u8; 32]>)>>,
+    pub(super) runtime_machine_keys: Option<RuntimeMachineKeys>,
     /// Outbox index of the last frame this handle wrote. The next frame
     /// stores only what differs from it; a restart reads it from disk.
     pub(super) output_index: Option<OutputIndex>,
@@ -748,8 +753,8 @@ fn put_checkpoint_rows(
 pub(super) fn put_runtime_machine_rows(
     batch: &mut WriteBatch,
     graph: &super::types::CheckpointGraph,
-    prior: &BTreeMap<Vec<u8>, (usize, Option<[u8; 32]>)>,
-) -> Result<BTreeMap<Vec<u8>, (usize, Option<[u8; 32]>)>, NativeStorageError> {
+    prior: &RuntimeMachineKeys,
+) -> Result<RuntimeMachineKeys, NativeStorageError> {
     let mut next = BTreeMap::new();
     let mut next_physical = BTreeSet::new();
     for leaf in &graph.runtime_machine_leaves {
@@ -780,9 +785,7 @@ pub(super) fn put_runtime_machine_rows(
     Ok(next)
 }
 
-fn runtime_machine_keys(
-    database: &mut DB,
-) -> Result<BTreeMap<Vec<u8>, (usize, Option<[u8; 32]>)>, NativeStorageError> {
+fn runtime_machine_keys(database: &mut DB) -> Result<RuntimeMachineKeys, NativeStorageError> {
     let mut iterator = database
         .new_iter()
         .map_err(|error| NativeStorageError::Database(error.to_string()))?;

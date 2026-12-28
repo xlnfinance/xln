@@ -18,7 +18,7 @@ export const publishRecording = async (recording: Recording): Promise<RecordingE
   writeFileSync(join(PUBLIC_RECORDINGS, `${recording.id}${RECORDING_EXTENSION}`), bytes);
   const entry = recordingEntry(recording, bytes.length);
   const others = existsSync(LIST) ? (JSON.parse(readFileSync(LIST, 'utf8')) as RecordingEntry[]).filter(({ id }) => id !== entry.id) : [];
-  writeFileSync(LIST, `${JSON.stringify([...others, entry].sort((left, right) => compareStableText(left.id, right.id)), null, 2)}\n`);
+  writeFileSync(LIST, `${safeStringify([...others, entry].sort((left, right) => compareStableText(left.id, right.id)), 2)}\n`);
   console.log(`RECORDING ${safeStringify(entry)}`);
   return entry;
 };

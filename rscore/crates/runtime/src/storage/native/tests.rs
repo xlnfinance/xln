@@ -2038,7 +2038,8 @@ fn snappy_compresses_sstable_and_reads_uncompressed_db() {
             db.write(batch, true).expect("write uncompressed");
             prev_index = Some(planned.index);
         }
-        db.compact_range(&[], &[0xff]).expect("compact uncompressed");
+        db.compact_range(&[], &[0xff])
+            .expect("compact uncompressed");
     }
     // Reopen with Snappy enabled: old uncompressed blocks read cleanly, new data compresses.
     let cfg = NativeStorageConfig {
@@ -2048,7 +2049,9 @@ fn snappy_compresses_sstable_and_reads_uncompressed_db() {
     let mut store = NativeRuntimeStore::open(&path, cfg.clone()).expect("reopen with snappy");
     assert_eq!(store.head.latest_height, initial_count);
     assert_eq!(
-        store.read_outputs_at(1).expect("read old uncompressed frame"),
+        store
+            .read_outputs_at(1)
+            .expect("read old uncompressed frame"),
         vec![raw_output.clone()]
     );
 
@@ -2160,14 +2163,21 @@ fn incremental_checkpoint_skips_unchanged_runtime_machine_rows() {
     let next_same =
         super::store::put_runtime_machine_rows(&mut batch_same, &cp_same, &keys_after_1)
             .expect("put unchanged");
-    assert_eq!(batch_same.count(), 0, "unchanged leaves must skip all writes");
+    assert_eq!(
+        batch_same.count(),
+        0,
+        "unchanged leaves must skip all writes"
+    );
     assert_eq!(next_same, keys_after_1);
 
     // Direct batch verification: same-length value with a single flipped byte emits a write.
     let mut mutated_leaves = leaves.clone();
     let last_idx = mutated_leaves[0].value_bytes.len() - 1;
     mutated_leaves[0].value_bytes[last_idx] ^= 0x01;
-    assert_eq!(mutated_leaves[0].value_bytes.len(), leaves[0].value_bytes.len());
+    assert_eq!(
+        mutated_leaves[0].value_bytes.len(),
+        leaves[0].value_bytes.len()
+    );
     let cp_mut = CheckpointGraph {
         full: false,
         node_changes: vec![],

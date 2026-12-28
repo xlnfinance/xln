@@ -9,13 +9,13 @@ import { CROWDED, deriveShown, gatherCrowd, membersOf, pileUp } from './crowd';
 import { growRecording } from './live';
 import { notesOf } from './movement';
 import { createPlayback } from './playback';
-import { readRecording } from './recordings';
+import { parseRecordingList, readRecording } from './recordings';
 import { DEFAULT_SETTINGS } from './settings';
 import { sumNetwork } from './sums';
 
 const FOLDER = join(import.meta.dir, '../../../../frontend/static/recordings');
 const open = (id: string) => readRecording(new Uint8Array(readFileSync(join(FOLDER, `${id}.xln`))));
-const list = JSON.parse(readFileSync(join(FOLDER, 'index.json'), 'utf8')) as Array<{ id: string; runtimes: number; frames: number }>;
+const list = parseRecordingList(JSON.parse(readFileSync(join(FOLDER, 'index.json'), 'utf8')));
 
 test('the public list names every file of the folder and nothing else', () => {
 	const files = readdirSync(FOLDER).filter(name => name.endsWith('.xln')).map(name => name.slice(0, -4)).sort();

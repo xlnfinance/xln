@@ -172,8 +172,10 @@ export function ClausesPanel({ account }: { account: AccountView }) {
 
 			{preview.value ? <div className="card tight" style={{ marginBottom: 12 }} data-testid="clause-preview">
 				<div className="kv">
-					<span className="k">Contract address</span>
-					<span className="v" data-testid="clause-create2-address">Unavailable (no compiled artifact)</span>
+					<span className="k">Example address of the contract</span>
+					<span className="v mono" data-testid="clause-create2-address">
+						{shortId(preview.value.address, 10, 8)}
+					</span>
 				</div>
 				<div className="kv">
 					<span className="k">The most it can move (left / right)</span>

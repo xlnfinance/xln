@@ -262,8 +262,6 @@ export function useWallet(entityId: string | null): WalletView {
 		const totals = walletTokenTotals({ onchain, reserves, accounts, jurisdiction, debtTotals });
 
 		const paybookFeesEarned = core?.paybook?.feesEarned ?? 0n;
-		// `paybook.feesEarned` sums raw units across tokens without a tokenId; never value it as token 1 (ui-3-04).
-		void paybookFeesEarned;
 		const usd = {
 			// Native gas is not an ERC-20 row and must never be added to the wrapped token.
 			onchain: externalWallet?.native != null
@@ -282,7 +280,8 @@ export function useWallet(entityId: string | null): WalletView {
 			net: 0,
 			sendCapacity: 0,
 			receiveCapacity: receiveUsdBreakdown(accounts, usdOf).receiveUsd,
-			feesEarned: null as number | null,
+			// The paybook adds raw units of every token without naming them, so only zero has a dollar value.
+			feesEarned: paybookFeesEarned === 0n ? 0 : null,
 			mmlExposure: 0,
 		};
 		for (const total of totals) {
