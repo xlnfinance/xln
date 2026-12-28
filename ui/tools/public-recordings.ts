@@ -13,6 +13,7 @@ export function publicRecordings(): Plugin {
 		middlewares.use((req, res, next) => {
 			const { pathname } = new URL(req.url ?? '/', 'http://localhost');
 			if (!pathname.startsWith('/recordings/')) return next();
+			res.setHeader('Access-Control-Allow-Origin', '*');
 			const file = join(FOLDER, NAME.exec(pathname)?.[1] ?? '.missing');
 			stat(file).then(
 				() => {
