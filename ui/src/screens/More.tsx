@@ -27,6 +27,7 @@ export function More() {
         {row('/ownership', 'company', t('nav.companies'))}
       </div>
       <div className="card places">
+        {row('/jurisdictions', 'link', t('nav.jurisdictions'))}
         {row('/settings', 'settings', t('nav.settings'))}
         <TutorialButton className="row tutorial" chevron />
       </div>

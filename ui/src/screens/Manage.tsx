@@ -1,5 +1,7 @@
-import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useMemo, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { hubInviteHref, readHubInvitation } from './invoice-checkout';
+import { CopyId } from '../components/CopyId';
 import { OpenAccountSheet } from '../components/home/OpenAccountSheet';
 import { Icon } from '../components/Icons';
 import { ManageAccountsCard } from '../components/ManageAccountsCard';
@@ -23,6 +25,14 @@ export function Manage() {
 	const [opening, setOpening] = useState(false);
 	const entityId = useApp(s => s.activeEntityId);
 	const wallet = useWallet(entityId);
+	const { hash } = useLocation();
+	const invited = /^#invite\//i.test(hash);
+	const invitation = useMemo(() => readHubInvitation(hash), [hash]);
+	const inviteHref = hubInviteHref(wallet);
+	const closeAccount = () => {
+		setOpening(false);
+		if (invited) navigate('/manage', { replace: true });
+	};
 	const partial = usePartialBalance(wallet);
 	const position = walletPositionUsd(wallet, usdOf);
 	const debts = [...(wallet.frame?.activeEntity?.core.debtTotals.outgoing ?? [])].filter(([, amount]) => amount > 0n);
@@ -36,8 +46,17 @@ export function Manage() {
 		<div className="screen fade-in">
 			<PageHead title={t('manage.accounts')} actions={<>
 				<Link className="btn" to="/move" data-testid="manage-move"><Icon name="arrow" size={16} />Move</Link>
-				<button type="button" className="btn primary" onClick={() => setOpening(true)} data-testid="manage-open-account"><Icon name="plus" size={16} />Open an Account</button>
+				<button type="button" className="btn primary" disabled={invited} onClick={() => setOpening(true)} data-testid="manage-open-account"><Icon name="plus" size={16} />Open an Account</button>
 			</>} />
+			{inviteHref && (
+				<CopyId value={inviteHref} label="Account invitation" text="Copy link to open an account with me" className="btn quiet sm" />
+			)}
+			{invited && !invitation && (
+				<p className="notice" role="alert">
+					This account invitation is incomplete or invalid. Ask the hub for a new link.{' '}
+					<button type="button" className="btn quiet sm" onClick={closeAccount}>Dismiss</button>
+				</p>
+			)}
 			<ManageAccountsCard wallet={wallet} />
 			{hasAttention ? (
 				<div className="card" data-testid="attention">
@@ -98,7 +117,9 @@ export function Manage() {
 				<div className="kv"><span className="k"><MoneyTerm word="unsecured" /></span><span className="v num" style={{ color: 'var(--risk)' }}>{formatUsd(position.unsecured)}</span></div>
 				<div className="kv"><span className="k">You owe</span><span className="v num">{formatUsd(position.owed)}</span></div>
 			</div>
-			{opening ? <OpenAccountSheet wallet={wallet} onClose={() => setOpening(false)} /> : null}
+			{invitation || (opening && !invited) ? (
+				<OpenAccountSheet key={hash} wallet={wallet} invitation={invitation} onClose={closeAccount} />
+			) : null}
 		</div>
 	);
 }

@@ -1,4 +1,4 @@
-import { askTronNode, readBoundTronBlockHeader } from './tron-authority';
+import { askTronNode, readBoundTronBlockHeader, readTronPrices, type TronPrices } from './tron-authority';
 import { tronCallCostSun, tronShortfallMessage, tronSponsoredEnergy } from './tron-call-cost';
 import { ethers } from 'ethers';
 import type { TronWeb, Types } from 'tronweb';
@@ -14,7 +14,6 @@ type TronTransferTransaction = Awaited<
 type TronTriggerResult = Awaited<
   ReturnType<TronWeb['transactionBuilder']['triggerSmartContract']>
 >;
-type TronPrices = Readonly<{ energy: number; bandwidth: number }>;
 /** The node leaves out a percent or a limit of zero, and everything when there is no contract. */
 type TronContractTerms = Readonly<{
   origin_address?: string;
@@ -211,17 +210,7 @@ export class TronSigner extends ethers.AbstractSigner<ethers.JsonRpcProvider> {
   }
 
   async #readPrices(): Promise<TronPrices> {
-    const pending = (this.#prices ??= askTronNode(async () => {
-      const parameters = await this.#tronWeb.trx.getChainParameters();
-      const price = (key: string): number => Number(parameters.find((parameter) => parameter.key === key)?.value ?? 0);
-      const energy = price('getEnergyFee');
-      const bandwidth = price('getTransactionFee');
-      if (!Number.isSafeInteger(energy) || energy <= 0) throw new Error(`TRON_ENERGY_FEE_INVALID:${String(energy)}`);
-      if (!Number.isSafeInteger(bandwidth) || bandwidth < 0) {
-        throw new Error(`TRON_BANDWIDTH_FEE_INVALID:${String(bandwidth)}`);
-      }
-      return { energy, bandwidth };
-    }));
+    const pending = (this.#prices ??= readTronPrices(this.#tronWeb));
     try {
       return await pending;
     } finally {

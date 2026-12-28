@@ -7,7 +7,8 @@ import {
   loadHubDirectory,
   type HubDirectoryEntry,
 } from '@xln/frontend/lib/utils/onboarding/hub-directory';
-import { sameJurisdictionIdentity } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
+import type { HubInvitation } from '../../screens/invoice-checkout';
+import { getJurisdictionIdentityRef, sameJurisdictionIdentity } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
 import { DEFAULT_MAX_REBALANCE_FEE_BPS } from '@xln/core/account/credit-policy/types';
 import { getTokenUsdMicros } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
 import { buildVerifiedHubOpeningTxs, openingAssetScope, resolveOpeningUsdCreditLimitMinor } from '../../runtime/financial/hub-opening';
@@ -89,7 +90,24 @@ export function accountCandidates(wallet: WalletView, hubs: ReadonlyMap<string, 
     });
 }
 
-export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onClose: () => void }) {
+/** The directory can confirm a listed hub. The adapter must still confirm its role before opening. */
+export function hubInvitationIssue(invitation: HubInvitation, wallet: WalletView, hub: HubDirectoryEntry | null | undefined) {
+  const { targetEntityId, jurisdictionId } = invitation;
+  if (targetEntityId === wallet.entityId) return 'This is your own invitation. Open it in a different wallet.';
+  const core = wallet.frame?.activeEntity?.core;
+  if (core?.entityId.toLowerCase() !== wallet.entityId || getJurisdictionIdentityRef(core.config.jurisdiction) !== jurisdictionId)
+    return 'This invitation is for another network. Switch to that network and open the link again.';
+  if (hub === null) return null;
+  if (!hub || hub.entityId.toLowerCase() !== targetEntityId || getJurisdictionIdentityRef(hub) !== jurisdictionId)
+    return 'This hub could not be confirmed in the network directory. Ask the hub for a new link.';
+  return null;
+}
+
+export function OpenAccountSheet({ wallet, invitation, onClose }: {
+  wallet: WalletView;
+  invitation?: HubInvitation | null;
+  onClose: () => void;
+}) {
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -100,7 +118,8 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
   const commandReady = useApp(s => s.commandReady);
   const toast = useApp(s => s.toast);
   const selectedTokenId = useStartToken(wallet);
-  const [targetId, setTargetId] = useState('');
+  const [manualTarget, setTargetId] = useState('');
+  const targetId = invitation?.targetEntityId ?? manualTarget;
   const [directory, setDirectory] = useState<HubDirectoryEntry[] | null | undefined>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -158,7 +177,9 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
   const expectsHub = hubs.has(targetId) || wallet.hubs.has(targetId);
   const offline = hubs.get(targetId)?.online === false;
   const compatibleTarget = sameJurisdictionIdentity(jurisdiction, target?.jurisdiction);
+  const invitationIssue = invitation && hubInvitationIssue(invitation, wallet, directory === null ? null : hubs.get(targetId));
   const canOpen =
+    (!invitation || (!invitationIssue && verifiedHub && isOperatorHub)) &&
     compatibleTarget &&
     !offline &&
     (!expectsHub || verifiedHub) &&
@@ -271,38 +292,53 @@ export function OpenAccountSheet({ wallet, onClose }: { wallet: WalletView; onCl
     setTypedCredit(null);
   };
 
+  if (invitationIssue) {
+    return <Sheet title="Account invitation" onClose={onClose}><p role="alert">{invitationIssue}</p></Sheet>;
+  }
   return (
     <Sheet title="Open account" onClose={onClose}>
-      <div className="field">
-        <span className="field-label">Hub or person</span>
-        {directory === undefined && (
-          <span className="note" role="status">
-            Hub availability unknown. Showing local profiles.
-          </span>
-        )}
-        <Picker
-          label="Hub or person"
-          testId="open-account-choice"
-          choices={accountCandidates(wallet, hubs)}
-          value={targetId || null}
-          onChange={chooseTarget}
-          disabled={busy !== null}
-          placeholder="Choose a hub or a person"
-        />
-        {directory === null && <Loading label="Checking hub availability…" />}
-      </div>
-      <div className="field">
-        <input
-          className="input mono"
-          aria-label="Entity ID"
-          placeholder="or paste an entity id, 0x…"
-          value={targetId}
-          disabled={busy !== null}
-          onChange={event => chooseTarget(event.target.value.trim().toLowerCase())}
-          spellCheck={false}
-          data-testid="open-account-target"
-        />
-      </div>
+      {invitation ? (
+        <div className="field" data-testid="open-account-invitation">
+          <strong>{target?.label || hubs.get(targetId)?.name || 'Hub'} · {wallet.jurisdiction}</strong>
+          <span className="mono" style={{ overflowWrap: 'anywhere' }}>{targetId}</span>
+          <p className="note">{counterpartyTerms(targetId)}</p>
+          <p className="note">Review this hub and your credit limit. Press Open account to send a request from {wallet.name}.</p>
+          {directory === null && <Loading label="Checking hub availability…" />}
+        </div>
+      ) : (
+        <>
+          <div className="field">
+            <span className="field-label">Hub or person</span>
+            {directory === undefined && (
+              <span className="note" role="status">
+                Hub availability unknown. Showing local profiles.
+              </span>
+            )}
+            <Picker
+              label="Hub or person"
+              testId="open-account-choice"
+              choices={accountCandidates(wallet, hubs)}
+              value={targetId || null}
+              onChange={chooseTarget}
+              disabled={busy !== null}
+              placeholder="Choose a hub or a person"
+            />
+            {directory === null && <Loading label="Checking hub availability…" />}
+          </div>
+          <div className="field">
+            <input
+              className="input mono"
+              aria-label="Entity ID"
+              placeholder="or paste an entity id, 0x…"
+              value={targetId}
+              disabled={busy !== null}
+              onChange={event => chooseTarget(event.target.value.trim().toLowerCase())}
+              spellCheck={false}
+              data-testid="open-account-target"
+            />
+          </div>
+        </>
+      )}
       {peerRead.loading ? (
         <Loading size="line" label="Checking the profile…" />
       ) : null}

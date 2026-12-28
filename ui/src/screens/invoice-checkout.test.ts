@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
 import { buildPaymentRuntimeInput, type PaymentRouteQuote } from '../../../core/node/api/payments/command';
 import { parseXlnInvoice } from '../../../frontend/src/lib/utils/xlnInvoice';
-import { fixedCheckout, invoiceLink, invoiceRoutes, openAtHome, routeKey, routeSelection } from './invoice-checkout';
+import type { WalletView } from '../runtime/views';
+import { fixedCheckout, hubInviteHref, readHubInvitation, invoiceLink, invoiceRoutes, openAtHome, routeKey, routeSelection } from './invoice-checkout';
 import { invoiceNote } from './pay-intent';
 
 const self = '0x' + '0'.repeat(64);
@@ -41,6 +42,32 @@ test('only a payment link opens a payment, with its person, amount and reference
   const iosParsed = parseXlnInvoice(iosLink);
   expect(iosParsed.targetEntityId).toBe(shop);
   expect(iosParsed.amount).toBe('1.25');
+});
+
+test('only the active hub can copy its account invitation, carrying its exact chain and Depository', () => {
+  const depositoryAddress = '0x' + 'ab'.repeat(20);
+  const hub = (isHub: boolean, chainId = 31337) => ({
+    entityId: shop,
+    frame: { activeEntity: {
+      summary: { entityId: shop, isHub },
+      core: { entityId: shop, config: { jurisdiction: { chainId, depositoryAddress } } },
+    } } as unknown as WalletView['frame'],
+  });
+  const link = hubInviteHref(hub(true), origin + '?session=private#old');
+  if (!link) throw new Error('Missing account invitation');
+  expect(link).toStartWith(origin + '#invite/');
+  const fragment = new URL(link).hash;
+  expect(invoiceLink(fragment, origin)).toBeNull();
+  expect(readHubInvitation(fragment)).toEqual({ targetEntityId: shop, jurisdictionId: 'stack:31337:' + depositoryAddress });
+  expect(hubInviteHref(hub(true), 'xln://localhost/')).toBe('https://xln.finance/ui/' + fragment);
+  expect(hubInviteHref(hub(false), origin)).toBeNull();
+  expect(hubInviteHref(hub(true, 0), origin)).toBeNull();
+  expect(hubInviteHref({ ...hub(true), entityId: alice }, origin)).toBeNull();
+  for (const extra of ['&amount=123', '&token=1', '&target=' + bob, '&jId=Another', '&credit=1000']) {
+    expect(readHubInvitation(fragment + encodeURIComponent(extra))).toBeNull();
+  }
+  for (const raw of [hash, '#invite/%', '#invite/' + shop, '#invite/' + encodeURIComponent(shop + '?jId=Testnet')])
+    expect(readHubInvitation(raw)).toBeNull();
 });
 
 test('a newcomer who makes a wallet from a payment link lands on that payment', async () => {

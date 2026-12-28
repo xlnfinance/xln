@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 're
 import { useNavigate } from 'react-router-dom';
 import { Icon, type IconName } from './Icons';
 import { useModalDialog } from './Sheet';
+import { useI18n } from '../i18n/useI18n';
 import { useApp } from '../runtime/store';
 import { manageHref, manageParts } from './account/manage-parts';
 import { setTourActive } from '../tour/progress';
@@ -34,6 +35,9 @@ export function Palette() {
 }
 
 function OpenPalette({ onClose }: { onClose: () => void }) {
+	const { t } = useI18n();
+	const jurisdictions = t('nav.jurisdictions');
+	const networks = t('settings.networks');
 	const switchTo = useSwitchEntity();
 	const navigate = useNavigate();
 	const entityId = useApp(s => s.activeEntityId);
@@ -67,6 +71,7 @@ function OpenPalette({ onClose }: { onClose: () => void }) {
 			{ id: 'assets', title: 'Assets', hint: 'External on-chain balance, test money, debts', icon: 'wallet', run: go('/assets') },
 			{ id: 'lend', title: 'Lending', icon: 'bank', run: go('/lend') },
 			{ id: 'ownership', title: 'Companies', icon: 'shield', run: go('/ownership') },
+			{ id: 'jurisdictions', title: jurisdictions, hint: networks, icon: 'link', run: go('/jurisdictions'), keywords: 'jurisdictions networks rpc gas sync' },
 			{ id: 'settings', title: 'Settings', icon: 'settings', run: go('/settings') },
 			{ id: 'appearance', title: 'Appearance', icon: 'settings', run: go('/settings#appearance'), keywords: 'layout compact ledger theme colors fonts skins' },
 			{ id: 'tour', title: 'Tutorial', hint: 'learn by doing, with test money', icon: 'bolt', run: () => setTourActive(true), keywords: 'learn tutorial help' },
@@ -106,7 +111,7 @@ function OpenPalette({ onClose }: { onClose: () => void }) {
 			}
 		}
 		return list;
-	}, [navigate, theme, setTheme, density, setDensity, wallet.accounts, entities, entityId]);
+	}, [navigate, jurisdictions, networks, theme, setTheme, density, setDensity, wallet.accounts, entities, entityId]);
 
 	const matches = useMemo(() => {
 		const needle = query.trim().toLowerCase();

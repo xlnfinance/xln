@@ -133,7 +133,7 @@ test('a stalled chain catch-up is shown and keeps the fence closed until progres
     runtimeTxs: [],
     entityInputs: [{ entityId: `0x${'ab'.repeat(32)}`, signerId: `0x${'cd'.repeat(20)}`, entityTxs: [] }],
   };
-  let through = 3;
+  let through = 0;
   let nowMs = 0;
   const status = (): DrainStatus => ({
     chainId: 31337,
@@ -178,6 +178,11 @@ test('a stalled chain catch-up is shown and keeps the fence closed until progres
       probe,
       () => true,
       async poll => {
+        expect(poll()).toBe(false);
+        expect(views.at(-1)).toMatchObject({ state: 'syncing', through: 0 });
+        expect(views.at(-1)).not.toMatchObject({ startBlock: 0 });
+        fenced();
+        through = 3;
         expect(poll()).toBe(false);
         expect(views.at(-1)).toEqual({ state: 'syncing', jurisdiction: 'Testnet', through: 3, target: 10, startBlock: 3 });
         // No progress for the shared drain deadline: the stall is shown, the fence stays closed.

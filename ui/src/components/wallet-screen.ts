@@ -3,7 +3,7 @@
  * may be due while the network cannot be read. It waits for the first answer only: until then the names are coming.
  */
 export function walletScreen(path: string, boardReady: boolean, pendingBoard: boolean, assets: 'reading' | 'unavailable' | 'ready') {
-  if (path === '/settings' || path === '/sovereignty') return 'ready';
+  if (path === '/jurisdictions' || path === '/settings' || path === '/sovereignty') return 'ready';
   if (!boardReady) return 'loading';
   if (pendingBoard) return path === '/ownership' || path === '/activity' ? 'ready' : 'quorum';
   return assets === 'ready' || (path === '/lend' && assets === 'unavailable') ? 'ready' : 'loading';

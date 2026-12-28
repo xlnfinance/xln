@@ -146,6 +146,38 @@ test('a hub closed after a dispute stays in the picker with the reason, an open 
   expect(existingAccountNote({ label: 'Hub 2', disputed: false, dispute: 'none' })).toContain('already have an account');
 });
 
+test('an invitation pins the listed hub for review and never falls back to another hub or network', async () => {
+  ensureDom();
+  const { OpenAccountSheet, hubInvitationIssue } = await import('./OpenAccountSheet');
+  const local = mockWallet(false);
+  const targetEntityId = '0x' + 'dd'.repeat(32);
+  const jurisdiction = { chainId: 31337, depositoryAddress: '0x' + 'cc'.repeat(20), name: 'Test' };
+  const invitation = { targetEntityId, jurisdictionId: 'stack:31337:' + jurisdiction.depositoryAddress };
+  const wallet = {
+    ...local, accounts: [], names: new Map(), hubs: new Set<string>(), summaries: [], name: 'Alice',
+    frame: { activeEntity: { core: { entityId: local.entityId, config: { jurisdiction } } } } as unknown as WalletView['frame'],
+  };
+  const hub = { ...jurisdiction, name: 'Hub', entityId: targetEntityId, online: true, operator: true };
+  expect(hubInvitationIssue(invitation, wallet, hub)).toBeNull();
+  expect(hubInvitationIssue(invitation, wallet, undefined)).toContain('directory');
+  expect(hubInvitationIssue(invitation, wallet, { ...hub, entityId: local.entityId })).toContain('directory');
+  expect(hubInvitationIssue(invitation, wallet, { ...hub, chainId: 1 })).toContain('directory');
+  expect(hubInvitationIssue({ ...invitation, targetEntityId: wallet.entityId }, wallet, hub)).toContain('your own');
+  const draw = (jurisdictionId: string) => renderToStaticMarkup(
+    <OpenAccountSheet wallet={wallet} invitation={{ targetEntityId, jurisdictionId }} onClose={() => {}} />,
+  );
+  const review = draw(invitation.jurisdictionId);
+  expect(review).toContain(targetEntityId);
+  expect(review).toContain('Alice');
+  expect(review).not.toContain('open-account-choice');
+  expect(review).not.toContain('open-account-target');
+  expect(review).toMatch(/<button[^>]*disabled[^>]*data-testid="open-account-submit"/);
+  for (const wrong of ['stack:1:' + jurisdiction.depositoryAddress, 'stack:31337:0x' + 'bb'.repeat(20)]) {
+    expect(draw(wrong)).toContain('another network');
+    expect(draw(wrong)).not.toContain('open-account-submit');
+  }
+});
+
 test('nextDemoRuntimeName increments Demo #N sequentially and shouldAutoResumeVault gates test runtimes', async () => {
   ensureDom();
   const [{ nextDemoRuntimeName, shouldAutoResumeVault }, { explainWalletError }] = await Promise.all([

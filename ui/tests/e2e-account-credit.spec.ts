@@ -1,6 +1,7 @@
 import { openAccount } from './open-account';
 import { expect, flowStep, test, type Page } from './test';
-import { enterStack, readWalletCheckpoint, reopenStack } from './stack';
+import { enterStack, firstHubChoices, readWalletCheckpoint, reopenStack } from './stack';
+import { completeWalletSetup } from './wallet-ui';
 
 async function openFirstAccount(page: Page) {
   await openAccount(page.getByTestId('account-row').first());
@@ -121,3 +122,66 @@ test(
     await expect(extend).toBeDisabled();
   },
 );
+
+test('a hub invitation stays a review until confirmed and is refused on another network', { tag: '@functional' }, async ({ page }) => {
+  test.setTimeout(120_000);
+  await flowStep('Start without an Account and use a live hub on the home network.');
+  const [hubId] = await firstHubChoices(page);
+  if (!hubId) throw new Error('No hub offered on the home network');
+  await page.locator('[data-testid="setup-hub"][aria-selected="true"]').click();
+  await page.getByTestId('setup-hubs-done').click();
+  expect(await completeWalletSetup(page, { keepHubs: true })).toEqual([]);
+  await expect(page.getByTestId('home-total')).toBeVisible({ timeout: 45_000 });
+  const home = await readWalletCheckpoint(page);
+  expect(home.accounts).toEqual([]);
+
+  const response = await page.request.get('/api/hubs');
+  expect(response.ok()).toBe(true);
+  const { hubs } = await response.json() as {
+    hubs: Array<{ entityId: string; metadata: { jurisdiction?: { chainId: number; depositoryAddress: string } } }>;
+  };
+  const chain = hubs.find(hub => hub.entityId.toLowerCase() === hubId)?.metadata.jurisdiction;
+  if (!chain?.chainId || !chain.depositoryAddress) throw new Error('This hub has no published chain and Depository');
+  const jId = `stack:${chain.chainId}:${chain.depositoryAddress.toLowerCase()}`;
+  const invitation = new URL(page.url());
+  invitation.hash = 'invite/' + encodeURIComponent(hubId + '?' + new URLSearchParams({ jId }));
+
+  await flowStep('Review the exact hub and cancel without opening an Account.');
+  await page.goto(invitation.href);
+  const sheet = page.getByRole('dialog', { name: 'Open account', exact: true });
+  await expect(sheet.getByTestId('open-account-invitation')).toContainText(hubId, { timeout: 30_000 });
+  await expect(page).toHaveURL(/\/manage#invite\//);
+  await expect(sheet.getByTestId('open-account-choice')).toHaveCount(0);
+  await expect(sheet.getByTestId('open-account-submit')).toBeEnabled({ timeout: 45_000 });
+  expect(await readWalletCheckpoint(page)).toMatchObject({ entityId: home.entityId, accounts: [] });
+  await sheet.getByTestId('sheet-close').click();
+  await expect(page).toHaveURL(/\/manage$/);
+  await expect(page.getByTestId('manage-accounts-count')).toHaveText('0');
+
+  await flowStep('Choose another network and try the same link again.');
+  const banner = page.getByTestId('jurisdiction-banner');
+  const first = await banner.getAttribute('data-value');
+  if (!first) throw new Error('Home network unavailable');
+  await banner.click();
+  const other = page.locator('[data-testid="network-option"][aria-selected="false"]:not([aria-disabled])').first();
+  const second = await other.getAttribute('data-value');
+  if (!second || second === first) throw new Error('Second network unavailable');
+  await other.click();
+  await expect(banner).toHaveAttribute('data-value', second, { timeout: 30_000 });
+  await expect(page.getByTestId('manage-accounts-count')).toHaveText('0');
+  const there = await readWalletCheckpoint(page);
+  expect(there.entityId).not.toBe(home.entityId);
+  expect(there.accounts).toEqual([]);
+  await page.evaluate(hash => { window.location.hash = hash; }, invitation.hash);
+  const refusal = page.getByRole('dialog', { name: 'Account invitation' });
+  await expect(refusal.getByRole('alert')).toContainText('another network');
+  await expect(page.getByTestId('open-account-submit')).toHaveCount(0);
+  await refusal.getByTestId('sheet-close').click();
+  expect(await readWalletCheckpoint(page)).toMatchObject({ entityId: there.entityId, accounts: [] });
+
+  await banner.click();
+  await page.locator(`[data-testid="network-option"][data-value="${first}"]`).click();
+  await expect(banner).toHaveAttribute('data-value', first, { timeout: 30_000 });
+  await expect(page.getByTestId('manage-accounts-count')).toHaveText('0');
+  expect(await readWalletCheckpoint(page)).toMatchObject({ entityId: home.entityId, accounts: [] });
+});

@@ -3,6 +3,7 @@ import type { LogPageWidths } from '../receipt/log-pages';
 import {
   createNativeTronClient,
   readTronExpiryEvidence,
+  readTronPrices,
 } from '../operations/tron-authority';
 import { broadcastPreparedRpcTransaction } from './write/prepared/prepared-broadcast';
 import { ethers, type Provider, type Signer } from 'ethers';
@@ -285,7 +286,10 @@ export async function createRpcAdapter(
     setQuietLogs(quiet: boolean): void { quietLogs = quiet; },
     getCurrentBlockNumber: chainIo.readSafeBlockNumber,
     getFinalityDepth: () => chainIo.resolveFinalityDepth(false),
-    ...config.mode === 'tron' ? { readSolidRevealSlot: createTronRevealSlotReader(config, () => stack.addresses.depository) } : {},
+    ...(config.mode === 'tron' ? {
+      getTronPrices: async () => readTronPrices(await createNativeTronClient(config)),
+      readSolidRevealSlot: createTronRevealSlotReader(config, () => stack.addresses.depository),
+    } : {}),
     close(): Promise<void> {
       closePromise ??= (async () => {
         await watcher.stopWatchingAndWait();

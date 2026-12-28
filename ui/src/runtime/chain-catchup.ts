@@ -14,7 +14,7 @@ export type ChainSyncView = {
   jurisdiction: string;
   through: number;
   target: number;
-  /** First observed block in this catch-up window so progress bars measure real remaining work. */
+  /** First positive block checked by this watcher. Zero at startup is not a scan of genesis. */
   startBlock?: number | undefined;
   /** Lowest committed J-root height across local replicas on this Jurisdiction. */
   finalizedRoot?: number | undefined;
@@ -79,6 +79,10 @@ const authenticatedThrough = (status: DrainStatus): number =>
     ...status.replicas.map(replica => Math.max(replica.localScannedThrough, replica.authenticatedThrough)),
   );
 
+/** Saved Entity finality does not establish how far this session has verified the chain. */
+export const checkingSavedProgress = (through: number, finalizedRoot?: number): boolean =>
+  through === 0 && (finalizedRoot ?? 0) > 0;
+
 /**
  * One poll of the shared J-watcher drain criterion; true once every captured
  * target drained. A stall uses the hubs' drain deadline: a hub that stalls
@@ -137,13 +141,10 @@ export const createChainCatchupProbe = (
       stalled = true;
     }
     const through = authenticatedThrough(lagging);
-    let startBlock = startBlocks.get(lagging.chainId);
-    if (startBlock === undefined) {
-      startBlock = Math.max(0, Math.min(through, lagging.targetBlock));
-      startBlocks.set(lagging.chainId, startBlock);
-    }
+    if (through === 0) startBlocks.delete(lagging.chainId);
+    else if (!startBlocks.has(lagging.chainId)) startBlocks.set(lagging.chainId, through);
     const replicaRoots = lagging.replicas
-      .map(replica => replica.authenticatedThrough)
+      .map(replica => replica.entityFinalizedThrough)
       .filter((height): height is number => Number.isFinite(height) && height >= 0);
     const finalizedRoot = replicaRoots.length > 0 ? Math.min(...replicaRoots) : undefined;
     show({
@@ -151,7 +152,7 @@ export const createChainCatchupProbe = (
       jurisdiction: nameOf(lagging.chainId),
       through,
       target: lagging.targetBlock,
-      startBlock,
+      startBlock: startBlocks.get(lagging.chainId),
       ...(finalizedRoot !== undefined ? { finalizedRoot } : {}),
     });
     return false;
@@ -196,6 +197,11 @@ export const chainSyncText = (view: ChainSyncView): string => {
   }
   if (view.state === 'halted') {
     return `The wallet stopped following ${view.jurisdiction} after an answer of its node that could not be verified: reload the wallet, and if this repeats, choose another RPC in Settings.`;
+  }
+  if (checkingSavedProgress(view.through, view.finalizedRoot)) {
+    return view.state === 'stalled'
+      ? `Chain sync is not progressing. Payments on ${view.jurisdiction} stay paused.`
+      : `Payments on ${view.jurisdiction} stay paused until sync completes.`;
   }
   const position = `${view.jurisdiction}: block ${view.through.toLocaleString('en-US')} of ${view.target.toLocaleString('en-US')}`;
   return view.state === 'stalled'

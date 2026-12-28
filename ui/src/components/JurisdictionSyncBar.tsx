@@ -1,5 +1,5 @@
 import '../styles/sync-bar.css';
-import type { ChainSyncView } from '../runtime/chain-catchup';
+import { checkingSavedProgress, type ChainSyncView } from '../runtime/chain-catchup';
 
 export type SyncBarState = 'synced' | 'syncing' | 'stalled' | 'silent' | 'halted' | 'history-conflict';
 
@@ -46,7 +46,7 @@ export function resolveJurisdictionSync(
     through,
     target,
     startBlock: isActivelyCatchingUp ? (matchingSync.startBlock ?? 0) : 0,
-    finalizedRoot,
+    finalizedRoot: finalizedRoot ?? (isActivelyCatchingUp ? matchingSync.finalizedRoot : undefined),
     state,
     detail,
   };
@@ -103,9 +103,28 @@ export function JurisdictionSyncBar({
   detail,
   testId,
 }: JurisdictionSyncBarProps) {
+  // Only the drain probe can finish sync. Even at target, the last frame may still be pending.
+  const checking = checkingSavedProgress(through, finalizedRoot);
+  if ((state === 'syncing' || state === 'stalled') && (checking || through >= target)) {
+    const phase = checking ? 'Checking saved progress' : 'Finishing sync';
+    return (
+      <div className="jsync" data-state={state} data-testid={testId ?? `sync-bar-${name}`}>
+        <div className="jsync-head">
+          <strong>{name}</strong>
+          <span className="jsync-status">{state === 'stalled' ? 'Stalled' : phase}</span>
+        </div>
+        <div className="jsync-meta num">
+          <span>{checking ? `Saved #${finalizedRoot?.toLocaleString('en-US')}` : `Scanned #${through.toLocaleString('en-US')}`}</span>
+          <span>Target #{target.toLocaleString('en-US')}</span>
+        </div>
+        {detail ? <p className="jsync-detail">{detail}</p> : null}
+      </div>
+    );
+  }
   const { pct, rootPct, toRoot, aheadOfRoot } = computeSyncMetrics(through, target, startBlock, finalizedRoot);
   const isErrorState = state === 'history-conflict' || state === 'silent' || state === 'halted';
-  const fillPct = isErrorState ? 0 : pct;
+  // Rounding must not report completion while blocks are still outstanding.
+  const fillPct = isErrorState ? 0 : toRoot > 0 ? Math.min(99, pct) : pct;
   const statusLabel = state === 'synced'
     ? 'Watching'
     : state === 'stalled'
@@ -116,7 +135,7 @@ export function JurisdictionSyncBar({
           ? 'Stopped'
           : state === 'history-conflict'
             ? 'Conflict'
-            : `${pct}%`;
+            : fillPct > 0 ? `${fillPct}%` : 'Syncing';
 
   return (
     <div className="jsync" data-state={state} data-testid={testId ?? `sync-bar-${name}`}>
@@ -132,7 +151,7 @@ export function JurisdictionSyncBar({
         aria-valuemax={100}
         aria-valuenow={fillPct}
       >
-        <i className="jsync-fill" style={{ width: `${fillPct}%` }} />
+        {fillPct > 0 ? <i className="jsync-fill" style={{ width: `${fillPct}%` }} /> : null}
         {!isErrorState && rootPct !== null && rootPct > 0 && rootPct < 100 ? (
           <b className="jsync-root-mark" style={{ left: `${rootPct}%` }} title={`Confirmed #${finalizedRoot?.toLocaleString('en-US')}`} />
         ) : null}

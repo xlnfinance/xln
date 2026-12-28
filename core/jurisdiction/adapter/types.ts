@@ -1,4 +1,4 @@
-import type { TronExpiryEvidence } from './operations/tron-authority';
+import type { TronExpiryEvidence, TronPrices } from './operations/tron-authority';
 /**
  * JAdapter Types
  * @license AGPL-3.0
@@ -131,6 +131,8 @@ export interface JAdapter {
   processBlock(): Promise<JEvent[]>;
 
   // Reads
+  /** Native resource prices in SUN, available on TRON even with a watch-only adapter. */
+  getTronPrices?(): Promise<TronPrices>;
   getReserves(entityId: string, tokenId: number): Promise<bigint>;
   getCollateral(entity1: string, entity2: string, tokenId: number): Promise<bigint>;
   getAccountInfo(entityId: string, counterpartyId: string): Promise<{

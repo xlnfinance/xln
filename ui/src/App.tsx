@@ -31,6 +31,7 @@ const Swap = lazy(() => import('./screens/Swap').then(m => ({ default: m.Swap })
 const Receive = lazy(() => import('./screens/Receive').then(m => ({ default: m.Receive })));
 const Move = lazy(() => import('./screens/Move').then(m => ({ default: m.Move })));
 const ActivityScreen = lazy(() => import('./screens/Activity').then(m => ({ default: m.ActivityScreen })));
+const Jurisdictions = lazy(() => import('./screens/Jurisdictions').then(m => ({ default: m.Jurisdictions })));
 const SettingsScreen = lazy(() => import('./screens/Settings').then(m => ({ default: m.SettingsScreen })));
 const Batch = lazy(() => import('./screens/Batch').then(m => ({ default: m.Batch })));
 const Manage = lazy(() => import('./screens/Manage').then(m => ({ default: m.Manage })));
@@ -45,14 +46,20 @@ const Ownership = lazy(() => import('./screens/Ownership').then(m => ({ default:
 const Sovereignty = lazy(() => import('./screens/Sovereignty').then(m => ({ default: m.Sovereignty })));
 const Desk = lazy(() => import('./screens/Desk').then(m => ({ default: m.Desk })));
 
-/** A payment link opens Pay with the invoice applied. While the wallet is locked the link waits in the address. */
-function useInvoiceDeepLink(connected: boolean): void {
+/** Shared links open a review screen. While the wallet is locked the link waits in the address. */
+function useWalletLinks(connected: boolean): void {
   const navigate = useNavigate();
-  const { hash } = useLocation();
+  const { hash, pathname } = useLocation();
   useEffect(() => {
+    if (!connected) return;
+    const route = /^#invite\//i.test(hash) ? '/manage' : hash.startsWith('#network=') ? '/jurisdictions' : null;
+    if (route) {
+      if (pathname !== route) navigate({ pathname: route, hash }, { replace: true });
+      return;
+    }
     const invoice = invoiceLink(hash, window.location.href);
-    if (connected && invoice) navigate('/pay', { replace: true, state: { invoice } });
-  }, [connected, hash, navigate]);
+    if (invoice) navigate('/pay', { replace: true, state: { invoice } });
+  }, [connected, hash, pathname, navigate]);
 }
 
 /**
@@ -177,7 +184,7 @@ function WalletApp() {
   useInactivityLock(connected);
   useHomeOnWalletChange(connected);
   useEntranceLinks();
-  useInvoiceDeepLink(unlocked);
+  useWalletLinks(unlocked);
   useNativeDeepLink(unlocked);
 
   // Tray actions are navigation only. A locked wallet must finish its normal login first.
@@ -247,6 +254,7 @@ function WalletApp() {
           <Route path="/lend" element={<Lending />} />
           <Route path="/ownership" element={<Ownership />} />
           <Route path="/activity" element={<ActivityScreen />} />
+          <Route path="/jurisdictions" element={<Jurisdictions />} />
           <Route path="/settings" element={<SettingsScreen />} />
           <Route path="/terms" element={<Terms />} />
           <Route path="*" element={<HomeOrDesk />} />

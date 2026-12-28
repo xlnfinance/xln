@@ -1,6 +1,44 @@
 import { expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { JurisdictionSyncBar, computeSyncMetrics, resolveJurisdictionSync } from './JurisdictionSyncBar';
+import { chainSyncText } from '../runtime/chain-catchup';
+
+test('a restored wallet distinguishes the saved block from the new watcher on both surfaces', () => {
+  const view = { jurisdiction: 'Ethereum', state: 'syncing', through: 0, target: 19170, finalizedRoot: 19169 } as const;
+  const menu = resolveJurisdictionSync('Ethereum', 19169, 19169, [view]);
+  const notice = { ...view, detail: chainSyncText(view) };
+  for (const props of [menu, notice]) {
+    const html = renderToStaticMarkup(<JurisdictionSyncBar name="Ethereum" {...props} />);
+    expect(html).toContain('Checking saved progress');
+    expect(html).toContain('Saved #19,169');
+    expect(html).toContain('Target #19,170');
+    expect(html).not.toMatch(/Scanned|Confirmed|blocks left|block 0|%|aria-valuenow|Catch-up complete/);
+  }
+  expect(notice.detail).toContain('stay paused');
+  const stalled = { ...view, state: 'stalled' } as const;
+  const html = renderToStaticMarkup(<JurisdictionSyncBar name="Ethereum" {...stalled} detail={chainSyncText(stalled)} />);
+  expect(html).toContain('Stalled');
+  expect(html).toContain('Saved #19,169');
+  expect(html).toContain('not progressing');
+  expect(html).not.toMatch(/%|block 0|Scanned/);
+});
+
+test('only verified movement beyond the starting block can show a percentage', () => {
+  const bar = (through: number) => renderToStaticMarkup(
+    <JurisdictionSyncBar name="Ethereum" through={through} target={19180} startBlock={19170} finalizedRoot={19169} state="syncing" />,
+  );
+  expect(bar(19170)).toContain('Scanned #19,170');
+  expect(bar(19170)).not.toContain('0%');
+  expect(bar(19175)).toContain('50%');
+});
+
+test('reaching the target while the probe still waits cannot report completion', () => {
+  const html = renderToStaticMarkup(
+    <JurisdictionSyncBar name="Tron" through={19170} target={19170} finalizedRoot={19169} state="syncing" />,
+  );
+  expect(html).toContain('Finishing sync');
+  expect(html).not.toMatch(/100%|Catch-up complete|Watching/);
+});
 
 test('computeSyncMetrics reports remaining blocks, progress percentage, and blocks ahead of J-root', () => {
   expect(computeSyncMetrics(500, 1000, 0, 400)).toEqual({

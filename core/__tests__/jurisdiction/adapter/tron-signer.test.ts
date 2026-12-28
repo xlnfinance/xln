@@ -6,7 +6,9 @@ import { createXlnJsonRpcProvider, resolveJAdapterPrivateKey } from '../../../ju
 import { createTronSigner } from '../../../jurisdiction/adapter/operations/tron-signer';
 
 import { encodeSignedTronTransaction } from '../../../jurisdiction/adapter/operations/tron-broadcast';
-import { parseNativeTronHeader, assertTronRpcHeaderBinding, readTronExpiryEvidence } from '../../../jurisdiction/adapter/operations/tron-authority';
+import {
+  assertTronRpcHeaderBinding, parseNativeTronHeader, parseTronPrices, readTronExpiryEvidence,
+} from '../../../jurisdiction/adapter/operations/tron-authority';
 import { decodeSignedTronTransaction } from '../../../protocol/wire/tron-transaction';
 import { classifyJAdapterFailure } from '../../../protocol/errors/j-adapter-failure';
 import fixture from '../../../../rscore/fixtures/native-tron-receipts-v1.json';
@@ -59,6 +61,20 @@ const PRICED = {
     { key: 'getEnergyFee', value: 100 }, { key: 'getTransactionFee', value: 1_000 },
   ] },
 };
+
+test('TRON resource prices use positive whole SUN for Energy and allow free Bandwidth', () => {
+  const energy = { key: 'getEnergyFee', value: 100 };
+  const bandwidth = { key: 'getTransactionFee', value: 1_000 };
+  expect(parseTronPrices([bandwidth, energy])).toEqual({ energy: 100, bandwidth: 1_000 });
+  expect(parseTronPrices([energy])).toEqual({ energy: 100, bandwidth: 0 });
+  expect(parseTronPrices([energy, { ...bandwidth, value: 0 }]).bandwidth).toBe(0);
+  expect(() => parseTronPrices([bandwidth])).toThrow('TRON_ENERGY_FEE_INVALID');
+  expect(() => parseTronPrices([{ ...energy, value: 0 }])).toThrow('TRON_ENERGY_FEE_INVALID');
+  for (const value of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    expect(() => parseTronPrices([{ ...energy, value }, bandwidth])).toThrow('TRON_ENERGY_FEE_INVALID');
+    expect(() => parseTronPrices([energy, { ...bandwidth, value }])).toThrow('TRON_BANDWIDTH_FEE_INVALID');
+  }
+});
 
 describe('TRON signer boundary', () => {
   test('the signed fee limit is the gas limit at the energy price, so the network takes no more', async () => {

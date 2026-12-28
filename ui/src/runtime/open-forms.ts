@@ -36,7 +36,7 @@ export function useSending(now: boolean): void {
 }
 
 /** Pages that show the same thing for every Entity. Any other one belongs to the Entity that is left. */
-const SHARED_PAGES = new Set(['/activity', '/batch', '/assets', '/manage', '/sovereignty', '/ownership', '/settings']);
+const SHARED_PAGES = new Set(['/activity', '/batch', '/assets', '/manage', '/sovereignty', '/ownership', '/jurisdictions', '/settings']);
 
 /**
  * Look at another Entity of this wallet. Its own form comes back if it left one open, and the form on the screen waits

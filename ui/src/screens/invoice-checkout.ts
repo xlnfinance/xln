@@ -1,5 +1,9 @@
 import type { PaymentRouteQuote } from '@xln/core/node/api/payments/command';
-import type { ParsedXlnInvoice } from '$lib/utils/xlnInvoice';
+import { buildWalletPayHref, buildXlnInvoiceUri, parseXlnInvoice, type ParsedXlnInvoice } from '$lib/utils/xlnInvoice';
+import { getJurisdictionIdentityRef } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
+import { parseJurisdictionStackIdentity } from '@xln/core/jurisdiction/machine/jurisdiction-stack';
+import { isFullEntityIdQuery } from '../runtime/financial/manage-accounts';
+import type { WalletView } from '../runtime/views';
 import { routeKey, type RouteTiming } from '../runtime/financial/route-timings';
 
 export { routeKey };
@@ -10,6 +14,34 @@ export const DESKTOP_WALLET_PAYMENT_HINT =
   'Keep both wallets online and unlocked until the payment arrives. On Mac, you can hide the window while xln runs in the menu bar.';
 export const EXTENSION_PAYMENT_HINT =
   'Keep both wallets online and unlocked until the payment arrives. You can close this wallet, but keep Chrome running.';
+
+export type HubInvitation = Pick<ParsedXlnInvoice, 'targetEntityId' | 'jurisdictionId'>;
+
+/** Use the wallet's normal web address, including the installed app fallback. A separate fragment never opens Pay. */
+export function hubInviteHref(wallet: Pick<WalletView, 'frame' | 'entityId'>, servedAt?: string): string | null {
+  const active = wallet.frame?.activeEntity;
+  if (!active?.summary?.isHub || active.summary.entityId.toLowerCase() !== wallet.entityId) return null;
+  if (!isFullEntityIdQuery(wallet.entityId) || /^0x0{64}$/.test(wallet.entityId) || active.core.entityId.toLowerCase() !== wallet.entityId) return null;
+  const jurisdictionId = getJurisdictionIdentityRef(active.core.config.jurisdiction);
+  if (!parseJurisdictionStackIdentity(jurisdictionId) || jurisdictionId.length > 64) return null;
+  const base = servedAt ?? new URL(import.meta.env.BASE_URL, window.location.href).href;
+  return buildWalletPayHref({ targetEntityId: wallet.entityId, jurisdictionId }, base).replace('#pay/', '#invite/');
+}
+
+/** Only an exact Entity and a chain-qualified Depository. No amounts, credit terms, handles or extra fields. */
+export function readHubInvitation(hash: string): HubInvitation | null {
+  if (!/^#invite\//i.test(hash)) return null;
+  try {
+    const payload = decodeURIComponent(hash.slice('#invite/'.length));
+    const { targetEntityId, jurisdictionId } = parseXlnInvoice(payload);
+    const stack = parseJurisdictionStackIdentity(jurisdictionId);
+    if (!targetEntityId || /^0x0{64}$/.test(targetEntityId) || !stack || getJurisdictionIdentityRef(stack) !== jurisdictionId) return null;
+    const invitation = { targetEntityId, jurisdictionId };
+    return buildXlnInvoiceUri(invitation) === payload ? invitation : null;
+  } catch {
+    return null;
+  }
+}
 
 /** `/#pay/<invoice>` is the canonical wallet link. */
 export const invoiceLink = (hash: string, href: string): string | null => {
