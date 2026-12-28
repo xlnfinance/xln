@@ -1,6 +1,6 @@
 import type { JReplica } from '@xln/core/types/jurisdiction-runtime';
-import { readNetworkLink, shareNetworkLink } from '../runtime/network-input';
-import { useEffect, useRef, useState } from 'react';
+import { readNetworkLink, shareNetworkLink, walletShareBase } from '../runtime/network-input';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
 import { getJurisdictionIdentityRef } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
 import { getEmbeddedEnv } from '../runtime/adapter';
@@ -10,6 +10,7 @@ import { NetworkRpcControls } from './NetworkRpcControls';
 import { CopyId } from './CopyId';
 import { ErrorText } from './ErrorText';
 import { JurisdictionSyncBar, resolveJurisdictionSync } from './JurisdictionSyncBar';
+import '../styles/jurisdictions.css';
 
 const INITIAL: NetworkDraft = {
   name: '',
@@ -28,6 +29,22 @@ const LABELS: Record<keyof Omit<NetworkDraft, 'contracts'>, string> = {
   blockTimeMs: 'Block time (ms)',
   deploymentBlock: 'Block in which EntityRegistry was deployed',
 };
+const IDENTITY_FIELDS: ReadonlyArray<keyof typeof LABELS> = ['name', 'chainId', 'ticker', 'blockTimeMs'];
+
+const contractLabel = (field: string): string => field.charAt(0).toUpperCase() + field.slice(1);
+
+/** One subject of a network: its name, an optional line about it and its controls. */
+export function NetworkSection({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
+  return (
+    <div className="network-section" role="group" aria-label={title}>
+      <div className="network-section-head">
+        <h3 className="network-section-title">{title}</h3>
+        {note && <p className="note">{note}</p>}
+      </div>
+      <div className="network-section-body">{children}</div>
+    </div>
+  );
+}
 
 export function NetworkRpc({
   name,
@@ -76,9 +93,7 @@ export function AddNetwork({ initial, onClose }: { initial?: NetworkDraft; onClo
     setLink('');
     setProposal('');
     try {
-      const served = new URL(import.meta.env.BASE_URL, window.location.href);
-      const base = ['http:', 'https:'].includes(served.protocol) ? served.href : 'https://xln.finance/ui/';
-      const url = shareNetworkLink(draft, base, !catalog && includeRpc);
+      const url = shareNetworkLink(draft, walletShareBase(), !catalog && includeRpc);
       if (catalog) {
         const details = readNetworkLink(new URL(url).hash);
         if (!details) throw new Error('Check network details');
@@ -107,11 +122,17 @@ export function AddNetwork({ initial, onClose }: { initial?: NetworkDraft; onClo
       setNotice({ error: true, text: error instanceof Error ? error.message : String(error) });
     }
   };
+  // A pending RPC check belongs to this form and its original runtime only.
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => pending.current?.abort(), []);
   const submit = async (): Promise<void> => {
+    if (pending.current) return;
+    const request = new AbortController();
+    pending.current = request;
     setBusy(true);
     setNotice(null);
     try {
-      await connectNetwork(draft);
+      await connectNetwork(draft, request.signal);
       setNotice({
         error: false,
         text: `${draft.name.trim()} connected. Create or select an entity on this network to use it.`,
@@ -123,83 +144,111 @@ export function AddNetwork({ initial, onClose }: { initial?: NetworkDraft; onClo
     } catch (error) {
       setNotice({ error: true, text: error instanceof Error ? error.message : String(error) });
     } finally {
+      pending.current = null;
       setBusy(false);
     }
   };
+  const settingField = (key: keyof typeof LABELS) => (
+    <label className="field" key={key}>
+      {LABELS[key]}
+      <input
+        className="input"
+        data-testid={`network-${key}`}
+        required
+        value={draft[key]}
+        disabled={busy}
+        onChange={event => setDraft(value => ({ ...value, [key]: event.target.value }))}
+      />
+    </label>
+  );
 
   return (
     <>
-      <details open={initial ? true : undefined} data-testid="add-jurisdiction">
+      <details className="network-add" open={initial ? true : undefined} data-testid="add-jurisdiction">
         <summary>{initial ? 'Review network details' : 'Add a network'}</summary>
-        {initial && <p className="note">Check the RPC and contract addresses independently before connecting.
-          <button type="button" className="btn sm" onClick={onClose}>Dismiss</button></p>}
-        <p className="note">
-          Connect an EVM network with existing XLN contracts. Check the network and addresses first.
-        </p>
+        <div className="network-intro">
+          {initial && (
+            <div className="network-review">
+              <p>Check the RPC and contract addresses independently before connecting.</p>
+              <button type="button" className="btn sm" disabled={busy} onClick={onClose}>Dismiss</button>
+            </div>
+          )}
+          <p className="note">
+            Connect an EVM network with existing XLN contracts. Check the network and addresses first.
+          </p>
+        </div>
         <form
+          className="network-form"
           onChange={clearShare}
           onSubmit={event => {
             event.preventDefault();
             void submit();
           }}
         >
-          {(Object.keys(LABELS) as Array<keyof typeof LABELS>).map(key => (
-            <label className="field" key={key}>
-              {LABELS[key]}
-              <input
-                className="input"
-                data-testid={`network-${key}`}
-                required
-                value={draft[key]}
-                disabled={busy}
-                onChange={event => setDraft(value => ({ ...value, [key]: event.target.value }))}
-              />
-            </label>
-          ))}
-          {CONTRACT_FIELDS.map(key => (
-            <label className="field" key={key}>
-              {key}
-              <input
-                className="input mono"
-                data-testid={`network-contract-${key}`}
-                required
-                value={draft.contracts[key]}
-                disabled={busy}
-                onChange={event =>
-                  setDraft(value => ({ ...value, contracts: { ...value.contracts, [key]: event.target.value } }))
-                }
-              />
-            </label>
-          ))}
-          <button className="btn primary" data-testid="network-connect" disabled={busy}>
-            {busy ? 'Checking the network…' : 'Check and connect'}
-          </button>
+          <NetworkSection title="Network">
+            <div className="network-fields paired">{IDENTITY_FIELDS.map(settingField)}</div>
+          </NetworkSection>
+          <NetworkSection title="Connection" note="The wallet reads this network through the RPC address.">
+            <div className="network-fields">{settingField('rpc')}</div>
+          </NetworkSection>
+          <NetworkSection title="Contracts" note="Compare every address with a source you trust.">
+            <div className="network-fields">
+              {CONTRACT_FIELDS.map(key => (
+                <label className="field" key={key}>
+                  {contractLabel(key)}
+                  <input
+                    className="input mono"
+                    data-testid={`network-contract-${key}`}
+                    required
+                    value={draft.contracts[key]}
+                    disabled={busy}
+                    onChange={event =>
+                      setDraft(value => ({ ...value, contracts: { ...value.contracts, [key]: event.target.value } }))
+                    }
+                  />
+                </label>
+              ))}
+              {settingField('deploymentBlock')}
+            </div>
+          </NetworkSection>
+          <div className="network-submit">
+            <button className="btn primary" data-testid="network-connect" disabled={busy}>
+              {busy ? 'Checking the network…' : 'Check and connect'}
+            </button>
+          </div>
         </form>
         <div className="network-share">
-          <label><input type="checkbox" checked={includeRpc} disabled={busy} onChange={event => {
-            clearShare();
-            setIncludeRpc(event.target.checked);
-          }} /> Include this public HTTPS RPC in the personal link</label>
-          <p className="note">Never share a private endpoint or one that contains an access key.</p>
-          <div className="network-actions">
-            <button type="button" className="btn" disabled={busy} data-testid="network-copy-link"
-              onClick={() => void share(false)}>Copy invitation link</button>
-            <button type="button" className="btn" disabled={busy} data-testid="network-propose"
-              onClick={() => void share(true)}>Propose for catalog</button>
-          </div>
-          {link && <input aria-label="Invitation link" data-testid="network-share-url" className="input"
-            readOnly value={link} onFocus={event => event.target.select()} />}
-          {proposal && (
-            <div className="note">
-              The proposal contains the network settings and contract addresses above. RPC addresses are excluded.
-              Add a public RPC on GitHub and submit it for review. Approval is separate.{' '}
-              <a href={proposal} target="_blank" rel="noopener noreferrer">Open draft on GitHub</a>
+          <NetworkSection title="Share" note="Send these details to one person, or propose them for the catalog.">
+            <label className="network-check">
+              <input type="checkbox" checked={includeRpc} disabled={busy} onChange={event => {
+                clearShare();
+                setIncludeRpc(event.target.checked);
+              }} />
+              <span>Include this public HTTPS RPC in the personal link</span>
+            </label>
+            <p className="note">Never share a private endpoint or one that contains an access key.</p>
+            <div className="network-actions">
+              <button type="button" className="btn" disabled={busy} data-testid="network-copy-link"
+                onClick={() => void share(false)}>Copy invitation link</button>
+              <button type="button" className="btn" disabled={busy} data-testid="network-propose"
+                onClick={() => void share(true)}>Propose for catalog</button>
             </div>
-          )}
+            {link && <input aria-label="Invitation link" data-testid="network-share-url" className="input"
+              readOnly value={link} onFocus={event => event.target.select()} />}
+            {proposal && (
+              <div className="network-proposal">
+                <p className="note">
+                  The proposal contains the network settings and contract addresses above. RPC addresses are excluded.
+                  Add a public RPC on GitHub and submit it for review. Approval is separate.
+                </p>
+                <a href={proposal} target="_blank" rel="noopener noreferrer">Open draft on GitHub</a>
+              </div>
+            )}
+          </NetworkSection>
         </div>
       </details>
       {notice && (
-        <div className="note" data-testid="network-notice" role={notice.error ? 'alert' : 'status'}>
+        <div className="note network-notice" data-testid="network-notice" role={notice.error ? 'alert' : 'status'}>
           {notice.error ? <ErrorText message={notice.text} /> : notice.text}
         </div>
       )}
@@ -208,24 +257,41 @@ export function AddNetwork({ initial, onClose }: { initial?: NetworkDraft; onClo
 }
 
 export function NetworkDetails({ name, network }: { name: string; network: JReplica }) {
+  const deployed = network.entityRegistryDeploymentBlock;
+  const hasContracts = deployed !== undefined || CONTRACT_FIELDS.some(field => network.contracts?.[field]);
+  const published = network.rpcs?.[0];
+  const others = network.rpcs?.slice(1) ?? [];
   return (
     <>
-      {CONTRACT_FIELDS.map(field => {
-        const address = network.contracts?.[field];
-        return address && (
-          <div className="kv" key={field}>
-            <span className="k">{field[0]!.toUpperCase() + field.slice(1)}</span>
-            <span className="v"><CopyId value={address} label={field} head={6} tail={4} /></span>
+      {hasContracts && (
+        <NetworkSection title="Contracts">
+          <div className="network-facts">
+            {CONTRACT_FIELDS.map(field => {
+              const address = network.contracts?.[field];
+              return address && (
+                <div className="kv" key={field}>
+                  <span className="k">{contractLabel(field)}</span>
+                  <span className="v"><CopyId value={address} label={field} head={6} tail={4} /></span>
+                </div>
+              );
+            })}
+            {deployed !== undefined && (
+              <div className="kv">
+                <span className="k">EntityRegistry deployment</span>
+                <span className="v">#{deployed.toLocaleString()}</span>
+              </div>
+            )}
           </div>
-        );
-      })}
-      {network.entityRegistryDeploymentBlock !== undefined && (
-        <p className="note">EntityRegistry deployment #{network.entityRegistryDeploymentBlock.toLocaleString()}</p>
+        </NetworkSection>
       )}
-      {network.rpcs?.slice(1).map((rpc, index) => (
-        <p className="note mono" key={index}>RPC {index + 2} · {rpc}</p>
-      ))}
-      {network.rpcs?.[0] && <NetworkRpc name={name} published={network.rpcs[0]} />}
+      {(published || others.length > 0) && (
+        <NetworkSection title="Connection">
+          {others.map((rpc, index) => (
+            <p className="note mono" key={index}>RPC {index + 2} · {rpc}</p>
+          ))}
+          {published && <NetworkRpc name={name} published={published} />}
+        </NetworkSection>
+      )}
     </>
   );
 }

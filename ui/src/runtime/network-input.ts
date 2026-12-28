@@ -1,5 +1,7 @@
 import { getAddress } from 'ethers';
 import type { RuntimeInput } from '@xln/core/node/api/public/runtime-module';
+import { siteOrigin, XLN_MOBILE_ORIGIN } from '@xln/core/support/site-origin';
+import { getDesktopBridge } from './desktop';
 
 export const CONTRACT_FIELDS = ['depository', 'entityRegistry', 'account', 'clauseEvaluator'] as const;
 export type NetworkDraft = {
@@ -63,7 +65,28 @@ function sharedRpc(value: string): string {
   return rpc;
 }
 
-/** appUrl is the absolute React basename, e.g. new URL(import.meta.env.BASE_URL, location.href).href. */
+/** A browser shares its own mount point. A packaged wallet shares its site's hosted UI. */
+export function walletShareBase(
+  servedAt = new URL(import.meta.env.BASE_URL, window.location.href).href,
+  desktopSite = getDesktopBridge()?.stackOrigin,
+  site = siteOrigin(),
+): string {
+  const served = new URL(servedAt);
+  if (!desktopSite && served.origin !== XLN_MOBILE_ORIGIN && served.hostname !== 'tauri.localhost' &&
+      (served.protocol === 'http:' || served.protocol === 'https:')) {
+    return served.origin + served.pathname;
+  }
+  const upstream = desktopSite ?? site;
+  if (URL.canParse(upstream)) {
+    const base = new URL(upstream);
+    if (base.protocol === 'https:' && !/(^|\.)localhost$|^127\.|^\[::1\]$/.test(base.hostname)) {
+      return base.origin + '/ui/';
+    }
+  }
+  return 'https://xln.finance/ui/';
+}
+
+/** appUrl is the absolute React basename returned by walletShareBase. */
 export function shareNetworkLink(draft: NetworkDraft, appUrl: string, includeRpc = false): string {
   const url = new URL(appUrl);
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('Invalid wallet URL');

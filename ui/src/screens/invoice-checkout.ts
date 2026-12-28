@@ -3,6 +3,7 @@ import { buildWalletPayHref, buildXlnInvoiceUri, parseXlnInvoice, type ParsedXln
 import { getJurisdictionIdentityRef } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
 import { parseJurisdictionStackIdentity } from '@xln/core/jurisdiction/machine/jurisdiction-stack';
 import { isFullEntityIdQuery } from '../runtime/financial/manage-accounts';
+import { walletShareBase } from '../runtime/network-input';
 import type { WalletView } from '../runtime/views';
 import { routeKey, type RouteTiming } from '../runtime/financial/route-timings';
 
@@ -24,7 +25,7 @@ export function hubInviteHref(wallet: Pick<WalletView, 'frame' | 'entityId'>, se
   if (!isFullEntityIdQuery(wallet.entityId) || /^0x0{64}$/.test(wallet.entityId) || active.core.entityId.toLowerCase() !== wallet.entityId) return null;
   const jurisdictionId = getJurisdictionIdentityRef(active.core.config.jurisdiction);
   if (!parseJurisdictionStackIdentity(jurisdictionId) || jurisdictionId.length > 64) return null;
-  const base = servedAt ?? new URL(import.meta.env.BASE_URL, window.location.href).href;
+  const base = walletShareBase(servedAt);
   return buildWalletPayHref({ targetEntityId: wallet.entityId, jurisdictionId }, base).replace('#pay/', '#invite/');
 }
 

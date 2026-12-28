@@ -287,7 +287,7 @@ export async function createRpcAdapter(
     getCurrentBlockNumber: chainIo.readSafeBlockNumber,
     getFinalityDepth: () => chainIo.resolveFinalityDepth(false),
     ...(config.mode === 'tron' ? {
-      getTronPrices: async () => readTronPrices(await createNativeTronClient(config)),
+      getTronPrices: async () => readTronPrices(await createNativeTronClient(config), true),
       readSolidRevealSlot: createTronRevealSlotReader(config, () => stack.addresses.depository),
     } : {}),
     close(): Promise<void> {

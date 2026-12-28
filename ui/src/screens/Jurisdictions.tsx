@@ -6,14 +6,51 @@ import { getJurisdictionIdentityRef } from '@xln/core/jurisdiction/machine/juris
 import { useI18n } from '../i18n/useI18n';
 import { getEmbeddedEnv } from '../runtime/adapter';
 import { useServedEntities } from '../runtime/entities';
+import type { NetworkInfo } from '../runtime/network-catalog';
 import { readNetworkLink, type NetworkDraft } from '../runtime/network-input';
 import { useApp } from '../runtime/store';
 import { PageHead, MORE } from '../components/PageHead';
 import { ErrorText } from '../components/ErrorText';
-import { AddNetwork, NetworkDetails, useNetworkProgress } from '../components/Networks';
+import { AddNetwork, NetworkDetails, NetworkSection, useNetworkProgress } from '../components/Networks';
 import { JurisdictionSyncBar } from '../components/JurisdictionSyncBar';
 
 type LocalNetwork = { name: string; network: JReplica };
+
+/**
+ * A known mark is drawn only for a network of the site catalog. A network that a person
+ * added by hand or from a link gets its initial, so a borrowed name never borrows a logo.
+ */
+function markOf(listed: NetworkInfo | undefined): 'ethereum' | 'tron' | 'initial' {
+  if (!listed) return 'initial';
+  const name = listed.name.toLowerCase();
+  if (listed.currency === 'TRX' || name.startsWith('tron')) return 'tron';
+  return name.startsWith('ethereum') || name.startsWith('sepolia') ? 'ethereum' : 'initial';
+}
+
+function NetworkGlyph({ name, listed }: { name: string; listed: NetworkInfo | undefined }) {
+  const mark = markOf(listed);
+  return (
+    <span className="jurisdiction-glyph" data-mark={mark} aria-hidden="true">
+      {mark === 'ethereum' && (
+        <svg viewBox="0 0 24 24" fill="currentColor">
+          <path d="M12 3 6.4 12.15 12 9.65z" />
+          <path d="M12 3v6.65l5.6 2.5z" opacity=".7" />
+          <path d="M6.4 12.15 12 15.4V9.65z" opacity=".7" />
+          <path d="M12 15.4l5.6-3.25L12 9.65z" opacity=".45" />
+          <path d="M12 21v-4.5l-5.6-3.3z" />
+          <path d="M12 16.5V21l5.6-7.8z" opacity=".7" />
+        </svg>
+      )}
+      {mark === 'tron' && (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round">
+          <path d="M4.5 4.5 16 6.6l4 3.7-9.2 10.2z" />
+          <path d="m4.5 4.5 7.6 7.3L16 6.6M12.1 11.8l7.9-1.5M12.1 11.8l-1.3 8.7" />
+        </svg>
+      )}
+      {mark === 'initial' && name.charAt(0).toUpperCase()}
+    </span>
+  );
+}
 
 function useGasPrice(name: string, network: JReplica) {
   const env = getEmbeddedEnv();
@@ -52,7 +89,8 @@ function useGasPrice(name: string, network: JReplica) {
 }
 
 function JurisdictionRow({ name, network, onShare }: LocalNetwork & { onShare: (draft: NetworkDraft) => void }) {
-  const currency = useApp(state => state.networks.get(name)?.currency);
+  const entry = useApp(state => state.networks.get(name));
+  const currency = entry?.currency;
   const { adapter, price } = useGasPrice(name, network);
   const { saved, progress } = useNetworkProgress(name);
   const scan = adapter?.getWatcherScanProgress?.().scannedThroughHeight ?? 0;
@@ -70,23 +108,31 @@ function JurisdictionRow({ name, network, onShare }: LocalNetwork & { onShare: (
       account: network.contracts?.account ?? '', clauseEvaluator: network.contracts?.clauseEvaluator ?? '',
     },
   });
+  const isTron = adapter?.mode === 'tron' || network.watcherReceiptCommitment === 'tron-rpc-attested';
   const watching = adapter?.isWatching() ?? false;
   const active = getEmbeddedEnv()?.infrastructure?.trustedJurisdictionRpcUrls
     ?.get(getJurisdictionIdentityRef(network).toLowerCase()) ?? rpc;
   return (
     <section className="jurisdiction-row" data-testid="jurisdiction-row" aria-label={name}>
-      {progress.state === 'synced' ? (
-        <div className="jurisdiction-heading">
-          <strong>{name}</strong>
-          <span className="muted">{!watching ? 'Not watching' : scan > 0 ? 'Watching' : 'Checking'}</span>
+      <div className="jurisdiction-top">
+        <NetworkGlyph name={name} listed={entry?.chainId === network.chainId ? entry : undefined} />
+        <div className="jurisdiction-id">
+          {progress.state === 'synced' ? (
+            <div className="jurisdiction-heading">
+              <strong>{name}</strong>
+              <span className="jurisdiction-status" data-live={watching && scan > 0}>
+                {!watching ? 'Not watching' : scan > 0 ? 'Watching' : 'Checking'}
+              </span>
+            </div>
+          ) : <JurisdictionSyncBar name={name} {...progress} />}
+          <div className="jurisdiction-meta">
+            <span>Chain {network.chainId}{currency ? ' · ' + currency : ''}</span>
+            <span>RPC · {active || 'Unavailable'}</span>
+          </div>
         </div>
-      ) : <JurisdictionSyncBar name={name} {...progress} />}
-      <div className="jurisdiction-meta">
-        <span>Chain {network.chainId}{currency ? ' · ' + currency : ''}</span>
-        <span>RPC · {active || 'Unavailable'}</span>
       </div>
       <dl className="jurisdiction-values">
-        <div><dt>Saved block</dt><dd>#{saved.toLocaleString('en-US')}</dd></div>
+        <div><dt>Saved block · Entity</dt><dd>{progress.finalizedRoot === undefined ? '—' : '#' + progress.finalizedRoot.toLocaleString('en-US')}</dd></div>
         <div><dt>Scanned</dt><dd>{scan > 0 ? '#' + scan.toLocaleString('en-US') : '—'}</dd></div>
         <div>
           <dt>Last scan advance</dt>
@@ -96,17 +142,42 @@ function JurisdictionRow({ name, network, onShare }: LocalNetwork & { onShare: (
               </time>
             : '—'}</dd>
         </div>
-        <div><dt>{adapter?.mode === 'tron' ? 'TRON resources' : 'Gas price (EVM)'}</dt><dd>{price}</dd></div>
+        <div><dt>{isTron ? 'TRON resources' : 'Gas price (EVM)'}</dt><dd>{price}</dd></div>
       </dl>
-      <details>
+      <details className="jurisdiction-disclosure">
         <summary>Contracts and RPC</summary>
-        <p className="note">Confirmed by local entities {progress.finalizedRoot === undefined ? '—' : '#' + progress.finalizedRoot.toLocaleString('en-US')}
-          {network.blockTimeMs ? ' · ' + network.blockTimeMs / 1000 + ' s per block' : ''}
-          {network.watcherConfirmationDepth !== undefined ? ' · confirmation depth ' + network.watcherConfirmationDepth : ''}
-          {' · ' + (network.tokenRegistry?.length ?? 0) + ' tokens'}</p>
-        <NetworkDetails name={name} network={network} />
-        {adapter?.mode !== 'tron' && network.watcherReceiptCommitment !== 'tron-rpc-attested' &&
-          <button type="button" className="btn sm" onClick={share}>Invite or propose this network</button>}
+        <div className="jurisdiction-panel">
+          <NetworkSection title="Network">
+            <div className="network-facts">
+              <div className="kv">
+                <span className="k">Saved watcher block</span>
+                <span className="v">#{saved.toLocaleString('en-US')}</span>
+              </div>
+              {network.blockTimeMs ? (
+                <div className="kv">
+                  <span className="k">Block time</span>
+                  <span className="v">{network.blockTimeMs / 1000} s</span>
+                </div>
+              ) : null}
+              {network.watcherConfirmationDepth !== undefined && (
+                <div className="kv">
+                  <span className="k">Confirmation depth</span>
+                  <span className="v">{network.watcherConfirmationDepth}</span>
+                </div>
+              )}
+              <div className="kv">
+                <span className="k">Tokens</span>
+                <span className="v">{network.tokenRegistry?.length ?? 0}</span>
+              </div>
+            </div>
+          </NetworkSection>
+          <NetworkDetails name={name} network={network} />
+          {!isTron && (
+            <NetworkSection title="Share" note="Opens the network form with these details. The RPC address is left out.">
+              <button type="button" className="btn sm" onClick={share}>Invite or propose this network</button>
+            </NetworkSection>
+          )}
+        </div>
       </details>
     </section>
   );
@@ -114,11 +185,21 @@ function JurisdictionRow({ name, network, onShare }: LocalNetwork & { onShare: (
 
 function RemoteJurisdictions() {
   const entities = useServedEntities();
-  const names = [...new Set(entities.map(row => row.jurisdiction).filter(Boolean))];
+  const catalog = useApp(state => state.networks);
+  const names = [...new Set(entities.flatMap(row => row.jurisdiction ? [row.jurisdiction] : []))];
   return (
     <>
       <p className="note">This wallet runs on another machine. Open it there for live data and network changes.</p>
-      {names.map(name => <div className="kv" key={name}>{name}</div>)}
+      {names.length > 0 && (
+        <div className="jurisdiction-names">
+          {names.map(name => (
+            <div className="jurisdiction-name" key={name}>
+              <NetworkGlyph name={name} listed={catalog.get(name)} />
+              <strong>{name}</strong>
+            </div>
+          ))}
+        </div>
+      )}
     </>
   );
 }
@@ -149,28 +230,40 @@ function LocalJurisdictions() {
     if (draft) form.current?.querySelector('summary')?.focus();
   }, [draft]);
   if (!env) return null;
+  const count = env.state.jReplicas.size;
   const offered = [...catalog.values()].filter(row => !env.state.jReplicas.has(row.name));
   return (
     <>
-      {problem && <p role="alert"><ErrorText message={problem} /></p>}
+      {problem && <p className="jurisdiction-problem" role="alert"><ErrorText message={problem} /></p>}
       <div className="jurisdiction-form" ref={form}>
+        <p className="jurisdiction-count">
+          {count === 0 ? 'No networks yet' : count === 1 ? '1 network' : count + ' networks'}
+        </p>
         <AddNetwork key={draft ? JSON.stringify(draft) : 'new'} {...(draft ? { initial: draft } : {})}
           onClose={() => { setDraft(undefined); navigate('/jurisdictions', { replace: true }); }} />
       </div>
-      {[...env.state.jReplicas].map(([name, network]) => (
-        <JurisdictionRow key={name} name={name} network={network} onShare={setDraft} />
-      ))}
-      {offered.length > 0 && (
-        <details>
-          <summary>Other networks in the catalog ({offered.length})</summary>
-          {offered.map(row => (
-            <div key={row.name} className="kv">
-              <span>{row.name} · {row.chainId}</span>
-              <span className="v">{row.open ? 'Available from the network menu' : 'Announced'}</span>
+      <div className="jurisdiction-list">
+        {[...env.state.jReplicas].map(([name, network]) => (
+          <JurisdictionRow key={name} name={name} network={network} onShare={setDraft} />
+        ))}
+        {offered.length > 0 && (
+          <details className="jurisdiction-disclosure jurisdiction-catalog">
+            <summary>Other networks in the catalog ({offered.length})</summary>
+            <div className="jurisdiction-names">
+              {offered.map(row => (
+                <div key={row.name} className="jurisdiction-name">
+                  <NetworkGlyph name={row.name} listed={row} />
+                  <div>
+                    <strong>{row.name}</strong>
+                    <span>Chain {row.chainId} · {row.currency}</span>
+                  </div>
+                  <span className="jurisdiction-offer">{row.open ? 'Available from the network menu' : 'Announced'}</span>
+                </div>
+              ))}
             </div>
-          ))}
-        </details>
-      )}
+          </details>
+        )}
+      </div>
     </>
   );
 }

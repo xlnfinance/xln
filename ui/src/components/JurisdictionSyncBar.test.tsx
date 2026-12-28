@@ -44,19 +44,19 @@ test('computeSyncMetrics reports remaining blocks, progress percentage, and bloc
   expect(computeSyncMetrics(500, 1000, 0, 400)).toEqual({
     pct: 50,
     rootPct: 40,
-    toRoot: 500,
+    remainingBlocks: 500,
     aheadOfRoot: 100,
   });
   expect(computeSyncMetrics(1200, 1200, 1000, 1150)).toEqual({
     pct: 100,
     rootPct: 75,
-    toRoot: 0,
+    remainingBlocks: 0,
     aheadOfRoot: 50,
   });
   expect(computeSyncMetrics(0, 0, 0, 0)).toEqual({
     pct: 100,
     rootPct: null,
-    toRoot: 0,
+    remainingBlocks: 0,
     aheadOfRoot: 0,
   });
 });
@@ -103,4 +103,21 @@ test('JurisdictionSyncBar reports honest watcher cursor and never renders 100% o
     expect(html).toContain('aria-valuenow="0"');
     expect(html).not.toContain('At head');
   }
+});
+
+test('the final outstanding block never rounds up to a complete scan', () => {
+  const html = renderToStaticMarkup(
+    <JurisdictionSyncBar name="Chain" through={999999} target={1000000} startBlock={1} state="syncing" />,
+  );
+  expect(html).not.toContain('100%');
+  expect(html).toContain('99%');
+});
+
+test('the saved Entity height does not change the number of outstanding blocks', () => {
+  const html = renderToStaticMarkup(
+    <JurisdictionSyncBar name="Ethereum" through={1999} target={2000} startBlock={1000} finalizedRoot={1000} state="syncing" />,
+  );
+  expect(html).toContain('aria-valuenow="99"');
+  expect(html).toContain('99%');
+  expect(computeSyncMetrics(1999, 2000, 1000, 1000).remainingBlocks).toBe(1);
 });

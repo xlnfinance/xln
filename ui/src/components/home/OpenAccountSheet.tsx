@@ -90,17 +90,36 @@ export function accountCandidates(wallet: WalletView, hubs: ReadonlyMap<string, 
     });
 }
 
-/** The directory can confirm a listed hub. The adapter must still confirm its role before opening. */
-export function hubInvitationIssue(invitation: HubInvitation, wallet: WalletView, hub: HubDirectoryEntry | null | undefined) {
+export function hubInvitationIssue(invitation: HubInvitation, wallet: WalletView) {
   const { targetEntityId, jurisdictionId } = invitation;
   if (targetEntityId === wallet.entityId) return 'This is your own invitation. Open it in a different wallet.';
   const core = wallet.frame?.activeEntity?.core;
   if (core?.entityId.toLowerCase() !== wallet.entityId || getJurisdictionIdentityRef(core.config.jurisdiction) !== jurisdictionId)
     return 'This invitation is for another network. Switch to that network and open the link again.';
-  if (hub === null) return null;
-  if (!hub || hub.entityId.toLowerCase() !== targetEntityId || getJurisdictionIdentityRef(hub) !== jurisdictionId)
-    return 'This hub could not be confirmed in the network directory. Ask the hub for a new link.';
   return null;
+}
+
+/** Only the adapter can confirm the invited hub. The directory adds availability and defaults. */
+export function reviewInvitedHub(
+  invitation: HubInvitation,
+  directory: readonly HubDirectoryEntry[] | null | undefined,
+  summaries: readonly RuntimeAdapterEntitySummary[] | null,
+) {
+  const { targetEntityId, jurisdictionId } = invitation;
+  const listed = directory?.find(row => row.entityId.toLowerCase() === targetEntityId);
+  const peer = summaries?.find(row => row.entityId.toLowerCase() === targetEntityId);
+  const warning = directory === undefined ? 'The directory is unavailable. Check with the hub that it is online.'
+    : directory && !listed ? 'This hub is outside the public directory. Check its Entity ID with the hub.' : '';
+  let problem = '';
+  if (listed && getJurisdictionIdentityRef(listed) !== jurisdictionId)
+    problem = 'The directory does not confirm this network for the invited hub.';
+  else if (summaries && !peer) problem = 'The wallet could not find this hub profile.';
+  else if (peer && getJurisdictionIdentityRef(peer.jurisdiction) !== jurisdictionId)
+    problem = 'The profile is on another network or its network is unknown.';
+  else if (peer && (peer.isHub !== true || knownHubRole(targetEntityId, summaries ?? []) !== true))
+    problem = 'The profile does not confirm the hub role.';
+  const ready = !problem && !!peer && directory !== null && listed?.online !== false;
+  return { warning, problem, ready, defaults: ready && !!listed };
 }
 
 export function OpenAccountSheet({ wallet, invitation, onClose }: {
@@ -121,6 +140,7 @@ export function OpenAccountSheet({ wallet, invitation, onClose }: {
   const [manualTarget, setTargetId] = useState('');
   const targetId = invitation?.targetEntityId ?? manualTarget;
   const [directory, setDirectory] = useState<HubDirectoryEntry[] | null | undefined>(null);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     setDirectory(null);
@@ -134,7 +154,7 @@ export function OpenAccountSheet({ wallet, invitation, onClose }: {
       },
     );
     return () => controller.abort();
-  }, []);
+  }, [attempt]);
   const peerRead = useAdapterRead<RuntimeAdapterEntitySummary[]>(
     /^0x[0-9a-f]{64}$/.test(targetId) ? 'entities' : null,
     { entityId: targetId },
@@ -144,7 +164,7 @@ export function OpenAccountSheet({ wallet, invitation, onClose }: {
   const [typedCredit, setTypedCredit] = useState<string | null>(null);
   const [extendAllAssets, setExtendAllAssets] = useState(true);
   const [policy] = useState(readSavedCollateralPolicy);
-  const [autoCollateral, setAutoCollateral] = useState(policy.mode === 'autopilot');
+  const [chosenCollateral, setAutoCollateral] = useState<boolean | null>(null);
   const [edited, setEdited] = useState<Partial<ReturnType<typeof collateralPolicyInputs>>>({});
   const { busy, submit } = useSubmission<'open'>();
   const meta = getTokenMeta(selectedTokenId);
@@ -156,11 +176,13 @@ export function OpenAccountSheet({ wallet, invitation, onClose }: {
       .filter(entry => sameJurisdictionIdentity(jurisdiction, entry))
       .map(entry => [entry.entityId.toLowerCase(), entry]),
   );
-  const isOperatorHub = hubs.has(targetId);
+  const review = invitation && reviewInvitedHub(invitation, directory, peerRead.data);
+  const isOperatorHub = review ? review.defaults : hubs.has(targetId);
+  const autoCollateral = chosenCollateral ?? ((!review || isOperatorHub) && policy.mode === 'autopilot');
   // Dollars on this device, token units in the signed Account: derived on render, since the catalog loads late.
   const limits = { ...collateralPolicyInputs(policy, selectedTokenId, meta.decimals), ...edited };
   const hubCredit = isOperatorHub && verifiedHub && hasDollarRate(selectedTokenId) ? getHubOpeningCredit(selectedTokenId) : 0n;
-  const creditText = typedCredit ?? (target ? amountInputText(hubCredit, meta.decimals) : '');
+  const creditText = typedCredit ?? (target && (!review || isOperatorHub) ? amountInputText(hubCredit, meta.decimals) : '');
   const { eligible, useDefaults } = openingAssetScope(signableAmount(creditText, meta), hubCredit, extendAllAssets);
   const softLimit = signableAmount(limits.soft, meta);
   const hardLimit = signableAmount(limits.hard, meta);
@@ -177,9 +199,9 @@ export function OpenAccountSheet({ wallet, invitation, onClose }: {
   const expectsHub = hubs.has(targetId) || wallet.hubs.has(targetId);
   const offline = hubs.get(targetId)?.online === false;
   const compatibleTarget = sameJurisdictionIdentity(jurisdiction, target?.jurisdiction);
-  const invitationIssue = invitation && hubInvitationIssue(invitation, wallet, directory === null ? null : hubs.get(targetId));
+  const invitationIssue = invitation && hubInvitationIssue(invitation, wallet);
   const canOpen =
-    (!invitation || (!invitationIssue && verifiedHub && isOperatorHub)) &&
+    (!invitation || (!invitationIssue && review?.ready && verifiedHub)) &&
     compatibleTarget &&
     !offline &&
     (!expectsHub || verifiedHub) &&
@@ -218,6 +240,7 @@ export function OpenAccountSheet({ wallet, invitation, onClose }: {
         throw new Error('The wallet changed meanwhile. Open this form again.');
       const peer = summaries.find(row => row.entityId.toLowerCase() === targetId);
       if (
+        (invitation && getJurisdictionIdentityRef(peer?.jurisdiction) !== invitation.jurisdictionId) ||
         peer?.isHub !== verifiedHub ||
         !sameJurisdictionIdentity(jurisdiction, peer.jurisdiction) ||
         knownHubRole(targetId, summaries) !== verifiedHub
@@ -292,6 +315,18 @@ export function OpenAccountSheet({ wallet, invitation, onClose }: {
     setTypedCredit(null);
   };
 
+  const retryInvitation = (): void => {
+    // A successful retry must not silently grant credit or collateral permissions.
+    if (review?.ready && !review.defaults) {
+      setTypedCredit(creditText);
+      setAutoCollateral(autoCollateral);
+      setExtendAllAssets(false);
+    }
+    setDirectory(null);
+    setAttempt(n => n + 1);
+    peerRead.refresh();
+  };
+
   if (invitationIssue) {
     return <Sheet title="Account invitation" onClose={onClose}><p role="alert">{invitationIssue}</p></Sheet>;
   }
@@ -304,6 +339,12 @@ export function OpenAccountSheet({ wallet, invitation, onClose }: {
           <p className="note">{counterpartyTerms(targetId)}</p>
           <p className="note">Review this hub and your credit limit. Press Open account to send a request from {wallet.name}.</p>
           {directory === null && <Loading label="Checking hub availability…" />}
+          {review?.warning && <p className="note" role="alert">{review.warning}</p>}
+          {review?.problem && <p className="note" role="alert">{review.problem}</p>}
+          {(review?.warning || review?.problem || peerRead.error || offline) && (
+            <button type="button" className="btn sm" disabled={directory === null || busy !== null}
+              onClick={retryInvitation}>Check again</button>
+          )}
         </div>
       ) : (
         <>
@@ -355,7 +396,7 @@ export function OpenAccountSheet({ wallet, invitation, onClose }: {
         <p className="note" role="alert">
           This hub is offline.
         </p>
-      ) : target && expectsHub && !verifiedHub ? (
+      ) : invitation ? null : target && expectsHub && !verifiedHub ? (
         <p className="note" role="alert">
           This site lists it as a hub, but its own signed profile does not say so.
         </p>
@@ -380,7 +421,7 @@ export function OpenAccountSheet({ wallet, invitation, onClose }: {
         <p className="note">They may owe you up to this amount, so they can pay you without locking money first.</p>
         {verifiedHub && meta.verified === true && signableAmount(creditText, meta) === null ? (
           <p className="note" role="status" data-testid="open-account-no-credit">
-            {isOperatorHub ? '' : 'This hub is not on the list of this network, so no limit is filled in for you. '}
+            {invitation || isOperatorHub ? '' : 'This hub is not on the list of this network, so no limit is filled in for you. '}
             Without a limit nobody can pay you through this hub until it adds collateral or you set one.
           </p>
         ) : null}

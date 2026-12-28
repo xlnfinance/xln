@@ -70,7 +70,7 @@ export function computeSyncMetrics(
   target: number,
   startBlock = 0,
   finalizedRoot?: number,
-): Readonly<{ pct: number; rootPct: number | null; toRoot: number; aheadOfRoot: number }> {
+): Readonly<{ pct: number; rootPct: number | null; remainingBlocks: number; aheadOfRoot: number }> {
   const safeTarget = Math.max(0, target);
   const safeThrough = Math.max(0, through);
   const safeStart = Math.max(0, Math.min(startBlock, safeTarget));
@@ -88,7 +88,7 @@ export function computeSyncMetrics(
   return {
     pct,
     rootPct,
-    toRoot: Math.max(0, safeTarget - safeThrough),
+    remainingBlocks: Math.max(0, safeTarget - safeThrough),
     aheadOfRoot: finalizedRoot !== undefined ? Math.max(0, safeThrough - finalizedRoot) : 0,
   };
 }
@@ -121,10 +121,10 @@ export function JurisdictionSyncBar({
       </div>
     );
   }
-  const { pct, rootPct, toRoot, aheadOfRoot } = computeSyncMetrics(through, target, startBlock, finalizedRoot);
+  const { pct, rootPct, remainingBlocks, aheadOfRoot } = computeSyncMetrics(through, target, startBlock, finalizedRoot);
   const isErrorState = state === 'history-conflict' || state === 'silent' || state === 'halted';
   // Rounding must not report completion while blocks are still outstanding.
-  const fillPct = isErrorState ? 0 : toRoot > 0 ? Math.min(99, pct) : pct;
+  const fillPct = isErrorState ? 0 : remainingBlocks > 0 ? Math.min(99, pct) : pct;
   const statusLabel = state === 'synced'
     ? 'Watching'
     : state === 'stalled'
@@ -168,7 +168,7 @@ export function JurisdictionSyncBar({
             ? 'No active catch-up'
             : isErrorState
               ? statusLabel
-              : toRoot > 0 ? `${toRoot.toLocaleString('en-US')} blocks left` : 'Catch-up complete'}
+              : remainingBlocks > 0 ? `${remainingBlocks.toLocaleString('en-US')} blocks left` : 'Catch-up complete'}
           {!isErrorState && state !== 'synced' && aheadOfRoot > 0 ? ` · ${aheadOfRoot.toLocaleString('en-US')} ahead of confirmed` : ''}
         </span>
       </div>

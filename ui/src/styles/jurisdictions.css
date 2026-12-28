@@ -1,0 +1,560 @@
+/*
+ * The Jurisdictions page, and the network form and details it shares with Settings.
+ * .network-* is the shared part and stacks in any width.
+ * Everything under .screen.jurisdictions belongs to the page alone.
+ */
+
+/* ---------- shared: sections of a network ---------- */
+
+.network-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding-block: 20px;
+}
+.network-section + .network-section,
+.network-share {
+  border-top: 1px solid var(--line);
+}
+.network-section .network-section-title {
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.network-section-head > .note {
+  margin: 4px 0 0;
+}
+.network-section-body,
+.network-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
+.network-section-body > .note {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.network-section-body > .btn {
+  justify-self: start;
+}
+.network-submit {
+  padding-bottom: 24px;
+}
+.network-intro {
+  display: grid;
+  gap: 12px;
+  padding-block: 12px 4px;
+}
+.network-intro > .note {
+  margin: 0;
+}
+.network-review {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.network-review > p {
+  flex: 1 1 240px;
+  margin: 0;
+}
+.network-check {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 20px;
+  cursor: pointer;
+}
+.network-check > input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--ink);
+}
+.network-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.network-proposal > .note {
+  margin: 0;
+}
+.network-proposal > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.network-notice {
+  overflow-wrap: anywhere;
+}
+
+/* ---------- page ---------- */
+
+.screen.jurisdictions {
+  max-width: 960px;
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+.screen.jurisdictions .btn {
+  min-height: 44px;
+}
+.screen.jurisdictions summary {
+  list-style: none;
+  cursor: pointer;
+}
+.screen.jurisdictions summary::-webkit-details-marker {
+  display: none;
+}
+.jurisdiction-problem {
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+/* The count and the closed form share one line. The open form takes the full width under it. */
+.jurisdiction-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.jurisdiction-count {
+  grid-area: 1 / 1;
+  align-self: start;
+  justify-self: start;
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 44px;
+}
+.jurisdiction-form > .network-add {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.screen.jurisdictions .network-add > summary {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  min-height: 44px;
+  margin: 0 0 0 auto;
+  padding: 0 16px 0 12px;
+  border-radius: 8px;
+  background: var(--ink);
+  color: var(--bg);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  transition: opacity var(--dur-fast) var(--ease);
+}
+.screen.jurisdictions .network-add > summary:focus-visible {
+  border-radius: 8px;
+}
+.screen.jurisdictions .network-add[open] > summary {
+  background: var(--surface-3);
+  color: var(--ink);
+}
+.screen.jurisdictions .network-add > summary::before {
+  all: unset;
+  content: '';
+  flex: none;
+  width: 14px;
+  height: 14px;
+  background: currentColor;
+  clip-path: polygon(
+    44% 0, 56% 0, 56% 44%, 100% 44%, 100% 56%, 56% 56%,
+    56% 100%, 44% 100%, 44% 56%, 0 56%, 0 44%, 44% 44%
+  );
+  transition: transform var(--dur-fast) var(--ease);
+}
+.screen.jurisdictions .network-add[open] > summary::before {
+  transform: rotate(45deg);
+}
+.jurisdiction-form > .network-notice {
+  margin-top: 16px;
+  padding: 12px 16px;
+  border-radius: 8px;
+  background: var(--surface-3);
+  color: var(--ink);
+}
+
+/* ---------- page: list ---------- */
+
+.jurisdiction-row {
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+}
+.jurisdiction-top {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+/* Flat marks of the networks themselves. These two colors never mean a state. */
+.jurisdiction-glyph {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--ink);
+  color: var(--bg);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1;
+}
+.jurisdiction-glyph[data-mark='ethereum'] {
+  background: #627eea;
+  color: #fff;
+}
+.jurisdiction-glyph[data-mark='tron'] {
+  background: #c4342d;
+  color: #fff;
+}
+.jurisdiction-glyph > svg {
+  width: 28px;
+  height: 28px;
+}
+
+.jurisdiction-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.jurisdiction-heading > strong {
+  min-width: 0;
+  color: var(--display);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 20px;
+}
+
+/* A filled dot is a live watcher, a ring is not. The word beside it says the same. */
+.jurisdiction-status {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+.jurisdiction-status::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border: 2px solid var(--ink-2);
+  border-radius: 999px;
+}
+.jurisdiction-status[data-live='true'] {
+  color: var(--ink);
+  font-weight: 500;
+}
+.jurisdiction-status[data-live='true']::before {
+  border-color: var(--ink);
+  background: var(--ink);
+}
+.jurisdiction-meta {
+  display: grid;
+  gap: 2px;
+  margin-top: 2px;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+/* Phone: a label at the left, its figure at the right edge. */
+.jurisdiction-values {
+  display: grid;
+  gap: 8px;
+  margin: 20px 0 12px;
+}
+.jurisdiction-values > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 0;
+}
+.jurisdiction-values dt {
+  flex: none;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 20px;
+}
+.jurisdiction-values dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 20px;
+  text-align: right;
+}
+
+/* ---------- page: disclosure ---------- */
+
+.screen.jurisdictions .jurisdiction-disclosure > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  margin: 0;
+  padding: 0 4px 0 0;
+  color: var(--ink-2);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+}
+.screen.jurisdictions .jurisdiction-disclosure[open] > summary {
+  color: var(--ink);
+  font-weight: 600;
+}
+.screen.jurisdictions .jurisdiction-disclosure > summary::before {
+  all: unset;
+  content: '';
+  box-sizing: border-box;
+  order: 1;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-2px) rotate(45deg);
+  transition: transform var(--dur-fast) var(--ease);
+}
+.screen.jurisdictions .jurisdiction-disclosure[open] > summary::before {
+  transform: translateY(2px) rotate(225deg);
+}
+.jurisdiction-panel {
+  padding-bottom: 12px;
+  border-top: 1px solid var(--line);
+}
+.jurisdiction-catalog {
+  border-block: 1px solid var(--line);
+}
+.jurisdiction-list > .jurisdiction-row:last-child {
+  border-bottom: 1px solid var(--line);
+}
+
+.jurisdiction-name {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-block: 12px;
+  border-top: 1px solid var(--line);
+}
+.jurisdiction-name > div {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.jurisdiction-name strong {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.jurisdiction-name span:not(.jurisdiction-glyph) {
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 20px;
+}
+.jurisdiction-name > .jurisdiction-offer {
+  max-width: 50%;
+  text-align: right;
+}
+
+/* ---------- page: details and form ---------- */
+
+.screen.jurisdictions .network-facts > .kv {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 0;
+  margin: 0;
+  padding: 12px 0;
+  border: 0;
+  font-size: 14px;
+  line-height: 20px;
+}
+.screen.jurisdictions .network-facts > .kv + .kv {
+  border-top: 1px solid var(--line);
+}
+.screen.jurisdictions .network-facts > .kv:first-child {
+  padding-top: 0;
+}
+.screen.jurisdictions .network-facts > .kv:last-child {
+  padding-bottom: 0;
+}
+.screen.jurisdictions .network-facts .k {
+  color: var(--ink-2);
+}
+.screen.jurisdictions .network-facts .v {
+  color: var(--ink);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.screen.jurisdictions .network-facts .v .hash {
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.screen.jurisdictions .network-fields {
+  gap: 16px;
+}
+.screen.jurisdictions .field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 20px;
+}
+.screen.jurisdictions .input {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--surface-3);
+  box-shadow: none;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 20px;
+}
+/* A whole 42-character address stays readable on a phone. */
+.screen.jurisdictions .input.mono {
+  font-size: 13px;
+}
+.screen.jurisdictions .input:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+.screen.jurisdictions .network-section-body > form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.screen.jurisdictions .network-section-body > form > .note {
+  margin: 0;
+}
+.screen.jurisdictions .network-section-body > form .note > .mono {
+  color: var(--ink);
+}
+
+@media (max-width: 679px) {
+  .screen.jurisdictions .network-submit > .btn,
+  .screen.jurisdictions .network-actions > .btn,
+  .screen.jurisdictions .network-section-body > .btn,
+  .screen.jurisdictions .network-section-body > form > .btn {
+    justify-content: center;
+    width: 100%;
+  }
+}
+
+/* Tablet and wider: figures become columns that line up from one network to the next. */
+@media (min-width: 680px) {
+  .jurisdiction-values,
+  .jurisdiction-row > .jurisdiction-disclosure {
+    margin-left: 52px;
+  }
+  .jurisdiction-values {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.7fr) minmax(0, 1.4fr);
+    gap: 16px;
+  }
+  .jurisdiction-values > div {
+    display: block;
+  }
+  .jurisdiction-values dt {
+    font-size: 12px;
+    line-height: 16px;
+  }
+  .jurisdiction-values dd {
+    margin-top: 4px;
+    text-align: left;
+  }
+  .jurisdiction-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 16px;
+  }
+  .screen.jurisdictions .network-fields.paired {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .screen.jurisdictions .input:not(.mono) {
+    font-size: 14px;
+  }
+  .screen.jurisdictions .network-section-body > form {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .screen.jurisdictions .network-section-body > form > .note {
+    grid-column: 1 / -1;
+  }
+  .screen.jurisdictions .network-section-body > form > .btn {
+    align-self: end;
+  }
+}
+
+/* Wide: the subject stands beside its controls, as in Settings. */
+@media (min-width: 1000px) {
+  .screen.jurisdictions :is(.network-section, .network-submit) {
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr);
+    gap: 32px;
+  }
+  .screen.jurisdictions .network-section {
+    padding-block: 24px;
+  }
+  .screen.jurisdictions .network-submit > .btn {
+    grid-column: 2;
+    justify-self: start;
+  }
+}
+
+@media (hover: hover) {
+  .screen.jurisdictions .network-add > summary:hover {
+    opacity: 0.85;
+  }
+  .screen.jurisdictions .jurisdiction-disclosure > summary:hover {
+    color: var(--ink);
+  }
+}

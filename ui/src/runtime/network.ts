@@ -1,6 +1,6 @@
 import { sendRuntimeInput } from './commands';
 import { JsonRpcProvider } from 'ethers';
-import { getEmbeddedEnv } from './adapter';
+import { getEmbeddedEnv, requireAdapter } from './adapter';
 import { getXLN } from './xln-loader';
 import { resumeWalletChainCatchup } from './hosted';
 import { waitFor } from './tx';
@@ -8,9 +8,15 @@ import { CONTRACT_FIELDS, networkInput, type NetworkDraft } from './network-inpu
 export { CONTRACT_FIELDS, type NetworkDraft } from './network-input';
 
 /** Connect existing contracts only; this form never deploys or silently replaces a network. */
-export async function connectNetwork(draft: NetworkDraft): Promise<void> {
+export async function connectNetwork(draft: NetworkDraft, signal: AbortSignal): Promise<void> {
   const env = getEmbeddedEnv();
   if (!env) throw new Error('Network configuration requires a wallet running on this device');
+  const expectedAdapter = requireAdapter();
+  const assertSession = () => {
+    signal.throwIfAborted();
+    if (getEmbeddedEnv() !== env) throw new Error('RUNTIME_SESSION_CHANGED');
+  };
+  assertSession();
   const input = networkInput(draft);
   const name = draft.name.trim();
   if (env.state.jReplicas.has(name)) throw new Error(`Network ${name} already exists`);
@@ -31,14 +37,19 @@ export async function connectNetwork(draft: NetworkDraft): Promise<void> {
     if (network.chainId !== BigInt(draft.chainId))
       throw new Error('RPC chain id does not match the configured network');
     for (const key of CONTRACT_FIELDS) {
+      assertSession();
       if ((await provider.getCode(draft.contracts[key].trim())) === '0x')
         throw new Error(`No deployed contract at ${key}`);
     }
   } finally {
     provider.destroy();
   }
-  await sendRuntimeInput(input);
-  await waitFor(() => env.state.jReplicas.has(name), `Connect ${name}`);
+  assertSession();
+  await sendRuntimeInput(input, { expectedAdapter });
+  await waitFor(() => {
+    assertSession();
+    return env.state.jReplicas.has(name);
+  }, `Connect ${name}`);
 }
 
 /**

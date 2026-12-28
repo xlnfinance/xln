@@ -146,7 +146,36 @@ test('a hub closed after a dispute stays in the picker with the reason, an open 
   expect(existingAccountNote({ label: 'Hub 2', disputed: false, dispute: 'none' })).toContain('already have an account');
 });
 
-test('an invitation pins the listed hub for review and never falls back to another hub or network', async () => {
+test('only a confirmed hub on the exact invitation network can proceed outside the directory, without defaults', async () => {
+  const { reviewInvitedHub } = await import('./OpenAccountSheet');
+  const { parseHubDirectory } = await import('@xln/frontend/lib/utils/onboarding/hub-directory');
+  const entityId = '0x' + 'dd'.repeat(32);
+  const jurisdiction = { chainId: 31337, depositoryAddress: '0x' + 'cc'.repeat(20) };
+  const invitation = { targetEntityId: entityId, jurisdictionId: 'stack:31337:' + jurisdiction.depositoryAddress };
+  const peer = { entityId, label: 'Hub', height: 8, jurisdiction, isHub: true };
+  const catalog = (chainId = jurisdiction.chainId, online = true) => parseHubDirectory({
+    hubs: [{ entityId, online, metadata: { jurisdiction: { ...jurisdiction, chainId } } }],
+  });
+  expect(reviewInvitedHub(invitation, null, [peer]).ready).toBe(false);
+  expect(reviewInvitedHub(invitation, undefined, [peer])).toMatchObject({ ready: true, defaults: false });
+  expect(reviewInvitedHub(invitation, undefined, [peer]).warning).toContain('unavailable');
+  expect(reviewInvitedHub(invitation, [], [peer])).toMatchObject({ ready: true, defaults: false });
+  expect(reviewInvitedHub(invitation, [], [peer]).warning).toContain('outside');
+  expect(reviewInvitedHub(invitation, [], []).problem).toContain('find this hub profile');
+  expect(reviewInvitedHub(invitation, catalog(), [peer])).toMatchObject({ ready: true, defaults: true });
+  expect(reviewInvitedHub(invitation, catalog(1), [peer]).ready).toBe(false);
+  expect(reviewInvitedHub(invitation, catalog(31337, false), [peer]).ready).toBe(false);
+  for (const rows of [undefined, [], catalog()]) {
+    for (const profiles of [
+      null, [], [{ ...peer, isHub: false }], [{ ...peer, entityId: '0x' + 'ee'.repeat(32) }],
+      [{ ...peer, jurisdiction: { ...jurisdiction, chainId: 1 } }],
+      [{ ...peer, jurisdiction: { ...jurisdiction, depositoryAddress: '0x' + 'ab'.repeat(20) } }],
+      [{ ...peer, jurisdiction: { chainId: 31337 } }],
+    ]) expect(reviewInvitedHub(invitation, rows, profiles)).toMatchObject({ ready: false, defaults: false });
+  }
+});
+
+test('an invitation pins the hub for review and never falls back to another hub or network', async () => {
   ensureDom();
   const { OpenAccountSheet, hubInvitationIssue } = await import('./OpenAccountSheet');
   const local = mockWallet(false);
@@ -157,12 +186,8 @@ test('an invitation pins the listed hub for review and never falls back to anoth
     ...local, accounts: [], names: new Map(), hubs: new Set<string>(), summaries: [], name: 'Alice',
     frame: { activeEntity: { core: { entityId: local.entityId, config: { jurisdiction } } } } as unknown as WalletView['frame'],
   };
-  const hub = { ...jurisdiction, name: 'Hub', entityId: targetEntityId, online: true, operator: true };
-  expect(hubInvitationIssue(invitation, wallet, hub)).toBeNull();
-  expect(hubInvitationIssue(invitation, wallet, undefined)).toContain('directory');
-  expect(hubInvitationIssue(invitation, wallet, { ...hub, entityId: local.entityId })).toContain('directory');
-  expect(hubInvitationIssue(invitation, wallet, { ...hub, chainId: 1 })).toContain('directory');
-  expect(hubInvitationIssue({ ...invitation, targetEntityId: wallet.entityId }, wallet, hub)).toContain('your own');
+  expect(hubInvitationIssue(invitation, wallet)).toBeNull();
+  expect(hubInvitationIssue({ ...invitation, targetEntityId: wallet.entityId }, wallet)).toContain('your own');
   const draw = (jurisdictionId: string) => renderToStaticMarkup(
     <OpenAccountSheet wallet={wallet} invitation={{ targetEntityId, jurisdictionId }} onClose={() => {}} />,
   );

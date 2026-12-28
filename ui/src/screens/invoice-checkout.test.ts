@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { buildPaymentRuntimeInput, type PaymentRouteQuote } from '../../../core/node/api/payments/command';
 import { parseXlnInvoice } from '../../../frontend/src/lib/utils/xlnInvoice';
 import type { WalletView } from '../runtime/views';
+import { walletShareBase } from '../runtime/network-input';
 import { fixedCheckout, hubInviteHref, readHubInvitation, invoiceLink, invoiceRoutes, openAtHome, routeKey, routeSelection } from './invoice-checkout';
 import { invoiceNote } from './pay-intent';
 
@@ -44,6 +45,19 @@ test('only a payment link opens a payment, with its person, amount and reference
   expect(iosParsed.amount).toBe('1.25');
 });
 
+test('invitation links preserve a web stand and use the hosted wallet for packaged apps', () => {
+  const site = 'https://wallet.example.org';
+  for (const web of [origin, 'http://localhost:5173/', 'http://[::1]:8080/test/', site + '/nested/ui/']) {
+    expect(walletShareBase(web + '?session=private#old', undefined, site)).toBe(web);
+  }
+  for (const packaged of ['https://localhost/', 'http://tauri.localhost/', 'xln://localhost/', 'file:///app/']) {
+    expect(walletShareBase(packaged, undefined, site)).toBe(site + '/ui/');
+    expect(walletShareBase(packaged, undefined, 'https://localhost')).toBe('https://xln.finance/ui/');
+  }
+  expect(walletShareBase(origin, site)).toBe(site + '/ui/');
+  expect(walletShareBase(origin, 'http://127.0.0.1:8000')).toBe('https://xln.finance/ui/');
+});
+
 test('only the active hub can copy its account invitation, carrying its exact chain and Depository', () => {
   const depositoryAddress = '0x' + 'ab'.repeat(20);
   const hub = (isHub: boolean, chainId = 31337) => ({
@@ -59,7 +73,9 @@ test('only the active hub can copy its account invitation, carrying its exact ch
   const fragment = new URL(link).hash;
   expect(invoiceLink(fragment, origin)).toBeNull();
   expect(readHubInvitation(fragment)).toEqual({ targetEntityId: shop, jurisdictionId: 'stack:31337:' + depositoryAddress });
-  expect(hubInviteHref(hub(true), 'xln://localhost/')).toBe('https://xln.finance/ui/' + fragment);
+  for (const packaged of ['xln://localhost/', 'https://localhost/', 'http://tauri.localhost/']) {
+    expect(hubInviteHref(hub(true), packaged)).toBe('https://xln.finance/ui/' + fragment);
+  }
   expect(hubInviteHref(hub(false), origin)).toBeNull();
   expect(hubInviteHref(hub(true, 0), origin)).toBeNull();
   expect(hubInviteHref({ ...hub(true), entityId: alice }, origin)).toBeNull();

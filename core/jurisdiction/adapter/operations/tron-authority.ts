@@ -60,7 +60,13 @@ export const createNativeTronClient = async (config: JAdapterConfig): Promise<Tr
 /** SUN per unit of Energy and per byte of Bandwidth, as set by the network. */
 export type TronPrices = Readonly<{ energy: number; bandwidth: number }>;
 
-export const parseTronPrices = (parameters: readonly { key: string; value?: number | string }[]): TronPrices => {
+export const parseTronPrices = (
+  parameters: readonly { key: string; value?: number | string }[],
+  requireBandwidth = false,
+): TronPrices => {
+  if (requireBandwidth && !parameters.some(p => p.key === 'getTransactionFee' && p.value != null)) {
+    throw new Error('TRON_BANDWIDTH_FEE_UNAVAILABLE');
+  }
   const price = (key: string): number => Number(parameters.find(parameter => parameter.key === key)?.value ?? 0);
   const energy = price('getEnergyFee');
   const bandwidth = price('getTransactionFee');
@@ -71,8 +77,8 @@ export const parseTronPrices = (parameters: readonly { key: string; value?: numb
   return { energy, bandwidth };
 };
 
-export const readTronPrices = (client: TronWeb): Promise<TronPrices> =>
-  askTronNode(async () => parseTronPrices(await client.trx.getChainParameters()));
+export const readTronPrices = (client: TronWeb, requireBandwidth = false): Promise<TronPrices> =>
+  askTronNode(async () => parseTronPrices(await client.trx.getChainParameters(), requireBandwidth));
 
 /** Bind the native TAPOS source to the already chain-verified configured JSON RPC. */
 export const readBoundTronBlockHeader = (client: TronWeb, provider: ethers.JsonRpcProvider) => askTronNode(async () => {

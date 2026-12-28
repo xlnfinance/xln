@@ -118,7 +118,9 @@ test('Jurisdictions shows the live gas price and opens a shared network for revi
   await flowStep('Review the catalog issue draft without opening GitHub.');
   await view.getByTestId('network-propose').click();
   const proposal = view.getByRole('link', { name: 'Open draft on GitHub' });
-  const issue = new URL((await proposal.getAttribute('href'))!);
+  const href = await proposal.getAttribute('href');
+  if (!href) throw new Error('Missing catalog draft');
+  const issue = new URL(href);
   expect(issue.origin + issue.pathname).toBe('https://github.com/xlnfinance/xln/issues/new');
   expect(issue.searchParams.get('body')).toContain(fields['contract-depository']);
   expect(issue.href).not.toContain('wallet-rpc.invalid');
@@ -133,4 +135,75 @@ test('Jurisdictions shows the live gas price and opens a shared network for revi
   await expect(view.getByTestId('network-connect')).toBeVisible();
   await expect(networks).toHaveCount(originalCount);
   await expect(networks.filter({ hasText: fields.name })).toHaveCount(0);
+});
+
+test('Jurisdictions connects a second EVM network by invitation from another wallet', { tag: '@functional' }, async ({ page, browser, baseURL }) => {
+  test.setTimeout(240_000);
+  if (!baseURL || !['localhost', '127.0.0.1'].includes(new URL(baseURL).hostname))
+    throw new Error('A local two-chain test stand is required');
+  const catalog = await page.request.get('/api/jurisdictions');
+  expect(catalog.ok()).toBe(true);
+  const { jurisdictions, ephemeralTestnet } = await catalog.json() as {
+    ephemeralTestnet: boolean;
+    jurisdictions: Record<string, { chainId: number; rpc: string; contracts: { depository: string } }>;
+  };
+  expect(ephemeralTestnet).toBe(true);
+  // The isolated stand names its second Anvil chain Tron. Both wallets use its same-origin RPC.
+  const second = Object.values(jurisdictions).find(network => network.chainId === 31338);
+  if (!second || second.rpc !== '/rpc2') throw new Error('Second local EVM network missing');
+  expect(second.contracts.depository).toMatch(/^0x[0-9a-f]{40}$/i);
+  const rpc = new URL(second.rpc, baseURL);
+  const chain = (wallet: Page, id: number) =>
+    wallet.getByTestId('jurisdiction-row').filter({ has: wallet.getByText(new RegExp(`^Chain ${id}\\b`)) });
+  const openNetworks = async (wallet: Page) => {
+    await wallet.getByTestId('nav-jurisdictions').locator('visible=true').first().click();
+    await expect(chain(wallet, 31337)).toBeVisible();
+  };
+
+  await flowStep('Start the receiving wallet on the first network alone.');
+  const recipient = await enterStack(page, undefined, { firstNetworkOnly: true });
+  await openNetworks(page);
+  const imported = chain(page, second.chainId);
+  await expect(imported).toHaveCount(0);
+
+  const context = await browser.newContext({ baseURL });
+  try {
+    await flowStep('Invite the recipient from another wallet already connected to both networks.');
+    const sender = await context.newPage();
+    const owner = await enterStack(sender);
+    expect(owner.runtimeId).not.toBe(recipient.runtimeId);
+    await openNetworks(sender);
+    const source = chain(sender, second.chainId);
+    await source.getByText('Contracts and RPC', { exact: true }).click();
+    await source.getByRole('button', { name: 'Invite or propose this network' }).click();
+    await sender.getByTestId('network-copy-link').click();
+    const shared = sender.getByTestId('network-share-url');
+    await expect(shared).toHaveValue(/#network=/);
+    const link = new URL(await shared.inputValue());
+    expect(link.origin).toBe(rpc.origin);
+    expect(new URLSearchParams(link.hash.slice(1)).has('rpc')).toBe(false);
+
+    await flowStep('Check the invitation against the stand and enter the second RPC by hand.');
+    await page.bringToFront();
+    await page.goto(link.href);
+    await expect(page.getByTestId('network-chainId')).toHaveValue(String(second.chainId));
+    const depository = new RegExp(second.contracts.depository, 'i');
+    await expect(page.getByTestId('network-contract-depository')).toHaveValue(depository);
+    const address = page.getByTestId('network-rpc');
+    await expect(address).toHaveValue('');
+    await address.fill(rpc.href);
+    await expect(imported).toHaveCount(0);
+
+    await flowStep('Confirm the import and check the actual connected network and its Depository.');
+    await page.getByTestId('network-connect').click();
+    await expect(page.getByTestId('network-notice')).toContainText(' connected.', { timeout: 60_000 });
+    await expect(imported).toHaveCount(1);
+    await expect(imported).toContainText(rpc.href);
+    await imported.getByText('Contracts and RPC', { exact: true }).click();
+    await expect(imported.getByTitle(depository)).toBeVisible();
+    await expect(chain(page, 31337)).toBeVisible();
+    expect((await readWalletIdentity(page)).runtimeId).toBe(recipient.runtimeId);
+  } finally {
+    await context.close();
+  }
 });
