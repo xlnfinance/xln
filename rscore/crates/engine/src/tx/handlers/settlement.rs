@@ -3439,7 +3439,13 @@ mod tests {
         let bad_nonce = make_hanko(ws.revision as u16, ws.workspace_hash, 3);
         let bad_rev = make_hanko((ws.revision + 1) as u16, ws.workspace_hash, 4);
         let bad_hash = make_hanko(ws.revision as u16, "0xbeef", 4);
-        let mut queue = vec![good.clone(), bad_nonce, bad_rev, bad_hash.clone(), non_hanko.clone()];
+        let mut queue = vec![
+            good.clone(),
+            bad_nonce,
+            bad_rev,
+            bad_hash.clone(),
+            non_hanko.clone(),
+        ];
         assert!(drop_stale_hankos(&account, 4, &mut queue).expect("unsigned ok"));
         assert_eq!(queue.len(), 2);
         assert!(is_settlement_hanko(&queue[0]));

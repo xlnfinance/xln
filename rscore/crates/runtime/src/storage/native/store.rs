@@ -8,7 +8,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use rusty_leveldb::{CompressorId as _, DB, LdbIterator, Options, WriteBatch, compressor::SnappyCompressor};
+use rusty_leveldb::{
+    CompressorId as _, DB, LdbIterator, Options, WriteBatch, compressor::SnappyCompressor,
+};
 use sha2::{Digest as _, Sha256};
 use xln_rscore_protocol::hex_util::encode_hex_prefixed;
 

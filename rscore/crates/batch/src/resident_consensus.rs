@@ -2229,12 +2229,12 @@ impl ResidentConsensusEngine {
                 requests,
                 |account_id, account, _, (approved_hash, held_orders)| {
                     let mut account = account.clone();
-                    account
-                        .drop_stale_settlement_hankos()
-                        .map_err(|detail| BatchError::AccountsTree {
+                    account.drop_stale_settlement_hankos().map_err(|detail| {
+                        BatchError::AccountsTree {
                             account_id,
                             detail: detail.to_string(),
-                        })?;
+                        }
+                    })?;
                     let transition_queued = account
                         .mempool()
                         .iter()
@@ -2815,13 +2815,12 @@ impl ResidentConsensusEngine {
                 rebalance_work: rebalance_work(account.as_ref())?,
                 standing: account_standing(account.as_ref()),
                 lock_deadlines: lock_deadlines(account.as_ref())?,
-                stale_settlement_hanko: account
-                    .as_ref()
-                    .stale_settlement_hanko()
-                    .map_err(|detail| BatchError::AccountsTree {
+                stale_settlement_hanko: account.as_ref().stale_settlement_hanko().map_err(
+                    |detail| BatchError::AccountsTree {
                         account_id,
                         detail: detail.to_string(),
-                    })?,
+                    },
+                )?,
             };
             if changed && !need_accounts_root && !created {
                 Ok(ResidentAccountAction::PutUnsealed {
