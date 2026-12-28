@@ -35,6 +35,11 @@ export function buildSettleApproveTx(counterpartyEntityId: string, workspaceHash
 	return { type: 'settle_approve', data: { counterpartyEntityId, workspaceHash } };
 }
 
+/** Re-queues a signed settlement into the J-batch draft if its batch entry was cleared. */
+export function buildSettleExecuteTx(counterpartyEntityId: string): EntityTx {
+	return { type: 'settle_execute', data: { counterpartyEntityId } };
+}
+
 export type SettlementPhase = 'none' | 'awaiting_you' | 'awaiting_them' | 'ready' | 'submitted' | 'draft';
 
 export type SettlementView = {

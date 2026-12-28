@@ -17,6 +17,11 @@ const VIEW_SCHEMA_VERSION = 1;
 const KEY_VIEW_HEAD = Buffer.from([0x00]);
 const KEY_FRAME_MARKER = 0x01;
 const KEY_FRAME_EVENT = 0x02;
+const KEY_FRAME_EVENT_CHUNK = 0x03;
+// Split oversized encoded events below MAX_STORAGE_RECORD_BYTES (10 KB) so a
+// single large received Account frame never breaks activity reads or custody journals.
+const EVENT_CHUNK_PAYLOAD_BYTES = 8_192;
+const CHUNKED_EVENT_MARKER = 1;
 // Bound disposable `-history-views` write queue depth. Authoritative WAL
 // and activity history stay intact unless explicitly reset at a floor.
 const MAX_PENDING_ACTIVITY_FRAMES = 64;
@@ -65,6 +70,14 @@ const eventKey = (height: number, ordinal: number): Buffer => {
   const key = Buffer.allocUnsafe(13);
   heightKey(KEY_FRAME_EVENT, height).copy(key);
   key.writeUInt32BE(requireBoundaryInteger(ordinal, 'RUNTIME_ACTIVITY_ORDINAL_INVALID'), 9);
+  return key;
+};
+
+const eventChunkKey = (height: number, ordinal: number, chunkIndex: number): Buffer => {
+  const key = Buffer.allocUnsafe(17);
+  heightKey(KEY_FRAME_EVENT_CHUNK, height).copy(key);
+  key.writeUInt32BE(requireBoundaryInteger(ordinal, 'RUNTIME_ACTIVITY_ORDINAL_INVALID'), 9);
+  key.writeUInt32BE(requireBoundaryInteger(chunkIndex, 'RUNTIME_ACTIVITY_CHUNK_INDEX_INVALID'), 13);
   return key;
 };
 
@@ -243,8 +256,24 @@ const appendFrame = async (
   batch.put(heightKey(KEY_FRAME_MARKER, frame.height), markerValue);
   for (let ordinal = 0; ordinal < events.length; ordinal += 1) {
     const value = encodeBuffer(events[ordinal]);
-    assertBounded(value, `RUNTIME_ACTIVITY_VIEW_EVENT_TOO_LARGE:${frame.height}:${ordinal}`);
-    batch.put(eventKey(frame.height, ordinal), value);
+    if (value.byteLength < MAX_STORAGE_RECORD_BYTES) {
+      batch.put(eventKey(frame.height, ordinal), value);
+      continue;
+    }
+    const chunkCount = Math.ceil(value.byteLength / EVENT_CHUNK_PAYLOAD_BYTES);
+    const descriptor = encodeBuffer({
+      __xlnChunkedEvent: CHUNKED_EVENT_MARKER,
+      chunkCount,
+      totalBytes: value.byteLength,
+    });
+    assertBounded(descriptor, `RUNTIME_ACTIVITY_VIEW_EVENT_DESCRIPTOR_TOO_LARGE:${frame.height}:${ordinal}`);
+    batch.put(eventKey(frame.height, ordinal), descriptor);
+    for (let chunkIndex = 0; chunkIndex < chunkCount; chunkIndex += 1) {
+      const start = chunkIndex * EVENT_CHUNK_PAYLOAD_BYTES;
+      const chunk = Buffer.from(value.subarray(start, Math.min(value.byteLength, start + EVENT_CHUNK_PAYLOAD_BYTES)));
+      assertBounded(chunk, `RUNTIME_ACTIVITY_VIEW_EVENT_CHUNK_TOO_LARGE:${frame.height}:${ordinal}:${chunkIndex}`);
+      batch.put(eventChunkKey(frame.height, ordinal, chunkIndex), chunk);
+    }
   }
   batch.put(
     KEY_VIEW_HEAD,
@@ -305,9 +334,51 @@ const readFrame = async (
     throw new Error(`RUNTIME_ACTIVITY_VIEW_MARKER_HEIGHT_MISMATCH:${height}:${marker.height}`);
   const logs: FrameLogEntry[] = [];
   for (let ordinal = 0; ordinal < marker.eventCount; ordinal += 1) {
-    const event = await readOptional(db, eventKey(height, ordinal));
-    if (event === null) throw new Error(`RUNTIME_ACTIVITY_VIEW_EVENT_MISSING:${height}:${ordinal}`);
-    logs.push(validateEvent(event, height, ordinal));
+    const rawEvent = await readOptional(db, eventKey(height, ordinal));
+    if (rawEvent === null) throw new Error(`RUNTIME_ACTIVITY_VIEW_EVENT_MISSING:${height}:${ordinal}`);
+    let eventValue: unknown = rawEvent;
+    if (
+      typeof rawEvent === 'object'
+      && rawEvent !== null
+      && '__xlnChunkedEvent' in rawEvent
+      && (rawEvent as Record<string, unknown>)['__xlnChunkedEvent'] === CHUNKED_EVENT_MARKER
+    ) {
+      const descriptor = requireBoundaryRecord(rawEvent, `RUNTIME_ACTIVITY_VIEW_EVENT_DESCRIPTOR_INVALID:${height}:${ordinal}`);
+      requireExactBoundaryKeys(
+        descriptor,
+        ['__xlnChunkedEvent', 'chunkCount', 'totalBytes'],
+        [],
+        `RUNTIME_ACTIVITY_VIEW_EVENT_DESCRIPTOR_FIELDS_INVALID:${height}:${ordinal}`,
+      );
+      const chunkCount = requireBoundaryInteger(descriptor['chunkCount'], `RUNTIME_ACTIVITY_VIEW_CHUNK_COUNT_INVALID:${height}:${ordinal}`);
+      const totalBytes = requireBoundaryInteger(descriptor['totalBytes'], `RUNTIME_ACTIVITY_VIEW_CHUNK_BYTES_INVALID:${height}:${ordinal}`);
+      const expectedChunkCount = Math.ceil(totalBytes / EVENT_CHUNK_PAYLOAD_BYTES);
+      if (chunkCount < 1 || totalBytes < MAX_STORAGE_RECORD_BYTES || chunkCount !== expectedChunkCount) {
+        throw new Error(`RUNTIME_ACTIVITY_VIEW_EVENT_DESCRIPTOR_INVALID:${height}:${ordinal}`);
+      }
+      const chunks: Buffer[] = [];
+      for (let chunkIndex = 0; chunkIndex < chunkCount; chunkIndex += 1) {
+        const chunk = await db.get(eventChunkKey(height, ordinal, chunkIndex));
+        if (chunk === undefined) {
+          throw new Error(`RUNTIME_ACTIVITY_VIEW_EVENT_CHUNK_MISSING:${height}:${ordinal}:${chunkIndex}`);
+        }
+        const expectedChunkBytes = chunkIndex === chunkCount - 1
+          ? totalBytes - chunkIndex * EVENT_CHUNK_PAYLOAD_BYTES
+          : EVENT_CHUNK_PAYLOAD_BYTES;
+        if (chunk.byteLength !== expectedChunkBytes) {
+          throw new Error(
+            `RUNTIME_ACTIVITY_VIEW_EVENT_CHUNK_SIZE_MISMATCH:${height}:${ordinal}:${chunkIndex}:${chunk.byteLength}:${expectedChunkBytes}`,
+          );
+        }
+        chunks.push(chunk);
+      }
+      const assembled = Buffer.concat(chunks);
+      if (assembled.byteLength !== totalBytes) {
+        throw new Error(`RUNTIME_ACTIVITY_VIEW_EVENT_CHUNK_SIZE_MISMATCH:${height}:${ordinal}:${assembled.byteLength}:${totalBytes}`);
+      }
+      eventValue = decodeBuffer(assembled);
+    }
+    logs.push(validateEvent(eventValue, height, ordinal));
   }
   return { marker, logs };
 };

@@ -21,6 +21,8 @@ export type ApplyEntityTxsInOrderContext = {
   /** Frame-local O(1) view over the already validated HTLC infra entries. */
   preparedHtlcEntriesByBinding: ReadonlyMap<string, PreparedHtlcEntry>;
   accountConsensusContext: AccountConsensusContext;
+  /** Unmodified pre-frame accounts map shared across inline and worker execution paths. */
+  entityFrameStartAccounts: EntityState['accounts'];
   /** Savings deposits of this frame that the bank never countersigns, judged on the state from before it. */
   refusedFrames: ReadonlyMap<AccountInput, string>;
   entityTxs: EntityTx[];

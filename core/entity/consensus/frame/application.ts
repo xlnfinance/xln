@@ -393,6 +393,7 @@ const applyRegularEntityTx = async (
     mutableFrameState: true,
     manualBroadcastInInput,
     accountConsensusContext: context.accountConsensusContext,
+    entityFrameStartAccounts: context.entityFrameStartAccounts,
     refusedFrames: context.refusedFrames,
     bookIntentSlot: context.bookIntents.openSlot(),
     acknowledgedBookFrames: context.acknowledgedBookFrames,
@@ -614,6 +615,7 @@ const materializeSettlementContinuation = async (
         mutableFrameState: true,
         manualBroadcastInInput,
         accountConsensusContext: stagedContext.accountConsensusContext,
+        entityFrameStartAccounts: stagedContext.entityFrameStartAccounts,
         bookIntentSlot: stagedContext.bookIntents.openSlot(),
       });
       if (result.skippedError) {
@@ -1343,6 +1345,7 @@ const createEntityFrameApplyContext = (
   entityContext: import('../../../types/entity/infra-context').EntityInfraContext,
   entityTxs: EntityTx[],
   currentEntityState: EntityState,
+  entityFrameStartAccounts: EntityState['accounts'],
   activatedBoard: ActivatedBoard | undefined,
   plainTxErrorPolicy: 'halt' | 'reject' = 'halt',
 ): ApplyEntityTxsInOrderContext => {
@@ -1356,6 +1359,7 @@ const createEntityFrameApplyContext = (
       entityContext.htlc.entries.map(entry => [preparedHtlcBindingKey(entry.binding), entry]),
     ),
     accountConsensusContext: createAccountConsensusContext(env, currentEntityState),
+    entityFrameStartAccounts,
     refusedFrames: refusedAccountFrames(
       currentEntityState,
       entityTxs.flatMap(tx => tx.type === 'accountInput' ? [tx.data] : []),
@@ -1497,6 +1501,7 @@ const prepareEntityFrameWorkingSet = async (
     entityContext,
     entityTxs,
     currentEntityState,
+    normalized.accounts,
     activatedBoard,
     plainTxErrorPolicy,
   );

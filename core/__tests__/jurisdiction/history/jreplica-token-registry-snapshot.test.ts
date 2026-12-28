@@ -79,4 +79,21 @@ test('TokenRegistered cursor tx deterministically merges tokenRegistry without a
     blockNumber: 0,
     registeredTokens: [{ ...shares, decimals: 6 }],
   })).toThrow(/J_TOKEN_REGISTRY_CONFLICT/);
+
+  // Changed contract address for an already committed tokenId still fails closed.
+  expect(() => applyWatcherJurisdictionCursor(env, {
+    depositoryAddress: depository,
+    chainId: 31337,
+    blockNumber: 0,
+    registeredTokens: [{ ...shares, address: `0x${'dd'.repeat(20)}` }],
+  })).toThrow(/J_TOKEN_REGISTRY_CONFLICT/);
+
+  // Renamed symbol/name for an already committed tokenId is accepted and keeps committed display text.
+  applyWatcherJurisdictionCursor(env, {
+    depositoryAddress: depository,
+    chainId: 31337,
+    blockNumber: 0,
+    registeredTokens: [{ ...shares, symbol: 'ACME-DIV2', name: 'ACME Dividend Share v2' }],
+  });
+  expect(replica.tokenRegistry?.find(t => t.tokenId === 10)).toEqual(shares);
 });

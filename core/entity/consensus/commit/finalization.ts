@@ -40,7 +40,7 @@ import {
   type ApplyEntityInputContext,
   type ApplyEntityInputResult,
 } from '../input/types';
-import { isEntityActiveLeader } from '../leader';
+import { dropNonLeaderScheduledWakes, isEntityActiveLeader } from '../leader';
 import { cloneEntityBftQC } from '../leader/bft-votes';
 
 type HankoBuildResult =
@@ -262,6 +262,7 @@ const installCommittedState = (
       frame.txs,
     );
   }
+  dropNonLeaderScheduledWakes(workingReplica, isEntityActiveLeader(workingReplica));
 };
 
 export const clearCommittedRoundEnvelope = (

@@ -271,6 +271,17 @@ const reusableCertifiedAckHanko = (account: AccountReplica): AccountDisputeHanko
   return reuseCertifiedDisputeHanko(account, body, proposerIsLeft, Number(account.state.jNonce ?? 0));
 };
 
+const isOpenEntityFrameMissingAck = (
+  account: AccountReplica,
+  receivedHeight: number,
+  ack: { frameHash: string; frameHanko?: string | undefined },
+  securityContext: AccountInputSecurityContext,
+): boolean =>
+  securityContext.entityFrameStartAccountHeight !== undefined
+  && receivedHeight > securityContext.entityFrameStartAccountHeight
+  && !ack.frameHanko
+  && sameAccountFrameHash(ack.frameHash, account.currentFrame.stateHash);
+
 const rebuildDuplicateCommittedAckFrame = async (
   account: AccountReplica,
   input: AccountInput,
@@ -289,6 +300,9 @@ const rebuildDuplicateCommittedAckFrame = async (
       `DUPLICATE_ACK_SUCCESSOR_PENDING:height=${receivedHeight}`,
       events,
     );
+  }
+  if (isOpenEntityFrameMissingAck(account, receivedHeight, { frameHash, frameHanko: account.currentFrameHanko }, securityContext)) {
+    return accountInputApplied({ events });
   }
   const frameHanko = await requireCurrentFrameHanko(
     account,
@@ -349,6 +363,11 @@ const reuseLastOutboundDuplicateAck = async (
   )) return null;
   const ack = accountInputAck(cached.response);
   if (!ack) throw new Error(`DUPLICATE_ACK_CACHED_RESPONSE_MISSING_ACK:${receivedHeight}`);
+  // A second wire form of the same frame arrived in the same open Entity frame;
+  // our Hanko is attached only at Entity commit, and the first copy already owes the ACK.
+  if (isOpenEntityFrameMissingAck(account, receivedHeight, ack, securityContext)) {
+    return accountInputApplied({ events });
+  }
   await requireVerifiedDuplicateAckHanko(
     account,
     ack,
@@ -382,6 +401,9 @@ const reusePendingDuplicateAck = async (
     receivedHeight,
     input.fromEntityId,
   )) return null;
+  if (isOpenEntityFrameMissingAck(account, receivedHeight, pendingAck, securityContext)) {
+    return accountInputApplied({ events });
+  }
   await requireVerifiedDuplicateAckHanko(
     account,
     pendingAck,

@@ -7,6 +7,7 @@ import { formatExactMoney } from '../../runtime/format';
 import type { AccountView, WalletView } from '../../runtime/views';
 import {
 	buildSettleApproveTx,
+	buildSettleExecuteTx,
 	buildSettleRejectTx,
 	describeSettlementOp,
 	formatSettlementAmount,
@@ -23,7 +24,7 @@ export function SettlementCard({ account, wallet }: { account: AccountView; wall
 	const toast = useApp(s => s.toast);
 	const commandReady = useApp(s => s.commandReady);
 	const tokenCatalog = useApp(s => s.tokenCatalog);
-	const { busy, submit } = useSubmission<'sign' | 'cancel'>();
+	const { busy, submit } = useSubmission<'sign' | 'cancel' | 'requeue'>();
 	const view = settlementView(account.doc, account.isLeft);
 	if (!view) return null;
 
@@ -50,6 +51,14 @@ export function SettlementCard({ account, wallet }: { account: AccountView; wall
 		await submit('cancel', async () => {
 			await sendEntityTxs(wallet.entityId, signerId, [buildSettleRejectTx(account.counterpartyId)]);
 			toast(`Asked ${account.label} to clear the settlement`);
+		});
+	};
+	const requeue = async (): Promise<void> => {
+		const signerId = wallet.signerId;
+		if (!signerId) return;
+		await submit('requeue', async () => {
+			await sendEntityTxs(wallet.entityId, signerId, [buildSettleExecuteTx(account.counterpartyId)]);
+			toast('Settlement queued in your J-batch');
 		});
 	};
 	const blocked = busy !== null || view.stepPending || !wallet.signerId || !commandReady;
@@ -109,12 +118,17 @@ export function SettlementCard({ account, wallet }: { account: AccountView; wall
 					{account.disputed ? '' : ` If ${account.label} does not come back, press Dispute to get your money without it.`}
 				</p>
 			) : null}
-			{view.phase === 'awaiting_you' || (view.cancellable && !account.disputed) ? (
+			{view.phase === 'awaiting_you' || (view.cancellable && !account.disputed) || (view.phase === 'submitted' && view.weExecute && !account.disputed && !view.stepPending) ? (
 				<div className="actions" style={{ marginTop: 12 }}>
 					{view.phase === 'awaiting_you' ? (
 						<button type="button" className="btn primary" disabled={blocked || !metadataVerified || view.hiddenOps > 0} onClick={() => void sign()} data-testid="settlement-sign">
 							<Icon name="check" size={15} />
 							{busy === 'sign' ? 'Signing…' : 'Sign settlement'}
+						</button>
+					) : null}
+					{view.phase === 'submitted' && view.weExecute && !account.disputed && !view.stepPending ? (
+						<button type="button" className="btn ghost" disabled={blocked} onClick={() => void requeue()} data-testid="settlement-requeue">
+							{busy === 'requeue' ? 'Queueing…' : 'Queue in J-batch'}
 						</button>
 					) : null}
 					{view.cancellable && !account.disputed ? (

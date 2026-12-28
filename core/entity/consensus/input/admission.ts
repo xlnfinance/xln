@@ -13,6 +13,7 @@ import { prioritizeScheduledWakeTransactions } from './merge';
 import type { EntityReplica } from '../../types';
 import type { ApplyEntityInputContext } from './types';
 import {
+  dropNonLeaderScheduledWakes,
   getEntityQuorumSafetyWarning,
   getReplicaProposalLeader,
   hasEntityLeaderWork,
@@ -200,6 +201,7 @@ const forwardValidatorMempool = (
 ): void => {
   if (localCanPropose) return;
   const { entityInput, entityOutbox, workingReplica } = context;
+  dropNonLeaderScheduledWakes(workingReplica, false);
   // A Runtime takes a raw output from nobody but itself. The Entity's next work is in the queue of every seat.
   // A J range that this seat certified as the leader proves nothing for another one, which certifies its own.
   const entityTxs = workingReplica.mempool

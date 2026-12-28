@@ -201,6 +201,9 @@ export const prepareAccountConsensusRun = (
       entityTimestamp: state.timestamp,
       finalizedJHeight: state.lastFinalizedJHeight ?? 0,
       owningEntityIsHub: Boolean(state.hubRebalanceConfig),
+      ...(options?.entityFrameStartAccounts !== undefined
+        ? { entityFrameStartAccountHeight: options.entityFrameStartAccounts.get(context.counterpartyId)?.currentHeight ?? 0 }
+        : {}),
       ...(state.config.jurisdiction?.chainId !== undefined
         ? { chainId: state.config.jurisdiction.chainId }
         : {}),

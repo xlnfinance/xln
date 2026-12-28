@@ -18,6 +18,7 @@ import { deriveSwapNetAuthorization } from '../../account/swap/swap-net-authoriz
 import { getStaticSwapTokenDimensions } from '../../books/swap';
 import { safeStringify } from '../../protocol/serialization';
 import { buildCurrentDisputeArgumentPlan } from '../../protocol/dispute/arguments';
+import { decodeJBatch, type JBatch } from '../../jurisdiction/machine/batch';
 import { bootScenario, fundEntities, registerEntities } from '../harness/boot';
 import {
   assert,
@@ -669,6 +670,14 @@ export async function runDisputeTransformer(runtimeReplica: RuntimeReplica): Pro
     // so repeated runs exercise identical transformer windows and J-event bytes.
     await pinScenarioJurisdictionUnix(env, jadapter, DETERMINISTIC_DISPUTE_START_UNIX);
 
+    // Snapshot Alice's pre-dispute Account before hub broadcasts DisputeStarted:
+    // under Wave 4B-3a, Alice's scheduler closes immediately upon observing DisputeStarted
+    // when she holds a newer pull-free peer proof.
+    const aliceBeforeDisputeSnapshot = findReplica(env, alice.id)[1].state.accounts.get(hub.id);
+    if (!aliceBeforeDisputeSnapshot) throw new Error('DISPUTE_TRANSFORMER_FROZEN_ACCOUNT_MISSING');
+    const preDisputeArgumentPlan = buildCurrentDisputeArgumentPlan(aliceBeforeDisputeSnapshot);
+    const preDisputeLockCount = aliceBeforeDisputeSnapshot.state.locks.size;
+
     await process(env, [{ entityId: hub.id, signerId: hub.signer, entityTxs: [{ type: 'j_broadcast', data: {} }] }]);
     await syncChain(env, 5);
     console.log(`[DISPUTE_DEBUG:before-start-event] ${safeStringify({
@@ -682,73 +691,115 @@ export async function runDisputeTransformer(runtimeReplica: RuntimeReplica): Pro
     })}`);
     await converge(env, 12);
     const aliceActive = findReplica(env, alice.id)[1].state.accounts.get(hub.id)?.activeDispute;
-    if (!aliceActive) throw new Error('DISPUTE_TRANSFORMER_ACTIVE_DISPUTE_MISSING');
-    const disputeStartUnix = Number(aliceActive.disputeStartTimestamp || 0);
-    const timeoutUnix = Number(aliceActive.disputeTimeout || 0);
-    assert(disputeStartUnix > 0 && timeoutUnix > disputeStartUnix, 'Active dispute missing absolute unix clock', env);
-    // A newer pull-free peer proof permits immediate closure. Exercise that
-    // production path before both parties become eligible to race the timeout;
-    // dispute-lifecycle separately verifies rejection before T and auto-exit at T.
+    let disputeStartUnix: number;
+    let timeoutUnix: number;
+    let finalization: JBatch['disputeFinalizations'][number] | undefined;
+    let finalizedBlockTimestamp: number | undefined;
+    let expectedCanonicalClauses: number;
 
-    const aliceBeforeFinalizeState = findReplica(env, alice.id)[1].state;
-    const aliceBeforeFinalize = aliceBeforeFinalizeState.accounts.get(hub.id);
-    if (!aliceBeforeFinalize) throw new Error('DISPUTE_TRANSFORMER_FROZEN_ACCOUNT_MISSING');
-    const frozenArgumentPlan = buildCurrentDisputeArgumentPlan(aliceBeforeFinalize);
-    console.log(`[DISPUTE_DEBUG:finalizer-account] ${safeStringify({
-      ...accountEvidenceSummary(aliceBeforeFinalize),
-      readyAfter: aliceBeforeFinalize?.disputePrepare?.readyAfter,
-      pendingOrderbookRemovalIds: aliceBeforeFinalize?.disputePrepare?.pendingOrderbookRemovalIds,
-      jBatch: {
-        draftFinalizations: aliceBeforeFinalizeState.jBatchState?.batch.disputeFinalizations?.length ?? 0,
-        sentFinalizations:
-          aliceBeforeFinalizeState.jBatchState?.sentBatch?.batch.disputeFinalizations?.length ?? 0,
-        hasSentBatch: Boolean(aliceBeforeFinalizeState.jBatchState?.sentBatch),
-        sentEntityNonce: aliceBeforeFinalizeState.jBatchState?.sentBatch?.entityNonce,
-      },
-      activeDispute: aliceBeforeFinalize?.activeDispute,
-    })}`);
-
-    await process(env, [{ entityId: alice.id, signerId: alice.signer, entityTxs: [{
-      type: 'disputeFinalize', data: { counterpartyEntityId: hub.id, description: 'mixed-transformer-finalize' },
-    }] }]);
-    const aliceAfterFinalizeAttempt = findReplica(env, alice.id)[1].state;
-    const finalization = aliceAfterFinalizeAttempt.jBatchState?.batch.disputeFinalizations[0]
-      ?? aliceAfterFinalizeAttempt.jBatchState?.sentBatch?.batch.disputeFinalizations[0];
-    if (!finalization) {
-      throw new Error(
-        `DISPUTE_TRANSFORMER_FINALIZATION_NOT_DRAFTED:` +
-        `runtimeTs=${env.state.timestamp}:entityTs=${aliceAfterFinalizeAttempt.timestamp}:` +
-        `timeout=${timeoutUnix}:finalizeQueued=${String(
-          aliceAfterFinalizeAttempt.accounts.get(hub.id)?.activeDispute?.finalizeQueued,
-        )}:jBatch=${safeStringify({
-          draft: aliceAfterFinalizeAttempt.jBatchState?.batch.disputeFinalizations?.length ?? 0,
-          sent: aliceAfterFinalizeAttempt.jBatchState?.sentBatch?.batch.disputeFinalizations?.length ?? 0,
-          hasSentBatch: Boolean(aliceAfterFinalizeAttempt.jBatchState?.sentBatch),
-        })}`,
+    if (!aliceActive) {
+      // Autonomous Wave 4B-3a path: verify Alice already finalized on-chain immediately.
+      const startedLogs = await jadapter.depository.queryFilter(jadapter.depository.filters.DisputeStarted());
+      const finalizedLogs = await jadapter.depository.queryFilter(jadapter.depository.filters.DisputeFinalized());
+      const startedLog = startedLogs.at(-1);
+      const finalizedLog = finalizedLogs.at(-1);
+      if (!startedLog || !finalizedLog) throw new Error('DISPUTE_TRANSFORMER_ACTIVE_DISPUTE_MISSING');
+      disputeStartUnix = Number(startedLog.args.disputeStartTimestamp);
+      timeoutUnix = Number(startedLog.args.disputeTimeout);
+      assert(disputeStartUnix > 0 && timeoutUnix > disputeStartUnix, 'Active dispute missing absolute unix clock', env);
+      const finalizedTx = await jadapter.provider.getTransaction(finalizedLog.transactionHash);
+      if (!finalizedTx) throw new Error('DISPUTE_TRANSFORMER_FINALIZED_TX_MISSING');
+      const [, encodedBatch] = jadapter.depository.interface.decodeFunctionData('processBatch', finalizedTx.data);
+      const decodedBatch = decodeJBatch(String(encodedBatch));
+      finalization = decodedBatch.disputeFinalizations[0];
+      if (!finalization) throw new Error('DISPUTE_TRANSFORMER_FINALIZATION_NOT_DRAFTED');
+      const finalizedBlock = await jadapter.provider.getBlock(finalizedLog.blockNumber);
+      if (!finalizedBlock) throw new Error('DISPUTE_TRANSFORMER_FINALIZED_BLOCK_MISSING');
+      finalizedBlockTimestamp = finalizedBlock.timestamp;
+      expectedCanonicalClauses = Number(preDisputeLockCount > 0) + Number(
+        preDisputeArgumentPlan.leftSwapOfferIds.length > 0
+        || preDisputeArgumentPlan.rightSwapOfferIds.length > 0,
       );
-    }
-    assert(finalization.finalNonce > finalization.initialNonce, 'Newer signed proof must supersede the stale exit', env);
-    assert(finalization.starterArguments === '0x', 'Uncommitted starter arguments must not migrate to the newer proof', env);
-    const finalizer = decodeArguments(finalization.otherArguments, 'finalizer.other');
-    console.log(`[DISPUTE_DEBUG:finalize] ${safeStringify({
-      initialNonce: finalization.initialNonce,
-      finalNonce: finalization.finalNonce,
-      initialProofbodyHash: finalization.initialProofbodyHash,
-      starterArguments: finalization.starterArguments,
-      otherArguments: finalization.otherArguments,
-      decoded: finalizer,
-    })}`);
-    assert(finalizer.swapFills.some(fill => fill.give > 0n && fill.want > 0n), 'Finalizer swap fill argument missing', env);
+      assert(finalization.finalNonce > finalization.initialNonce, 'Newer signed proof must supersede the stale exit', env);
+      assert(finalization.starterArguments === '0x', 'Uncommitted starter arguments must not migrate to the newer proof', env);
+      const finalizer = decodeArguments(finalization.otherArguments, 'finalizer.other');
+      assert(finalizer.swapFills.some(fill => fill.give > 0n && fill.want > 0n), 'Finalizer swap fill argument missing', env);
+    } else {
+      disputeStartUnix = Number(aliceActive.disputeStartTimestamp || 0);
+      timeoutUnix = Number(aliceActive.disputeTimeout || 0);
+      assert(disputeStartUnix > 0 && timeoutUnix > disputeStartUnix, 'Active dispute missing absolute unix clock', env);
+      // A newer pull-free peer proof permits immediate closure. Exercise that
+      // production path before both parties become eligible to race the timeout;
+      // dispute-lifecycle separately verifies rejection before T and auto-exit at T.
+      const aliceBeforeFinalizeState = findReplica(env, alice.id)[1].state;
+      const aliceBeforeFinalize = aliceBeforeFinalizeState.accounts.get(hub.id);
+      if (!aliceBeforeFinalize) throw new Error('DISPUTE_TRANSFORMER_FROZEN_ACCOUNT_MISSING');
+      const frozenArgumentPlan = buildCurrentDisputeArgumentPlan(aliceBeforeFinalize);
+      console.log(`[DISPUTE_DEBUG:finalizer-account] ${safeStringify({
+        ...accountEvidenceSummary(aliceBeforeFinalize),
+        readyAfter: aliceBeforeFinalize?.disputePrepare?.readyAfter,
+        pendingOrderbookRemovalIds: aliceBeforeFinalize?.disputePrepare?.pendingOrderbookRemovalIds,
+        jBatch: {
+          draftFinalizations: aliceBeforeFinalizeState.jBatchState?.batch.disputeFinalizations?.length ?? 0,
+          sentFinalizations:
+            aliceBeforeFinalizeState.jBatchState?.sentBatch?.batch.disputeFinalizations?.length ?? 0,
+          hasSentBatch: Boolean(aliceBeforeFinalizeState.jBatchState?.sentBatch),
+          sentEntityNonce: aliceBeforeFinalizeState.jBatchState?.sentBatch?.entityNonce,
+        },
+        activeDispute: aliceBeforeFinalize?.activeDispute,
+      })}`);
 
-    // The scheduler may already have broadcast the explicitly requested close.
-    const aliceBatch = findReplica(env, alice.id)[1].state.jBatchState;
-    const finalizeAlreadySent = (aliceBatch?.sentBatch?.batch.disputeFinalizations?.length ?? 0) > 0;
-    if (!finalizeAlreadySent) {
-      await process(env, [{ entityId: alice.id, signerId: alice.signer, entityTxs: [{ type: 'j_broadcast', data: {} }] }]);
+      await process(env, [{ entityId: alice.id, signerId: alice.signer, entityTxs: [{
+        type: 'disputeFinalize', data: { counterpartyEntityId: hub.id, description: 'mixed-transformer-finalize' },
+      }] }]);
+      const aliceAfterFinalizeAttempt = findReplica(env, alice.id)[1].state;
+      finalization = aliceAfterFinalizeAttempt.jBatchState?.batch.disputeFinalizations[0]
+        ?? aliceAfterFinalizeAttempt.jBatchState?.sentBatch?.batch.disputeFinalizations[0];
+      if (!finalization) {
+        throw new Error(
+          `DISPUTE_TRANSFORMER_FINALIZATION_NOT_DRAFTED:` +
+          `runtimeTs=${env.state.timestamp}:entityTs=${aliceAfterFinalizeAttempt.timestamp}:` +
+          `timeout=${timeoutUnix}:finalizeQueued=${String(
+            aliceAfterFinalizeAttempt.accounts.get(hub.id)?.activeDispute?.finalizeQueued,
+          )}:jBatch=${safeStringify({
+            draft: aliceAfterFinalizeAttempt.jBatchState?.batch.disputeFinalizations?.length ?? 0,
+            sent: aliceAfterFinalizeAttempt.jBatchState?.sentBatch?.batch.disputeFinalizations?.length ?? 0,
+            hasSentBatch: Boolean(aliceAfterFinalizeAttempt.jBatchState?.sentBatch),
+          })}`,
+        );
+      }
+      assert(finalization.finalNonce > finalization.initialNonce, 'Newer signed proof must supersede the stale exit', env);
+      assert(finalization.starterArguments === '0x', 'Uncommitted starter arguments must not migrate to the newer proof', env);
+      const finalizer = decodeArguments(finalization.otherArguments, 'finalizer.other');
+      console.log(`[DISPUTE_DEBUG:finalize] ${safeStringify({
+        initialNonce: finalization.initialNonce,
+        finalNonce: finalization.finalNonce,
+        initialProofbodyHash: finalization.initialProofbodyHash,
+        starterArguments: finalization.starterArguments,
+        otherArguments: finalization.otherArguments,
+        decoded: finalizer,
+      })}`);
+      assert(finalizer.swapFills.some(fill => fill.give > 0n && fill.want > 0n), 'Finalizer swap fill argument missing', env);
+
+      // The scheduler may already have broadcast the explicitly requested close.
+      const aliceBatch = findReplica(env, alice.id)[1].state.jBatchState;
+      const finalizeAlreadySent = (aliceBatch?.sentBatch?.batch.disputeFinalizations?.length ?? 0) > 0;
+      if (!finalizeAlreadySent) {
+        await process(env, [{ entityId: alice.id, signerId: alice.signer, entityTxs: [{ type: 'j_broadcast', data: {} }] }]);
+      }
+      await syncChain(env, 8);
+      await processJEvents(env);
+      await converge(env, 12);
+      expectedCanonicalClauses = Number(
+        aliceBeforeFinalize.state.locks.size > 0,
+      ) + Number(
+        frozenArgumentPlan.leftSwapOfferIds.length > 0
+        || frozenArgumentPlan.rightSwapOfferIds.length > 0,
+      );
+      const finalizedBlock = await jadapter.provider.getBlock('latest');
+      if (!finalizedBlock) throw new Error('DISPUTE_TRANSFORMER_FINALIZED_BLOCK_MISSING');
+      finalizedBlockTimestamp = finalizedBlock.timestamp;
     }
-    await syncChain(env, 8);
-    await processJEvents(env);
-    await converge(env, 12);
 
     const clampedDeltas = await jadapter.depository.queryFilter(
       jadapter.depository.filters.TransformerDeltaClamped(),
@@ -763,21 +814,13 @@ export async function runDisputeTransformer(runtimeReplica: RuntimeReplica): Pro
     // state; dispute finality executes finalProofbody + positional swap fills,
     // including HTLC payments that never became a bilateral frame.
     const finalProofbody = finalization.finalProofbody;
-    const expectedCanonicalClauses = Number(
-      aliceBeforeFinalize.state.locks.size > 0,
-    ) + Number(
-      frozenArgumentPlan.leftSwapOfferIds.length > 0
-      || frozenArgumentPlan.rightSwapOfferIds.length > 0,
-    );
     if (finalProofbody.transformers.length !== expectedCanonicalClauses) {
       throw new Error(
         `DISPUTE_TRANSFORMER_CANONICAL_CLAUSE_COUNT:`
         + `actual=${finalProofbody.transformers.length}:expected=${expectedCanonicalClauses}`,
       );
     }
-    const finalizedBlock = await jadapter.provider.getBlock('latest');
-    if (!finalizedBlock) throw new Error('DISPUTE_TRANSFORMER_FINALIZED_BLOCK_MISSING');
-    assert(finalizedBlock.timestamp < timeoutUnix, 'Newer proof must close before the timeout', env);
+    assert(finalizedBlockTimestamp < timeoutUnix, 'Newer proof must close before the timeout', env);
     const startedByLeft = finalization.startedByLeft;
     // Account.prepareSettlementDeltas feeds absolute ondelta + signed offdelta
     // into the first transformer; feeding offdelta alone changes its execution.

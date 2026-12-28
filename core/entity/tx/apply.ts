@@ -131,6 +131,8 @@ export interface ApplyEntityTxOptions {
   infraContext?: EntityInfraContext;
   /** Ephemeral index derived once from `infraContext`; never hashed or persisted. */
   preparedHtlcEntriesByBinding?: ReadonlyMap<string, PreparedHtlcEntry>;
+  /** Unmodified pre-frame accounts map so duplicate-frame replay guards match across worker modes. */
+  entityFrameStartAccounts?: EntityState['accounts'];
   /** Fixed positional output slot owned by this Entity transaction. */
   bookIntentSlot?: BookIntentSlotWriter;
   /** Savings deposits of this frame that the bank never countersigns, with the reason. */

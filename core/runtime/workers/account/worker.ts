@@ -154,12 +154,22 @@ const applyInbound = async (
     input.creditorPolicySnapshot,
   );
   assertIncreasingOrders(input.inputs, 'TS_ACCOUNT_WORKER_INBOUND_ORDER');
+  // Capture each Account's committed height at the start of this Entity frame so
+  // duplicate wire forms within the same frame know the ACK Hanko is not attached yet.
+  const frameStartHeightByAccount = new Map<string, number>();
   const effects: TsAccountWorkerEffect[] = [];
   for (const item of input.inputs) {
-    const result = await applyAccountInput(context, workspace.forWrite(item.accountId), item.input, {
+    const account = workspace.forWrite(item.accountId);
+    let entityFrameStartAccountHeight = frameStartHeightByAccount.get(item.accountId);
+    if (entityFrameStartAccountHeight === undefined) {
+      entityFrameStartAccountHeight = account.currentHeight;
+      frameStartHeightByAccount.set(item.accountId, entityFrameStartAccountHeight);
+    }
+    const result = await applyAccountInput(context, account, item.input, {
       entityTimestamp: input.entityTimestamp,
       finalizedJHeight: input.finalizedJHeight,
       owningEntityIsHub: input.owningEntityIsHub,
+      entityFrameStartAccountHeight,
       ...(input.chainId !== undefined ? { chainId: input.chainId } : {}),
       ...(item.refusalReason === undefined ? {} : { refusalReason: item.refusalReason }),
       verifyHanko: context.verifyHanko,

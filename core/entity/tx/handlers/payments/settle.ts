@@ -429,11 +429,39 @@ const assertCompiledSettlementDiffs = (
   }
 };
 
+const hasQueuedSettlementOp = (
+  jBatchState: EntityState['jBatchState'],
+  selfEntityId: string,
+  counterpartyEntityId: string,
+  signedNonce: number,
+): boolean => {
+  if (!jBatchState) return false;
+  const self = selfEntityId.toLowerCase();
+  const peer = counterpartyEntityId.toLowerCase();
+  const batches = [
+    jBatchState.batch,
+    ...(jBatchState.sentBatch ? [jBatchState.sentBatch.batch] : []),
+    ...(jBatchState.recoveryBatches ?? []),
+  ];
+  return batches.some(batch =>
+    batch.settlements.some(op => {
+      if (op.nonce !== signedNonce) return false;
+      const left = op.leftEntity.toLowerCase();
+      const right = op.rightEntity.toLowerCase();
+      return (left === self && right === peer) || (left === peer && right === self);
+    })
+    || batch.collateralToReserve.some(op =>
+      op.nonce === signedNonce && op.counterparty.toLowerCase() === peer,
+    ),
+  );
+};
+
 const prepareSettlementExecution = (
   env: EntityRuntimeContext,
   entityState: EntityState,
   account: AccountReplica,
   workspace: SettlementWorkspace,
+  allowSubmitted = false,
 ) => {
   const { diffs, forgiveDebts } = compileOps(
     workspace.ops,
@@ -469,7 +497,10 @@ const prepareSettlementExecution = (
       expectedSettlementHash,
     );
   }
-  if (workspace.status !== 'ready_to_submit') {
+  if (
+    workspace.status !== 'ready_to_submit'
+    && !(allowSubmitted && workspace.status === 'submitted')
+  ) {
     throw rejectFailure('SETTLEMENT_HANKOS_INCOMPLETE', `SETTLEMENT_HANKOS_INCOMPLETE:${workspace.status}`);
   }
   const postProof = workspace.postSettlementDisputeProof;
@@ -656,6 +687,27 @@ const queueSettlementExecution = (
   return true;
 };
 
+const isOnlyPendingMatchingSubmit = (
+  account: AccountReplica,
+  workspace: SettlementWorkspace,
+  workspaceHash: string,
+): boolean => {
+  if (account.pendingFrame?.accountTxs.some(tx => tx.type === 'settle_transition')) return false;
+  let found = false;
+  for (const tx of account.mempool) {
+    if (tx.type !== 'settle_transition') continue;
+    if (
+      tx.data.kind !== 'submit'
+      || tx.data.revision !== workspace.revision
+      || tx.data.workspaceHash !== workspaceHash
+    ) {
+      return false;
+    }
+    found = true;
+  }
+  return found;
+};
+
 export async function handleSettleExecute(
   entityState: EntityState,
   entityTx: Extract<EntityTx, { type: 'settle_execute' }>,
@@ -683,16 +735,20 @@ export async function handleSettleExecute(
   }
 
   const { workspace, workspaceHash } = committed;
-  // User execution can race the hub scheduler after observing ready_to_submit.
-  // Reject before batch or workspace mutation; the existing signed work wins.
-  assertNoPendingSettlementTransition(account);
-  if (workspace.status === 'submitted') {
+  const { iAmLeft } = getAccountPerspective(account.state, entityState.entityId);
+  const pendingSubmit = isOnlyPendingMatchingSubmit(account, workspace, workspaceHash);
+  const queuedAlready = typeof workspace.nonceAtSign === 'number'
+    && hasQueuedSettlementOp(newState.jBatchState, newState.entityId, counterpartyEntityId, workspace.nonceAtSign);
+  const canRequeuePendingSubmit = pendingSubmit && !queuedAlready && workspace.executorIsLeft === iAmLeft;
+  // Reject pending transitions whenever the executor is not re-queueing a cleared signed settlement.
+  if (!canRequeuePendingSubmit) assertNoPendingSettlementTransition(account);
+  const alreadySubmitted = workspace.status === 'submitted' || pendingSubmit;
+  if (alreadySubmitted && queuedAlready) {
     addMessage(newState, `⏭️ settle_execute skipped: settlement already submitted`);
     settleLog.warn('execute.skip_already_submitted', { counterparty: shortId(counterpartyEntityId) });
     return { newState, outputs, accountTxs, settlementQueued: false };
   }
 
-  const { iAmLeft } = getAccountPerspective(account.state, entityState.entityId);
   if (workspace.executorIsLeft !== iAmLeft) {
     throw rejectFailure(
       'SETTLEMENT_EXECUTOR_MISMATCH',
@@ -710,6 +766,7 @@ export async function handleSettleExecute(
     entityState,
     account,
     workspace,
+    alreadySubmitted,
   );
   if (!(await areSettlementExecutionHankosCurrent(
     env, entityState, account, counterpartyEntityId, counterpartyHanko, prepared,
@@ -727,22 +784,26 @@ export async function handleSettleExecute(
   ) {
     return { newState, outputs, accountTxs, settlementQueued: false };
   }
-  settleLog.debug('execute.j_batch_added', { diffs: prepared.diffs.length });
+  settleLog.debug('execute.j_batch_added', { diffs: prepared.diffs.length, requeued: alreadySubmitted });
 
-  accountTxs.push({
-    accountId: counterpartyEntityId,
-    tx: {
-      type: 'settle_transition',
-      data: {
-        kind: 'submit',
-        revision: workspace.revision,
-        workspaceHash,
+  if (!alreadySubmitted) {
+    accountTxs.push({
+      accountId: counterpartyEntityId,
+      tx: {
+        type: 'settle_transition',
+        data: {
+          kind: 'submit',
+          revision: workspace.revision,
+          workspaceHash,
+        },
       },
-    },
-  });
+    });
+  }
   addMessage(
     newState,
-    `✅ Settlement submission queued (${prepared.diffs.length} diffs) - use j_broadcast to commit`,
+    alreadySubmitted
+      ? `✅ Settlement re-queued (${prepared.diffs.length} diffs) - use j_broadcast to commit`
+      : `✅ Settlement submission queued (${prepared.diffs.length} diffs) - use j_broadcast to commit`,
   );
 
   return { newState, outputs, accountTxs, settlementQueued: true };

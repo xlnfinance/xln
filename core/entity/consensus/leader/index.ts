@@ -87,6 +87,16 @@ export const getNextEntityFailoverLeader = (state: EntityLeaderStateView): strin
 export const isEntityActiveLeader = (replica: EntityReplica): boolean =>
   getEntityLeaderState(replica.state).activeValidatorId === normalizeEntityRef(replica.signerId);
 
+/**
+ * Remove stale `scheduledWake` entries from a non-leader's mempool so they are
+ * never forwarded across the wire or allowed to suppress leader-timeout votes.
+ */
+export const dropNonLeaderScheduledWakes = (replica: EntityReplica, isLeader: boolean): void => {
+  if (isLeader) return;
+  if (!replica.mempool.some(tx => tx.type === 'scheduledWake')) return;
+  replica.mempool = replica.mempool.filter(tx => tx.type !== 'scheduledWake');
+};
+
 export const getReplicaProposalLeader = (replica: EntityReplica): EntityLeaderState => {
   const certificate = replica.pendingLeaderCertificate;
   if (!certificate || certificate.targetHeight !== replica.state.height + 1) {

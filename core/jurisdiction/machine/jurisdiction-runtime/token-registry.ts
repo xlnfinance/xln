@@ -1,7 +1,6 @@
 import { ethers } from 'ethers';
 
 import type { JReplica } from '../../../types/jurisdiction-runtime';
-import { safeStringify } from '../../../protocol/serialization';
 
 type JurisdictionTokenEntry = NonNullable<JReplica['tokenRegistry']>[number];
 
@@ -59,7 +58,15 @@ export const mergeJurisdictionTokenRegistry = (
   for (const token of incoming) {
     const current = byId.get(token.tokenId);
     if (current) {
-      if (safeStringify(current) !== safeStringify(token)) {
+      // Compare structural asset identity only; an issuer may rename symbol/name on-chain.
+      // Preserve the committed display strings so rescanning historical logs never halts.
+      if (
+        current.tokenId !== token.tokenId
+        || current.tokenType !== token.tokenType
+        || current.address !== token.address
+        || current.externalTokenId !== token.externalTokenId
+        || current.decimals !== token.decimals
+      ) {
         throw new Error(`J_TOKEN_REGISTRY_CONFLICT:${token.tokenId}`);
       }
       continue;

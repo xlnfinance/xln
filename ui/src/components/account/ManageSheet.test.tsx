@@ -220,7 +220,11 @@ test('an open settlement offers only the step that can still be taken, and names
   for (const status of ['ready_to_submit', 'submitted']) {
     expect(render(true, { settlement: { ...signed, status } })).toContain('href="/batch"');
   }
-  expect(render(true, { settlement: signed })).not.toContain('<button');
+  const submittedOurs = render(true, { settlement: signed });
+  expect(submittedOurs).toContain('settlement-requeue');
+  expect(submittedOurs).not.toContain('settlement-sign');
+  expect(submittedOurs).not.toContain('settlement-cancel');
+  expect(render(false, { settlement: signed })).not.toContain('<button');
   expect(render(false, { settlement: signed })).not.toContain('href="/batch"');
 });
 

@@ -46,7 +46,7 @@ import {
   type ApplyEntityInputResult,
 } from '../input/types';
 import { pruneReplicaFinalizedJHistory, runLocalPostCommitHooks } from '../j-prefix/prefix-round';
-import { isEntityActiveLeader } from '../leader';
+import { dropNonLeaderScheduledWakes, isEntityActiveLeader } from '../leader';
 import { activeRoundFor, effectiveProposalPrepareSigner, sendRoundProgress } from '../leader/bft-round';
 import { computeBoardConsensusBounds } from '../leader/bft-votes';
 import { getLastOpenActivation, getObservedBoards, getWatchedTo, isOnLatestBoard } from './board-activation';
@@ -220,6 +220,7 @@ const installFullState = (
   delete workingReplica.jPrefixRound;
   pruneReplicaFinalizedJHistory(workingReplica);
   workingReplica.isProposer = isEntityActiveLeader(workingReplica);
+  dropNonLeaderScheduledWakes(workingReplica, workingReplica.isProposer);
   workingReplica.lastConsensusProgressAt = env.state.timestamp;
   storageChanges.push(
     { family: 'entity', entityId },
