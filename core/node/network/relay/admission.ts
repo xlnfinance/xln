@@ -84,17 +84,19 @@ export class RelaySlot {
       if (typeof liveBuffered === 'number' && liveBuffered < this.buffered) {
         const drained = this.buffered - liveBuffered;
         const totalWindowDrained = this.drainedInWindow + drained;
-        // Flush pool/IP waiters whenever partial progress relieves congestion.
-        this.drain(liveBuffered);
-        if (liveBuffered === 0) return;
-        if (totalWindowDrained >= MIN_DRAIN_PROGRESS_BYTES) {
-          this.armStallTimer();
+        // Only wake waiters and re-arm on real progress; trickle reads must still close.
+        if (liveBuffered === 0 || totalWindowDrained >= MIN_DRAIN_PROGRESS_BYTES) {
+          this.drain(liveBuffered);
+          if (liveBuffered > 0) this.armStallTimer();
           return;
         }
       }
       const ws = this.wsRef;
-      this.release();
-      ws?.close?.(1013, 'send-buffer-stalled');
+      try {
+        this.release();
+      } finally {
+        ws?.close?.(1013, 'send-buffer-stalled');
+      }
     }, STALL_CLOSE_MS);
     this.stallTimer.unref?.();
   }
@@ -239,7 +241,9 @@ export class RelaySlot {
             firstError = err;
           }
         }
-        if (ipWaiters.size === 0) this.pool.ipWaiters.delete(this.clientIp);
+        if (ipWaiters.size === 0 && this.pool.ipWaiters.get(this.clientIp) === ipWaiters) {
+          this.pool.ipWaiters.delete(this.clientIp);
+        }
       }
     }
     if (hasError) throw firstError;

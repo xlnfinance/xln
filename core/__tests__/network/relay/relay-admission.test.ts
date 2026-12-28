@@ -240,3 +240,39 @@ test('release isolates throwing pool waiters before flushing ipWaiters', () => {
   b.release();
   c.release();
 });
+
+test('stall timer closes socket even when a waiter throws and does not re-arm on trickle drain', () => {
+  const store = createRelayStore('test-relay-stall-throw');
+  const a = reserveRelayUpgrade(store, request, '203.0.113.55', 1_000) as RelaySlot;
+  const b = reserveRelayUpgrade(store, request, '203.0.113.56', 1_000) as RelaySlot;
+  let closed = false;
+  let liveBuffered = 64 * 1024;
+  let scheduled: (() => void) | null = null;
+  let drainCalls = 0;
+  const origSetTimeout = globalThis.setTimeout;
+  const origClearTimeout = globalThis.clearTimeout;
+  globalThis.setTimeout = ((fn: () => void) => {
+    scheduled = fn;
+    return { unref() {} } as unknown as ReturnType<typeof setTimeout>;
+  }) as typeof setTimeout;
+  globalThis.clearTimeout = (() => {
+    scheduled = null;
+  }) as typeof clearTimeout;
+  try {
+    a.bindSocket({ getBufferedAmount: () => liveBuffered, close: () => { closed = true; } });
+    a.noteBuffered(64 * 1024, 1_000);
+    // Waiter throws during stalled release -> socket must still close.
+    store.admission!.waiters.set(b, () => { drainCalls += 1; throw new Error('stall-waiter-boom'); });
+    // Trickle drain (< 16 KiB) must NOT wake waiter or re-arm timer.
+    liveBuffered = 60 * 1024;
+    expect(() => scheduled!()).toThrow('stall-waiter-boom');
+    expect(closed).toBe(true);
+    expect(scheduled).toBeNull();
+    expect(drainCalls).toBe(1);
+  } finally {
+    globalThis.setTimeout = origSetTimeout;
+    globalThis.clearTimeout = origClearTimeout;
+    a.release();
+    b.release();
+  }
+});

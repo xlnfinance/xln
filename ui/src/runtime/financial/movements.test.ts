@@ -458,7 +458,7 @@ test('an order across networks is a swap only after its close, with the amounts 
 
 test('filtered or older activity pages resolve withdrawal fate from external batch marks (ui-2-001)', async () => {
   const { buildMarksQuery, safeMarksSlice } = await import('./movements');
-  const { UNKNOWN_MOVE_STATE, mergeBatchMarks } = await import('./movement-batch');
+  const { UNKNOWN_MOVE_STATE, hasPreMoveBatchMark, mergeBatchMarks } = await import('./movement-batch');
   const r2e: RuntimeActivityEvent = {
     ...swap('swap'), id: 'r2e-7', height: 7, kind: 'onchain', type: 'j_batch',
     rawType: 'r2e', status: 'queued', title: 'Withdrew', entityId: 'self', amount: '5000000',
@@ -468,6 +468,9 @@ test('filtered or older activity pages resolve withdrawal fate from external bat
   };
   const processed: RuntimeActivityEvent = {
     ...r2e, id: 'p-9', height: 9, rawType: 'HankoBatchProcessed', status: 'confirmed', title: 'Batch mined', txHash: '0xabc',
+  };
+  const priorProcessed: RuntimeActivityEvent = {
+    ...r2e, id: 'p-6', height: 6, rawType: 'HankoBatchProcessed', status: 'confirmed', title: 'Earlier mined', txHash: '0x666',
   };
   // Head-anchored query has NO beforeHeight so older pages continue tracking newly mined batches.
   expect(buildMarksQuery('self')).toEqual({
@@ -488,18 +491,33 @@ test('filtered or older activity pages resolve withdrawal fate from external bat
     fromHeight: 11,
     toHeight: 12,
     nextBeforeHeight: 10,
+    valid: true,
   });
+  // Zero-frame / fromHeight=0 response is rejected as invalid (never claims coverage over [0..toHeight]).
+  expect(safeMarksSlice({
+    events: [],
+    limit: 500,
+    fromHeight: 0,
+    toHeight: 100,
+    nextBeforeHeight: null,
+    scannedFrames: 0,
+  }).valid).toBe(false);
   // While external marks are loading or errored (null), show neutral unknown state (never pending "not sent yet").
   const pendingMarks = walletMovements([r2e], 'self', [], null);
   expect(pendingMarks[0]).toMatchObject({ tone: 'neutral', state: UNKNOWN_MOVE_STATE, txHash: null });
-  // When external marks window covers height 7..9, withdrawal resolves cleanly to "done".
-  const covered = walletMovements([r2e], 'self', [], { marks: [queued, processed], fromHeight: 1, toHeight: 20 });
-  expect(covered[0]).toMatchObject({ tone: 'settled', state: 'done', txHash: '0xabc' });
+  // When external marks window reaches floor (or has a pre-move batch mark), height-7 withdrawal resolves to "done".
+  const coveredFloor = walletMovements([r2e], 'self', [], { marks: [queued, processed], fromHeight: 1, toHeight: 20, reachedFloor: true });
+  expect(coveredFloor[0]).toMatchObject({ tone: 'settled', state: 'done', txHash: '0xabc' });
+  const coveredPrior = walletMovements([r2e], 'self', [], { marks: [priorProcessed, queued, processed], fromHeight: 6, toHeight: 20, reachedFloor: false });
+  expect(coveredPrior.find(row => row.id === 'r2e-7')).toMatchObject({ tone: 'settled', state: 'done', txHash: '0xabc' });
+  // Without floor AND without any pre-move batch mark before height 7, stay UNKNOWN (never risk fee-bump misattribution).
+  expect(hasPreMoveBatchMark([queued, processed], 7)).toBe(false);
+  const missingPrior = walletMovements([r2e], 'self', [], { marks: [queued, processed], fromHeight: 6, toHeight: 20, reachedFloor: false });
+  expect(missingPrior.find(row => row.id === 'r2e-7')).toMatchObject({ tone: 'neutral', state: UNKNOWN_MOVE_STATE, txHash: null });
   // When withdrawal falls outside the external marks window, never attach a later batch txHash or say "not sent yet".
   const uncovered = walletMovements([r2e], 'self', [], { marks: [queued, processed], fromHeight: 50, toHeight: 100, allowOwnFallback: false });
   expect(uncovered[0]).toMatchObject({ tone: 'neutral', state: UNKNOWN_MOVE_STATE, txHash: null });
-  // Search-filtered page with settle_propose + SettlementRefused (dropped JBatchQueued/HankoBatchProcessed)
-  // MUST NOT blame an earlier settled withdrawal as "not moved" when external marks do not cover it.
+  // Search-filtered page with settle_propose + SettlementRefused MUST NOT blame an earlier withdrawal as "not moved".
   const settle: RuntimeActivityEvent = {
     ...r2e, id: 'sp-7', height: 7, type: 'settlement', rawType: 'settle_propose', status: 'queued', subtitle: 'acct-1',
   };
@@ -515,7 +533,7 @@ test('filtered or older activity pages resolve withdrawal fate from external bat
     ...r2e, id: 'q-4', height: 4, rawType: 'JBatchQueued', status: 'sent', title: 'Batch queued',
   };
   const isolatedWindow = walletMovements([staleQueuedBelow, r2e], 'self', [], {
-    marks: [queued, processed], fromHeight: 6, toHeight: 20, allowOwnFallback: false,
+    marks: [priorProcessed, queued, processed], fromHeight: 6, toHeight: 20, reachedFloor: false, allowOwnFallback: false,
   });
   expect(isolatedWindow.find(row => row.id === 'r2e-7')).toMatchObject({ tone: 'settled', state: 'done', txHash: '0xabc' });
   // Unfiltered own-page marks resolve a withdrawal when allowOwnFallback is explicitly true.

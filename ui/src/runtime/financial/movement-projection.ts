@@ -1,11 +1,13 @@
 import { originatedRecipient } from './payment-receipt-view';
-import { batchMarks, mergeBatchMarks, ownTransactions, reserveMove, type BatchMarks } from './movement-batch';
+import { batchMarks, hasPreMoveBatchMark, mergeBatchMarks, ownTransactions, reserveMove, type BatchMarks } from './movement-batch';
 
 export type ExternalBatchMarks = Readonly<{
 	marks: BatchMarks;
 	fromHeight: number;
 	toHeight: number;
-	/** True only when the page itself has no search/time filter and includes all mark types. */
+	/** True when the contiguous marks window reached history floor / genesis (no earlier unseen batch marks exist). */
+	reachedFloor?: boolean;
+	/** True only when the page itself has no search/time filter, includes all mark types, and is not single-frame truncated. */
 	allowOwnFallback?: boolean;
 }>;
 import { cancelledByOwner, closeReasonText, recordedReason, refusedTitle } from './outcomes';
@@ -388,8 +390,10 @@ export function walletMovements(
 		if (externalMarks === undefined) return reserveMove(single, ownMarks);
 		if (externalMarks !== null) {
 			if (!marksWindow) return reserveMove(single, externalMarks as BatchMarks);
-			if (single.height >= marksWindow.fromHeight && single.height <= marksWindow.toHeight) {
-				// Use only the contiguous head-anchored window so out-of-window search hits cannot skew outcome().
+			const inWindow = single.height >= marksWindow.fromHeight && single.height <= marksWindow.toHeight;
+			const hasPriorContext = marksWindow.reachedFloor === true || hasPreMoveBatchMark(marksWindow.marks, single.height);
+			if (inWindow && hasPriorContext) {
+				// Use only the contiguous head-anchored window with proven pre-move batch state.
 				return reserveMove(single, marksWindow.marks);
 			}
 		}

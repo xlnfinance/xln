@@ -6,6 +6,10 @@ export type BatchMarks = readonly RuntimeActivityEvent[];
 
 export const UNKNOWN_MOVE_STATE = 'state not known here';
 
+/** True when at least one non-refusal batch lifecycle mark precedes `height`, proving prior queue state. */
+export const hasPreMoveBatchMark = (marks: BatchMarks, height: number): boolean =>
+	marks.some(mark => mark.height < height && mark.rawType !== 'SettlementRefused');
+
 const processed = (mark: RuntimeActivityEvent): boolean => mark.rawType === 'HankoBatchProcessed';
 const refused = (mark: RuntimeActivityEvent): boolean => mark.rawType === 'SettlementRefused';
 const MARK_STATUS = new Set(['cleared', 'requeued']);

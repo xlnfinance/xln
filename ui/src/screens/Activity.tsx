@@ -78,7 +78,7 @@ function EntityActivity({ entityId }: { entityId: string | null }) {
   const orders = filters.kind === 'orders';
   const types = KINDS.find(kind => kind.id === filters.kind)?.types ?? USER_ACTIVITY_TYPES;
   const accountIds = useMemo(() => wallet.accounts.map(account => account.counterpartyId), [wallet.accounts]);
-  const { movements: loaded, loading, error, marksError, refresh, nextBeforeHeight, partial } = useMovements(orders ? null : entityId, types, PAGE, accountIds, query);
+  const { movements: loaded, loading, marksLoading, error, marksError, refresh, nextBeforeHeight, partial } = useMovements(orders ? null : entityId, types, PAGE, accountIds, query);
   const more = nextBeforeHeight !== null;
   const movements = useMemo(() => loaded.filter(movement => matches(movement, filters)), [loaded, filters]);
   const [desktop, setDesktop] = useState(() => window.matchMedia('(min-width: 1101px)').matches);
@@ -182,7 +182,7 @@ function EntityActivity({ entityId }: { entityId: string | null }) {
                   );
                 })}
               </div>
-            ) : loading ? <Loading rows={8} label="Loading activity…" /> : error ? null : (
+            ) : loading || (filters.state !== 'all' && marksLoading) ? <Loading rows={8} label="Loading activity…" /> : error ? null : (
               <p className="activity-none note">
                 {!more && partial ? 'Earlier activity is unavailable on this device.'
                   : more ? 'Nothing in these records. Earlier ones may still have it.'

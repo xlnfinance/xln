@@ -57,14 +57,22 @@ export function ClauseLab() {
   }, [location.key, location.state]);
 
   useEffect(() => {
+    let active = true;
     void loadClauseTemplates().then(items => {
+      if (!active) return;
       setTemplates(items);
-      if (items[0] && !appliedDraftKeyRef.current) selectTemplate(items[0].id, items);
-    }).catch(error => setError(words(error)));
+      if (items[0] && !appliedDraftKeyRef.current && opSeqRef.current === 0) selectTemplate(items[0].id, items);
+    }).catch(error => {
+      if (active) setError(words(error));
+    });
     void fetch(`${siteOrigin()}/api/assistant/models`).then(readJson).then(result => {
+      if (!active) return;
       const rows = result['models']; if (!Array.isArray(rows)) throw new Error('It sent no list of models.');
       const ids = rows.map(row => String(row.id)); setModels(ids); setModel(ids[0] ?? '');
-    }).catch(error => setNotice('The AI does not answer: ' + words(error)));
+    }).catch(error => {
+      if (active) setNotice('The AI does not answer: ' + words(error));
+    });
+    return () => { active = false; };
   }, []);
   const generate = async (seq: number) => {
     const template = templates.find(item => item.id === templateId) ?? templates[0];
