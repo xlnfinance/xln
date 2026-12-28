@@ -291,7 +291,7 @@ const deployBootstrapTokens = async (
   // Deploy their real contract stack without creating development assets.
   if (!DEV_CHAIN_IDS.has(config.chainId) || config.devGenesisTokens === 'none') return [];
   const tokens = defaultTokensForJurisdiction({ chainId: config.chainId });
-  for (const token of tokens) {
+  for (const [index, token] of tokens.entries()) {
     const supply = getDefaultTokenSupply(token.decimals);
     const factory = new ERC20Mock__factory(signer);
     const constructorArgs = [token.name, token.symbol, token.decimals, supply] as const;
@@ -332,7 +332,10 @@ const deployBootstrapTokens = async (
     );
     await chainIo.waitForReceipt(registration, `depository.externalTokenToReserve.${token.symbol}`);
     const tokenId = (await depository.getTokensLength()) - 1n;
-    if (tokenId === 0n) throw new Error(`JADAPTER_BOOTSTRAP_TOKEN_REGISTRATION_FAILED:${token.symbol}`);
+    const expectedTokenId = BigInt(index + 1);
+    if (tokenId !== expectedTokenId) {
+      throw new Error(`JADAPTER_BOOTSTRAP_TOKEN_ID_MISMATCH:${token.symbol}:expected=${expectedTokenId}:actual=${tokenId}`);
+    }
   }
   return tokens.map(token => token.symbol);
 };

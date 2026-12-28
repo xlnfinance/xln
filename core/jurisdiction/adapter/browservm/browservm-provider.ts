@@ -2653,10 +2653,11 @@ export class BrowserVMProvider {
 
     // Encode contract call
     const callData = entityRegistryIface.encodeFunctionData('registerNumberedEntitiesBatch', [encodedBoards]);
+    const gasLimit = BigInt(Math.min(Number(BLOCK_GAS_LIMIT), 5_000_000 + encodedBoards.length * 400_000));
     const { tx, result } = await this.runTxWithNonce(this.deployerAddress, (currentNonce) =>
       createLegacyTx({
         to: entityRegistryAddress,
-        gasLimit: 5000000n,
+        gasLimit,
         gasPrice: 10n,
         data: hexToBytes(callData as `0x${string}`),
         nonce: currentNonce,
