@@ -386,6 +386,30 @@
 	font-size: 12px;
 }
 
+.picker-foot:has(> .picker-create) {
+	padding: 6px;
+}
+
+.picker-create {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	min-height: 44px;
+	padding: 8px 12px;
+	border-radius: 12px;
+	font-size: 14px;
+	font-weight: 600;
+	text-align: left;
+}
+
+.picker-create > svg {
+	width: 32px;
+}
+
+.picker-create:is(:hover, :focus-visible) {
+	background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+
 .picker-row > .picker-fact {
 	text-align: right;
 }

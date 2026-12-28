@@ -1,4 +1,3 @@
-import { dirname, join, basename } from 'node:path';
 import { Level } from 'level';
 import { createStructuredLogger } from '../../../support/logger';
 import { nodeProcess } from '../../../support/process/runtime-process';
@@ -8,6 +7,9 @@ import { fsyncStorageParentDirectory } from '../fs-durability';
 import { resolveDbPath } from '../runtime-db-path';
 
 const resolveWalDbPath = (env: RuntimeReplica): string => `${resolveDbPath(env, 'core')}-wal`;
+
+// The wallet loads this module in a browser too, so the Node modules load only where files are touched.
+const nodePath = () => import('node:path');
 
 const epochLog = createStructuredLogger('runtime.storage.epoch');
 
@@ -52,6 +54,7 @@ const parseArchivedEpochDirName = (
 
 const measureDirectoryBytes = async (dirPath: string): Promise<number> => {
   const fs = await import('fs/promises');
+  const { join } = await nodePath();
   let total = 0;
   const entries = await fs.readdir(dirPath, { withFileTypes: true });
   for (const entry of entries) {
@@ -111,6 +114,7 @@ const acquireArchivedDb = async (epochPath: string): Promise<{ handle: ArchivedD
       // db.open() in a microtask inside the constructor, and classic-level
       // calls CreateDir even with createIfMissing: false.
       const fs = await import('fs/promises');
+      const { join } = await nodePath();
       try {
         await fs.stat(join(epochPath, 'CURRENT'));
       } catch (error) {
@@ -203,6 +207,7 @@ export const listArchivedWalEpochs = async (
   if (!nodeProcess) return [];
   const measureBytes = options.measureBytes !== false;
   const fs = await import('fs/promises');
+  const { basename, dirname, join } = await nodePath();
   const walPath = resolveWalDbPath(env);
   const parentDir = dirname(walPath);
   const walBaseName = basename(walPath);
@@ -236,6 +241,7 @@ export const listArchivedWalEpochs = async (
 export const sweepDeletingArchiveDirs = async (walPath: string): Promise<void> => {
   if (!nodeProcess) return;
   const fs = await import('fs/promises');
+  const { basename, dirname, join } = await nodePath();
   const parentDir = dirname(walPath);
   const walBaseName = basename(walPath);
   const prefix = `${walBaseName}-epoch-`;

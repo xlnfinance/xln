@@ -189,3 +189,8 @@
 .formation-charter p.note + p.note { margin-top: 8px; }
 
 .organization + .formation { margin-top: 16px; }
+
+/* The bar at the top of a phone must not cover the title when a link leads here. */
+.formation {
+	scroll-margin-top: 72px;
+}

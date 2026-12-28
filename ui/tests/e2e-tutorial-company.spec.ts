@@ -33,7 +33,7 @@ async function verifyCharter(page: Page, section: 'entity-formation' | 'corporat
   await expect(charter.getByTestId('authority-order').locator('li b')).toHaveText(['C', 'B', 'D', 'F']);
   await expect(charter.getByTestId('share-supply')).toContainText('One billion is 1% of a full class');
   await expect(charter.locator('dt')).toHaveText(['Control', 'Dividend', 'Foundation']);
-  await expect(charter.locator('dd')).toHaveText(['1d', '3d', '10d']);
+  await expect(charter.locator('dd')).toHaveText(['1d', '3d', '0s · Sovereign (disabled)']);
 }
 
 /** A numbered ID must bind the exact ordered board chosen before submission, in both the wallet and the registry. */
@@ -68,7 +68,7 @@ async function verifyRegisteredBoard(page: Page, entityId: string, signers: stri
     // A lazy entity's ID is the canonical preimage hash, also stored against a numbered entity.
     expect(chain.currentBoardHash).toBe(generateLazyEntityId(signers, BigInt(signers.length)));
     const { controlDelay, dividendDelay, foundationDelay } = chain.articles;
-    expect([controlDelay, dividendDelay, foundationDelay]).toEqual([86_400n, 259_200n, 864_000n]);
+    expect([controlDelay, dividendDelay, foundationDelay]).toEqual([86_400n, 259_200n, 0n]);
   } finally {
     rpc.destroy();
   }
@@ -100,8 +100,18 @@ test(
     await enterStack(page);
     const signer = (await readWalletIdentity(page)).signerId.toLowerCase();
     await fundRegistration(page);
-    await openOwnership(page);
+    const form = page.getByTestId('formation-name');
+    const createFromList = async () => {
+      await page.getByTestId('entity-switcher-trigger').click();
+      await page.getByTestId('entity-switcher-create').click();
+      await expect(form).toBeVisible();
+      await expect(page.getByTestId('entity-switcher-create')).toBeHidden();
+    };
+    await createFromList();
+    // The page is open already and its form closed by hand: the entry opens it again.
     await page.getByTestId('entity-formation').locator(':scope > summary').click();
+    await expect(form).toBeHidden();
+    await createFromList();
     await expect(page.getByTestId('formation-board-donut')).toContainText('1 / 1');
     await verifyCharter(page, 'entity-formation');
     const checklist = page.getByTestId('entity-formation').locator('details[data-testid="delaware-checklist"]');
@@ -114,6 +124,9 @@ test(
     const result = page.getByTestId('formation-result');
     await expect(result).toContainText('Entity created', { timeout: 15_000 });
     const entityId = await registeredId(page);
+    // The entry asks for the next entity, not for the one that was just registered.
+    await createFromList();
+    await expect(form).toHaveValue('');
     await flowStep('Switch from the personal wallet to the company.');
     await page.getByTestId('nav-home').locator('visible=true').first().click();
     await page.getByTestId('entity-switcher-trigger').click();

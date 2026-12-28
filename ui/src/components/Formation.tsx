@@ -61,6 +61,7 @@ export function BoardForm({
   registry,
   busy,
   setBusy,
+  finished,
 }: {
   signerId: string;
   network: string;
@@ -68,6 +69,8 @@ export function BoardForm({
   registry: string;
   busy: boolean;
   setBusy: (busy: boolean) => void;
+  /** Says whether this form shows a registered entity. */
+  finished?: { current: boolean };
 }) {
   const testnet = isDemoNetwork([chainId]);
   const context = { signerId, registry, chainId };
@@ -81,14 +84,23 @@ export function BoardForm({
   const [directors, setDirectors] = useState<BoardDirectorDraft[]>(typed?.directors ?? [{ address: signerId, weight: '1' }]);
   const [quorum, setQuorum] = useState(typed?.quorum ?? '1');
   const [approval, setApproval] = useState<BoardApproval | null>(typed?.approval ?? null);
+  const [result, setResult] = useState<Awaited<ReturnType<typeof formEntity>> | null>(null);
   useEffect(() => {
+    // What is being sent or is registered already is no draft: it would come back as the next entity.
+    if (busy || result) return;
     // An empty form on this network says nothing about one that waits on another.
     const waiting = useApp.getState().formationDraft;
     if (name || directors.length > 1) keepDraft({ network, signerId, name, directors, quorum, approval });
     else if (waiting?.network === network && waiting.signerId === signerId) keepDraft(null);
-  }, [keepDraft, network, signerId, name, directors, quorum, approval]);
+  }, [keepDraft, network, signerId, name, directors, quorum, approval, busy, result]);
+  useEffect(() => {
+    if (!finished || !result) return;
+    finished.current = true;
+    return () => {
+      finished.current = false;
+    };
+  }, [finished, result]);
   const [error, setError] = useState('');
-  const [result, setResult] = useState<Awaited<ReturnType<typeof formEntity>> | null>(null);
 
   // The long form gives way to a short card, which would otherwise sit above the visible part of the page.
   const resultCard = useRef<HTMLDivElement>(null);
@@ -364,21 +376,42 @@ export function BoardForm({
   );
 }
 
+/** The visit of this page that opened the form. */
+let openedFor = '';
+
 export function Formation() {
-  // The network list leads here for a network on which this person has nothing yet.
-  const asked = (useLocation().state as { network?: string } | null)?.network;
+  // The network list leads here for a network on which this person has nothing yet, the list of wallets for a new entity.
+  const { state, key: visit } = useLocation();
+  const { network: asked, create = false } = (state ?? {}) as { network?: string; create?: boolean };
   const wallet = useWallet(useApp(s => s.activeEntityId));
   const env = getEmbeddedEnv();
   const seed = useApp(s => (s.activeVaultId ? s.sessionSeeds[s.activeVaultId] : undefined));
   const networks = [...(env?.state.jReplicas.keys() ?? [])];
-  const [network, setNetwork] = useState(() => asked ?? useApp.getState().formationDraft?.network ?? wallet.jurisdiction);
-  const chosen = network || networks[0] || '';
-  const signerId = useMemo(() => (env && seed && chosen ? walletSignerOn(env, seed, chosen) : ''), [env, seed, chosen]);
+  const refuses = (name: string): boolean => isTronChainId(Number(env?.state.jReplicas.get(name)?.chainId));
+  const [network, setNetwork] = useState(() => asked ?? useApp.getState().formationDraft?.network
+    ?? (refuses(wallet.jurisdiction) ? '' : wallet.jurisdiction));
+  const chosen = network || networks.find(name => !refuses(name)) || networks[0] || '';
   const [busy, setBusy] = useState(false);
+  const [round, setRound] = useState(0);
+  const finished = useRef(false);
+  const card = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    // Once for each press: also when this page is open already, and not again for the entity that was just created.
+    if (!(asked || create) || visit === openedFor || !card.current) return;
+    openedFor = visit;
+    card.current.open = true;
+    card.current.scrollIntoView({ block: 'start' });
+    // A registration that is being sent keeps its form.
+    if (busy) return;
+    if (asked) setNetwork(asked);
+    // Only the last result gives way to an empty form. A form in work keeps its request, which a co-signer may be signing.
+    if (finished.current) setRound(current => current + 1);
+  }, [asked, create, visit, busy]);
+  const signerId = useMemo(() => (env && seed && chosen ? walletSignerOn(env, seed, chosen) : ''), [env, seed, chosen]);
   const chain = env?.state.jReplicas.get(chosen);
   const registry = chain?.contracts?.entityRegistry;
   return (
-    <details className="card formation" data-testid="entity-formation" open={Boolean(asked) || undefined}>
+    <details ref={card} className="card formation" data-testid="entity-formation">
       <summary data-testid="formation-open-form">
         Create an organization
       </summary>
@@ -400,7 +433,7 @@ export function Formation() {
                 id: value,
                 mark: <NetworkMark name={value} size={28} />,
                 name: value,
-                refused: isTronChainId(Number(env?.state.jReplicas.get(value)?.chainId)) ? 'Organizations cannot be registered here' : undefined,
+                refused: refuses(value) ? 'Organizations cannot be registered here' : undefined,
               }))}
               value={chosen}
               onChange={setNetwork}
@@ -408,13 +441,14 @@ export function Formation() {
           </div>
           {registry && chain?.chainId && !isTronChainId(chain.chainId) ? (
             <BoardForm
-              key={chosen + signerId + registry + chain.chainId}
+              key={chosen + signerId + registry + chain.chainId + round}
               signerId={signerId}
               network={chosen}
               chainId={chain.chainId}
               registry={registry}
               busy={busy}
               setBusy={setBusy}
+              finished={finished}
             />
           ) : (
             <p className="note">You cannot register an organization on this Jurisdiction. Choose another one.</p>
