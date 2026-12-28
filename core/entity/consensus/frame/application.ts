@@ -74,7 +74,6 @@ import { isEntityCommandForbiddenTx } from '../../command/command-codec';
 import {
   entityTxContainsAccountTransition,
   entityTxContainsCrossJSetup,
-  selectCrossJOpeningAccountProposalTxs,
 } from '../../transition/cross-j-proposer-materialization';
 import { initCrontab } from '../../scheduler';
 import { applyEntityTx, type ApplyEntityTxResult } from '../../tx/apply';
@@ -92,7 +91,12 @@ import { MalformedEntityFrameInputError } from '../../tx/processing/invariant-er
 import { refusedAccountIntentEvents } from '../../tx/processing/command-refusal';
 import { normalizeEntityProposalBoard } from '../../tx/processing/proposals';
 import { accountHasProposableMempool } from '../account/mempool-eligibility';
-import { applyRejectedLendingDraws, failedProposalHtlcFollowup } from '../account/failed-proposal-followups';
+import {
+  applyRejectedLendingDraws,
+  failedProposalHtlcFollowup,
+  selectAccountProposalMempoolTxs,
+  wakeBackpressuredHtlcDownstreamAccounts,
+} from '../account/failed-proposal-followups';
 import { traceAccountFlushHop } from '../../../support/performance/account-delivery-trace';
 import { getProposableAccountIds, getQueuedAccountIds, hasAccountWorkNow } from '../account/work-index';
 import { applyAccountInput } from '../../../account/consensus';
@@ -973,7 +977,7 @@ function resolveCrossJOpeningProposalTxs(
     }
     return authority.preparedAccountProposalTxs(accountKey);
   }
-  const crossJOpeningProposalTxs = selectCrossJOpeningAccountProposalTxs(
+  const crossJOpeningProposalTxs = selectAccountProposalMempoolTxs(
     context.env,
     context.currentEntityState,
     account,
@@ -1743,6 +1747,7 @@ const applyPostEntityTxPhases = async (
     currentEntityState,
     demandSavingsRenewals(currentEntityState, stagedAccountTxs).filter(work => work.triggerAt <= currentEntityState.timestamp),
   );
+  wakeBackpressuredHtlcDownstreamAccounts(currentEntityState, context.proposableAccounts, stagedAccountTxs);
   const verifiedOutboundAccounts = await prepareOutboundAccountPreviews(working);
   markRuntimeEntityFramePhase(context.env, 'apply.entity.frame.account-proposals');
   const accountsToProposeFramesCount = crossJSetupPhase

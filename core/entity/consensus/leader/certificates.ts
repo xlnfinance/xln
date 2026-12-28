@@ -99,23 +99,41 @@ const getCertificateSignedVotes = (certificate: EntityLeaderCertificate): Map<st
   const compact = new Map<string, string>();
   for (const [rawSignerId, signature] of certificate.votes) {
     const signerId = rawSignerId.trim().toLowerCase();
-    if (compact.has(signerId)) throw new Error(`ENTITY_LEADER_CERT_DUPLICATE_SIGNER:${rawSignerId}`);
+    if (compact.has(signerId)) {
+      throw rejectFailure('ENTITY_LEADER_CERT_DUPLICATE_SIGNER', `ENTITY_LEADER_CERT_DUPLICATE_SIGNER:${rawSignerId}`);
+    }
     compact.set(signerId, signature);
   }
   if (certificate.preparedVotes) {
     const prepared = new Map<string, EntityLeaderTimeoutVote>();
     for (const [rawSignerId, vote] of certificate.preparedVotes) {
       const signerId = rawSignerId.trim().toLowerCase();
-      if (prepared.has(signerId)) throw new Error(`ENTITY_LEADER_CERT_DUPLICATE_PREPARED_SIGNER:${rawSignerId}`);
+      if (prepared.has(signerId)) {
+        throw rejectFailure(
+          'ENTITY_LEADER_CERT_DUPLICATE_PREPARED_SIGNER',
+          `ENTITY_LEADER_CERT_DUPLICATE_PREPARED_SIGNER:${rawSignerId}`,
+        );
+      }
       if (vote.voterId.trim().toLowerCase() !== signerId) {
-        throw new Error(`ENTITY_LEADER_CERT_VOTER_KEY_MISMATCH:${rawSignerId}:${vote.voterId}`);
+        throw rejectFailure(
+          'ENTITY_LEADER_CERT_VOTER_KEY_MISMATCH',
+          `ENTITY_LEADER_CERT_VOTER_KEY_MISMATCH:${rawSignerId}:${vote.voterId}`,
+        );
       }
       if (compact.get(signerId) !== vote.signature) {
-        throw new Error(`ENTITY_LEADER_CERT_SIGNATURE_MAP_MISMATCH:${rawSignerId}`);
+        throw rejectFailure(
+          'ENTITY_LEADER_CERT_SIGNATURE_MAP_MISMATCH',
+          `ENTITY_LEADER_CERT_SIGNATURE_MAP_MISMATCH:${rawSignerId}`,
+        );
       }
       prepared.set(signerId, vote);
     }
-    if (prepared.size !== compact.size) throw new Error('ENTITY_LEADER_CERT_PREPARED_VOTE_SET_MISMATCH');
+    if (prepared.size !== compact.size) {
+      throw rejectFailure(
+        'ENTITY_LEADER_CERT_PREPARED_VOTE_SET_MISMATCH',
+        'ENTITY_LEADER_CERT_PREPARED_VOTE_SET_MISMATCH',
+      );
+    }
     return prepared;
   }
   return new Map(
@@ -138,6 +156,39 @@ const getCertificateSignedVotes = (certificate: EntityLeaderCertificate): Map<st
 
 const MAX_LEADER_CERT_DEPTH = 8;
 
+const isRejectDisposition = (error: unknown): error is FailureDispositionError =>
+  error instanceof FailureDispositionError && error.disposition === 'reject';
+
+const rethrowNonRejectFailure = (error: unknown): void => {
+  if (error instanceof StorageFailureError || (error instanceof FailureDispositionError && error.disposition !== 'reject')) {
+    throw error;
+  }
+};
+
+const verifyCertificatePreparedFrame = (
+  env: EntityRuntimeContext,
+  state: EntityLeaderStateView,
+  frame: EntityFrame,
+  certificate: EntityLeaderCertificate,
+  depth: number,
+): boolean => {
+  try {
+    const requiredPrepared = selectPreparedFrameFromCertificate(env, state, certificate, depth);
+    if (requiredPrepared) {
+      if (requiredPrepared.frame.hash !== frame.hash) return false;
+      if (certificate.preparedFrameHash && certificate.preparedFrameHash !== requiredPrepared.frame.hash) return false;
+      if (certificate.highQC && !sameBftVoteBody(certificate.highQC, requiredPrepared.highQC)) return false;
+    } else if (certificate.preparedFrameHash || certificate.highQC) {
+      return false;
+    }
+    return true;
+  } catch (error) {
+    if (!isRejectDisposition(error)) throw error;
+    entityLog.warn('leader.certificate_prepared_frame_rejected', { error: error.message });
+    return false;
+  }
+};
+
 export const verifyEntityLeaderCertificate = (
   env: EntityRuntimeContext,
   state: EntityLeaderStateView,
@@ -145,7 +196,10 @@ export const verifyEntityLeaderCertificate = (
   depth = 0,
 ): boolean => {
   if (depth > MAX_LEADER_CERT_DEPTH) {
-    throw new Error(`ENTITY_PREPARED_DEPTH_EXCEEDED:${depth}:${MAX_LEADER_CERT_DEPTH}`);
+    throw rejectFailure(
+      'ENTITY_PREPARED_DEPTH_EXCEEDED',
+      `ENTITY_PREPARED_DEPTH_EXCEEDED:${depth}:${MAX_LEADER_CERT_DEPTH}`,
+    );
   }
   const committedLeader = getEntityLeaderState(state);
   const proposedLeaderId = frame.leader.proposerSignerId.toLowerCase();
@@ -156,9 +210,8 @@ export const verifyEntityLeaderCertificate = (
   try {
     assertEntityLeaderVoteMatchesState(state, certificate);
   } catch (error) {
-    entityLog.warn('leader.certificate.stale', {
-      error: error instanceof Error ? error.message : String(error),
-    });
+    rethrowNonRejectFailure(error);
+    entityLog.warn('leader.certificate.stale', { error: error instanceof Error ? error.message : String(error) });
     return false;
   }
   if (proposedLeaderId !== certificate.nextLeaderId || frame.leader.view !== certificate.toView) return false;
@@ -167,9 +220,8 @@ export const verifyEntityLeaderCertificate = (
   try {
     signedVotes = getCertificateSignedVotes(certificate);
   } catch (error) {
-    entityLog.warn('leader.certificate_vote_map_rejected', {
-      error: error instanceof Error ? error.message : String(error),
-    });
+    if (!isRejectDisposition(error)) throw error;
+    entityLog.warn('leader.certificate_vote_map_rejected', { error: error.message });
     return false;
   }
   for (const [rawSignerId, vote] of signedVotes) {
@@ -183,33 +235,15 @@ export const verifyEntityLeaderCertificate = (
   try {
     if (calculateQuorumPower(state.config, validSigners) < state.config.threshold) return false;
   } catch (error) {
-    entityLog.warn('leader.certificate_power_rejected', {
-      error: error instanceof Error ? error.message : String(error),
-    });
+    rethrowNonRejectFailure(error);
+    entityLog.warn('leader.certificate_power_rejected', { error: error instanceof Error ? error.message : String(error) });
     return false;
   }
   // BFT view-change safety (B2): when a leader certificate carries a prepared
   // quorum from an earlier view, the new leader may only propose/relay that
   // exact prepared frame hash — never a conflicting fresh frame that omits
-  // `relayCertificate`. Adversarial counterexample: V1 commits F0 with {V1, V2},
-  // then Byzantine V2 collects {V2(with F0), V3(empty)} and proposes F1 != F0
-  // with `certificate` and no `relayCertificate`; honest V3 must reject F1.
-  try {
-    const requiredPrepared = selectPreparedFrameFromCertificate(env, state, certificate, depth);
-    if (requiredPrepared) {
-      if (requiredPrepared.frame.hash !== frame.hash) return false;
-      if (certificate.preparedFrameHash && certificate.preparedFrameHash !== requiredPrepared.frame.hash) return false;
-      if (certificate.highQC && !sameBftVoteBody(certificate.highQC, requiredPrepared.highQC)) return false;
-    } else if (certificate.preparedFrameHash || certificate.highQC) {
-      return false;
-    }
-    return true;
-  } catch (error) {
-    entityLog.warn('leader.certificate_prepared_frame_rejected', {
-      error: error instanceof Error ? error.message : String(error),
-    });
-    return false;
-  }
+  // `relayCertificate`.
+  return verifyCertificatePreparedFrame(env, state, frame, certificate, depth);
 };
 
 const assertPreparedFrameShape = (

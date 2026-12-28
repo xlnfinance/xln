@@ -281,16 +281,21 @@ test('TsAccountWorkerCoordinator propagates untyped missing-account fatal errors
 
 test('R3: runAccountAuthorityEntityStage preserves identical fatal error instead of wrapping in AggregateError', async () => {
   const owner = `0x${'11'.repeat(32)}`;
+  const state = makeState(owner);
   for (const fatal of [
     new StorageFailureError('STORAGE_CORRUPT', 'disk failed'),
     new FailureDispositionError('halt_runtime', 'TS_ACCOUNT_WORKER_COORDINATOR_FATAL', 'poisoned'),
   ]) {
+    let discardCalls = 0;
     const host: { accountAuthorityEntityStage?: import('../../../../entity/runtime-context').AccountAuthorityEntityStageCapability } = {};
     const provider = {
-      executeAccountInboundBatch: async () => { throw fatal; },
+      executeAccountInboundBatch: async () => [],
       executeAccountOutboundBatch: async () => { throw fatal; },
       executeEntityBooksBatch: async () => { throw fatal; },
-      discardEntityFrameAttempt: async () => { throw fatal; },
+      discardEntityFrameAttempt: async () => {
+        discardCalls += 1;
+        throw fatal;
+      },
     };
     const caught = await runAccountAuthorityEntityStage(host, {
       ownerEntityId: owner,
@@ -299,8 +304,21 @@ test('R3: runAccountAuthorityEntityStage preserves identical fatal error instead
       occurrence: { kind: 'runtime-input', inputIndex: 0 },
       deferProposal: false,
     }, async () => {
+      await host.accountAuthorityEntityStage!.beginEntityAccountFrame({
+        ownerEntityId: owner as never,
+        entityState: state,
+        entityTxs: [],
+        accounts: new Map(),
+        accountForWrite: () => undefined,
+        createInboundAccount: () => { throw new Error('CREATE_MUST_NOT_RUN'); },
+        entityTimestamp: 1_000,
+        finalizedJHeight: 0,
+        owningEntityIsHub: false,
+        needShardRoot: false,
+      } as never);
       throw fatal;
     }).then(() => null, (error: unknown) => error);
+    expect(discardCalls).toBe(1);
     expect(caught).toBe(fatal);
     expect(caught).not.toBeInstanceOf(AggregateError);
   }

@@ -37,9 +37,11 @@ import {
   type OpCounterSnapshot,
 } from '../../../support/performance/op-counters';
 import { assertAccountMempoolAdmission } from '../../../account/input/mempool';
-import { failedProposalHtlcFollowup } from '../../../entity/consensus/account/failed-proposal-followups';
+import {
+  failedProposalHtlcFollowup,
+  selectAccountProposalMempoolTxs,
+} from '../../../entity/consensus/account/failed-proposal-followups';
 import { createCanonicalAccountWorklist } from '../../../entity/consensus/account/canonical-worklist';
-import { selectCrossJOpeningAccountProposalTxs } from '../../../entity/transition/cross-j-proposer-materialization';
 import { accountHankoWitnessRequirements } from '../../../entity/consensus/input/hanko-witness';
 import { TsAccountWorkerCoordinator } from './coordinator';
 import { assertAccountRootMatch } from './root-divergence';
@@ -282,7 +284,7 @@ const selectWorkerProposals = (
 ) => accountIds.flatMap(accountId => {
   const account = batch.entityState.accounts.get(accountId);
   if (account === undefined) throw new Error(`TS_ACCOUNT_WORKER_PROVIDER_POST_ACCOUNT_MISSING:${accountId}`);
-  const selectedMempoolTxs = selectCrossJOpeningAccountProposalTxs(env, batch.entityState, account);
+  const selectedMempoolTxs = selectAccountProposalMempoolTxs(env, batch.entityState, account);
   if (selectedMempoolTxs === null) return [];
   const selectedMempoolPositions = selectedMempoolTxs?.map(tx => {
     const position = account.mempool.indexOf(tx);
@@ -297,12 +299,12 @@ const selectWorkerProposals = (
   }];
 });
 
-const batchNeedsCrossJOpeningSelection = (
+const batchNeedsProposalSelection = (
   batch: AccountAuthorityEntityBatchOutbound,
   txs: ReturnType<typeof buildOutboundOperations>['txs'],
 ): boolean =>
   [...txs, ...batch.proposals.map(request => ({ txs: request.account.mempool }))].some(row =>
-    row.txs.some(tx => tx.type === 'cross_pull_lock' || tx.type === 'cross_pull_close'));
+    row.txs.some(tx => tx.type === 'cross_pull_lock' || tx.type === 'cross_pull_close' || tx.type === 'htlc_lock'));
 
 const verifyOutboundAdmissionEffects = (
   batch: AccountAuthorityEntityBatchOutbound,
@@ -868,22 +870,27 @@ export class TsAccountWorkerAuthority {
       ...(creditorPolicySnapshot ? { creditorPolicySnapshot } : {}),
     };
     const { envelopeUpdates, txs } = ops;
-    const crossJSelection = batchNeedsCrossJOpeningSelection(batch, txs);
-    // Without any cross-market leg in the batch or proposal mempools,
-    // `selectCrossJOpeningAccountProposalTxs` is guaranteed to return undefined,
-    // so outbound enqueue and proposal run in one canonical worker pass.
+    const needsSelection = batchNeedsProposalSelection(batch, txs);
+    // Without any cross-market leg or htlc_lock in the batch or proposal
+    // mempools, `selectAccountProposalMempoolTxs` is guaranteed to return
+    // undefined, so outbound enqueue and proposal run in one canonical pass.
     let admitted: TsAccountWorkerBatchResult | undefined;
     let proposalRequests: ReturnType<typeof selectWorkerProposals>;
     let result: TsAccountWorkerBatchResult;
-    if (crossJSelection) {
+    const deferredWave1AccountIds: string[] = [];
+    if (needsSelection) {
       admitted = txs.length > 0 || envelopeUpdates.length > 0
         ? await coordinator.prepareAccountFrames({ ...frameBase, envelopeUpdates, txs, proposals: [] })
         : undefined;
       if (admitted) this.#recordPhase('proposal', admitted);
       verifyOutboundAdmissionEffects(batch, admitted?.effects ?? []);
       materializeOutboundAccounts(batch, admitted?.postAccounts ?? []);
-      proposalRequests = selectWorkerProposals(this.#env, batch,
-        batch.proposals.map(request => normalizeEntityRef(request.account.proofHeader.toEntity)));
+      const allProposalIds = batch.proposals.map(request => normalizeEntityRef(request.account.proofHeader.toEntity));
+      proposalRequests = selectWorkerProposals(this.#env, batch, allProposalIds);
+      const selectedSet = new Set(proposalRequests.map(request => request.accountId));
+      for (const accountId of allProposalIds) {
+        if (!selectedSet.has(accountId)) deferredWave1AccountIds.push(accountId);
+      }
       result = await coordinator.prepareAccountFrames({ ...frameBase, envelopeUpdates: [], txs: [], proposals: proposalRequests });
     } else {
       proposalRequests = selectPlainWorkerProposals(this.#env, batch);
@@ -894,8 +901,8 @@ export class TsAccountWorkerAuthority {
       );
     }
     this.#recordPhase('proposal', result);
-    const proposalOrderOffset = crossJSelection ? 0 : txs.length;
-    const proposalEffects = crossJSelection
+    const proposalOrderOffset = needsSelection ? 0 : txs.length;
+    const proposalEffects = needsSelection
       ? result.effects
       : result.effects.filter(effect => effect.phase === 'outbound-proposal');
     const preparedProposals = proposalEffects.map(effect => {
@@ -908,7 +915,7 @@ export class TsAccountWorkerAuthority {
       return { accountId, result: effect.result,
         ...(request.selectedMempoolTxs === undefined ? {} : { selectedMempoolTxs: request.selectedMempoolTxs }) };
     });
-    return { admitted, result, preparedProposals };
+    return { admitted, result, preparedProposals, deferredWave1AccountIds };
   }
 
   async #executeOutbound(batch: AccountAuthorityEntityBatchOutbound) {
@@ -935,7 +942,7 @@ export class TsAccountWorkerAuthority {
       ],
     );
     const baseRoot = coordinator.accountsRoot;
-    const { admitted, result, preparedProposals } = await this.#prepareOutboundProposals(
+    const { admitted, result, preparedProposals, deferredWave1AccountIds } = await this.#prepareOutboundProposals(
       batch, coordinator, frameId, localBoardAuthority, creditorPolicySnapshot, ops, extraCertifiedBoards,
     );
     if (hasForwardedHtlcFailure(batch.entityState, preparedProposals)) {
@@ -974,6 +981,7 @@ export class TsAccountWorkerAuthority {
     return {
       proposals: preparedProposals,
       generatedAdmissions: [],
+      ...(deferredWave1AccountIds.length > 0 ? { deferredWave1AccountIds } : {}),
     };
   }
 

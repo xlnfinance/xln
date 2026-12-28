@@ -1,7 +1,111 @@
 import type { AccountFailedHtlcLock, AccountFailedLendingDisbursement } from '../../../account/consensus/types';
-import type { AccountReplica, AccountTxBatch } from '../../../types/account';
+import { accountMempoolHeadroom } from '../../../account/input/mempool';
+import { compareStableText } from '../../../protocol/serialization';
+import type { AccountReplica, AccountTx, AccountTxBatch } from '../../../types/account';
+import type { EntityRuntimeContext } from '../../runtime-context';
+import { selectCrossJOpeningAccountProposalTxs } from '../../transition/cross-j-proposer-materialization';
 import type { EntityState } from '../../types';
 import { hasInboundPayment } from '../../../books/pay/views';
+import { markProposableAccount, type ProposableAccountMap } from './canonical-worklist';
+import { accountHasProposableMempool } from './mempool-eligibility';
+
+/**
+ * HTLC Forward-Failure Resolve Capacity Invariant:
+ * A forwarded `htlc_lock` in downstream Account `B`'s mempool may enter `B`'s
+ * proposal window only if its upstream Account `A`
+ * (`paybook.entries.get(hashlock).inboundEntity`) currently has free mempool
+ * capacity (`accountMempoolHeadroom(A) >= 1`, counting both `A.mempool` and
+ * `A.pendingFrame`, minus slots consumed by earlier forwarded `htlc_lock`s for
+ * `A` in the same proposal window). While `A` has 0 headroom, the `htlc_lock`
+ * stays queued in `B.mempool` (paybook intact, unrelated txs in `B` still
+ * propose, forced ACKs still emit, no EntityTx evicted, Runtime never halts).
+ * As soon as `A` frees room, `B` wakes automatically and completes the forward
+ * or enqueues `htlc_resolve(error)` into `A`. Identical behavior across
+ * `workers=0`, `workers>=1`, live execution, and WAL replay.
+ */
+const filterForwardedHtlcLocksByUpstreamRoom = (
+  state: EntityState,
+  txs: readonly AccountTx[],
+): readonly AccountTx[] | null | undefined => {
+  if (!txs.some(tx => tx.type === 'htlc_lock')) return undefined;
+  const remainingRoom = new Map<string, number>();
+  const kept: AccountTx[] = [];
+  let skipped = false;
+  for (const tx of txs) {
+    if (tx.type !== 'htlc_lock') {
+      kept.push(tx);
+      continue;
+    }
+    const route = state.paybook.entries.get(tx.data.hashlock);
+    if (!route || !hasInboundPayment(route)) {
+      kept.push(tx);
+      continue;
+    }
+    const inboundId = route.inboundEntity.trim().toLowerCase();
+    const inboundAccount = state.accounts.get(inboundId);
+    if (!inboundAccount) {
+      kept.push(tx);
+      continue;
+    }
+    const room = remainingRoom.get(inboundId) ?? accountMempoolHeadroom(inboundAccount);
+    if (room > 0) {
+      remainingRoom.set(inboundId, room - 1);
+      kept.push(tx);
+    } else {
+      skipped = true;
+    }
+  }
+  if (!skipped) return undefined;
+  return kept.length === 0 ? null : kept;
+};
+
+/**
+ * Unified canonical Account proposal window selector combining cross-j opening
+ * cohort gating and upstream HTLC forward-failure resolve capacity gating.
+ */
+export const selectAccountProposalMempoolTxs = (
+  env: EntityRuntimeContext,
+  state: EntityState,
+  account: AccountReplica,
+  now?: number,
+  stagedTxs?: readonly AccountTx[],
+): readonly AccountTx[] | null | undefined => {
+  const selected = selectCrossJOpeningAccountProposalTxs(env, state, account, now, stagedTxs);
+  if (selected === null) return null;
+  const base = selected ?? (stagedTxs && stagedTxs.length > 0 ? [...account.mempool, ...stagedTxs] : account.mempool);
+  const filtered = filterForwardedHtlcLocksByUpstreamRoom(state, base);
+  if (filtered === undefined) return selected;
+  return filtered;
+};
+
+/**
+ * Wake downstream Accounts holding backpressured forwarded `htlc_lock`s once
+ * their upstream Account regains mempool headroom.
+ */
+export const wakeBackpressuredHtlcDownstreamAccounts = (
+  state: EntityState,
+  proposableAccounts: ProposableAccountMap,
+  stagedAccountTxs: (accountId: string) => readonly AccountTx[] = () => [],
+): void => {
+  if (state.paybook.entries.size === 0) return;
+  const toWake = new Set<string>();
+  for (const entry of state.paybook.entries.values()) {
+    if (!entry.inboundEntity || !entry.outboundEntity) continue;
+    const outId = entry.outboundEntity.trim().toLowerCase();
+    if (proposableAccounts.has(outId) || toWake.has(outId)) continue;
+    const inId = entry.inboundEntity.trim().toLowerCase();
+    const inboundAccount = state.accounts.get(inId);
+    if (!inboundAccount || accountMempoolHeadroom(inboundAccount) - stagedAccountTxs(inId).length <= 0) continue;
+    const outboundAccount = state.accounts.get(outId);
+    if (!outboundAccount || !accountHasProposableMempool(outboundAccount)) continue;
+    if (outboundAccount.mempool.some(tx => tx.type === 'htlc_lock' && tx.data.hashlock === entry.hashlock)) {
+      toWake.add(outId);
+    }
+  }
+  for (const outId of [...toWake].sort(compareStableText)) {
+    markProposableAccount(proposableAccounts, outId);
+  }
+};
 
 export type FailedProposalHtlcFollowup =
   | Readonly<{ kind: 'absent' }>

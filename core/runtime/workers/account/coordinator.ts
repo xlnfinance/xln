@@ -45,6 +45,18 @@ import {
 import { tsAccountWorkerThreadSlot } from './coordinator/pool';
 import { FailureDispositionError, StorageFailureError } from '../../../protocol/errors/failure-taxonomy';
 
+const toWorkerInitFatalError = (error: unknown): Error => {
+  const cause = asWorkerError(error);
+  return cause instanceof StorageFailureError
+    ? cause
+    : new FailureDispositionError(
+        'halt_runtime',
+        cause instanceof FailureDispositionError ? cause.code : 'TS_ACCOUNT_WORKER_INIT_FATAL',
+        `TS_ACCOUNT_WORKER_INIT_FATAL:${cause.message}`,
+        { cause },
+      );
+};
+
 type PhaseDispatch = Readonly<{
   workerIndex: number;
   payload: TsAccountWorkerPhasePayload;
@@ -234,8 +246,9 @@ export class TsAccountWorkerCoordinator {
         initialization,
       );
     } catch (error) {
-      for (const client of clients) client.close(asWorkerError(error));
-      throw error;
+      const fatal = toWorkerInitFatalError(error);
+      for (const client of clients) client.close(fatal);
+      throw fatal;
     }
   }
 

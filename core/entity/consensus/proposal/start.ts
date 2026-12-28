@@ -226,11 +226,17 @@ const resolvePreparedFrameForRelay = (
     const recovered = selectPreparedFrameFromCertificate(env, relayAuthorityReplica.state, certificate)?.frame;
     if (recovered && recovered.hash === certificate.preparedFrameHash) {
       if (
-        !workingReplica.lockedQC
-        || recovered.hash.toLowerCase() === workingReplica.lockedQC.frameHash.toLowerCase()
+        workingReplica.lockedQC
+        && recovered.hash.toLowerCase() !== workingReplica.lockedQC.frameHash.toLowerCase()
       ) {
-        workingReplica.lockedFrame = recovered;
+        entityLog.warn('leader.prepared_frame_relay_qc_conflict', {
+          entity: shortId(workingReplica.state.entityId),
+          recovered: shortHash(recovered.hash),
+          locked: shortHash(workingReplica.lockedQC.frameHash),
+        });
+        return null;
       }
+      workingReplica.lockedFrame = recovered;
       return recovered;
     }
   } catch (error) {

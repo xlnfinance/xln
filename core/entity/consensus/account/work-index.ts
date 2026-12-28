@@ -9,7 +9,7 @@ import {
   type AccountWorkFlag,
 } from '../../account/account-work-flags';
 import type { EntityAccountMap } from '../../state/persistent-account-map';
-import { selectCrossJOpeningAccountProposalTxs } from '../../transition/cross-j-proposer-materialization';
+import { selectAccountProposalMempoolTxs } from './failed-proposal-followups';
 import { isLateOpeningAccountTx } from '../../../account/consensus/dispute/deadline-policy';
 import { accountHasProposableMempool } from './mempool-eligibility';
 
@@ -80,7 +80,7 @@ export const hasAccountWorkNow = (
   now: number,
   stagedTxs: readonly import('../../../types/account').AccountTx[] = [],
 ): boolean => {
-  const selected = selectCrossJOpeningAccountProposalTxs(env, state, account, now, stagedTxs);
+  const selected = selectAccountProposalMempoolTxs(env, state, account, now, stagedTxs);
   const candidates = selected ?? (stagedTxs.length > 0 ? [...account.mempool, ...stagedTxs] : account.mempool);
   return selected !== null
     && accountHasProposableMempool(account, candidates.filter(tx => !isLateOpeningAccountTx(tx, now)), stagedTxs);

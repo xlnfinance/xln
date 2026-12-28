@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test';
 import { replayCommitFrame } from '../../../../entity/consensus/commit/catch-up';
-import { selectPreparedFrameFromCertificate } from '../../../../entity/consensus/leader/certificates';
+import { selectPreparedFrameFromCertificate, verifyEntityRelayCertificate } from '../../../../entity/consensus/leader/certificates';
+import { handleLeaderTimeoutVote } from '../../../../entity/consensus/leader/timeout-input';
+import { hashEntityLeaderVoteBody } from '../../../../entity/consensus/leader';
 import { relayPreparedFrameIfReady } from '../../../../entity/consensus/proposal/start';
 import { materializeEntityInfraContext } from '../../../../entity/consensus/proposal/infra-context';
 import { createEntityFrameCandidateState } from '../../../../entity/state-clone';
@@ -262,4 +264,78 @@ test('selectPreparedFrameFromCertificate rejects bad participants/context before
     true,
     false,
   )).rejects.toBe(storageErr);
+
+  // 6. R4 (Astra P1-1): verifyEntityRelayCertificate propagates StorageFailureError from preliminary vote collection.
+  const relayFrame: EntityFrame = {
+    ...cleanFrame,
+    leader: { proposerSignerId: v2.id, view: 1, relayCertificate: poisonCert },
+  } as EntityFrame;
+  expect(() => verifyEntityRelayCertificate(env, replica.state, relayFrame)).toThrow(storageErr);
+
+  // 6b. R4 (Opus P3-2): handleLeaderTimeoutVote propagates StorageFailureError from prepared vote evidence.
+  delete replica.pendingLeaderCertificate;
+  const timeoutBase = {
+    entityId,
+    targetHeight: 1,
+    previousFrameHash: 'genesis',
+    fromView: 0,
+    toView: 1,
+    previousLeaderId: v1.id,
+    nextLeaderId: v2.id,
+    voterId: v1.id,
+    signature: '',
+    preparedFrame: cleanFrame,
+    highQC: cleanCert.highQC,
+  };
+  const timeoutSig = await v1.wallet.signMessage(hashEntityLeaderVoteBody(timeoutBase as never));
+  const poisonTimeoutVote = {
+    ...timeoutBase,
+    signature: timeoutSig,
+    highQC: {
+      ...cleanCert.highQC,
+      votes: {
+        size: 1,
+        [Symbol.iterator]: () => { throw storageErr; },
+      },
+    },
+  };
+  await expect(handleLeaderTimeoutVote({
+    env,
+    workingReplica: replica,
+    entityInput: { entityId, signerId: v2.id, leaderTimeoutVote: poisonTimeoutVote },
+    entityOutbox: [],
+  } as never)).rejects.toBe(storageErr);
+
+  // 7. R4 (Opus P3-3): resolvePreparedFrameForRelay returns null (no proposal, lockedFrame untouched) when lockedQC conflicts.
+  const conflictFrame = makeFrame([{ type: 'chat', data: { from: v1.id, message: 'conflict' } }]);
+  const cBody = buildEntityBftVoteBody('prepare', entityId, boardHash, 'genesis', 1, 0, conflictFrame.hash);
+  const cSig1 = await v1.wallet.signMessage(hashEntityBftVoteBody(cBody));
+  const cSig2 = await v2.wallet.signMessage(hashEntityBftVoteBody(cBody));
+  const conflictQC = {
+    entityId, parentFrameHash: 'genesis', height: 1, view: 0, frameHash: conflictFrame.hash,
+    phase: 'prepare' as const, boardHash, votes: new Map([[v1.id, cSig1], [v2.id, cSig2]]),
+  };
+  const conflictCert: EntityLeaderCertificate = {
+    ...cert,
+    preparedFrameHash: conflictFrame.hash,
+    highQC: conflictQC,
+    votes: new Map([[v1.id, cSig1], [v2.id, cSig2]]),
+    preparedVotes: new Map([
+      [v1.id, { highQC: conflictQC, preparedFrame: conflictFrame, voterId: v1.id, toView: 1, targetHeight: 1, signature: cSig1 }],
+      [v2.id, { highQC: conflictQC, preparedFrame: conflictFrame, voterId: v2.id, toView: 1, targetHeight: 1, signature: cSig2 }],
+    ]),
+  } as unknown as EntityLeaderCertificate;
+  delete replica.lockedFrame;
+  replica.lockedQC = cleanCert.highQC;
+  replica.pendingLeaderCertificate = conflictCert;
+  (env.infrastructure as { entityEncryptionPrivateKeys?: Map<string, string> }).entityEncryptionPrivateKeys = new Map([
+    [entityId, v2.wallet.privateKey],
+  ]);
+  await expect(relayPreparedFrameIfReady(
+    { env, workingReplica: replica, entityInput: { entityId, signerId: v2.id }, entityOutbox: [] } as never,
+    true,
+    false,
+  )).resolves.toBeUndefined();
+  expect(replica.lockedFrame).toBeUndefined();
+  expect(replica.proposal).toBeUndefined();
 });

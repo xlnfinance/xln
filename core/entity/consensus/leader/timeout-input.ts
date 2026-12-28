@@ -1,4 +1,5 @@
 import { canonicalConsensusValuesEqual } from '../../../protocol/serialization/binary-codec';
+import { FailureDispositionError } from '../../../protocol/errors/failure-taxonomy';
 import { signAccountFrame, verifyAccountSignature } from '../../../account/crypto';
 import { shortId } from '../../../support/logger';
 import {
@@ -139,8 +140,11 @@ const installLeaderCertificate = (
   try {
     selected = selectPreparedFrameFromCertificate(env, authorityState, certificate);
   } catch (error) {
+    if (!(error instanceof FailureDispositionError && error.disposition === 'reject')) {
+      throw error;
+    }
     entityLog.error('leader.prepared_certificate_rejected', {
-      error: error instanceof Error ? error.message : String(error),
+      error: error.message,
     });
     return rejectEntityConsensusInput(context, 'LEADER_PREPARED_CERTIFICATE_REJECTED');
   }
@@ -234,9 +238,12 @@ export const handleLeaderTimeoutVote = async (
       buildEntityLeaderCertificate(vote, new Map([[voterId, vote]])),
     );
   } catch (error) {
+    if (!(error instanceof FailureDispositionError && error.disposition === 'reject')) {
+      throw error;
+    }
     entityLog.warn('leader.vote_evidence_rejected', {
       voter: shortId(voterId),
-      error: error instanceof Error ? error.message : String(error),
+      error: error.message,
     });
     return rejectEntityConsensusInput(context, 'LEADER_TIMEOUT_EVIDENCE_INVALID');
   }
