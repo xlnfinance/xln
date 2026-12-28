@@ -18,12 +18,14 @@ import { normalizeSwapOfferForOrderbook } from '../../../../books/swap/swap-exec
 import type { EntityTxHandler } from '../../apply';
 import { buildCrossJurisdictionFillNoticeOutput } from '../../j-events-htlc/cross-j-outputs';
 
-/** The book row rests at the route's own remainder, or leaves with the order. */
-export const updateBookOrderForProgress = (
+type Remainder = Parameters<typeof materializeCrossJurisdictionBookRemainder>[2];
+
+/** Apply removals and reductions now. Only an absent row needs a new slot. */
+const resizeRestingOrder = (
   state: EntityState,
   route: CrossJurisdictionSwapRoute,
   storageChanges: RuntimeOverlayRecord[],
-): void => {
+): Remainder | undefined => {
   if (route.status !== 'partially_filled') {
     removeCrossJurisdictionBookOrder(state, route, storageChanges);
     return;
@@ -39,14 +41,31 @@ export const updateBookOrderForProgress = (
     return;
   }
   if (resizeCrossJurisdictionBookOrder(state, route, qtyLots, storageChanges)) return;
-  const materialized = materializeCrossJurisdictionBookRemainder(state, route, {
+  return {
     pairId: market.pairId,
     ownerId: market.makerId,
     side: market.side,
     priceTicks: market.priceTicks,
     qtyLots,
-  }, storageChanges);
-  if (!materialized) throw halt('CROSS_J_BOOK_PROGRESS_ORDER_MISSING', ` order=${route.orderId}`);
+  };
+};
+
+/** On a full book a completed maker may free the slot for an earlier taker's remainder. */
+export const updateBookOrderForProgress = (
+  state: EntityState,
+  routes: Iterable<CrossJurisdictionSwapRoute>,
+  storageChanges: RuntimeOverlayRecord[],
+): void => {
+  const pending: Array<{ route: CrossJurisdictionSwapRoute; terms: Remainder }> = [];
+  for (const route of routes) {
+    const terms = resizeRestingOrder(state, route, storageChanges);
+    if (terms) pending.push({ route, terms });
+  }
+  for (const { route, terms } of pending) {
+    if (!materializeCrossJurisdictionBookRemainder(state, route, terms, storageChanges)) {
+      throw halt('CROSS_J_BOOK_PROGRESS_ORDER_MISSING', ` order=${route.orderId}`);
+    }
+  }
 };
 
 /** The source Hub proved both answers to the opening, so the order this Hub registered may trade. */

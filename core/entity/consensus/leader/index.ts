@@ -7,7 +7,7 @@ import type { ConsensusConfig, EntityBftQC, EntityLeaderState, EntityLeaderCerti
 import { isFrozenBaseJPrefixRollAuthorized } from '../../../jurisdiction/machine/history/j-prefix-consensus';
 import { compareStableText, serializeTaggedJson } from '../../../protocol/serialization';
 import { cloneIsolatedProposedEntityFrame } from '../../state/input-clone';
-import { hasQueuedOrPendingAccountWork } from '../account/work-index';
+import { getQueuedAccountIds, hasQueuedOrPendingAccountWork } from '../account/work-index';
 import { hasActionableSettlementContinuation } from '../account/settlement-continuation';
 import { cloneEntityBftQC } from './bft-votes';
 import { normalizeEntityRef } from '../../../support/boundary-guards';
@@ -257,7 +257,7 @@ export const getEntityQuorumSafetyWarning = (config: ConsensusConfig): string | 
   return null;
 };
 
-export const hasEntityLeaderWork = (replica: EntityReplica): boolean => {
+export const hasEntityLeaderWork = (replica: EntityReplica, includePendingAccount = true): boolean => {
   const certifiedJPrefixAhead = Boolean(
     replica.jPrefixRound?.certificate &&
     replica.jPrefixRound.certificate.selected.scannedThroughHeight > replica.state.lastFinalizedJHeight,
@@ -273,6 +273,8 @@ export const hasEntityLeaderWork = (replica: EntityReplica): boolean => {
     certifiedJPrefixAhead ||
     isFrozenBaseJPrefixRollAuthorized(replica, replica.jPrefixRound?.certificate)
   ) return true;
-  return hasQueuedOrPendingAccountWork(replica.state) ||
-    hasActionableSettlementContinuation(replica.state);
+  const accountWork = includePendingAccount
+    ? hasQueuedOrPendingAccountWork(replica.state)
+    : getQueuedAccountIds(replica.state).size > 0;
+  return accountWork || hasActionableSettlementContinuation(replica.state);
 };

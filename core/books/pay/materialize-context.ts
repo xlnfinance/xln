@@ -67,35 +67,54 @@ export type AssertHtlcPreparedInfraContextInput = Readonly<{
   entityEncryptionPrivateKey: string;
 }>;
 
-/** Reducer-visible txs whose HTLC facts must be committed by the frame context. */
-export const getEffectiveHtlcFrameTxs = (
-  state: EntityState,
-  proposalTxs: readonly EntityTx[],
-): EntityTx[] => {
+/** Tally once per proposal and frame. A vote exposes its action only as it crosses the threshold. */
+const createHtlcTxExpander = (state: EntityState) => {
   const shares = resolveCanonicalEntityBoardShares(state.config);
+  const tallies = new Map<string, { voters: Set<string>; yes: bigint }>();
   const expand = (tx: EntityTx): EntityTx[] => {
+    if (tx.type === 'runtimeOutput') return getEffectiveEntityInputTxs({ entityTxs: [tx] }).flatMap(expand);
     if (tx.type === 'entityCommand') return tx.data.txs.flatMap(expand);
     if (tx.type === 'propose' && tx.data.action.type === 'entity_transaction') {
       const proposerShare = shares.bySigner.get(tx.data.proposer.trim().toLowerCase()) ?? 0n;
       return proposerShare >= state.config.threshold ? tx.data.action.data.txs.flatMap(expand) : [];
     }
-    if (tx.type === 'vote') {
-      const proposal = state.proposals.get(tx.data.proposalId);
-      if (!proposal || tx.data.choice !== 'yes') return [];
-      const currentYes = [...proposal.votes.entries()].reduce((total, [signerId, rawVote]) => {
-        const choice = typeof rawVote === 'object' ? rawVote.choice : rawVote;
-        return choice === 'yes' ? total + (shares.bySigner.get(signerId) ?? 0n) : total;
-      }, 0n);
-      const voterShare = proposal.votes.has(tx.data.voter.trim().toLowerCase())
-        ? 0n
-        : (shares.bySigner.get(tx.data.voter.trim().toLowerCase()) ?? 0n);
-      return currentYes + voterShare >= state.config.threshold && proposal.action.type === 'entity_transaction'
-        ? proposal.action.data.txs.flatMap(expand)
-        : [];
+    if (tx.type !== 'vote') return [tx];
+    const { proposalId, choice } = tx.data;
+    const proposal = state.proposals.get(proposalId);
+    if (!proposal || proposal.refused !== undefined || proposal.action.type !== 'entity_transaction') return [];
+    const voter = tx.data.voter.trim().toLowerCase();
+    const power = shares.bySigner.get(voter);
+    if (power === undefined || proposal.votes.has(voter)) return [];
+    let tally = tallies.get(proposalId);
+    if (!tally) {
+      let yes = 0n;
+      for (const [signer, vote] of proposal.votes) {
+        if ((typeof vote === 'object' ? vote.choice : vote) === 'yes') yes += shares.bySigner.get(signer) ?? 0n;
+      }
+      tally = { voters: new Set(), yes };
+      tallies.set(proposalId, tally);
     }
-    return [tx];
+    if (tally.yes >= state.config.threshold || tally.voters.has(voter)) return [];
+    tally.voters.add(voter);
+    if (choice !== 'yes') return [];
+    tally.yes += power;
+    return tally.yes >= state.config.threshold ? proposal.action.data.txs.flatMap(expand) : [];
   };
-  return getEffectiveEntityInputTxs({ entityTxs: [...proposalTxs] }).flatMap(expand);
+  return expand;
+};
+
+/** Reducer-visible txs whose HTLC facts must be committed by the frame context. */
+export const getEffectiveHtlcFrameTxs = (state: EntityState, proposalTxs: readonly EntityTx[]): EntityTx[] =>
+  proposalTxs.flatMap(createHtlcTxExpander(state));
+
+/** Eviction needs the top-level command that made this payment effective, including earlier votes in this frame. */
+export const findHtlcFrameOwner = (
+  state: EntityState,
+  frameTxs: readonly EntityTx[],
+  matches: (child: EntityTx) => boolean,
+): EntityTx | undefined => {
+  const expand = createHtlcTxExpander(state);
+  return frameTxs.find(tx => expand(tx).some(matches));
 };
 
 const reject = (
@@ -533,9 +552,7 @@ export const materializeHtlcPreparedInfraContext = async (
     // application's recursive unwind: evict the atomic admitted command, never
     // mutate its signed child list or consume a rejected command's nonce.
     if (error instanceof MalformedEntityFrameInputError && error.frameTx !== undefined) {
-      const owner = input.proposalTxs.find(tx =>
-        getEffectiveHtlcFrameTxs(input.state, [tx]).includes(error.frameTx as EntityTx),
-      );
+      const owner = findHtlcFrameOwner(input.state, input.proposalTxs, child => child === error.frameTx);
       if (owner) error.frameTx = owner;
     }
     throw error;

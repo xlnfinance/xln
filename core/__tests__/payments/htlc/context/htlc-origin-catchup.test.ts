@@ -13,6 +13,7 @@ import { hexlify } from 'ethers';
 import { applyEntityInput } from '../../../../entity/consensus';
 import { signedEntityCommandTx } from '../../../../entity/command/command-codec';
 import { deriveEntityEncryptionPublicKey } from '../../../../entity/auth/crypto';
+import { buildEntityTransactionProposalAction, hashEntityProposalAction } from '../../../../entity/auth/authorization';
 import { computeProfileHash, signProfileRuntimeRoute } from '../../../../entity/profile/profile-signing';
 import { buildQuorumHanko } from '../../../../hanko/signing';
 import { fitEntityProposalToWireBudget } from '../../../../entity/consensus/proposal/wire-budget';
@@ -29,6 +30,7 @@ import {
 } from '../../../../scenarios/harness/helpers';
 import { quoteHtlcPaymentRoute } from '../../../../pathfinding/htlc-quote';
 import { expect, test } from 'bun:test';
+import { getEffectiveHtlcFrameTxs, materializeHtlcPreparedInfraContext } from '../../../../books/pay/materialize-context';
 import {
   hashRawHtlcPaymentTx,
   assertOriginatedHtlcPayments,
@@ -37,7 +39,46 @@ import {
 import type { Profile } from '../../../../entity/profile';
 import type { AccountTx } from '../../../../types/account';
 import type { EntityTx } from '../../../../types/entity-tx';
-import { entity, makeAccount, makeJurisdiction, makeState } from '../../../helpers/cross-j';
+import { addr, entity, makeAccount, makeJurisdiction, makeState } from '../../../helpers/cross-j';
+
+test('a payment belongs to the vote that first reaches quorum within one frame', async () => {
+  const source = entity('a1');
+  const target = entity('a2');
+  const [a, b, c] = [addr('11'), addr('22'), addr('33')];
+  const state = makeState(source, a, makeJurisdiction('htlc-quorum', 31337, '33', '44'), target);
+  state.config = { ...state.config, validators: [a, b, c], shares: { [a]: 1n, [b]: 1n, [c]: 1n }, threshold: 3n };
+  const payment: EntityTx = {
+    type: 'htlcPayment',
+    data: {
+      targetEntityId: target, tokenId: 1, amount: 10n, maxSenderDebit: 10n,
+      route: [source, target], deliveryMode: 'instant',
+    },
+  };
+  const proposalId = entity('ab');
+  const action = buildEntityTransactionProposalAction([payment]);
+  state.proposals.set(proposalId, {
+    id: proposalId, proposer: a, boardHash: entity('cd'), boardEpoch: 0, action,
+    actionHash: hashEntityProposalAction(action), votes: new Map([[a, 'yes']]), created: state.timestamp,
+  });
+  const voteB: EntityTx = { type: 'vote', data: { proposalId, voter: b, choice: 'yes' } };
+  const voteC: EntityTx = { type: 'vote', data: { proposalId, voter: c, choice: 'yes' } };
+  expect(getEffectiveHtlcFrameTxs(state, [voteB, voteB])).toEqual([]);
+  expect(getEffectiveHtlcFrameTxs(state, [voteB, voteC])).toEqual([payment]);
+
+  // Missing profiles refuse this payment. Only the command crossing quorum should leave the queue.
+  const prepare = () => materializeHtlcPreparedInfraContext({
+    state, proposalTxs: [voteB, voteC], profiles: [],
+    entityEncryptionPublicKey: state.entityEncryptionPublicKey,
+    entityEncryptionPrivateKey: hexlify(deriveSignerKeySync(source, 'entity-encryption')),
+    isEntityOnline: () => undefined,
+    resolveRoute: async tx => tx.data.route,
+  });
+  await expect(prepare()).rejects.toMatchObject({ disposition: 'reject', txType: 'htlcPayment', frameTx: voteC });
+  state.config.threshold = 2n;
+  expect(getEffectiveHtlcFrameTxs(state, [voteB, voteC])).toEqual([payment]);
+  await expect(prepare()).rejects.toMatchObject({ disposition: 'reject', txType: 'htlcPayment', frameTx: voteB });
+  expect([...state.proposals.get(proposalId)!.votes]).toEqual([[a, 'yes']]);
+});
 
 // The range certificate is checked by Entity consensus before this boundary.
 // Exercise actual onion preparation and validator economics, with a catch-up

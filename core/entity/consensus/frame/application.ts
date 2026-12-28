@@ -121,7 +121,7 @@ import {
 import { entityLog } from '../entity-log';
 import { isSingleSignerBoard } from '../config-validation';
 import { admitOrderbookOfferForMatching } from '../account/orderbook-admission';
-import { applyCrossJurisdictionOrderbookFill } from '../../tx/handlers/cross-j/fill';
+import { applyCrossJurisdictionOrderbookFills } from '../../tx/handlers/cross-j/fill';
 import { isSelfBoardAuthorityTransitionFrame } from '../proposal/policy';
 import { getActivatedFrameConfig, type FrameLeaderState } from '../authority/board-activation';
 import { admitOrderbookAccountTxBatch } from '../account/orderbook-account-admission';
@@ -1111,9 +1111,7 @@ const commitOrderbookMatchResult = (
     // quantized remainder floor(total·r/65535) (Rust re-materializes the same),
     // not at the executed lots. The source Hub gets the same progress locally
     // or as a sibling output; the Account offers only learn the outcome at close.
-    for (const fill of result.crossJurisdictionFills) {
-      applyCrossJurisdictionOrderbookFill(state, fill, context.allOutputs, context.storageChanges);
-    }
+    applyCrossJurisdictionOrderbookFills(state, result.crossJurisdictionFills, context.allOutputs, context.storageChanges);
   }
   if (matchedSwaps > 0) {
     context.candidateEffects.push({
@@ -1213,9 +1211,7 @@ async function applySwapCancelRequests(
     accountId => env.accountAuthorityEntityStage?.stagedAccountTxs(accountId) ?? [],
   );
   await applyOrderbookAccountTxs(context, currentEntityState, cancelResult, new Set());
-  for (const fill of cancelResult.crossJurisdictionFills) {
-    applyCrossJurisdictionOrderbookFill(currentEntityState, fill, allOutputs, storageChanges);
-  }
+  applyCrossJurisdictionOrderbookFills(currentEntityState, cancelResult.crossJurisdictionFills, allOutputs, storageChanges);
   installBookUpdates(context, currentEntityState, currentEntityState.orderbookExt, cancelResult);
 }
 

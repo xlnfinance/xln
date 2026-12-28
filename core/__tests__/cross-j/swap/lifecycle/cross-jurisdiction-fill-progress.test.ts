@@ -27,9 +27,12 @@ import {
   crossJurisdictionRouteOffer,
 } from '../../../../extensions/cross-j/orderbook';
 import { applyCommittedCrossJurisdictionAccountTxFollowup } from '../../../../entity/tx/handlers/account-cross-j-followups';
-import { applyCrossJurisdictionOrderbookFill } from '../../../../entity/tx/handlers/cross-j/fill';
+import {
+  applyCrossJurisdictionOrderbookFill,
+  applyCrossJurisdictionOrderbookFills,
+} from '../../../../entity/tx/handlers/cross-j/fill';
 import { updateBookOrderForProgress } from '../../../../entity/tx/handlers/cross-j/book-order';
-import { buildCrossMarketOfferFromBookOrder } from '../../../../entity/tx/handlers/account/orderbook/helpers';
+import { buildCrossMarketOfferFromBookOrder, crossMarketOfferLots } from '../../../../entity/tx/handlers/account/orderbook/helpers';
 import {
   createBook,
   createOrderbookExtState,
@@ -39,7 +42,11 @@ import {
   getSwapPairDimensions,
 } from '../../../../books/swap';
 import { replaceOrderbookPair } from '../../../../books/swap/order-index';
-import { resizeCrossJurisdictionBookOrder } from '../../../../books/swap/cross-j';
+import {
+  hasCrossJurisdictionBookOrder,
+  materializeCrossJurisdictionBookRemainder,
+  resizeCrossJurisdictionBookOrder,
+} from '../../../../books/swap/cross-j';
 import { normalizeSwapOfferForOrderbook, swapKey } from '../../../../books/swap/swap-execution';
 import type { EntityCandidateEffect, EntityInput, EntityState } from '../../../../entity/types';
 import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
@@ -87,7 +94,7 @@ const prepareRoute = (orderId: string, bookOwner: string, runtimeSeed = `fill-pr
 });
 
 /** Book-owner Entity state with the open route, its live book and (on the source Hub) the Account's source Pull. */
-const bookOwnerState = (route: CrossJurisdictionSwapRoute, ownerId: string, signerId: string): {
+const bookOwnerState = (route: CrossJurisdictionSwapRoute, ownerId: string, signerId: string, maxOrders = 10_000): {
   state: EntityState;
   namespacedOrderId: string;
 } => {
@@ -110,7 +117,7 @@ const bookOwnerState = (route: CrossJurisdictionSwapRoute, ownerId: string, sign
     usdQuoteAuthorityEntityId: ownerId,
     minTradeSize: 0n,
   });
-  replaceOrderbookPair(state.orderbookExt, meta.pairId, createBook({ bucketWidthTicks: 10_000n, maxOrders: 10_000, stpPolicy: 1 }));
+  replaceOrderbookPair(state.orderbookExt, meta.pairId, createBook({ bucketWidthTicks: 10_000n, maxOrders, stpPolicy: 1 }));
   return { state, namespacedOrderId };
 };
 
@@ -238,6 +245,70 @@ describe('cross-j ratio-only fill progress', () => {
     }]);
     expect(state.crossJurisdictionSwaps?.get(route.orderId)?.status).toBe('partially_filled');
     expect(state.crossJurisdictionSwaps?.get(route.orderId)?.fillSeq).toBe(1);
+  });
+
+  test('a full book frees completed maker slots before inserting an earlier taker remainder', () => {
+    const maker = prepareRoute('maker', sourceHub);
+    const taker = prepareRoute('taker', sourceHub);
+    const closing = prepareRoute('closing', sourceHub);
+    const { state, namespacedOrderId: makerId } = bookOwnerState(maker, sourceHub, sourceHubSigner, 2);
+    for (const route of [taker, closing]) state.crossJurisdictionSwaps!.set(route.orderId, { ...route });
+    const takerId = swapKey(sourceUser, taker.orderId);
+    const closingId = swapKey(sourceUser, closing.orderId);
+    const meta = buildCrossMarketOfferFromBookOrder(state, makerId)!;
+    const qtyLots = crossMarketOfferLots(meta);
+    // Publish each row through the normal write path so both are present in the order-to-pair index.
+    for (const route of [maker, closing]) {
+      expect(materializeCrossJurisdictionBookRemainder(state, route, {
+        pairId: meta.pairId, ownerId: meta.makerId, side: meta.side, priceTicks: meta.priceTicks, qtyLots,
+      }, [])).toBe(true);
+      expect(hasCrossJurisdictionBookOrder(state, route)).toBe(true);
+    }
+    expect(state.orderbookExt!.books.get(meta.pairId)!.orders.size).toBe(2);
+
+    const outputs: EntityInput[] = [];
+    applyCrossJurisdictionOrderbookFills(state, [
+      fillInstruction(state, maker, makerId, lots => lots / 2n),
+      fillInstruction(state, taker, takerId, lots => lots / 2n),
+      fillInstruction(state, closing, closingId, lots => lots),
+    ], outputs, []);
+    const after = state.orderbookExt!.books.get(meta.pairId)!;
+    expect(after.orders.size).toBe(2);
+    expect(getBookOrder(after, closingId)).toBeNull();
+    expect(hasCrossJurisdictionBookOrder(state, closing)).toBe(false);
+    expect(hasCrossJurisdictionBookOrder(state, taker)).toBe(true);
+    expect(getBookOrder(after, makerId)!.qtyLots).toBeLessThan(qtyLots);
+    expect(getBookOrder(after, takerId)!.qtyLots).toBe(getBookOrder(after, makerId)!.qtyLots);
+    expect(outputs.flatMap(output => output.entityTxs ?? [])).toEqual([
+      { type: 'requestCrossJurisdictionClear', data: { orderId: closing.orderId, cancelRemainder: false } },
+    ]);
+  });
+
+  test('two partial fills of one remote order emit both exact totals in order and rest one final row', () => {
+    const route = prepareRoute('two-steps', targetHub);
+    const { state, namespacedOrderId: id } = bookOwnerState(route, targetHub, targetHubSigner);
+    const reference = bookOwnerState(route, targetHub, targetHubSigner).state;
+    const first = fillInstruction(reference, route, id, lots => lots / 4n);
+    applyCrossJurisdictionOrderbookFill(reference, first, [], []);
+    const second = fillInstruction(reference, route, id, lots => lots / 2n);
+    applyCrossJurisdictionOrderbookFill(reference, second, [], []);
+    const source = first.executionSourceAmount + second.executionSourceAmount;
+    const target = first.executionTargetAmount + second.executionTargetAmount;
+    const notice = (fillSeq: number, cumulativeExecutionSourceAmount: bigint, cumulativeExecutionTargetAmount: bigint) => ({
+      type: 'crossJurisdictionFillNotice',
+      data: { orderId: route.orderId, fillSeq, cumulativeExecutionSourceAmount, cumulativeExecutionTargetAmount, cancelRemainder: false },
+    });
+    const outputs: EntityInput[] = [];
+    applyCrossJurisdictionOrderbookFills(state, [first, second], outputs, []);
+    expect(outputs.map(output => output.entityId)).toEqual([sourceHub, sourceHub]);
+    expect(outputs.flatMap(output => output.entityTxs ?? [])).toEqual([
+      notice(1, first.executionSourceAmount, first.executionTargetAmount),
+      notice(2, source, target),
+    ]);
+    expect(state.crossJurisdictionSwaps!.get(route.orderId)).toEqual(reference.crossJurisdictionSwaps!.get(route.orderId));
+    const meta = buildCrossMarketOfferFromBookOrder(reference, id)!;
+    expect(state.orderbookExt!.books.get(meta.pairId)!.orders.size).toBe(1);
+    expect(bookRow(state, meta.pairId, id)?.qtyLots).toBe(crossMarketOfferLots(meta));
   });
 
   test('cancel after a partial fill removes the row and requests a cancel-and-clear', () => {
@@ -425,7 +496,7 @@ describe('cross-j ratio-only fill progress', () => {
       executionSourceAmount: (afterFirstFill.executionSourceAmount ?? 0n) + 1n,
       executionTargetAmount: (afterFirstFill.executionTargetAmount ?? 0n) + 1n,
     };
-    expect(() => updateBookOrderForProgress(state, subStepRoute, [])).not.toThrow();
+    expect(() => updateBookOrderForProgress(state, [subStepRoute], [])).not.toThrow();
     expect(bookRow(state, meta.pairId, namespacedOrderId)?.qtyLots).toBe(rowAfterFirstFill.qtyLots);
     expect(resizeCrossJurisdictionBookOrder(state, subStepRoute, rowAfterFirstFill.qtyLots, [])).toBe(true);
   });
@@ -455,7 +526,7 @@ describe('cross-j ratio-only fill progress', () => {
       dustDims.baseTokenDecimals, dustDims.quoteTokenDecimals,
       dustMeta.baseAmount, dustMeta.quoteAmount, dustMeta.priceTicks,
     )).toBe(0n);
-    expect(() => updateBookOrderForProgress(state, dustRoute, [])).not.toThrow();
+    expect(() => updateBookOrderForProgress(state, [dustRoute], [])).not.toThrow();
     expect(bookRow(state, meta.pairId, namespacedOrderId)).toBeNull();
   });
 });

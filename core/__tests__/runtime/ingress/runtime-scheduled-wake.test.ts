@@ -378,6 +378,35 @@ describe('runtime scheduled wake', () => {
     expect(votesAgainstLeader(leading)).toBe(0);
     leading.leaderVotes = new Map([[follower, given]]);
     expect(votesAgainstLeader(leading)).toBe(1);
+
+    const waiting = board([leader, follower, third], follower);
+    waiting.mempool = [];
+    const { state, entityId: self } = waiting;
+    state.height = 2;
+    state.prevFrameHash = entityId('50');
+    const peer = entityId('51');
+    const account = makeAccount(self, peer);
+    account.pendingFrame = { ...account.currentFrame, height: 1, timestamp: 1, stateHash: entityId('52') };
+    account.pendingAccountInput = {
+      kind: 'ack_frame', fromEntityId: self, toEntityId: peer,
+      domain: account.state.domain, disputeConfig: account.state.disputeConfig,
+      proposal: { frame: account.pendingFrame, frameHanko: `0x${'53'.repeat(65)}` },
+    };
+    state.accounts = accountsWith(state, peer, account);
+    state.leaderState = { activeValidatorId: third, view: 2, changedAtHeight: 1 };
+    expect(votesAgainstLeader(waiting)).toBe(1);
+    state.leaderState = { activeValidatorId: third, view: 2, changedAtHeight: 2 };
+    expect(votesAgainstLeader(waiting)).toBe(0);
+
+    // Another Account with queued work still needs the leader, even at the same height.
+    const other = entityId('54');
+    const queued = makeAccount(self, other);
+    queued.mempool.push({
+      type: 'direct_payment',
+      data: { tokenId: 1, amount: 1n, route: [self], deliveryMode: 'direct', fromEntityId: self, toEntityId: other },
+    });
+    state.accounts = accountsWith(state, other, queued);
+    expect(votesAgainstLeader(waiting)).toBe(1);
   });
 
   test('rejects a scheduled wake forged through external ingress', () => {

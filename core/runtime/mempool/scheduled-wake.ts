@@ -154,7 +154,11 @@ const pendingLeaderTimeout = (
   if (!config.validators.some(id => id.toLowerCase() === authorityReplica.signerId.toLowerCase())) return null;
   const votes = authorityReplica.leaderVotes;
   const leads = isReplicaProposalLeader(authorityReplica);
-  if ((leads && !votes?.size) || !hasEntityLeaderWork(authorityReplica)) return null;
+  // Waiting for a peer's ACK cannot justify another rotation just after a leader change.
+  // Queued work and an executable settlement still need a functioning leader.
+  const { leaderState, height } = authorityReplica.state;
+  const justRotated = leaderState?.changedAtHeight === height && leaderState.view > 0;
+  if ((leads && !votes?.size) || !hasEntityLeaderWork(authorityReplica, !justRotated)) return null;
   const body = buildReplicaLeaderVoteBody(authorityReplica);
   // A board that cannot commit without its leader gains nothing from another one. It waits for
   // that device to return: a vote here would only cost both a new view and its full timeout.

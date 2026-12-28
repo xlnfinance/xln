@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { FailureDispositionError } from '../../../protocol/errors/failure-taxonomy';
+import { EntityCommandRejectionError } from '../../../entity/tx/processing/invariant-errors';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
 
@@ -761,12 +762,20 @@ describe('signed Entity command admission', () => {
     }
   });
 
-  test('rejects a canonical command payload over the frame byte cap', () => {
+  test('refuses an oversized command before signing and reserves frame space for its envelope', () => {
     const { env, signerId, state } = setup('byte-limit');
-    expect(() => buildSignedEntityCommand(env, state, signerId, [{
-      type: 'chat',
-      data: { from: signerId, message: 'x'.repeat(MAX_ENTITY_COMMAND_BYTES + 1) },
-    }])).toThrow('ENTITY_COMMAND_BYTE_LIMIT_EXCEEDED');
+    expect(MAX_ENTITY_COMMAND_BYTES).toBeLessThan(MAX_ENTITY_FRAME_TX_BYTES);
+    try {
+      buildSignedEntityCommand(env, state, signerId, [{
+        type: 'chat',
+        data: { from: signerId, message: 'x'.repeat(MAX_ENTITY_COMMAND_BYTES + 1) },
+      }]);
+    } catch (error) {
+      expect(error).toBeInstanceOf(EntityCommandRejectionError);
+      expect(error).toMatchObject({ disposition: 'reject', rejection: expect.stringContaining('ENTITY_COMMAND_BYTE_LIMIT_EXCEEDED:') });
+      return;
+    }
+    throw new Error('OVERSIZED_ENTITY_COMMAND_ACCEPTED');
   });
 
   test('rejects a raw user transaction even when injected directly into frame replay', async () => {

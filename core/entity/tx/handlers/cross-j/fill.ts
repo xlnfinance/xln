@@ -83,26 +83,36 @@ const requestClearWhenOver = (
   });
 };
 
-/**
- * A matched or cancelled order of this Hub's own book. The Hub keeps one route per order, and the book row follows it.
- * Another source Hub learns the same step from a fill notice. Nothing here touches an Account frame.
- */
+/** Capture each notice before the next step mutates its route. The book needs only the final row per order. */
+export const applyCrossJurisdictionOrderbookFills = (
+  state: EntityState,
+  instructions: readonly CrossJurisdictionFillInstruction[],
+  outputs: EntityOutput[],
+  storageChanges: RuntimeOverlayRecord[],
+): void => {
+  if (instructions.length === 0) return;
+  const finalRoutes = new Map<string, CrossJurisdictionSwapRoute>();
+  const pendingOutputs: EntityOutput[] = [];
+  for (const instruction of instructions) {
+    const route = recordCrossJurisdictionProgress(state, buildCrossJurisdictionFillProgressData(instruction), halt);
+    if (!route) continue;
+    finalRoutes.set(route.orderId, route);
+    if (normalizeEntityRef(route.source.counterpartyEntityId) === normalizeEntityRef(state.entityId)) {
+      requestClearWhenOver(state, route, instruction.cancelRemainder, pendingOutputs);
+    } else {
+      pendingOutputs.push(buildCrossJurisdictionFillNoticeOutput(route, instruction.cancelRemainder));
+    }
+  }
+  updateBookOrderForProgress(state, finalRoutes.values(), storageChanges);
+  outputs.push(...pendingOutputs);
+};
+
 export const applyCrossJurisdictionOrderbookFill = (
   state: EntityState,
   instruction: CrossJurisdictionFillInstruction,
   outputs: EntityOutput[],
   storageChanges: RuntimeOverlayRecord[],
-): void => {
-  const route = recordCrossJurisdictionProgress(
-    state, buildCrossJurisdictionFillProgressData(instruction), halt);
-  if (!route) return;
-  updateBookOrderForProgress(state, route, storageChanges);
-  if (normalizeEntityRef(route.source.counterpartyEntityId) === normalizeEntityRef(state.entityId)) {
-    requestClearWhenOver(state, route, instruction.cancelRemainder, outputs);
-  } else {
-    outputs.push(buildCrossJurisdictionFillNoticeOutput(route, instruction.cancelRemainder));
-  }
-};
+): void => applyCrossJurisdictionOrderbookFills(state, [instruction], outputs, storageChanges);
 
 /**
  * Fill progress from the Hub whose book trades the order to the source Hub (sibling Entities of one Runtime). With

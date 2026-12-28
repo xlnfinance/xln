@@ -2,7 +2,7 @@ import { timePerfPhase } from '../../../support/performance/profile';
 import { parseProfile, type DecodedProfile } from '../../profile';
 import { canonicalConsensusValuesEqual } from '../../../protocol/serialization/binary-codec';
 import { validateHtlcPreparedInfraContext } from '../../../books/pay/prepared-context-validation';
-import { getEffectiveHtlcFrameTxs } from '../../../books/pay/materialize-context';
+import { findHtlcFrameOwner } from '../../../books/pay/materialize-context';
 import { hashRawHtlcPaymentTx } from '../../../books/pay/payment-admission';
 import type { EntityInfraContext } from '../../../types/entity/infra-context';
 import type { EntityTx } from '../../../types/entity-tx';
@@ -140,8 +140,8 @@ const originatedPaymentOwner = (
   const txHashes = new Set(context.htlc.originated
     .filter(originated => originated.route.includes(entityId))
     .map(originated => originated.txHash));
-  return frameTxs.find(tx => getEffectiveHtlcFrameTxs(state, [tx]).some(child =>
-    child.type === 'htlcPayment' && txHashes.has(hashRawHtlcPaymentTx(child))));
+  return findHtlcFrameOwner(state, frameTxs, child =>
+    child.type === 'htlcPayment' && txHashes.has(hashRawHtlcPaymentTx(child)));
 };
 
 /**
