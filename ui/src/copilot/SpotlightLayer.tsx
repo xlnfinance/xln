@@ -34,23 +34,33 @@ export function SpotlightLayer() {
   const ringRef = useRef<HTMLDivElement>(null);
   const calloutRef = useRef<HTMLElement>(null);
   const navigatedForRef = useRef<CopilotSpotlight | null>(null);
+  const landedRouteRef = useRef(false);
   const [rect, setRect] = useState<Rect | null>(null);
 
   useEffect(() => {
     if (!active) {
       navigatedForRef.current = null;
+      landedRouteRef.current = false;
       return;
     }
     if (!active.route) return;
+    const targetPath = active.route.split(/[?#]/, 1)[0] || '/';
     if (navigatedForRef.current !== active) {
       navigatedForRef.current = active;
-      if (location.pathname !== active.route) {
+      landedRouteRef.current = location.pathname === targetPath;
+      if (!landedRouteRef.current) {
         navigate(active.route);
       }
       return;
     }
-    // User left the highlighted page — never snap them back (ui-2-008).
-    if (location.pathname !== active.route) {
+    if (!landedRouteRef.current) {
+      if (location.pathname === targetPath) {
+        landedRouteRef.current = true;
+      }
+      return;
+    }
+    // User left the highlighted page after landing — never snap them back (ui-2-008).
+    if (location.pathname !== targetPath) {
       clearWalkthrough();
     }
   }, [active, location.pathname, navigate, clearWalkthrough]);

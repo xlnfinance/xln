@@ -132,7 +132,7 @@ export function ManageAccountsCard({ wallet }: { wallet: WalletView }) {
 				</div>
 			</div>
 			<ValueHead
-				title={totalItems > merged.length ? `All Accounts (first ${merged.length} of ${totalItems})` : 'All Accounts'}
+				title={totalItems > wallet.accounts.length ? `All Accounts (first ${wallet.accounts.length} of ${totalItems})` : 'All Accounts'}
 				sum={formatUsd(sum)}
 				legend
 			/>

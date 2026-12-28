@@ -202,27 +202,61 @@ export function Pay() {
 	}, [applyInvoice, location, navigate, toast]);
 
 	// Deep link: /#pay/<invoice> lands here with the full href in navigation state.
-	// Apply at most once per location.key so reconnects or failed reads never overwrite edits (ui-3-02).
+	// Apply at most once per location.key and clear history state after consuming (ui-3-02, ui-2-002).
 	const appliedLocationKeyRef = useRef<string | null>(null);
+	const catalogForDraft = useApp(s => s.tokenCatalog);
 	useEffect(() => {
 		if (appliedLocationKeyRef.current === location.key) return;
 		const state = location.state as { invoice?: string; draft?: Readonly<Record<string, unknown>> } | null;
 		if (state?.invoice) {
-			appliedLocationKeyRef.current = location.key;
-			void applyInvoice(state.invoice);
+			const key = location.key;
+			const seqAtStart = invoiceSeq.current + 1;
+			void applyInvoice(state.invoice).then(applied => {
+				if (applied || invoiceSeq.current === seqAtStart) {
+					appliedLocationKeyRef.current = key;
+					navigate({ pathname: location.pathname, search: location.search, hash: location.hash }, { replace: true, state: null });
+				}
+			});
 			return;
 		}
 		if (state?.draft) {
 			appliedLocationKeyRef.current = location.key;
+			clearInvoice();
+			setPickedEntityId(null);
+			setHandleResolution(null);
+			wholeBalance.current = false;
 			const to = state.draft['to'] ?? state.draft['recipient'] ?? state.draft['counterpartyId'];
-			if (typeof to === 'string' && to.trim()) setToText(to.trim());
-			if (typeof state.draft['amount'] === 'string' && state.draft['amount'].trim()) {
-				setAmountText(state.draft['amount'].trim());
-			}
+			setToText(typeof to === 'string' && to.trim() ? to.trim() : '');
 			const memo = state.draft['memo'] ?? state.draft['note'];
-			if (typeof memo === 'string' && memo.trim()) setDescription(memo.trim());
+			const memoText = typeof memo === 'string' && memo.trim() ? memo.trim() : '';
+			manualDescription.current = memoText;
+			setDescription(memoText);
+
+			// Resolve draft token safely before filling amount so 100 USDC never lands in ETH.
+			const rawTokenId = state.draft['tokenId'];
+			const rawTokenSymbol = state.draft['symbol'] ?? state.draft['tokenSymbol'] ?? state.draft['token'];
+			let matchedTokenId: number | null = null;
+			if (typeof rawTokenId === 'number' && Number.isSafeInteger(rawTokenId) && rawTokenId > 0) {
+				matchedTokenId = rawTokenId;
+			} else if (typeof rawTokenSymbol === 'string' && rawTokenSymbol.trim()) {
+				const needle = rawTokenSymbol.trim().toLowerCase();
+				const matches = Object.entries(catalogForDraft)
+					.filter(([, entry]) => entry.symbol.toLowerCase() === needle)
+					.map(([id]) => Number(id))
+					.filter(id => Number.isSafeInteger(id) && id > 0);
+				if (matches.length === 1) matchedTokenId = matches[0]!;
+			}
+			const hasTokenHint = rawTokenId !== undefined || (typeof rawTokenSymbol === 'string' && rawTokenSymbol.trim().length > 0);
+			if (matchedTokenId !== null) setTokenId(matchedTokenId);
+			const rawAmount = state.draft['amount'];
+			if ((!hasTokenHint || matchedTokenId !== null) && typeof rawAmount === 'string' && rawAmount.trim()) {
+				setAmountText(rawAmount.trim());
+			} else {
+				setAmountText('');
+			}
+			navigate({ pathname: location.pathname, search: location.search, hash: location.hash }, { replace: true, state: null });
 		}
-	}, [location.key, location.state, applyInvoice]);
+	}, [location.key, location.pathname, location.search, location.hash, location.state, applyInvoice, clearInvoice, navigate, catalogForDraft]);
 
 	const known = useMemo(
 		() =>

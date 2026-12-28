@@ -8,6 +8,7 @@ import { normalizeInactivityLockMinutes } from './inactivity-lock';
 import { hasPasswordVault, removePasswordVault } from '../../../frontend/src/lib/security/passwordVault';
 import { registerPerfAppSnapshotReader } from './perf-app-snapshot';
 import { create } from 'zustand';
+import { clearCopilotVaultThreads, useCopilotStore } from '../copilot/store';
 import { normalizeXlnMascotDock } from '@xln/frontend/lib/components/XlnMascot/mascot-geometry';
 import type { XlnMascotDockPlacement } from '@xln/frontend/lib/types/ui';
 import type { RuntimeAdapterStatus } from '@xln/core/node/api/public/runtime-module';
@@ -520,6 +521,7 @@ export const useApp = create<AppState>((set, get) => ({
       removePasswordVault(id);
     }
     clearVaultSignedOut(id);
+    clearCopilotVaultThreads(id);
     if (isPersistedUiLocked(id)) setPersistedUiLock(null);
     const vaults = changeStoredVaults(stored => stored.filter(v => v.id !== id));
     const sessionSeeds = { ...get().sessionSeeds };
@@ -530,12 +532,14 @@ export const useApp = create<AppState>((set, get) => ({
     set(state => ({ vaults, sessionSeeds, sessionPqRoots, passwordVaultRevision: state.passwordVaultRevision + 1 }));
     if (get().activeVaultId === id) {
       localStorage.removeItem(ACTIVE_VAULT_KEY);
+      useCopilotStore.getState().syncActiveVault(null);
       set({ activeVaultId: null });
     }
   },
   setActiveVault: id => {
     if (id) localStorage.setItem(ACTIVE_VAULT_KEY, id);
     else localStorage.removeItem(ACTIVE_VAULT_KEY);
+    useCopilotStore.getState().syncActiveVault(id);
     set({ activeVaultId: id });
   },
 

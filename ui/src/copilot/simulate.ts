@@ -13,13 +13,18 @@ const safeString = (value: unknown, max = 200): string | undefined => {
 };
 
 const safeDecimal = (value: unknown): string | undefined => {
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || value < 0) return undefined;
+    const str = value.toString();
+    return /^\d+(\.\d+)?$/.test(str) ? str : undefined;
+  }
   const s = safeString(value, 64);
   return s && /^\d+(\.\d+)?$/.test(s) ? s : undefined;
 };
 
 const sanitizeDraftParams = (params: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> => {
   const out: Record<string, unknown> = {};
-  for (const key of ['to', 'recipient', 'counterpartyId', 'hubId', 'from', 'token', 'tokenSymbol', 'fromToken', 'toToken', 'memo', 'note']) {
+  for (const key of ['to', 'recipient', 'counterpartyId', 'hubId', 'from', 'token', 'symbol', 'tokenSymbol', 'fromToken', 'toToken', 'memo', 'note']) {
     const val = safeString(params[key], key === 'memo' || key === 'note' ? 280 : 128);
     if (val !== undefined) out[key] = val;
   }

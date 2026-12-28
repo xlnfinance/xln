@@ -226,28 +226,45 @@ export const sanitizeStoredThreads = (raw: unknown): { threads: CopilotThread[];
 };
 
 const initialThreads = (vaultId: string | null = readActiveVaultId()): CopilotThread[] => {
+  if (typeof window !== 'undefined' && vaultId !== null) {
+    try {
+      window.localStorage.removeItem(THREADS_KEY_PREFIX);
+    } catch {
+      // Ignore storage errors.
+    }
+  }
   const { threads, migrated } = sanitizeStoredThreads(readJsonUnknown(threadStorageKey(vaultId)));
   if (migrated) persistThreads(threads, vaultId);
   return threads;
 };
 
-const persistThreads = (threads: readonly CopilotThread[], vaultId: string | null = useCopilotStore?.getState?.().activeVaultId ?? readActiveVaultId()): void => {
+const persistThreads = (
+  threads: readonly CopilotThread[],
+  vaultId: string | null = useCopilotStore?.getState ? useCopilotStore.getState().activeVaultId : readActiveVaultId(),
+): void => {
   writeStorage(threadStorageKey(vaultId), JSON.stringify(threads.slice(0, 30).map(stripStoredThread)));
 };
 
 export const clearCopilotVaultThreads = (vaultId: string | null | undefined): void => {
-  const key = threadStorageKey(vaultId);
+  const normalized = vaultId?.trim().toLowerCase() || null;
+  const key = threadStorageKey(normalized);
   if (typeof window !== 'undefined') {
     try {
       window.localStorage.removeItem(key);
+      window.localStorage.removeItem(THREADS_KEY_PREFIX);
     } catch {
       // Ignore storage errors.
     }
   }
   const current = useCopilotStore.getState();
-  if ((vaultId?.trim().toLowerCase() ?? null) === current.activeVaultId) {
+  if (normalized === current.activeVaultId) {
     const fresh = makeThread();
-    useCopilotStore.setState({ threads: [fresh], activeThreadId: fresh.id });
+    useCopilotStore.setState({
+      activeVaultId: null,
+      streaming: false,
+      threads: [fresh],
+      activeThreadId: fresh.id,
+    });
   }
 };
 
@@ -356,6 +373,7 @@ export const useCopilotStore = create<CopilotStore>((set, get) => ({
     const first = loaded[0] ?? makeThread();
     set({
       activeVaultId: normalized,
+      streaming: false,
       threads: loaded.length > 0 ? loaded : [first],
       activeThreadId: first.id,
     });
