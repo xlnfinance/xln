@@ -11,6 +11,7 @@ import { getPrevFrameHash } from '../frame/lineage';
 
 
 import {
+  createHtlcTxExpander,
   getEffectiveHtlcFrameTxs,
   materializeHtlcPreparedInfraContext,
 } from '../../../books/pay/materialize-context';
@@ -71,7 +72,9 @@ export const recordFailedEntityProposal = (
   error: unknown,
 ): void => {
   if (!(error instanceof MalformedEntityFrameInputError)) return;
-  let outside = txs.filter(tx => proposalNeedsHtlcInfra(replica.state, [tx])).length;
+  const expand = createHtlcTxExpander(replica.state);
+  const needsInfra = txs.map(tx => expand(tx).some(entityTxNeedsHtlcInfra));
+  let outside = needsInfra.filter(Boolean).length;
   for (const [removed, index] of refusedTxIndexes(txs, error).entries()) {
     // Replay runs the attempt itself once the rest reads State alone, and refuses the others there.
     if (removed > 0 && outside === 0) return;
@@ -79,7 +82,7 @@ export const recordFailedEntityProposal = (
       entityId: replica.entityId, signerId: replica.signerId, height: replica.state.height + 1,
       txCount: txs.length - removed, rejectedIndex: index - removed,
     });
-    if (proposalNeedsHtlcInfra(replica.state, txs.slice(index, index + 1))) outside -= 1;
+    if (needsInfra[index]) outside -= 1;
   }
 };
 

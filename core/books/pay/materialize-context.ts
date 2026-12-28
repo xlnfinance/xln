@@ -67,8 +67,8 @@ export type AssertHtlcPreparedInfraContextInput = Readonly<{
   entityEncryptionPrivateKey: string;
 }>;
 
-/** Tally once per proposal and frame. A vote exposes its action only as it crosses the threshold. */
-const createHtlcTxExpander = (state: EntityState) => {
+/** Use one expander per ordered frame attempt. A vote exposes its action only as it crosses the threshold. */
+export const createHtlcTxExpander = (state: EntityState) => {
   const shares = resolveCanonicalEntityBoardShares(state.config);
   const tallies = new Map<string, { voters: Set<string>; yes: bigint }>();
   const expand = (tx: EntityTx): EntityTx[] => {
@@ -431,11 +431,8 @@ const materializeInboundEntries = (
  *
  * Every HTLC fact of the infra context that these transactions need: inbound locks and originated payments.
  */
-export const collectHtlcContextKeys = (
-  state: EntityState,
-  proposalTxs: readonly EntityTx[],
-): string[] => {
-  const keys = getEffectiveHtlcFrameTxs(state, proposalTxs).flatMap(tx => tx.type === 'htlcPayment'
+export const collectHtlcContextKeys = (effectiveTxs: readonly EntityTx[]): string[] => {
+  const keys = effectiveTxs.flatMap(tx => tx.type === 'htlcPayment'
     ? [hashRawHtlcPaymentTx(tx)]
     : Array.from(inboundLocks(tx), inbound => preparedHtlcBindingKey(inboundBindingWithContext(inbound).binding)));
   return [...new Set(keys)].sort(compareStableText);

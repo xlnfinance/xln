@@ -1,4 +1,4 @@
-import { moveOps, ORDINARY_FAMILIES } from '../../../../jurisdiction/machine/batch/partition';
+import { ordinaryCalls } from '../../../../jurisdiction/machine/batch/partition';
 import { UINT256_MAX } from '../../../../protocol/boundary/integer-ranges';
 import type { EntityState } from '../../../types';
 import { createStructuredLogger, shortId } from '../../../../support/logger';
@@ -7,7 +7,7 @@ import {
   cloneJBatch,
   createEmptyBatch,
   getOpenOutgoingDebtTotals,
-  simulateDraftBatchReserveAvailability,
+  simulateReserveSequence,
   type DraftBatchReserveIssue,
   type JBatch,
 } from '../../../../jurisdiction/machine/batch';
@@ -27,20 +27,26 @@ export const depositFitsPair = (batch: JBatch | undefined, deposit: Deposit): bo
   return (pairs?.find(pair => pair.entity === deposit.counterparty)?.amount ?? 0n) + deposit.amount <= UINT256_MAX;
 };
 
-/** Put the candidate where the batch builder would, and return its place in the family. */
-const appendCandidate = (batch: JBatch, candidate: ReserveCandidate): number => {
+/** Put the candidate where the batch builder would, and return the affected row. */
+const appendCandidate = (batch: JBatch, candidate: ReserveCandidate) => {
   const { tokenId, amount, receivingEntity } = candidate;
   if (candidate.type !== 'reserveToCollateral') {
-    return batch[candidate.type].push({ receivingEntity, tokenId, amount }) - 1;
+    const row = { receivingEntity, tokenId, amount };
+    batch[candidate.type].push(row);
+    return row;
   }
   const deposits = batch.reserveToCollateral;
   const entity = candidate.counterparty;
   const existing = deposits.find(op => op.receivingEntity === receivingEntity && op.tokenId === tokenId);
-  if (!existing) return deposits.push({ tokenId, receivingEntity, pairs: [{ entity, amount }] }) - 1;
+  if (!existing) {
+    const row = { tokenId, receivingEntity, pairs: [{ entity, amount }] };
+    deposits.push(row);
+    return row;
+  }
   const pair = existing.pairs.find(item => item.entity === entity);
   if (pair) pair.amount += amount;
   else existing.pairs.push({ entity, amount });
-  return deposits.indexOf(existing);
+  return existing;
 };
 
 // A new transfer can invalidate a different operation later in the batch.
@@ -65,24 +71,24 @@ export function getReserveCandidateIssue(
   candidate: ReserveCandidate,
 ): DraftBatchReserveIssue | null {
   const batch = cloneJBatch(state.jBatchState?.batch ?? createEmptyBatch());
-  let operationIndex = appendCandidate(batch, candidate);
-  // Batches that were signed and wait to leave spend the same reserve first.
-  for (const signed of [...(state.jBatchState?.recoveryBatches ?? [])].reverse()) {
-    operationIndex += signed[candidate.type].length;
-    const prior = cloneJBatch(signed);
-    for (const family of ORDINARY_FAMILIES) moveOps(prior, batch, family, 0);
-  }
-  const simulation = simulateDraftBatchReserveAvailability(
+  const row = appendCandidate(batch, candidate);
+  // Each signed batch leaves before the draft. A later call cannot repay an earlier deficit.
+  const calls = [...(state.jBatchState?.recoveryBatches ?? []), batch].flatMap(ordinaryCalls);
+  let completed = 0;
+  const { issues } = simulateReserveSequence(
     state.entityId,
     state.reserves,
-    batch,
+    calls,
     getOpenOutgoingDebtTotals(state.outDebtsByToken),
     state.outDebtsByToken,
+    undefined,
+    () => { completed++; },
   );
-  const candidateIssue = simulation.issues.find((issue) =>
-    issue.opType === candidate.type && issue.opIndex === operationIndex
-  );
-  return candidateIssue ?? simulation.issues[0] ?? null;
+  // Indexes restart in every call. ordinaryCalls preserves the rows, including a merged collateral deposit.
+  const failed = calls[completed];
+  return issues.find(issue =>
+    issue.opType === candidate.type && failed?.[candidate.type][issue.opIndex] === row
+  ) ?? issues[0] ?? null;
 }
 
 /** A move that the reserve cannot pay for never enters the batch. */
