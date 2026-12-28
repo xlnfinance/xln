@@ -98,7 +98,11 @@ export async function assertXlncManifest(config: JAdapterConfig) {
 }
 
 /** A running observer may have slept through publication. A conflicting block is never a sync delay. */
-export function assertXlncCheckpoint(entry: DailyEntry, genesis: unknown, checkpoint: unknown): void {
+export function assertXlncCheckpoint(
+  entry: Pick<DailyEntry, 'number' | 'hash' | 'stateRoot' | 'genesisHash'>,
+  genesis: unknown,
+  checkpoint: unknown,
+): void {
   if (!isRecord(genesis) || genesis['number'] !== '0x0' || genesis['hash'] !== entry.genesisHash)
     throw new Error('XLNC_CHECKPOINT_MISMATCH');
   if (checkpoint === null) throw new RpcTransportUnavailableError('XLNC_CHECKPOINT_UNAVAILABLE');

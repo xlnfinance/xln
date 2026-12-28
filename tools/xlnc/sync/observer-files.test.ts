@@ -5,11 +5,11 @@ import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { join } from 'node:path';
 import { id } from 'ethers';
-import { observerArgs, observerDeadline, observerExitCode, retryObserverRead, requireObserverBlock, waitForNode } from '../full-node';
+import { observerArgs, observerDeadline, observerExitCode, requireObserverBlock, waitForNode } from '../full-node';
 import { RpcTransportUnavailableError } from '../../../core/protocol/errors/j-adapter-failure';
 import { localRpc, nativeNetwork } from '../network';
 import { safeStringify } from '../../../core/protocol/serialization';
-import { deployedOrigin } from './checkpoint';
+import { collectValidatorReads, deployedOrigin, retryObserverRead } from './checkpoint';
 import { MAINNET_OBSERVER } from './mainnet-observer';
 import { installObserver, publishObserverFile } from './observer-files';
 
@@ -72,6 +72,12 @@ test('a refused local checkpoint read retries without restarting the observer', 
   await closed;
   if (!address || typeof address === 'string') throw new Error('Expected a loopback port');
   const failed = await localRpc(address.port, 'eth_getBlockByNumber', ['0x40', false]).catch((error: unknown) => error);
+  const read = () => localRpc(address.port, 'eth_chainId');
+  const offline = await collectValidatorReads([read(), read(), read(), read()]).catch((error: unknown) => error);
+  expect(observerExitCode(offline)).toBe(75);
+  const broken = await collectValidatorReads([read(), read(), read(), Promise.reject(new Error('XLNC_CHECKPOINT_GENESIS'))])
+    .catch((error: unknown) => error);
+  expect(observerExitCode(broken)).toBe(65);
   expect(retryObserverRead(failed)).toBe(true);
   expect(retryObserverRead(new Error('XLNC_HTTP_19455_503'))).toBe(true);
   expect(retryObserverRead(new Error('XLNC_RPC_eth_getBlockByNumber_19455'))).toBe(false);

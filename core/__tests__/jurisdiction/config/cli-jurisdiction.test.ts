@@ -60,6 +60,18 @@ describe('CLI jurisdiction selection', () => {
     }
   });
 
+  test('automatic matching never promotes a pending or disabled network even at its RPC', () => {
+    const rpcUrl = payload.jurisdictions.stale.rpc;
+    expect(selectCliJurisdiction(payload, { rpcUrl }).key).toBe('base');
+    for (const status of ['pending', 'disabled']) {
+      const stale = { ...payload.jurisdictions.stale, status };
+      const catalog = { jurisdictions: { stale } };
+      expect(() => selectCliJurisdiction(catalog, { rpcUrl })).toThrow('CLI_JURISDICTIONS_EMPTY');
+    }
+    // Operator selection by key remains explicit, subject to the 2050 rule below.
+    expect(selectCliJurisdiction(payload, { rpcUrl, jurisdictionKey: 'stale' }).key).toBe('stale');
+  });
+
   test('XLNC requires explicit activation even with a matching key and RPC', () => {
     const rpcUrl = 'https://xln.finance/rpc';
     const options = { rpcUrl, jurisdictionKey: 'xlnc' };

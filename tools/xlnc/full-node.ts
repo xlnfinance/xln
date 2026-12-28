@@ -13,7 +13,7 @@ import {
   assertBesuVersion, assertContractBesu, assertNativeNetwork, fullNodeArgs, localRpc, nodeDir, OBSERVER, readNetwork, rpcPort,
   type Network,
 } from './network';
-import { latestCheckpoint, verifyLocalCheckpoint, type Checkpoint } from './sync/checkpoint';
+import { latestCheckpoint, retryObserverRead, verifyLocalCheckpoint, type Checkpoint } from './sync/checkpoint';
 import { fields, quantity, requireFact } from './sync/catch-up-proof';
 import { publishObserverFile } from './sync/observer-files';
 import { MAINNET_OBSERVER, prepareMainnetObserver } from './sync/mainnet-observer';
@@ -100,20 +100,6 @@ export function observerExitCode(error: unknown): 1 | 65 | 75 {
   if (error.message.startsWith('XLNC_OBSERVER_EXIT:') || error.message.startsWith('XLNC_BESU_COMMAND:') ||
       error.message === 'XLNC_OBSERVER_SYNC_TIMEOUT' || ('code' in error && error.code === 'EADDRINUSE')) return 1;
   return 65;
-}
-
-const socketErrors = new Set([
-  'ECONNREFUSED', 'ECONNRESET', 'ECONNABORTED', 'EPIPE', 'ETIMEDOUT', 'UND_ERR_SOCKET',
-  'ConnectionRefused', 'ConnectionClosed', 'FailedToOpenSocket',
-]);
-
-// localRpc reports HTTP failures separately from malformed JSON-RPC responses.
-export function retryObserverRead(error: unknown): boolean {
-  if (error instanceof RpcTransportUnavailableError) return true;
-  if (!(error instanceof Error)) return false;
-  if (error.name === 'TimeoutError' || error.name === 'AbortError' || error.message.startsWith('XLNC_HTTP_')) return true;
-  return [error, error.cause].some(value => isRecord(value) &&
-    typeof value['code'] === 'string' && socketErrors.has(value['code']));
 }
 
 export function requireObserverBlock(pin: Checkpoint, raw: unknown) {

@@ -1,3 +1,5 @@
+import { catalogStatus, XLNC_MAINNET_CHAIN_ID } from '../../core/jurisdiction/adapter/chain-ids';
+import { xlncCatalogRpc, XLNC_OBSERVER_RPC } from '../../core/jurisdiction/adapter/kernel/xlnc-rpc';
 import type { CliSettings } from './settings';
 
 export type ApiJurisdictionConfig = {
@@ -87,6 +89,11 @@ export const fetchLendingState = async (
 export const resolveJurisdictionRpc = (config: ApiJurisdictionConfig, apiBase: string): string => {
   const rpc = config.rpc ?? config.rpcs?.[0] ?? '';
   if (!rpc) throw new Error(`Missing RPC for jurisdiction ${config.name || '?'}`);
+  if (config.chainId === XLNC_MAINNET_CHAIN_ID) {
+    const local = xlncCatalogRpc(rpc, XLNC_OBSERVER_RPC);
+    if (!local) throw new Error('XLNC_RPC_PROFILE_MISMATCH');
+    return local;
+  }
   const base = apiBase.replace(/\/$/, '');
   if (rpc.startsWith('http')) {
     try {
@@ -109,16 +116,20 @@ export const resolveJurisdictionRpc = (config: ApiJurisdictionConfig, apiBase: s
   return new URL(rpc, `${base}/`).toString();
 };
 
+type UsableConfig = ApiJurisdictionConfig & { chainId: number };
+
+function usableEntry(entry: [string, ApiJurisdictionConfig]): entry is [string, UsableConfig] {
+  const [key, config] = entry;
+  const status = catalogStatus(config.chainId, config.status);
+  if (status === 'invalid') throw new Error(`Invalid chainId for ${key}`);
+  return status === 'active' &&
+    Boolean(config.contracts?.depository && config.contracts.entityRegistry && (config.rpc || config.rpcs?.[0]));
+}
+
 export const listUsableJurisdictions = (
   payload: JurisdictionsPayload,
-): Array<{ key: string; name: string; config: ApiJurisdictionConfig }> => {
-  const entries = Object.entries(payload.jurisdictions || {}).filter(([, config]) => {
-    const status = String(config.status || 'active').trim().toLowerCase();
-    return (
-      status === 'active' &&
-      Boolean(config.contracts?.depository && config.contracts?.entityRegistry && (config.rpc || config.rpcs?.[0]))
-    );
-  });
+): Array<{ key: string; name: string; config: UsableConfig }> => {
+  const entries = Object.entries(payload.jurisdictions).filter(usableEntry);
   if (entries.length === 0) throw new Error('No usable jurisdictions from /api/jurisdictions');
   const primary =
     entries.find(([, c]) => c.primary === true) ||

@@ -122,12 +122,11 @@ export const selectCliJurisdiction = (
     return toCliJurisdiction(requested[0], requested[1], options.rpcUrl);
   }
 
-  const entries = allEntries.filter(([, entry]) => hasRequiredContracts(entry));
+  const entries = allEntries.filter(([, entry]) => isActive(entry) && hasRequiredContracts(entry));
   if (entries.length === 0) throw new Error('CLI_JURISDICTIONS_EMPTY');
   const match =
     entries.find(([, entry]) => sameRpc(entry.rpc, options.rpcUrl))
-    ?? entries.find(([, entry]) => isActive(entry) && entry.primary === true)
-    ?? entries.find(([, entry]) => isActive(entry))
+    ?? entries.find(([, entry]) => entry.primary === true)
     ?? entries[0];
 
   if (!match) throw new Error('CLI_JURISDICTION_NOT_FOUND');

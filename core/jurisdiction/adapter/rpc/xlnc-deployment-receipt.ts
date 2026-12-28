@@ -1,9 +1,9 @@
 import { toQuantity } from 'ethers';
 import { EntityRegistry__factory } from '../../../../jurisdictions/typechain-types/index.ts';
 import { record } from '../../../support/boundary-guards';
-import { normalizeReceiptHash, parseReceiptQuantity } from '../../machine/receipt-codec';
+import { parseReceiptQuantity } from '../../machine/receipt-codec';
 import { XLNC_MAINNET_CHAIN_ID } from '../chain-ids';
-import { assertXlncManifest, xlncRpc } from '../kernel/xlnc-manifest';
+import { assertXlncCheckpoint, assertXlncManifest, xlncRpc } from '../kernel/xlnc-manifest';
 import { XLNC_OBSERVER_RPC, XLNC_PUBLIC_RPC } from '../kernel/xlnc-rpc';
 import { readAuthenticatedReceiptRange } from '../receipt/reader';
 import type { JAdapterConfig } from '../types';
@@ -11,14 +11,6 @@ import { assertRpcChainIdRaw } from './rpc-network';
 
 type Point = Pick<Awaited<ReturnType<typeof assertXlncManifest>>, 'number' | 'hash' | 'stateRoot' | 'genesisHash'>;
 type Read = (method: Parameters<typeof xlncRpc>[1], params: readonly unknown[]) => Promise<unknown>;
-
-function checkBlock(raw: unknown, height: number, hash: string, stateRoot?: string): void {
-  const block = record(raw, 'XLNC_ORIGIN_BLOCK_MISSING');
-  if (block['number'] !== toQuantity(height) || normalizeReceiptHash(block['hash'], 'BLOCK') !== hash.toLowerCase() ||
-      (stateRoot !== undefined && normalizeReceiptHash(block['stateRoot'], 'STATE_ROOT') !== stateRoot.toLowerCase())) {
-    throw new Error(`XLNC_ORIGIN_CHAIN_MISMATCH:${height}`);
-  }
-}
 
 /** One creation receipt only. The site attests the historical branch. The receipt reader checks its
  * QBFT headers, transaction order and receipt trie. contractAddress itself is not a receipt trie field,
@@ -31,8 +23,7 @@ export async function readXlncCreation(point: Point, registry: string, height: n
     read('eth_getBlockByNumber', [toQuantity(point.number), false]),
   ]);
   assertRpcChainIdRaw(id, XLNC_MAINNET_CHAIN_ID);
-  checkBlock(genesis, 0, point.genesisHash);
-  checkBlock(checkpoint, point.number, point.hash, point.stateRoot);
+  assertXlncCheckpoint(point, genesis, checkpoint);
 
   let receipts: unknown[] = [];
   const range = await readAuthenticatedReceiptRange(async (method, params) => {

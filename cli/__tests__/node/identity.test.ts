@@ -10,7 +10,7 @@ import {
   walletExists,
 } from '../../lib/identity';
 import type { CliSettings } from '../../lib/settings';
-import { resolveJurisdictionRpc } from '../../lib/api';
+import { listUsableJurisdictions, resolveJurisdictionRpc } from '../../lib/api';
 import { resolveCliRelayUrl } from '../../lib/session';
 
 const tempSettings = async (): Promise<CliSettings> => {
@@ -76,6 +76,24 @@ describe('cli identity', () => {
 });
 
 describe('resolveJurisdictionRpc', () => {
+  test('interactive setup never guesses a network ID or activates an announcement', () => {
+    const row = { rpc: '/rpc3', chainId: 2050, contracts: { depository: 'D', entityRegistry: 'R' } };
+    const home = { ...row, chainId: 1, rpc: '/rpc' };
+    for (const status of [undefined, 'pending', 'disabled']) {
+      const xlnc = status === undefined ? row : { ...row, status };
+      const entries = listUsableJurisdictions({ jurisdictions: { xlnc, home } });
+      expect(entries.map(entry => entry.key)).toEqual(['home']);
+    }
+    for (const chainId of ['2050', 2050.5, 0, null, Number.MAX_SAFE_INTEGER + 1]) {
+      const xlnc = { ...row, status: 'active', chainId: chainId as number };
+      expect(() => listUsableJurisdictions({ jurisdictions: { xlnc } })).toThrow('Invalid chainId for xlnc');
+    }
+    const [entry] = listUsableJurisdictions({ jurisdictions: { xlnc: { ...row, status: ' Active ' } } });
+    expect(entry?.config.chainId).toBe(2050);
+    expect(resolveJurisdictionRpc(row, 'https://xln.finance')).toBe('http://127.0.0.1:19455');
+    expect(() => resolveJurisdictionRpc({ ...row, rpc: '/rpc2' }, 'https://xln.finance')).toThrow('XLNC_RPC_PROFILE_MISMATCH');
+  });
+
   test('resolves relative /rpc against api base like frontend', () => {
     expect(resolveJurisdictionRpc({ rpc: '/rpc' }, 'https://xln.finance')).toBe(
       'https://xln.finance/rpc',

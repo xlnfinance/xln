@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { encodeRlp, id, toBeHex, toQuantity, Wallet, ZeroAddress, ZeroHash } from 'ethers';
 import { EntityRegistry__factory } from '../../../../jurisdictions/typechain-types/index.ts';
 import { XLNC_CHAIN_ID, XLNC_GAS_LIMIT, XLNC_MAINNET_CHAIN_ID } from '../../../jurisdiction/adapter/chain-ids';
+import { RpcTransportUnavailableError } from '../../../protocol/errors/j-adapter-failure';
 import { XLNC_OBSERVER_RPC, XLNC_PUBLIC_RPC } from '../../../jurisdiction/adapter/kernel/xlnc-rpc';
 import { ethereumHeaderHash } from '../../../jurisdiction/adapter/rpc/state-anchor/rpc-header-hash';
 import { deploymentReceipts, readXlncCreation } from '../../../jurisdiction/adapter/rpc/xlnc-deployment-receipt';
@@ -66,6 +67,18 @@ test('the sole historical read verifies the constructor log, creation receipt an
     requested.push(params);
     return [{ ...receipt, ...change }];
   };
+  // The public archive can lag behind the local observer even with a matching genesis.
+  const checkpoint = headers.get('0x7');
+  headers.set('0x7', null);
+  await expect(readXlncCreation(point, registry, 2, read())).rejects.toBeInstanceOf(RpcTransportUnavailableError);
+  await expect(readXlncCreation({ ...point, genesisHash: ZeroHash }, registry, 2, read())).rejects.toThrow('XLNC_CHECKPOINT_MISMATCH');
+  await expect(readXlncCreation(point, registry, 2, read({}, XLNC_CHAIN_ID))).rejects.not.toBeInstanceOf(RpcTransportUnavailableError);
+  for (const bad of [undefined, {}, { ...point, number: '0x6' }, { ...point, number: '0x7', stateRoot: ZeroHash }]) {
+    headers.set('0x7', bad);
+    await expect(readXlncCreation(point, registry, 2, read())).rejects.toThrow('XLNC_CHECKPOINT_MISMATCH');
+  }
+  expect(requested).toHaveLength(0);
+  headers.set('0x7', checkpoint);
   const result = await readXlncCreation(point, registry, 2, read());
   expect(requested).toEqual([['0x2']]);
   expect(result.receipt).toEqual(receipt);

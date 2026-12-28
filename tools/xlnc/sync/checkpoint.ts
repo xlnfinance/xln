@@ -1,6 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { decodeRlp, isHexString, toQuantity, ZeroHash } from 'ethers';
+import { isRecord } from '../../../core/support/boundary-guards';
+import { RpcTransportUnavailableError } from '../../../core/protocol/errors/j-adapter-failure';
 import { safeParse } from '../../../core/protocol/serialization';
 import {
   jurisdictionHeaderHash,
@@ -77,6 +79,10 @@ export function checkpointTarget(tips: readonly Tip[], lag: number, period: numb
     const age = t.receivedMs / 1000 - t.timestamp;
     return age >= 0 && age <= 2 * period;
   });
+  if (fresh.length < QUORUM && tips.length >= QUORUM &&
+      new Set(tips.map(t => t.genesisHash)).size === 1 && new Set(tips.map(t => t.signer)).size === tips.length) {
+    throw new RpcTransportUnavailableError('XLNC_CHECKPOINT_NO_FRESH_GENESIS_QUORUM');
+  }
   const genesis = fresh.find(t => fresh.filter(other => other.genesisHash === t.genesisHash).length >= QUORUM);
   requireFact(genesis, 'CHECKPOINT_NO_FRESH_GENESIS_QUORUM');
   const voters = fresh.filter(t => t.genesisHash === genesis.genesisHash).sort((a, b) => b.number - a.number);
@@ -98,12 +104,30 @@ export function agreedCheckpoint(votes: readonly Vote[]): Checkpoint {
   return winner.checkpoint;
 }
 
-async function collect<T>(reads: Promise<T>[]): Promise<T[]> {
+const socketErrors = new Set([
+  'ECONNREFUSED', 'ECONNRESET', 'ECONNABORTED', 'EPIPE', 'ETIMEDOUT', 'UND_ERR_SOCKET',
+  'ConnectionRefused', 'ConnectionClosed', 'FailedToOpenSocket',
+]);
+
+// localRpc reports HTTP failures separately from malformed JSON-RPC responses.
+export function retryObserverRead(error: unknown): boolean {
+  if (error instanceof RpcTransportUnavailableError) return true;
+  if (!(error instanceof Error)) return false;
+  if (error.name === 'TimeoutError' || error.name === 'AbortError' || error.message.startsWith('XLNC_HTTP_')) return true;
+  return [error, error.cause].some(value => isRecord(value) &&
+    typeof value['code'] === 'string' && socketErrors.has(value['code']));
+}
+
+export async function collectValidatorReads<T>(reads: Promise<T>[]): Promise<T[]> {
   const results = await Promise.allSettled(reads);
   const accepted: T[] = [];
   for (const result of results) {
     if (result.status === 'fulfilled') accepted.push(result.value);
     else console.error('XLNC_CHECKPOINT_VALIDATOR_UNAVAILABLE', result.reason);
+  }
+  if (accepted.length < QUORUM && reads.length >= QUORUM &&
+      results.every(result => result.status === 'fulfilled' || retryObserverRead(result.reason))) {
+    throw new RpcTransportUnavailableError('XLNC_CHECKPOINT_INSUFFICIENT_VALIDATORS');
   }
   requireFact(accepted.length >= QUORUM, 'CHECKPOINT_INSUFFICIENT_VALIDATORS');
   return accepted;
@@ -125,7 +149,7 @@ export async function latestCheckpoint(root: string, network: Network, lag = 12)
   requireLocalNetwork(network);
   const genesis = await readGenesis(root, network);
   const pinned = await deployedOrigin(root, network);
-  const tips = await collect(VALIDATOR_INDEXES.map(async index => {
+  const tips = await collectValidatorReads(VALIDATOR_INDEXES.map(async index => {
     const port = rpcPort(network, index);
     const [chain, info, first, latest] = await Promise.all([
       localRpc(port, 'eth_chainId'),
@@ -146,7 +170,7 @@ export async function latestCheckpoint(root: string, network: Network, lag = 12)
     return { signer, port, genesisHash: origin.hash, number, timestamp, receivedMs: latest.receivedMs };
   }));
   const { number, voters } = checkpointTarget(tips, lag, network.blockPeriodSeconds);
-  const votes = await collect(voters.map(async ({ signer, port, genesisHash, number: tip, timestamp }) => {
+  const votes = await collectValidatorReads(voters.map(async ({ signer, port, genesisHash, number: tip, timestamp }) => {
     const block = checkpointHeader(await blockAt(port, toQuantity(number)), genesis.validators);
     requireFact(block.number === number, 'CHECKPOINT_HEIGHT');
     requireFact(timestamp - block.timestamp >= (tip - number) * network.blockPeriodSeconds, 'CHECKPOINT_TIME');

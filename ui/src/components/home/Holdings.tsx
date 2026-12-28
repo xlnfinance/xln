@@ -71,12 +71,14 @@ function Place({ entityId, id, note, more, usd, rows, showZero, legend, status, 
 /** The coin for network fees is part of the total balance, so the list must show it too. */
 function GasRow({ entityId, amount, chainId }: { entityId: string; amount: bigint; chainId: number | undefined }) {
   const gas = nativeGasAsset(chainId);
+  const compact = formatAmount(amount, gas.decimals, 6);
+  const exact = formatAmount(amount, gas.decimals, gas.decimals);
   return (
     <div data-testid="home-gas">
       <VisualValue
         plain name={gas.symbol} picture={<CoinMark symbol={gas.symbol} size={LOGO} />}
-        value={formatUsd(getAssetValueUsd(amount, gas))} under={`${formatAmount(amount, gas.decimals, 4)} ${gas.symbol}`} position={coinPosition(gas, amount)}
-        remember={`${entityId}:onchain:gas`} notes={['For Jurisdiction fees, in your own address.']}
+        value={formatUsd(getAssetValueUsd(amount, gas))} under={`${compact === '0' ? '<0.000001' : compact} ${gas.symbol}`} position={coinPosition(gas, amount)}
+        remember={`${entityId}:onchain:gas`} notes={[`${exact} ${gas.symbol}. For Jurisdiction fees, in your own address.`]}
       />
     </div>
   );

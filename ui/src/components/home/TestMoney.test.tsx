@@ -100,6 +100,9 @@ test('a wallet without a hub account offers the choice instead of promising a co
   const html = renderToStaticMarkup(<MemoryRouter><TestMoney wallet={wallet} /></MemoryRouter>);
   expect(html).toContain('test-money-choose-hub');
   expect(html).not.toContain('Connecting your hub account');
+  expect(html).not.toContain('No hub account yet');
+  expect(html).not.toContain('Get $100 faucet');
+  expect(html.match(/<button /g)).toHaveLength(1);
 });
 
 test('a restored wallet that is offline keeps its account and does not ask for a hub as if it had none', async () => {

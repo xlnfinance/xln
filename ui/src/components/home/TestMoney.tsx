@@ -46,6 +46,7 @@ export function TestMoney({
   const disputedHub = !hub && !unconfirmed && wallet.accounts.some(account => account.isHub && account.disputed);
   // Only the network tells who the other side is, so an offline wallet does not know its own hub.
   const unknownHub = !hub && wallet.accounts.some(account => !account.disputed && !wallet.names.has(account.counterpartyId));
+  const chooseFirstHub = !hub && !disputedHub && !opening && !unconfirmed && !unknownHub;
   const [stage, setStage] = useState('');
   const [error, setError] = useState('');
   const [limitFull, setLimitFull] = useState(false);
@@ -92,6 +93,10 @@ export function TestMoney({
         >
           Create a new test wallet
         </button>
+      ) : chooseFirstHub ? (
+        <button type="button" className="btn sm test-money-action" onClick={() => setChoosing(true)} data-testid="test-money-choose-hub">
+          {money ? 'Choose a hub for test money' : 'Choose a hub'}
+        </button>
       ) : money === null ? null // "Add money" says why there is none, where a person looks for it.
       : needsCredit && hub ? (
         <ReceiveCapacity
@@ -121,7 +126,7 @@ export function TestMoney({
           100 {symbol} received
         </span>
       )}
-      {!hub && (
+      {!hub && !chooseFirstHub && (
         <p role="status">
           {disputedHub
             ? wallet.accounts.some(account => account.isHub && account.disputed && account.dispute !== 'closed')
@@ -131,9 +136,7 @@ export function TestMoney({
               ? 'Connecting your hub account…'
               : unconfirmed
                 ? 'Waiting for hub confirmation.'
-                : unknownHub
-                  ? 'Not connected to your hub yet. Your account and its balance are on this device.'
-                  : 'No hub account yet. Choose a hub to receive test money.'}
+                : 'Not connected to your hub yet. Your account and its balance are on this device.'}
           {!disputedHub && (!opening || unconfirmed) && (
             <>
               {' '}

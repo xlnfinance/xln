@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { ZeroAddress, ZeroHash } from 'ethers';
 import evidence from '../../../docs/evidence/xlnc-20261219/gas-lab.json';
+import { RpcTransportUnavailableError } from '../../../core/protocol/errors/j-adapter-failure';
 import { XLNC } from '../network';
 import { agreedCheckpoint, checkpointHeader, checkpointTarget, type Checkpoint } from './checkpoint';
 
@@ -57,6 +58,14 @@ test('exclude stale, future and different genesis replies before selecting the h
     expect(target(changed(1)).number).toBe(344);
     expect(() => target(changed(2))).toThrow('QUORUM');
   }
+});
+
+test('stale matching tips can recover, but conflicting genesis does not qualify as a temporary outage', () => {
+  const stale = tips.map(row => ({ ...row, timestamp: now - 3 * XLNC.blockPeriodSeconds }));
+  expect(() => target(stale)).toThrow(RpcTransportUnavailableError);
+  const conflict = stale.map((tip, i) => i < 2 ? { ...tip, genesisHash: block.hash } : tip);
+  expect(() => target(conflict)).toThrow('QUORUM');
+  expect(() => target(conflict)).not.toThrow(RpcTransportUnavailableError);
 });
 
 test('three independent votes agree on the entire checkpoint, including genesis and total difficulty', () => {

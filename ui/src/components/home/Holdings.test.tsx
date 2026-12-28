@@ -181,6 +181,8 @@ test('an incomplete external read never looks empty, and gas alone counts as a b
       expect(html).not.toContain('No tokens here yet.');
       expect(html).not.toContain('$0.00');
     }
+    expect(renderExternal({ native: 1n, rows: [], chainId: 728126428 })).toContain('0.000001 TRX');
+    expect(renderExternal({ native: 1n, rows: [], chainId: 1 })).toContain('&lt;0.000001 ETH');
     expect(renderExternal(before)).toContain('home-gas');
     expect(renderExternal(before)).not.toContain('No tokens here yet.');
     expect(renderExternal({ native: 0n, rows: [] })).toContain('No tokens here yet.');

@@ -168,12 +168,11 @@ const findEntityId = (env: RuntimeReplica, preferred?: string | null): string | 
 const buildEntityConfig = (
   signerAddress: string,
   jName: string,
-  config: ApiJurisdictionConfig,
+  config: ApiJurisdictionConfig & { chainId: number },
   rpcUrl: string,
 ) => {
-  const chainId = Math.floor(Number(config.chainId));
+  const chainId = config.chainId;
   const blockTimeMs = Math.floor(Number(config.blockTimeMs));
-  if (!Number.isFinite(chainId) || chainId <= 0) throw new Error(`Invalid chainId for ${jName}`);
   if (!Number.isSafeInteger(blockTimeMs) || blockTimeMs <= 0) {
     throw new Error(`Invalid blockTimeMs for ${jName}`);
   }
@@ -226,7 +225,7 @@ const bootstrapFresh = async (
           type: 'importJ',
           data: {
             name,
-            chainId: Math.floor(Number(config.chainId)),
+            chainId: config.chainId,
             ticker: String(config.currency || 'USDC'),
             rpcs: [rpc],
             entityRegistryDeploymentBlock: block,
