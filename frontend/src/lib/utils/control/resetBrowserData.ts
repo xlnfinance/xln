@@ -83,6 +83,13 @@ const STORAGE_KEYS = new Set([
   'xln-ui-screen-locked-vault',
   'xln-ui-inactivity-lock-minutes',
   'xln-ui-tutorial',
+  'xln-auth-scheme',
+  'xln-brainvault-ms-per-shard',
+  'xln-brainvault-worker-cap-v1',
+  'xln-graph-table-settings',
+  'xln-network-view-v1',
+  'xln-view-mode',
+  'xln.orderbook.price-step-overrides.v1',
 ]);
 const FIRST_OPEN = 'xln-first-testnet-open:';
 export const firstTestnetOpenKey = (vaultId: string) => FIRST_OPEN + vaultId;
@@ -96,6 +103,7 @@ const STORAGE_PREFIXES = [
   'xln-runtime-recovery-discovery:',
   'xln-ui-copilot-threads:',
   'xln-ui-copilot-key:',
+  'xln-wallet-tutorial-',
 ];
 
 const RETIRED_DEPLOYMENT_DATABASES = new Set(['xln-runtime-command-journal-v1']);

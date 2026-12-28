@@ -15,7 +15,7 @@ type ActivityPage = RuntimeAdapterActivityPage & { availability: 'complete' | 'p
 /** What the fate of a move is read from. A search, a time range or an older page leaves these records out. */
 const FATE_TYPES = ['j_batch', 'j_event', 'settlement'];
 const FATE_LIMIT = 200;
-/** A batch usually ends within so many frames after its move. */
+/** A batch usually ends within so many frames after its move. The read covers as many before the page as after it. */
 const FATE_FRAMES = 500;
 const NOTHING_KNOWN = { events: [], fromHeight: Number.POSITIVE_INFINITY, newest: false };
 
@@ -54,7 +54,7 @@ export function useMovements(
 	const data = useMemo(() => page.data && wholeFrames(page.data), [page.data]);
 	const cut = Object.keys(filters).some(key => key !== 'scanLimit') || FATE_TYPES.some(type => !types.includes(type));
 	const fateBefore = filters.beforeHeight === undefined ? undefined : filters.beforeHeight + FATE_FRAMES;
-	const fateQuery = useMemo(() => ({ limit: FATE_LIMIT, types: FATE_TYPES, ...(entityId ? { entityId } : {}), ...(fateBefore === undefined ? {} : { beforeHeight: fateBefore }) }), [entityId, fateBefore]);
+	const fateQuery = useMemo(() => ({ limit: FATE_LIMIT, scanLimit: 2 * FATE_FRAMES, types: FATE_TYPES, ...(entityId ? { entityId } : {}), ...(fateBefore === undefined ? {} : { beforeHeight: fateBefore }) }), [entityId, fateBefore]);
 	const fatePage = useAdapterRead<ActivityPage>(entityId && cut ? 'activity' : null, fateQuery);
 	const fates = useMemo(() => {
 		if (!cut) return undefined;
