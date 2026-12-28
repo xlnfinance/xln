@@ -10,7 +10,7 @@ import type { CrossJurisdictionWorkingOrderbookOffer } from '../../../../../../b
 import { resolveCrossJurisdictionExecutionPriceTicks } from '../../../../../../extensions/cross-j/orderbook';
 import { collectTradeEvents, rejectEventsForOrder } from '../helpers';
 import { prepareCrossOrderbookOffer } from './admission';
-import { classifyCrossBookMaker, removeCrossBookOrder } from './book';
+import { classifyCrossBookMaker } from './book';
 import { projectCrossTrades } from './fills';
 import { crossProjectionFailure, queueCrossOfferCancellation, requireCrossMarketOffer } from './pass';
 import type { CrossOrderbookPass, PreparedCrossOffer } from './types';
@@ -83,13 +83,13 @@ export const processCrossOrderbookOffer = (
   } else {
     // Only route progress can change a traded row. Discard the matcher's raw
     // lot deltas and counters. Preserve the vacancies it found before admission.
-    for (const maker of staleMakers) removeCrossBookOrder(committedBook, maker);
     for (const event of trades) {
       const maker = requireCrossMarketOffer(pass, event.makerOrderId);
       const price = resolveCrossJurisdictionExecutionPriceTicks(maker, offer.marketOffer);
       if (event.price !== price) throw crossProjectionFailure(rawOffer, 'cross-trade-price-mismatch');
     }
-    projectCrossTrades(pass, offer, trades, rawOffer.timeInForce !== 0 || reasons.length > 0);
+    const accepted = projectCrossTrades(pass, offer, trades, staleMakers, rawOffer.timeInForce !== 0 || reasons.length > 0);
+    if (!accepted) return queueCrossOfferCancellation(pass, namespacedOrderId);
   }
   pass.bookUpdates.push({ pairId, book: committedBook });
 };

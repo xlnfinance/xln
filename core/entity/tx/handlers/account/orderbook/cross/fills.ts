@@ -1,16 +1,22 @@
 import { halt } from '../../../../processing/failures';
 import {
   commitBookOverlay,
+  forkBookState,
   getBookOrder,
   materializeCommittedRemainder,
+  OrderbookCapacityError,
   reduceBookOrderQuantity,
+  type BookOrderState,
 } from '../../../../../../books/swap';
+import { BookPageSequenceExhaustedError } from '../../../../../../books/swap/pages/page';
 import { compareCanonicalText } from '../../../../../../books/swap/swap-execution';
 import { applyCrossJurisdictionFillProgress } from '../../../../../../extensions/cross-j';
 import { buildCrossJurisdictionFillProgressData } from '../../../../../../extensions/cross-j/fill-notice';
 import {
   buildCrossJurisdictionFillInstruction,
   buildCrossJurisdictionMarketOffer,
+  type CrossJurisdictionFillInstruction,
+  type CrossMarketOffer,
 } from '../../../../../../extensions/cross-j/orderbook';
 import { crossJurisdictionAssetKey } from '../../../../../../extensions/cross-j/market';
 import { createStructuredLogger, shortOrder } from '../../../../../../support/logger';
@@ -37,10 +43,14 @@ const assertCrossFillConservation = (netByAsset: ReadonlyMap<string, bigint>): v
  */
 export const projectCrossTrades = (
   pass: CrossOrderbookPass,
-  { committedBook: book, namespacedOrderId: takerId }: PreparedCrossOffer,
+  { committedBook, namespacedOrderId: takerId }: PreparedCrossOffer,
   trades: Parameters<typeof aggregateTradeFills>[0],
+  staleMakers: readonly Readonly<BookOrderState>[],
   cancelTakerRemainder: boolean,
-): void => {
+): boolean => {
+  const book = forkBookState(committedBook);
+  for (const maker of staleMakers) removeCrossBookOrder(book, maker);
+  const planned: { instruction: CrossJurisdictionFillInstruction; market?: CrossMarketOffer }[] = [];
   const netByAsset = new Map<string, bigint>();
   let remainder: Parameters<typeof materializeCommittedRemainder>[1] | undefined;
   for (const [orderId, fill] of aggregateTradeFills(trades)) {
@@ -60,22 +70,17 @@ export const projectCrossTrades = (
       meta.route, buildCrossJurisdictionFillProgressData(instruction), pass.hubState.timestamp,
     );
     if (!next) throw halt('CROSS_J_FILL_PROGRESS_INVALID', offerId);
-    pass.crossJurisdictionFills.push(instruction);
-    pass.seenOrderIds.add(orderId);
-    orderbookCrossLog.debug('fill', {
-      account: shortOrder(accountId, 12), offer: shortOrder(offerId, 12),
-      cancel: instruction.cancelRemainder, seq: instruction.fillSeq,
-    });
     const row = getBookOrder(book, orderId);
     if (instruction.cancelRemainder || next.status !== 'partially_filled') {
       if (row) removeCrossBookOrder(book, row);
+      planned.push({ instruction });
       continue;
     }
     const market = buildCrossJurisdictionMarketOffer(
       { ...meta.offer, crossJurisdiction: next }, pass.hubState.entityId,
     );
     if (!market) throw halt('CROSS_J_BOOK_PROGRESS_MARKET_INVALID', offerId);
-    pass.crossLiveOfferMeta.set(orderId, market);
+    planned.push({ instruction, market });
     const qtyLots = crossMarketOfferLots(market);
     if (row) {
       if (row.qtyLots !== qtyLots) commitBookOverlay(reduceBookOrderQuantity(book, orderId, qtyLots));
@@ -85,5 +90,25 @@ export const projectCrossTrades = (
     }
   }
   assertCrossFillConservation(netByAsset);
-  if (remainder) commitBookOverlay(materializeCommittedRemainder(book, remainder));
+  if (remainder) {
+    // A better ask can leave enough signed dust for another whole lot at the bid.
+    // Refuse the entire command if the preview missed that slot and no slot remains.
+    try {
+      commitBookOverlay(materializeCommittedRemainder(book, remainder));
+    } catch (error) {
+      if (error instanceof OrderbookCapacityError || error instanceof BookPageSequenceExhaustedError) return false;
+      throw error;
+    }
+  }
+  commitBookOverlay(book);
+  for (const { instruction, market } of planned) {
+    const { orderId, accountId, offerId, cancelRemainder, fillSeq } = instruction;
+    if (market) pass.crossLiveOfferMeta.set(orderId, market);
+    pass.crossJurisdictionFills.push(instruction);
+    pass.seenOrderIds.add(orderId);
+    orderbookCrossLog.debug('fill', {
+      account: shortOrder(accountId, 12), offer: shortOrder(offerId, 12), cancel: cancelRemainder, seq: fillSeq,
+    });
+  }
+  return true;
 };
