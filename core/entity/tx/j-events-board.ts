@@ -59,6 +59,14 @@ const scheduleBoardHankoRefreshHooks = (
     const account = newState.accounts.get(counterpartyId);
     if (!account || Number(account.currentHeight) < 1) return;
     if (!newState.crontabState) throw new Error('COUNTERPARTY_BOARD_HANKO_REFRESH_CRONTAB_MISSING');
+    if (account.activeDispute?.observedOnChain === true && account.activeDispute.selectedCounterNonce === undefined) {
+      scheduleHook(newState.crontabState, {
+        id: `dispute-deadline:${counterpartyId}`,
+        triggerAt: newState.timestamp,
+        type: 'dispute_deadline',
+        data: { accountId: counterpartyId },
+      });
+    }
     scheduleHook(newState.crontabState, {
       id: counterpartyBoardHankoRefreshDeadlineHookId(
         counterpartyId,

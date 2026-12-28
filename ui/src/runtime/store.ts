@@ -543,11 +543,15 @@ export const useApp = create<AppState>((set, get) => ({
   sessionPqRoots: {},
   unlockSeed: (vaultId, seed) => set({ sessionSeeds: { ...get().sessionSeeds, [vaultId]: seed } }),
   setSessionPqRoot: (vaultId, root) => {
-    if (root.length !== 32) throw new Error(`SESSION_PQ_ROOT_LENGTH_INVALID:${root.length}`);
-    if (root.every(byte => byte === 0)) throw new Error('SESSION_PQ_ROOT_ZERO');
+    const next = new Uint8Array(root);
+    if (next.length !== 32) {
+      next.fill(0);
+      throw new Error(`SESSION_PQ_ROOT_LENGTH_INVALID:${next.length}`);
+    }
+    if (next.every(byte => byte === 0)) throw new Error('SESSION_PQ_ROOT_ZERO');
     const previous = get().sessionPqRoots[vaultId];
-    previous?.fill(0);
-    set({ sessionPqRoots: { ...get().sessionPqRoots, [vaultId]: new Uint8Array(root) } });
+    if (previous && previous !== next) previous.fill(0);
+    set({ sessionPqRoots: { ...get().sessionPqRoots, [vaultId]: next } });
   },
   clearSessionPqRoot: vaultId => {
     const existing = get().sessionPqRoots[vaultId];

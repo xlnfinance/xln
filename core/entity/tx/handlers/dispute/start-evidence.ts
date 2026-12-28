@@ -60,7 +60,7 @@ export const resolveStoredDisputeStartNonce = (
 };
 
 /** The page the peer signed: without it no chain takes a dispute start, so nothing may freeze the Account for one. */
-export const requirePeerDisputeHanko = (
+const requirePeerDisputeHanko = (
   state: EntityState,
   account: AccountReplica,
   counterpartyId: string,

@@ -14,6 +14,7 @@ import {
 } from './shared';
 import { admitDisputeFinalize } from './finalize-admission';
 import { proofBodyRevealDeadline } from './start-admission';
+import { checkDisputeProofHankoFreshnessSync } from './start-hanko';
 import { scheduleHook } from '../../../scheduler';
 import {
   buildFinalProofPayload,
@@ -40,6 +41,42 @@ const finalizeRetryDelayMs = (nowMs: number, timeoutSec: number): number => {
   return Math.min(30_000, Math.max(1_000, Math.floor((nowMs - timeoutMs) / 2) + 1_000));
 };
 
+const deferFinalizeUntilCounterLock = (
+  state: EntityState,
+  counterpartyId: string,
+  timeoutSec: UnixS,
+): undefined => {
+  if (timeoutSec > 0 && unixMsToUnixSFloor(toUnixMs(Number(state.timestamp ?? 0))) >= timeoutSec) {
+    addMessage(state, '❌ Counter-proof can no longer be locked on-chain after dispute timeout');
+    return undefined;
+  }
+  const nowMs = toUnixMs(Number(state.timestamp ?? 0));
+  const retryDelayMs = finalizeRetryDelayMs(nowMs, timeoutSec);
+  if (state.crontabState) scheduleHook(state.crontabState, {
+    id: `dispute-deadline:${counterpartyId.toLowerCase()}`,
+    triggerAt: toUnixMs(nowMs + retryDelayMs),
+    type: 'dispute_deadline',
+    data: { accountId: counterpartyId },
+  });
+  addMessage(state, '⏳ Counter-proof must be locked on-chain before finalization');
+  return undefined;
+};
+
+const scheduleFinalizeWake = (
+  state: EntityState,
+  counterpartyId: string,
+  submitAt: number,
+  message: string,
+): undefined => {
+  if (state.crontabState) scheduleHook(state.crontabState, {
+    id: `dispute-deadline:${counterpartyId.toLowerCase()}`,
+    triggerAt: unixSToUnixMsClamped(toUnixS(submitAt)),
+    type: 'dispute_deadline', data: { accountId: counterpartyId },
+  });
+  addMessage(state, message);
+  return undefined;
+};
+
 /**
  * Timing gate mirrors Account.sol:
  * - no Payments or Pulls: the non-starter may immediately accept the state
@@ -63,15 +100,33 @@ const resolveFinalizeSubmitNotBefore = (
   const timeoutSec = toUnixS(Number(activeDispute.disputeTimeout || 0));
   const nowSec = unixMsToUnixSFloor(toUnixMs(Number(state.timestamp || 0)));
 
+  const clauseEvaluator = requireAccountClauseEvaluatorAddress(env.state, account.state);
   const revealDeadline = proofBodyRevealDeadline(
     selection.finalProofbody,
-    requireAccountClauseEvaluatorAddress(env.state, account.state),
+    clauseEvaluator,
     activeDispute.disputeStartTimestamp,
   );
   const awaitsReveal = revealDeadline !== undefined;
+  const hasSelectedCounterProof = activeDispute.selectedCounterNonce !== undefined;
+  const counterFreshness = selection.shouldUseCounterProof && !hasSelectedCounterProof
+    ? checkDisputeProofHankoFreshnessSync(
+        state,
+        account,
+        counterpartyId,
+        selection.finalNonce,
+        selection.proposerIsLeft,
+        selection.finalProofbodyHash,
+        selection.finalizeSig,
+        env,
+      )
+    : 'current';
+  const needsCounterLockBeforeT =
+    awaitsReveal || (selection.shouldUseCounterProof && counterFreshness !== 'current');
+  // At/after T, Court.sol:583 still accepts reveal-free `'grace'` proofs in 1-tx finalize.
+  const blockedAfterTWithoutLock =
+    awaitsReveal || (selection.shouldUseCounterProof && (counterFreshness === 'stale' || counterFreshness === 'no_domain'));
   const callerIsLeft = account.state.leftEntity === state.entityId;
   const callerIsStarter = callerIsLeft === activeDispute.startedByLeft;
-  const hasSelectedCounterProof = activeDispute.selectedCounterNonce !== undefined;
   const baseSubmitAt = awaitsReveal ? Math.max(timeoutSec, revealDeadline) + 1 : timeoutSec;
   // Mirror Court._starterMinFinalizeTime: starter grants the non-starter an
   // exclusive response window from max(T, revealDeadline) + 1 whenever either a
@@ -83,45 +138,19 @@ const resolveFinalizeSubmitNotBefore = (
     : 0;
   const submitAt = baseSubmitAt + nonStarterGrace;
   if (awaitsReveal && nowSec < submitAt) {
-    if (state.crontabState) scheduleHook(state.crontabState, {
-      id: `dispute-deadline:${counterpartyId.toLowerCase()}`,
-      triggerAt: unixSToUnixMsClamped(toUnixS(submitAt)),
-      type: 'dispute_deadline', data: { accountId: counterpartyId },
-    });
-    addMessage(state, `⏳ Finalization waits until ${submitAt}`);
-    return undefined;
+    return scheduleFinalizeWake(state, counterpartyId, submitAt, `⏳ Finalization waits until ${submitAt}`);
   }
-  if (
-    awaitsReveal
-    && selection.shouldUseCounterProof
-    && activeDispute.selectedCounterNonce === undefined
-  ) {
-    if (timeoutSec > 0 && nowSec >= timeoutSec) {
-      addMessage(state, '❌ Counter-proof can no longer be locked on-chain after dispute timeout');
-      return undefined;
+  if (selection.shouldUseCounterProof && activeDispute.selectedCounterNonce === undefined) {
+    const pastT = timeoutSec > 0 && nowSec >= timeoutSec;
+    if ((!pastT && needsCounterLockBeforeT) || (pastT && blockedAfterTWithoutLock)) {
+      return deferFinalizeUntilCounterLock(state, counterpartyId, timeoutSec);
     }
-    const nowMs = toUnixMs(Number(state.timestamp ?? 0));
-    const retryDelayMs = finalizeRetryDelayMs(nowMs, timeoutSec);
-    if (state.crontabState) scheduleHook(state.crontabState, {
-      id: `dispute-deadline:${counterpartyId.toLowerCase()}`,
-      triggerAt: toUnixMs(nowMs + retryDelayMs),
-      type: 'dispute_deadline',
-      data: { accountId: counterpartyId },
-    });
-    addMessage(state, '⏳ Counter-proof must be locked on-chain before finalization');
-    return undefined;
   }
   if (timeoutSec > 0 && nowSec >= submitAt) {
     return awaitsReveal || callerIsStarter || hasSelectedCounterProof ? toUnixS(submitAt) : null;
   }
   if (hasSelectedCounterProof && callerIsStarter && nowSec >= timeoutSec && nowSec < submitAt) {
-    if (state.crontabState) scheduleHook(state.crontabState, {
-      id: `dispute-deadline:${counterpartyId.toLowerCase()}`,
-      triggerAt: unixSToUnixMsClamped(toUnixS(submitAt)),
-      type: 'dispute_deadline', data: { accountId: counterpartyId },
-    });
-    addMessage(state, `⏳ Starter waits for non-starter counter-proof grace until ${submitAt}`);
-    return undefined;
+    return scheduleFinalizeWake(state, counterpartyId, submitAt, `⏳ Starter waits for non-starter counter-proof grace until ${submitAt}`);
   }
   // Once Solidity has selected a registered counter-proof, neither side may
   // execute it before T—even when its ProofBody has no Payments or Pulls. The immediate
@@ -130,7 +159,7 @@ const resolveFinalizeSubmitNotBefore = (
     addMessage(state, `❌ selected counter-proof cannot finalize before timeout: nowSec=${nowSec}, timeoutSec=${timeoutSec}`);
     return undefined;
   }
-  if (!awaitsReveal) {
+  if (!awaitsReveal && !needsCounterLockBeforeT) {
     if (!callerIsStarter) return null;
   }
 

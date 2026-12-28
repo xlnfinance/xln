@@ -12,11 +12,13 @@ import { programPaymentTermination } from '../../books/pay/lifecycle';
 import { awaitsOnChainReveal, type DerivedDeadline, type DerivedSecretAckTimeout } from './derived-deadlines';
 import { J_BATCH_CONTRACT_LIMITS, batchAddRevealSecret, initJBatch } from '../../jurisdiction/machine/batch';
 import { isFrozenForDispute } from '../../account/consensus/dispute/policy';
+import { hasNonEmptyHanko, resolveEffectiveCounterpartyDisputeProof } from '../../account/tx/handlers/j-events/finality';
+import { checkDisputeProofHankoFreshnessSync } from '../tx/handlers/dispute/start-hanko';
+import { awaitsInboundSecretAck, isDisputeReadyPayment, isSecretAckPendingPayment } from '../../books/pay/views';
 import { requireAccountClauseEvaluatorAddress } from '../../account/consensus/helpers';
 import { createDueHookPlan, type DueHookPlan } from './due-hook-types';
 import { processDisputeDeadlineHook } from './dispute-deadline-hook';
 import { processBoardHankoRefreshHook } from './board-hanko-refresh-hook';
-import { awaitsInboundSecretAck, isDisputeReadyPayment } from '../../books/pay/views';
 import { settleOverdueLendingLoan } from '../../books/lend/lifecycle';
 import { scheduleHook } from './hook-state';
 
@@ -36,6 +38,64 @@ const disputeStartsFull = (
   return queuedStarts + plan.disputePrepareCounterparties.size >= J_BATCH_CONTRACT_LIMITS.maxDisputeStarts;
 };
 
+const SECRET_ACK_STALE_HANKO_RETRY_MS = 60_000;
+
+const deferIfStalePeerHanko = (
+  env: EntityRuntimeContext,
+  replica: EntityTransitionContext,
+  account: Parameters<typeof resolveEffectiveCounterpartyDisputeProof>[0],
+  route: Parameters<typeof awaitsOnChainReveal>[2],
+  counterpartyEntityId: string,
+  hashlock: string,
+  bookIntentSlot: NonNullable<CrontabExecutionContext['bookIntentSlot']>,
+  plan: DueHookPlan,
+): boolean => {
+  const effective = resolveEffectiveCounterpartyDisputeProof(account);
+  const missingHanko = !hasNonEmptyHanko(effective.hanko);
+  const freshness = hasNonEmptyHanko(effective.hanko)
+    && effective.proofBodyHash
+    && effective.nonce !== undefined
+    && typeof effective.proposerIsLeft === 'boolean'
+    ? checkDisputeProofHankoFreshnessSync(
+        replica.state,
+        account,
+        counterpartyEntityId,
+        effective.nonce,
+        effective.proposerIsLeft,
+        effective.proofBodyHash,
+        effective.hanko,
+        env,
+      )
+    : 'current';
+  if (!missingHanko && freshness !== 'stale' && freshness !== 'no_domain') return false;
+  if (awaitsOnChainReveal(replica.state, account, route)) {
+    batchAddRevealSecret(
+      replica.state.jBatchState ??= initJBatch(),
+      requireAccountClauseEvaluatorAddress(env.state, account.state),
+      route.secret,
+    );
+    plan.shouldBroadcastQueuedDisputeFinalizations = true;
+  }
+  const pending = bookIntentSlot.getPaybookEntryForWrite(replica.state, hashlock);
+  if (pending) {
+    // Advance both fields (secretAckTriggerAt floors at secretAckStartedAt) and clamp below timelock.
+    const rawNext = replica.state.timestamp + SECRET_ACK_STALE_HANKO_RETRY_MS;
+    const lock = account.state.locks?.get(hashlock);
+    const timelockMs = lock && lock.timelock > 0n ? Number(lock.timelock) : null;
+    const nextTriggerAt = timelockMs !== null && Number.isSafeInteger(timelockMs) && replica.state.timestamp < timelockMs - 1_000
+      ? Math.min(rawNext, timelockMs - 1_000)
+      : rawNext;
+    pending.secretAckStartedAt = nextTriggerAt;
+    pending.secretAckDeadlineAt = nextTriggerAt;
+  }
+  crontabLog.warn('htlc_secret_ack_timeout.stale_peer_hanko_deferred', {
+    counterparty: shortId(counterpartyEntityId),
+    hashlock: shortHash(hashlock),
+    freshness: missingHanko ? 'missing' : freshness,
+  });
+  return true;
+};
+
 const processSecretAckTimeout = (
   env: EntityRuntimeContext,
   hook: DerivedSecretAckTimeout,
@@ -48,20 +108,8 @@ const processSecretAckTimeout = (
   if (!bookIntentSlot) throw new Error('SCHEDULED_WAKE_BOOK_INTENT_SLOT_REQUIRED');
   const route = bookIntentSlot.getPaybookEntry(replica.state, hashlock);
   if (!route) return;
-  if (!isDisputeReadyPayment(route, replica.state.timestamp, hook.triggerAt)) {
-    if (awaitsInboundSecretAck(route)) {
-      throw new Error(`HTLC_SECRET_ACK_ROUTE_INVALID:${hashlock}`);
-    }
-    return;
-  }
   const account = replica.state.accounts.get(counterpartyEntityId);
-  if (!account) return;
-  if (bookIntentSlot.secretAcks?.deferTimeout(counterpartyEntityId, hashlock)) return;
-  if (!account.state.locks?.has(hashlock)) {
-    programPaymentTermination(replica.state, hashlock, bookIntentSlot);
-    return;
-  }
-  if (isFrozenForDispute(account)) {
+  if (isSecretAckPendingPayment(route) && account && isFrozenForDispute(account)) {
     if (!awaitsOnChainReveal(replica.state, account, route)) return;
     batchAddRevealSecret(
       replica.state.jBatchState ??= initJBatch(),
@@ -71,6 +119,19 @@ const processSecretAckTimeout = (
     plan.shouldBroadcastQueuedDisputeFinalizations = true;
     return;
   }
+  if (!isDisputeReadyPayment(route, replica.state.timestamp, hook.triggerAt)) {
+    if (awaitsInboundSecretAck(route)) {
+      throw new Error(`HTLC_SECRET_ACK_ROUTE_INVALID:${hashlock}`);
+    }
+    return;
+  }
+  if (!account) return;
+  if (bookIntentSlot.secretAcks?.deferTimeout(counterpartyEntityId, hashlock)) return;
+  if (!account.state.locks?.has(hashlock)) {
+    programPaymentTermination(replica.state, hashlock, bookIntentSlot);
+    return;
+  }
+  if (deferIfStalePeerHanko(env, replica, account, route, counterpartyEntityId, hashlock, bookIntentSlot, plan)) return;
   if (disputeStartsFull(replica, plan, counterpartyEntityId)) {
     // The deadline is the entry's own field; pushing it re-arms the derived wake.
     const pending = bookIntentSlot.getPaybookEntryForWrite(replica.state, hashlock);

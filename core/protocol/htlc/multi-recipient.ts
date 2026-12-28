@@ -263,3 +263,13 @@ const decryptOpaqueHtlcBytesUncached = (
   if (plaintext.length > MAX_HTLC_BINARY_LAYER_BYTES) throw new Error('HTLC_DECRYPTED_PLAINTEXT_TOO_LARGE');
   return plaintext;
 };
+
+/** Zero cached decrypted HTLC layer plaintexts and clear key derivation caches on lock. */
+export const clearHtlcSecrets = (): void => {
+  for (const plaintext of decryptedLayerMemo.values()) {
+    plaintext.fill(0);
+  }
+  decryptedLayerMemo.clear();
+  derivedPublicKeyHexByPrivateKey.clear();
+  verifiedKeypair = undefined;
+};

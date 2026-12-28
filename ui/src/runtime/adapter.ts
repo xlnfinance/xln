@@ -158,6 +158,7 @@ async function closeAndLockRuntime(atRest?: AtRest, options?: CloseOptions): Pro
       if (onceClosed) await onceClosed();
     } finally {
       if (seed) xln.clearSignerKeys(seed);
+      xln.clearHtlcSecrets();
       env.runtimeSeed = undefined;
     }
   }
@@ -276,6 +277,7 @@ export async function connectEmbedded(
         throw new AggregateError([error, cleanupError], 'WALLET_BOOT_AND_CLEANUP_FAILED');
       }
       xln.clearSignerKeys(seed);
+      xln.clearHtlcSecrets();
       throw error;
     } finally {
       bootstrapFinished.resolve();

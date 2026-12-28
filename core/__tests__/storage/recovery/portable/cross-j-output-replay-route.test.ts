@@ -171,24 +171,20 @@ test('height-scoped replay preserves retained route A alongside fresh unrouted o
 });
 
 test('board message replay checks missing, null, and conflicting routes strictly', () => {
-  const env = createEmptyEnv('board-msg-replay-routes');
+  const seed = 'board-msg-replay-routes';
+  const env = createEmptyEnv(seed);
   const entityId = `0x${'71'.repeat(32)}`;
-  const localSeat = `0x${'72'.repeat(20)}`;
-  const peerSeat = `0x${'73'.repeat(20)}`;
+  const localSeat = deriveSignerAddressSync(seed, 'localSeat').toLowerCase();
+  const peerSeat = deriveSignerAddressSync(seed, 'peerSeat').toLowerCase();
   const runtimeA = `0x${'74'.repeat(20)}`;
   const runtimeB = `0x${'75'.repeat(20)}`;
+  registerSignerKey(env, localSeat, deriveSignerKeySync(seed, 'localSeat'));
   env.state.eReplicas.set(`${entityId}:${localSeat}`, {
     entityId,
     signerId: localSeat,
     state: { config: { validators: [localSeat, peerSeat] } },
   } as any);
-  const baseDeps = createRuntimeRoutingApi({ notifyEnvChange: notifyRuntimeStateChanged }).getRuntimeOutputRoutingDeps();
-  const deps = {
-    ...baseDeps,
-    hasLocalSignerForEntity: (_env: typeof env, id: string) => id.toLowerCase() === entityId,
-    hasLocalSignerForEntitySigner: (_env: typeof env, id: string, signer: string) =>
-      id.toLowerCase() === entityId && signer.toLowerCase() === localSeat,
-  };
+  const deps = createRuntimeRoutingApi({ notifyEnvChange: notifyRuntimeStateChanged }).getRuntimeOutputRoutingDeps();
   const makeBoardMsg = (runtimeId?: string): RoutedEntityInput => ({
     entityId,
     signerId: peerSeat,

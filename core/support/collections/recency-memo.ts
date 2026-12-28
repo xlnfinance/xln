@@ -97,6 +97,27 @@ export class RecencyMemo<K, V> {
     this.#stale.delete(key);
   }
 
+  deleteWhere(predicate: (value: V, key: K) => boolean): void {
+    for (const [key, value] of this.#fresh) {
+      if (predicate(value, key)) this.delete(key);
+    }
+    for (const [key, value] of this.#stale) {
+      if (predicate(value, key)) this.#stale.delete(key);
+    }
+  }
+
+  values(): IterableIterator<V> {
+    const combined = [...this.#fresh.values(), ...this.#stale.values()];
+    return combined.values();
+  }
+
+  clear(): void {
+    this.#fresh.clear();
+    this.#freshEntryBytes.clear();
+    this.#stale.clear();
+    this.#freshBytes = 0;
+  }
+
   get size(): number {
     return this.#fresh.size + this.#stale.size;
   }

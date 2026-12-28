@@ -129,6 +129,10 @@ const scopeKeyMemo = new RecencyMemo<object, { seed: Uint8Array | string | null;
 const optionalScopeKey = (scope: SignerKeyScope): string | null => {
   if (typeof scope === 'string' || scope === null || scope === undefined) return optionalScopeKeyUncached(scope);
   const seed = seedFromScope(scope);
+  if (seed === null || seed === undefined) {
+    scopeKeyMemo.delete(scope);
+    return null;
+  }
   const hit = scopeKeyMemo.get(scope);
   if (hit && hit.seed === seed) return hit.key;
   const key = optionalScopeKeyUncached(scope);
@@ -273,9 +277,13 @@ export function prewarmSignerLabels(seed: Uint8Array | string, signerLabels: rea
     if (!signerLabel || seen.has(signerLabel)) continue;
     seen.add(signerLabel);
     const privateKey = deriveSignerKeySync(seed, signerLabel);
-    const address = deriveSignerAddressSync(seed, signerLabel).toLowerCase();
-    registerSignerKey(seed, address, privateKey);
-    warmed.push(address);
+    try {
+      const address = privateKeyToAddress(privateKey).toLowerCase();
+      registerSignerKey(seed, address, privateKey);
+      warmed.push(address);
+    } finally {
+      privateKey.fill(0);
+    }
   }
   return warmed;
 }
@@ -501,21 +509,42 @@ export function registerSignerKey(scope: SignerKeyScope, signerId: string, priva
   assertSignerKeyMatchesId(key, privateKey, 'registerSignerKey');
   const store = ensureSignerKeyStore(scope);
   const existing = store.privateKeys.get(key);
-  if (existing && !equalBytes(existing, privateKey)) {
-    const currentAddress = privateKeyToAddress(existing);
-    const nextAddress = privateKeyToAddress(privateKey);
-    throw new Error(`SIGNER_KEY_CONFLICT: signerId=${key} current=${currentAddress} next=${nextAddress}`);
+  if (existing) {
+    if (!equalBytes(existing, privateKey)) {
+      const currentAddress = privateKeyToAddress(existing);
+      const nextAddress = privateKeyToAddress(privateKey);
+      throw new Error(`SIGNER_KEY_CONFLICT: signerId=${key} current=${currentAddress} next=${nextAddress}`);
+    }
+    if (!store.publicKeys.has(key)) store.publicKeys.set(key, secp256k1.getPublicKey(existing));
+    if (!store.addresses.has(key)) store.addresses.set(key, privateKeyToAddress(existing));
+    return;
   }
-  store.privateKeys.set(key, privateKey);
+  store.privateKeys.set(key, new Uint8Array(privateKey));
   store.publicKeys.set(key, secp256k1.getPublicKey(privateKey));
   store.addresses.set(key, privateKeyToAddress(privateKey));
 }
 
 /**
- * Clear all registered keys (for testing isolation)
+ * Clear all registered keys and zero owned private key buffers.
  */
 export function clearSignerKeys(scope: SignerKeyScope): void {
-  signerKeyStores.delete(scopeKey(scope));
+  const key = optionalScopeKey(scope);
+  if (key) {
+    const store = signerKeyStores.get(key);
+    if (store) {
+      for (const secret of store.privateKeys.values()) secret.fill(0);
+      for (const derived of store.numericKeys.values()) derived.privateKey.fill(0);
+      store.privateKeys.clear();
+      store.publicKeys.clear();
+      store.addresses.clear();
+      store.numericKeys.clear();
+      signerKeyStores.delete(key);
+    }
+    scopeKeyMemo.deleteWhere(entry => entry.key === key);
+  }
+  if (typeof scope === 'object' && scope !== null) {
+    scopeKeyMemo.delete(scope);
+  }
 }
 
 /**

@@ -154,7 +154,7 @@ type DirectWsSession = ProbedSession & {
   outboundAuthTimestamp: number;
   /** Direction keys derived from the hello-bound ephemeral exchange; null = per-frame ECDSA session. */
   sessionKeys: RuntimeWsSessionKeys | null;
-  /** Last encSeq written to the socket; advanced only after an accepted send. */
+  /** Last encSeq allocated for outbound keyed encryption; consumed before encrypt so (key, encSeq) is never reused. */
   outboundEncSeq: number;
   /** Last encSeq accepted from the peer; the next frame must carry exactly +1. */
   inboundEncSeq: number;
@@ -394,6 +394,13 @@ const ensureSession = (context: DirectRuntimeWsContext, ws: DirectWebSocket): Di
   return created;
 };
 
+const clearSessionKeys = (session: DirectWsSession): void => {
+  if (!session.sessionKeys) return;
+  session.sessionKeys.c2s.fill(0);
+  session.sessionKeys.s2c.fill(0);
+  session.sessionKeys = null;
+};
+
 /**
  * Peer misbehaviour on an authenticated session (uncorrelated rejection,
  * encSeq out of order) closes exactly that session. The peer re-dials with a
@@ -406,6 +413,7 @@ const closePeerSession = (
   reason: string,
 ): void => {
   session.terminated = true;
+  clearSessionKeys(session);
   directWsLog.error('session.closed_for_peer_misbehaviour', {
     runtimeId: session.runtimeId,
     code,
@@ -433,6 +441,7 @@ const forgetSession = (context: DirectRuntimeWsContext, ws: DirectWebSocket): vo
   context.helloChallenges.forget(ws);
   const session = context.sessions.get(ws);
   if (!session) return;
+  clearSessionKeys(session);
   clearTimeout(session.helloTimer);
   releasePendingHelloIp(context, session);
   settleSessionProbe(session);
@@ -590,11 +599,17 @@ const sendEntityInputsDelivery = (
   }
   const sendFailed = (category: 'Contradiction' | 'TransientRace', message: string): DeliveryResult =>
     deliveryFailure({ category, code: 'ROUTE_DIRECT_SEND_FAILED', message, terminal: true });
+  // Verify socket is open BEFORE allocating encSeq or encrypting under sessionKeys.
+  if (!isSocketOpen(target.session.ws)) {
+    forgetIfDisconnected(context, target.session.ws);
+    return deliveryDeferred({ outcome: 'deferred', code: 'ROUTE_DIRECT_SOCKET_NOT_OPEN' });
+  }
   let msg: RuntimeWsMessage;
   const sessionKeys = target.session.sessionKeys;
-  // The counter advances only after the socket accepted the frame: a
-  // dropped send must not leave a gap the strict receiver would reject.
+  // Advance outboundEncSeq immediately before encrypting so the (key, seq)
+  // pair can never be reused even if encrypt or send fails.
   const encSeq = sessionKeys ? target.session.outboundEncSeq + 1 : undefined;
+  if (encSeq !== undefined) target.session.outboundEncSeq = encSeq;
   let encryptedPayload: Uint8Array;
   if (sessionKeys && encSeq !== undefined) {
     try {
@@ -602,6 +617,7 @@ const sendEntityInputsDelivery = (
         encryptSessionPayload(envelope, sessionKeys.s2c, encSeq),
       );
     } catch (error) {
+      closePeerSession(context, target.session, 1011, 'session-encrypt-failed');
       return sendFailed('Contradiction', error instanceof Error ? error.message : String(error));
     }
   } else {
@@ -625,6 +641,7 @@ const sendEntityInputsDelivery = (
       return deliveryDeferred({ outcome: 'deferred', code: 'ROUTE_DIRECT_PEER_KEY_INVALID' });
     }
   }
+  let signedFrame: RuntimeWsMessage;
   try {
     countEntityInputEnvelopeKinds('socket.directServer.out', envelope, {
       fromRuntimeId: context.serverRuntimeId,
@@ -647,13 +664,17 @@ const sendEntityInputsDelivery = (
         : {}),
       txs: envelope.entityInputs.reduce((count, input) => count + (input.entityTxs?.length ?? 0), 0),
     };
+    signedFrame = signSessionFrame(context, target.session, msg);
   } catch (error) {
+    if (sessionKeys) closePeerSession(context, target.session, 1011, 'session-send-failed');
     return sendFailed('Contradiction', error instanceof Error ? error.message : String(error));
   }
-  const attempt = trySend(target.session.ws, signSessionFrame(context, target.session, msg));
+  const attempt = trySend(target.session.ws, signedFrame);
   if (attempt.sent) {
-    if (msg.encSeq !== undefined) target.session.outboundEncSeq = msg.encSeq;
     rememberOutstandingOutput(target.session, String(msg.id));
+  } else if (sessionKeys) {
+    // Never reuse (key, encSeq) or leave a sequence gap on an open keyed session.
+    closePeerSession(context, target.session, 1011, 'session-send-failed');
   } else {
     forgetIfDisconnected(context, target.session.ws);
   }
@@ -741,24 +762,25 @@ const handleHandshake = async (
   session.inboundEncSeq = 0;
   session.outstandingOutputIds.clear();
   session.peerEncryptionPubKey = peerKey;
-  session.sessionKeys = null;
+  clearSessionKeys(session);
   let ackSessionPubKey: string | undefined;
   if (peerSessionPubKey) {
     // Peer offered an ephemeral key bound by its hello signature: answer with
     // our own (bound by the signed hello_ack) and switch the session to
     // HKDF-derived direction keys (HMAC frames, counter-nonce AEAD payloads).
+    const ephemeral = generateEphemeralKeyPair();
+    let shared: Uint8Array | null = null;
     try {
-      const ephemeral = generateEphemeralKeyPair();
-      session.sessionKeys = deriveRuntimeWsSessionKeys(
-        x25519SharedSecret(ephemeral.privateKey, hexToPubKey(peerSessionPubKey)),
-        binding.challenge,
-        binding.audience,
-      );
+      shared = x25519SharedSecret(ephemeral.privateKey, hexToPubKey(peerSessionPubKey));
+      session.sessionKeys = deriveRuntimeWsSessionKeys(shared, binding.challenge, binding.audience);
       ackSessionPubKey = pubKeyToHex(ephemeral.publicKey);
     } catch {
       send(ws, { type: 'error', error: 'Invalid sessionPubKey' });
       closePeerSession(context, session, 4003, 'invalid-session-pubkey');
       return true;
+    } finally {
+      ephemeral.privateKey.fill(0);
+      shared?.fill(0);
     }
   }
   if (!rememberRuntimeSession(context, session, normalizedFrom)) {

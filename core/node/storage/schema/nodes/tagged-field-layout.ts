@@ -14,6 +14,7 @@ import {
   type OwnedTreeLabel,
   type RadixStorageRow,
 } from '../radix-graph-codec';
+import { MAX_BOUNDED_LOGICAL_VALUE_BYTES } from '../../codec/bounded-value';
 
 const CHUNK_BYTES = MAX_STORAGE_TREE_ROW_BYTES - 1;
 
@@ -58,6 +59,9 @@ const chunkCountFor = (byteLength: number): number =>
 
 export const encodeTaggedField = (keys: FieldKeys, tag: number, fieldValue: unknown): TaggedField => {
   const value = encodeBuffer(fieldValue);
+  if (value.byteLength > MAX_BOUNDED_LOGICAL_VALUE_BYTES) {
+    throw new Error(`STORAGE_TAGGED_FIELD_TOO_LARGE:${tag}:${value.byteLength}:${MAX_BOUNDED_LOGICAL_VALUE_BYTES}`);
+  }
   const chunkCount = chunkCountFor(value.byteLength);
   return {
     descriptor: { tag, valueHash: computeIntegrityDigest(value), byteLength: value.byteLength, chunkCount },
@@ -155,6 +159,9 @@ export const readTaggedManifest = <Field extends string, Namespace extends strin
     if (tag <= previousTag) throw new Error(`${code}_FIELD_ORDER`);
     previousTag = tag;
     const byteLength = decodeCount(row['byteLength'], 1, `${code}_FIELD_BYTES`);
+    if (byteLength > MAX_BOUNDED_LOGICAL_VALUE_BYTES) {
+      throw new Error(`${code}_FIELD_BYTES_TOO_LARGE:${tag}:${byteLength}:${MAX_BOUNDED_LOGICAL_VALUE_BYTES}`);
+    }
     const chunkCount = decodeCount(row['chunkCount'], 0, `${code}_FIELD_CHUNKS`);
     if (chunkCount !== chunkCountFor(byteLength)) {
       throw new Error(`${code}_FIELD_LAYOUT:${byteLength}:${chunkCount}`);
@@ -173,7 +180,7 @@ export const readTaggedManifest = <Field extends string, Namespace extends strin
   return { fields, trees };
 };
 
-/** Read one field, check it against its descriptor and decode it. */
+/** Read one field, validate chunk boundaries sequentially before full allocation, check digest and decode. */
 export const readTaggedField = async (
   db: RuntimeDbLike,
   label: OwnedTreeLabel,
@@ -181,14 +188,43 @@ export const readTaggedField = async (
   { tag, valueHash, byteLength, chunkCount }: TaggedFieldDescriptor,
 ): Promise<unknown> => {
   const code = `STORAGE_${label}_FIELD`;
-  const rows = await Promise.all(chunkCount === 0
-    ? [readRawOrNull(db, keys.field(tag))]
-    : Array.from({ length: chunkCount }, (_, index) => readRawOrNull(db, keys.chunk(tag, index))));
-  const present = rows.filter(row => row !== null);
-  if (present.length !== rows.length) throw new Error(`${code}_ROW_MISSING:${tag}:${rows.indexOf(null)}`);
-  const value = Buffer.concat(present);
-  if (value.byteLength !== byteLength) {
-    throw new Error(`${code}_BYTES_MISMATCH:${tag}:${byteLength}:${value.byteLength}`);
+  if (!Number.isSafeInteger(byteLength) || byteLength < 1) {
+    throw new Error(`${code}_BYTES_INVALID:${tag}:${String(byteLength)}`);
+  }
+  if (byteLength > MAX_BOUNDED_LOGICAL_VALUE_BYTES) {
+    throw new Error(`${code}_BYTES_TOO_LARGE:${tag}:${byteLength}:${MAX_BOUNDED_LOGICAL_VALUE_BYTES}`);
+  }
+  if (chunkCount !== chunkCountFor(byteLength)) {
+    throw new Error(`${code}_LAYOUT:${tag}:${byteLength}:${chunkCount}`);
+  }
+  let value: Buffer;
+  if (chunkCount === 0) {
+    const row = await readRawOrNull(db, keys.field(tag));
+    if (!row) throw new Error(`${code}_ROW_MISSING:${tag}:0`);
+    if (row.byteLength !== byteLength) {
+      throw new Error(`${code}_BYTES_MISMATCH:${tag}:${byteLength}:${row.byteLength}`);
+    }
+    value = row;
+  } else {
+    // Read and validate chunk 0 before allocating the full logical buffer.
+    const firstChunk = await readRawOrNull(db, keys.chunk(tag, 0));
+    if (!firstChunk) throw new Error(`${code}_ROW_MISSING:${tag}:0`);
+    const firstExpectedBytes = Math.min(CHUNK_BYTES, byteLength);
+    if (firstChunk.byteLength !== firstExpectedBytes) {
+      throw new Error(`${code}_CHUNK_BYTES_MISMATCH:${tag}:0:${firstExpectedBytes}:${firstChunk.byteLength}`);
+    }
+    value = Buffer.alloc(byteLength);
+    firstChunk.copy(value, 0);
+    // Sequential reads bound peak retained backing buffers (e.g. IndexedDB rows).
+    for (let index = 1; index < chunkCount; index += 1) {
+      const chunk = await readRawOrNull(db, keys.chunk(tag, index));
+      if (!chunk) throw new Error(`${code}_ROW_MISSING:${tag}:${index}`);
+      const expectedBytes = Math.min(CHUNK_BYTES, byteLength - index * CHUNK_BYTES);
+      if (chunk.byteLength !== expectedBytes) {
+        throw new Error(`${code}_CHUNK_BYTES_MISMATCH:${tag}:${index}:${expectedBytes}:${chunk.byteLength}`);
+      }
+      chunk.copy(value, index * CHUNK_BYTES);
+    }
   }
   if (computeIntegrityDigest(value) !== valueHash) throw new Error(`${code}_HASH_MISMATCH:${tag}`);
   return decodeBuffer(value);

@@ -54,6 +54,7 @@ export {
   prewarmNumericSigners,
   clearSignerKeys,
 } from '../../../account/crypto.js';
+export { clearHtlcSecrets } from '../../../protocol/htlc/multi-recipient.js';
 export type {
   EncryptedRuntimeRecoveryBundleV1,
   RuntimeRecording,

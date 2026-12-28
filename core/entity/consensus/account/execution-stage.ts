@@ -23,7 +23,7 @@ import type {
   EntityRuntimeContext,
 } from '../../runtime-context';
 import { accountInputApplied } from '../../../account/consensus/result';
-import { acceptsExternalAccountInput, staysThroughFreeze } from '../../../account/consensus/dispute/policy';
+import { acceptsInboundAccountInput, staysThroughFreeze } from '../../../account/consensus/dispute/policy';
 import { isHeldTrustedForward } from '../../../account/consensus/held-forward';
 import { planLocalAccountTxAdmission } from '../../../account/input/local-tx-admission';
 import { assertAccountMempoolAdmission } from '../../../account/input/mempool';
@@ -412,7 +412,7 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
         // Entity owns the frozen-input drop and pre-worker admission guards
         // before Account consensus. Do not speculatively execute an arrival
         // which prepareAccountConsensusRun will reject on pre-state.
-        if (!acceptsExternalAccountInput(existing)) return [];
+        if (!acceptsInboundAccountInput(existing, arrival.input)) return [];
         if (isPreRejectedInboundProposal(request.entityState, existing, arrival.input)) {
           this.refused.inputs.add(arrival.input);
           return [];
@@ -665,12 +665,15 @@ class AccountAuthorityEntityStageImpl implements AccountAuthorityEntityStage {
     return this.refused.inputs;
   }
 
-  refuseStatusChange(input: AccountInput, isActive: (accountId: string) => boolean | undefined): void {
+  refuseStatusChange(
+    input: AccountInput,
+    acceptsInput: (accountId: string, laterInput: AccountInput) => boolean | undefined,
+  ): void {
     const prepared = new Set<unknown>(this.inboundRequests.map(request => request.input));
     const first = this.arrivals.findIndex(arrival => arrival.input === input);
     for (const later of first < 0 ? [] : this.arrivals.slice(first)) {
       const ran = prepared.has(later.input);
-      if ((isActive(later.accountId) ?? ran) !== ran) this.refused.inputs.add(later.input);
+      if ((acceptsInput(later.accountId, later.input) ?? ran) !== ran) this.refused.inputs.add(later.input);
     }
   }
 

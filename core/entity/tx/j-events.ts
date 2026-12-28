@@ -33,6 +33,7 @@ import {
 import { getJEventJurisdictionRef } from '../../jurisdiction/machine/event-observation';
 import { verifyAccountSignature } from '../../account/crypto';
 import { createDisputeProofHashWithNonce, hashProofBodyStruct } from '../../protocol/dispute/proof-builder';
+import { classifyCounterProofRoute } from './handlers/dispute/start-hanko';
 import { starterArgumentsFor } from '../../protocol/dispute/dispute-hash';
 import { beatsDisputeProof } from '../../account/consensus/dispute/hanko';
 import { buildAccountProofBodyFromJurisdictions, requireAccountClauseEvaluatorAddress } from '../../account/consensus/helpers';
@@ -97,7 +98,7 @@ import {
   resolveFinalizedPullFillRatio,
 } from '../../account/pull-registry-settlement';
 import { selectFinalProof, verifyCounterProofIdentity } from './handlers/dispute/finalize-proof';
-import { proofBodyAwaitsReveals, proofBodyRevealDeadline } from './handlers/dispute/start-admission';
+import { proofBodyRevealDeadline } from './handlers/dispute/start-admission';
 import type { BookIntentSlotWriter } from '../books/book-intents';
 import { retireDisputedLendingClaims } from '../../books/lend/lifecycle';
 
@@ -609,10 +610,21 @@ const queueSelectedCounterProof = (
     context.env.state,
     account.state,
   );
-  if (!proofBodyAwaitsReveals(selection.finalProofbody, clauseEvaluator)) return 'none';
+  const route = classifyCounterProofRoute(
+    context.newState,
+    account,
+    counterpartyId,
+    selection,
+    context.env,
+    clauseEvaluator,
+  );
+  if (!route.needsCounterLockBeforeT) return 'none';
   verifyCounterProofIdentity(context.newState, account, counterpartyId, selection);
   const nowSec = unixMsToUnixSFloor(toUnixMs(Number(context.newState.timestamp || 0)));
   if (nowSec >= active.disputeTimeout) {
+    // At/after T, reveal-free `'grace'` proofs remain eligible for 1-tx finalize on Court.sol:583.
+    // Return `'none'` so queueChosenBodyExit does NOT queue a stale initialNonce exit.
+    if (!route.blockedAfterTWithoutLock) return 'none';
     // Missing the signed response period is an economic outcome, not a reason
     // to reject the authoritative DisputeStarted J event and halt the replica.
     addMessage(

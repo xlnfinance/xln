@@ -1,4 +1,5 @@
 import { toEntityId } from '../protocol/identity';
+import { compareStableText } from '../protocol/serialization';
 import { ethers } from 'ethers';
 
 import { computeBatchHankoHash, encodeJBatch, type JBatch } from '../jurisdiction/machine/batch';
@@ -93,9 +94,9 @@ export function buildBoardQuorumHanko(input: Readonly<{
     return { address, share };
   });
   const signing = board.filter(v => normalizedKeys.has(v.address))
-    .sort((a, b) => a.address.localeCompare(b.address));
+    .sort((a, b) => compareStableText(a.address, b.address));
   const missing = board.filter(v => !normalizedKeys.has(v.address))
-    .sort((a, b) => a.address.localeCompare(b.address));
+    .sort((a, b) => compareStableText(a.address, b.address));
   const signedWeight = signing.reduce((sum, v) => sum + v.share, 0n);
   if (signedWeight < input.threshold) {
     throw new Error(

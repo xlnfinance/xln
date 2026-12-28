@@ -80,7 +80,8 @@ const secretDueAt = (state: EntityState, entry: SecretAckPendingPayment): number
   const account = state.accounts.get(entry.inboundEntity);
   if (!account) return null;
   if (!isFrozenForDispute(account)) return secretAckTriggerAt(state, account, entry);
-  return awaitsOnChainReveal(state, account, entry) ? entry.secretAckStartedAt : null;
+  // A frozen account must reveal immediately even if an earlier stale-Hanko deferral pushed startedAt forward.
+  return awaitsOnChainReveal(state, account, entry) ? Math.min(entry.secretAckStartedAt, state.timestamp) : null;
 };
 
 const htlcTimeoutAt = (lock: HtlcLock): number | null => {

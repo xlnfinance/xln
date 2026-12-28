@@ -1,6 +1,11 @@
 import { haltRuntimeFailure } from "../../../protocol/errors/failure-taxonomy";
 
-import type { AccountReplica, AccountTx } from '../../../types/account';
+import type { AccountInput, AccountReplica, AccountTx } from '../../../types/account';
+import {
+  accountInputAck,
+  accountInputBoardHankoRefresh,
+  accountInputProposal,
+} from '../flush';
 import { prependUniqueMempoolTxs } from '../helpers';
 import { isHeldTrustedForward } from '../held-forward';
 import { createStructuredLogger } from '../../../support/logger';
@@ -36,6 +41,24 @@ export const staysThroughFreeze = (tx: AccountTx): boolean =>
 export const acceptsExternalAccountInput = (
   account: Pick<AccountReplica, 'status'>,
 ): boolean => (account.status ?? 'active') === 'active';
+
+/**
+ * Canonical inbound AccountInput gate shared by Entity frozen-input handling
+ * and worker-cutover preparation. `board_hanko_refresh` mutates zero balances,
+ * heights, or nonces, so it remains admissible during `dispute_preparing`
+ * (before any on-chain dispute exists) while still blocked once `disputed`.
+ */
+export const acceptsInboundAccountInput = (
+  account: Pick<AccountReplica, 'status' | 'activeDispute'>,
+  input: AccountInput,
+): boolean => {
+  if (account.activeDispute !== undefined) return false;
+  if (acceptsExternalAccountInput(account)) return true;
+  return account.status === 'dispute_preparing'
+    && accountInputBoardHankoRefresh(input) !== undefined
+    && accountInputAck(input) === undefined
+    && accountInputProposal(input) === undefined;
+};
 
 /**
  * Our proposal that the peer can still answer. A frozen Account keeps its last proposal only as

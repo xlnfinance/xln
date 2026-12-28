@@ -41,3 +41,16 @@ test('derivePqSeed over copied session V1 root matches original without mutating
 	useApp.getState().clearSessionPqRoot(vaultId);
 	expect(stored[0]).toBe(0);
 });
+
+test('setSessionPqRoot preserves bytes when called with the currently stored aliased buffer', () => {
+	const vaultId = '0x00000000000000000000000000000000000000ef';
+	const source = new Uint8Array(32).fill(0x7c);
+	useApp.getState().setSessionPqRoot(vaultId, source);
+	const stored = useApp.getState().sessionPqRoots[vaultId]!;
+	useApp.getState().setSessionPqRoot(vaultId, stored);
+	const after = useApp.getState().sessionPqRoots[vaultId]!;
+	expect(after).not.toBe(stored);
+	expect(after.every(byte => byte === 0x7c)).toBe(true);
+	expect(stored.every(byte => byte === 0)).toBe(true);
+	useApp.getState().clearSessionPqRoot(vaultId);
+});

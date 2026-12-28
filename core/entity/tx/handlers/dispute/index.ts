@@ -28,10 +28,11 @@ import { buildCrossJurisdictionBookRemovalOutput } from '../../j-events-htlc/cro
 import { liveSourceOrderRoute } from '../../j-events-htlc/cross-jurisdiction-helpers';
 import type { BookIntentSlotWriter } from '../../../books/book-intents';
 import { endWorkDroppedByFreeze } from '../../processing/committed-outcomes';
-import { collectDisputeEvidenceReadinessIssues } from './shared';
+import { collectDisputeEvidenceReadinessIssues, disputeLog } from './shared';
 import { handleDisputeStart, type DisputeStartResult } from './start';
+import { hasNonEmptyHanko, resolveEffectiveCounterpartyDisputeProof } from '../../../../account/tx/handlers/j-events/finality';
 import { validateCrossJurisdictionDisputeRoute } from './start-admission';
-import { requirePeerDisputeHanko } from './start-evidence';
+import { checkDisputeProofHankoFreshnessSync } from './start-hanko';
 
 export { canonicalizeProofBodyStruct } from './shared';
 export { handleDisputeFinalize } from './finalize';
@@ -172,6 +173,50 @@ const finishDisputePreparation = async (
   return { ...drafted, outputs: [...outputs, ...drafted.outputs] };
 };
 
+const requireFreshPeerDisputeHanko = (
+  state: EntityState,
+  visible: AccountReplica,
+  counterpartyEntityId: string,
+  env: EntityRuntimeContext,
+): boolean => {
+  const effective = resolveEffectiveCounterpartyDisputeProof(visible);
+  if (!hasNonEmptyHanko(effective.hanko)) {
+    addMessage(state, '❌ Missing counterparty dispute hanko - cannot start dispute');
+    disputeLog.error('start.hanko_missing', { counterparty: counterpartyEntityId.slice(-4) });
+    return false;
+  }
+  // Partial witness metadata (e.g. unit fixtures without bodyHash/nonce) keeps
+  // existing evidence-wait freeze behavior; complete proofs validate freshness.
+  if (!effective.proofBodyHash || effective.nonce === undefined || typeof effective.proposerIsLeft !== 'boolean') {
+    return true;
+  }
+  const freshness = checkDisputeProofHankoFreshnessSync(
+    state,
+    visible,
+    counterpartyEntityId,
+    effective.nonce,
+    effective.proposerIsLeft,
+    effective.proofBodyHash,
+    effective.hanko,
+    env,
+  );
+  if (freshness === 'no_domain') {
+    addMessage(
+      state,
+      `⏳ Dispute preparation skipped for ${counterpartyEntityId.slice(-4)}: missing jurisdiction depository address`,
+    );
+    return false;
+  }
+  if (freshness === 'stale') {
+    addMessage(
+      state,
+      `⏳ Dispute preparation skipped for ${counterpartyEntityId.slice(-4)}: peer dispute Hanko expired or invalid; waiting for board refresh`,
+    );
+    return false;
+  }
+  return true;
+};
+
 export const handlePrepareDispute = async (
   entityState: EntityState,
   entityTx: Extract<EntityTx, { type: 'prepareDispute' }>,
@@ -223,8 +268,11 @@ export const handlePrepareDispute = async (
   if (!Number.isSafeInteger(Number(newState.timestamp ?? 0) + minCooldownMs)) {
     throw rejectFailure('PREPARE_DISPUTE_COOLDOWN_INVALID');
   }
-  // A frozen Account refuses the late signature it waits for, so it would stay frozen for good.
-  if (!requirePeerDisputeHanko(newState, visible, counterpartyEntityId)) return { newState, outputs };
+  // A frozen Account refuses ordinary updates, and starting with an expired/invalid
+  // peer Hanko reverts on chain. Stay active so a late board_hanko_refresh can land.
+  if (!requireFreshPeerDisputeHanko(newState, visible, counterpartyEntityId, env)) {
+    return { newState, outputs };
+  }
   const account = getEntityAccountForWrite(newState.accounts, counterpartyEntityId);
   if (!account) throw new Error(`PREPARE_DISPUTE_ACCOUNT_MISSING:${counterpartyEntityId}`);
   const removal = removeDisputedAccountOrdersFromBook(

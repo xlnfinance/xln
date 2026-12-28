@@ -91,6 +91,42 @@ const installCounterpartyProof = (account: AccountReplica, proof: PostSettlement
   account.counterpartyDisputeHash = proof.disputeHash;
 };
 
+export const hasNonEmptyHanko = (hanko: string | undefined): hanko is string =>
+  Boolean(hanko && hanko !== '0x' && hanko.length > 2);
+
+/**
+ * Read-only view of the counterparty dispute proof that `handleDisputeStart`
+ * will use after `adoptPostSettlementProof`.
+ */
+export const resolveEffectiveCounterpartyDisputeProof = (
+  account: AccountReplica,
+): {
+  hanko: string | undefined;
+  nonce: number | undefined;
+  proposerIsLeft: boolean | undefined;
+  proofBodyHash: string | undefined;
+  disputeHash: string | undefined;
+} => {
+  const proof = account.state.settlementWorkspace?.postSettlementDisputeProof;
+  const hanko = localIsLeft(account) ? proof?.rightHanko : proof?.leftHanko;
+  if (proof && hasNonEmptyHanko(hanko) && Number(account.counterpartyDisputeProofNonce ?? 0) < proof.nonce) {
+    return {
+      hanko,
+      nonce: proof.nonce,
+      proposerIsLeft: proof.proposerIsLeft,
+      proofBodyHash: proof.proofBodyHash,
+      disputeHash: proof.disputeHash,
+    };
+  }
+  return {
+    hanko: account.counterpartyDisputeProofHanko,
+    nonce: account.counterpartyDisputeProofNonce,
+    proposerIsLeft: account.counterpartyDisputeProofProposerIsLeft,
+    proofBodyHash: account.counterpartyDisputeProofBodyHash,
+    disputeHash: account.counterpartyDisputeHash,
+  };
+};
+
 /**
  * A signed settlement voids every older proof once it is mined, and its executor may mine it at any time: a dispute
  * start signed with the older one would revert for ever. The proof that follows the settlement has the same body and
@@ -98,9 +134,9 @@ const installCounterpartyProof = (account: AccountReplica, proof: PostSettlement
  */
 export const adoptPostSettlementProof = (account: AccountReplica): void => {
   const proof = account.state.settlementWorkspace?.postSettlementDisputeProof;
-  const hanko = localIsLeft(account) ? proof?.rightHanko : proof?.leftHanko;
-  if (proof && hanko && Number(account.counterpartyDisputeProofNonce ?? 0) < proof.nonce) {
-    installCounterpartyProof(account, proof, hanko);
+  const effective = resolveEffectiveCounterpartyDisputeProof(account);
+  if (proof && hasNonEmptyHanko(effective.hanko) && effective.nonce === proof.nonce && Number(account.counterpartyDisputeProofNonce ?? 0) < proof.nonce) {
+    installCounterpartyProof(account, proof, effective.hanko);
   }
 };
 

@@ -11,6 +11,7 @@ const isNonMutatingWake = (output: EntityOutput): boolean =>
   output.proposedFrame === undefined &&
   output.hashPrecommits === undefined &&
   output.hashPrecommitFrame === undefined &&
+  output.jPrefixAttestations === undefined &&
   output.leaderTimeoutVote === undefined &&
   !('bftMessage' in output && output.bftMessage);
 

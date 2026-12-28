@@ -34,13 +34,15 @@ import { safeStringify } from '../../../protocol/serialization';
 import { traceAccountDeliveryHop } from '../../../support/performance/account-delivery-trace';
 
 const wsLog = createStructuredLogger('runtime.wsClient');
+// Browser WebSocket.close() allows only 1000 or 3000–4999 (1011 throws InvalidAccessError).
+const SESSION_SEND_FAILED_CLOSE_CODE = 4011;
 
 // Separate interfaces for browser and Node.js WebSocket implementations
 interface BrowserWebSocket {
   binaryType: string;
   readyState: number;
   send(data: string | ArrayBuffer | ArrayBufferView | Blob): void;
-  close(): void;
+  close(code?: number, reason?: string): void;
   onopen: ((this: WebSocket, ev: Event) => void) | null;
   onmessage: ((this: WebSocket, ev: MessageEvent) => void) | null;
   onclose: ((this: WebSocket, ev: CloseEvent) => void) | null;
@@ -52,7 +54,7 @@ interface NodeWebSocket {
   readyState?: number;
   bufferedAmount?: number;
   send(data: string | Buffer | Uint8Array, cb?: (error?: Error) => void): void;
-  close(): void;
+  close(code?: number, reason?: string): void;
   on(event: 'open', cb: () => void): void;
   on(event: 'message', cb: (data: Buffer) => void): void;
   on(event: 'close', cb: (code: number, reason: Buffer) => void): void;
@@ -226,7 +228,7 @@ export class RuntimeWsClient {
   /** Ephemeral X25519 offered in the direct hello; consumed on hello_ack. */
   private sessionEphemeral: P2PKeyPair | null = null;
   private sessionKeys: RuntimeWsSessionKeys | null = null;
-  /** Last encSeq the socket accepted from us; advanced only after a successful write. */
+  /** Last encSeq allocated for outbound keyed encryption; consumed before encrypt so (key, encSeq) is never reused. */
   private outboundEncSeq = 0;
   /** Last encSeq accepted from the direct peer; the next frame must carry exactly +1. */
   private inboundEncSeq = 0;
@@ -259,9 +261,46 @@ export class RuntimeWsClient {
 
   private resetSession(): void {
     this.helloAcknowledged = false;
-    this.sessionKeys = null;
+    this.clearSessionKeys();
+    this.clearEphemeralKey();
     this.inboundEncSeq = 0;
+    this.outboundEncSeq = 0;
     this.outstandingEntityInputs.clear();
+  }
+
+  private clearSessionKeys(): void {
+    if (!this.sessionKeys) return;
+    this.sessionKeys.c2s.fill(0);
+    this.sessionKeys.s2c.fill(0);
+    this.sessionKeys = null;
+  }
+
+  private clearEphemeralKey(): void {
+    if (!this.sessionEphemeral) return;
+    this.sessionEphemeral.privateKey.fill(0);
+    this.sessionEphemeral = null;
+  }
+
+  private failKeyedSession(code: number, reason: string, targetSocket?: WebSocketLike | null): void {
+    this.helloAcknowledged = false;
+    this.clearSessionKeys();
+    this.clearEphemeralKey();
+    this.updatePeerReady(false);
+    const socket = targetSocket ?? this.ws;
+    try {
+      if (socket && readSocketReadyState(socket) < 2) socket.close(code, reason);
+    } catch {
+      // Never mask the original send/encrypt error or fall back to unkeyed send on a live socket.
+      this.closed = true;
+    }
+  }
+
+  private canSendRaw(msgType?: RuntimeWsMessage['type']): boolean {
+    if (this.closed) return false;
+    if (!this.helloAcknowledged && msgType !== 'hello') return false;
+    if (!this.ws) return false;
+    if ('readyState' in this.ws && this.ws.readyState !== 1) return false;
+    return true;
   }
 
   connect(): Promise<void> {
@@ -609,6 +648,7 @@ export class RuntimeWsClient {
       const expectedRuntimeId = this.options.runtimeId.toLowerCase();
       const acknowledgedRuntimeId = String(msg.to || '').toLowerCase();
       if (!this.helloSent || acknowledgedRuntimeId !== expectedRuntimeId) {
+        this.clearEphemeralKey();
         const error = new Error(
           `WS_HELLO_ACK_INVALID: expected=${expectedRuntimeId} received=${acknowledgedRuntimeId || 'missing'}`,
         );
@@ -637,6 +677,7 @@ export class RuntimeWsClient {
               0,
             );
         if (authError || !auth || !audience || !nonce) {
+          this.clearEphemeralKey();
           this.options.onError?.(new Error(`WS_DIRECT_SERVER_AUTH_INVALID:${authError ?? 'Direct hello acknowledgement auth missing'}`));
           this.ws?.close();
           return true;
@@ -649,21 +690,21 @@ export class RuntimeWsClient {
           // hello_ack (verified above); a server that ignores the offer stays
           // on per-frame signatures.
           if (serverSessionPubKey) {
+            let shared: Uint8Array | null = null;
             try {
-              this.sessionKeys = deriveRuntimeWsSessionKeys(
-                x25519SharedSecret(this.sessionEphemeral.privateKey, hexToPubKey(serverSessionPubKey)),
-                nonce,
-                audience,
-              );
+              shared = x25519SharedSecret(this.sessionEphemeral.privateKey, hexToPubKey(serverSessionPubKey));
+              this.sessionKeys = deriveRuntimeWsSessionKeys(shared, nonce, audience);
             } catch (error) {
-              this.sessionEphemeral = null;
+              this.clearEphemeralKey();
               const detail = error instanceof Error ? error.message : String(error);
               this.options.onError?.(new Error(`WS_DIRECT_SERVER_SESSION_KEY_INVALID:${detail}`));
               this.ws?.close();
               return true;
+            } finally {
+              shared?.fill(0);
             }
           }
-          this.sessionEphemeral = null;
+          this.clearEphemeralKey();
         }
       }
       this.helloAcknowledged = true;
@@ -1007,44 +1048,56 @@ export class RuntimeWsClient {
       throw retryFailure('P2P_NO_PUBKEY', `P2P_NO_PUBKEY:${to}`);
     }
 
+    // Check socket readiness BEFORE allocating encSeq or encrypting under sessionKeys.
+    if (!this.canSendRaw('entity_inputs')) return false;
+
     // Encrypt - throws on error (fail-fast, never send plaintext). A keyed
     // direct session seals under the c2s key with a counter nonce.
     const sessionKeys = this.sessionKeys;
-    // The counter advances only after the socket accepted the frame: a failed
-    // write must not leave a gap the strict receiver would reject.
+    // Advance outboundEncSeq immediately before encrypting so the (key, seq)
+    // pair can never be reused even if encrypt or send fails.
     const encSeq = sessionKeys ? this.outboundEncSeq + 1 : undefined;
-    let payload: Uint8Array;
-    if (sessionKeys && encSeq !== undefined) {
-      payload = encryptSessionPayload(envelope, sessionKeys.c2s, encSeq);
-    } else {
-      const signed = envelope.sourceSignature
-        ? envelope
-        : this.options.signEnvelope?.(to, envelope);
-      if (!signed?.sourceSignature) throw haltRuntimeFailure('P2P_RELAY_ENVELOPE_UNSIGNED');
-      payload = encryptPayload(signed, targetPubKey);
-    }
+    if (encSeq !== undefined) this.outboundEncSeq = encSeq;
+    let sent = false;
+    let id = '';
+    try {
+      let payload: Uint8Array;
+      if (sessionKeys && encSeq !== undefined) {
+        payload = encryptSessionPayload(envelope, sessionKeys.c2s, encSeq);
+      } else {
+        const signed = envelope.sourceSignature
+          ? envelope
+          : this.options.signEnvelope?.(to, envelope);
+        if (!signed?.sourceSignature) throw haltRuntimeFailure('P2P_RELAY_ENVELOPE_UNSIGNED');
+        payload = encryptPayload(signed, targetPubKey);
+      }
 
-    const id = makeMessageId();
-    const sent = this.sendRaw({
-      type: 'entity_inputs',
-      id,
-      from: this.options.runtimeId,
-      fromEncryptionPubKey: this.encryptionPubKeyHex ?? pubKeyToHex(this.options.encryptionKeyPair.publicKey),
-      to,
-      ...(encSeq !== undefined ? { encSeq } : {}),
-      timestamp:
-        typeof ingressTimestamp === 'number' && Number.isFinite(ingressTimestamp)
-          ? ingressTimestamp
-          : this.nextMessageTimestamp(),
-      payload,
-      encrypted: true,
-      ...(envelope.entityInputs.length === 1 && envelope.entityInputs[0]
-        ? { entityId: envelope.entityInputs[0].entityId }
-        : {}),
-      txs: envelope.entityInputs.reduce((count, input) => count + (input.entityTxs?.length ?? 0), 0),
-    }, envelope);
+      id = makeMessageId();
+      sent = this.sendRaw({
+        type: 'entity_inputs',
+        id,
+        from: this.options.runtimeId,
+        fromEncryptionPubKey: this.encryptionPubKeyHex ?? pubKeyToHex(this.options.encryptionKeyPair.publicKey),
+        to,
+        ...(encSeq !== undefined ? { encSeq } : {}),
+        timestamp:
+          typeof ingressTimestamp === 'number' && Number.isFinite(ingressTimestamp)
+            ? ingressTimestamp
+            : this.nextMessageTimestamp(),
+        payload,
+        encrypted: true,
+        ...(envelope.entityInputs.length === 1 && envelope.entityInputs[0]
+          ? { entityId: envelope.entityInputs[0].entityId }
+          : {}),
+        txs: envelope.entityInputs.reduce((count, input) => count + (input.entityTxs?.length ?? 0), 0),
+      }, envelope);
+    } finally {
+      if (!sent && sessionKeys) {
+        // Never reuse (key, encSeq), leave a sequence gap, or downgrade to unkeyed send.
+        this.failKeyedSession(SESSION_SEND_FAILED_CLOSE_CODE, 'session-send-failed');
+      }
+    }
     if (sent) {
-      if (encSeq !== undefined) this.outboundEncSeq = encSeq;
       this.rememberOutstandingEntityInput(id, to);
     }
     return sent;
@@ -1121,13 +1174,7 @@ export class RuntimeWsClient {
   }
 
   private sendRaw(msg: RuntimeWsMessage, accountEnvelope?: RuntimeEntityInputsEnvelope): boolean {
-    if (this.closed) return false;
-    // Gate on hello acknowledgement, not connecting. handleSocketError/Close clear
-    // connecting while the socket can still be OPEN, which previously let
-    // debug_event/entity_inputs race out as the first server frame.
-    if (!this.helloAcknowledged && msg.type !== 'hello') return false;
-    if (!this.ws) return false;
-    if ('readyState' in this.ws && this.ws.readyState !== 1) return false;
+    if (!this.canSendRaw(msg.type) || !this.ws) return false;
     const outboundMsg =
       this.options.encryptionKeyPair && msg.from && !msg.fromEncryptionPubKey
         ? {
@@ -1214,11 +1261,7 @@ export class RuntimeWsClient {
             return;
           }
           if (this.closed || hop.generation !== this.lifecycleGeneration) return;
-          try {
-            if (readSocketReadyState(socket) < 2) socket.close();
-          } catch {
-            // Best-effort socket teardown on async send failure.
-          }
+          this.failKeyedSession(SESSION_SEND_FAILED_CLOSE_CODE, 'session-send-failed', socket);
           this.options.onError?.(new Error(
             `WS_ASYNC_SEND_FAILED:type=${outboundMsg.type}:id=${hop.messageId || ''}:to=${hop.targetRuntimeId || ''}:` +
             `bytes=${payload.length}:buffered=${Number(socket.bufferedAmount ?? 0)}:` +
@@ -1322,6 +1365,8 @@ export class RuntimeWsClient {
   private prepareSocketStop(reason: string, terminal: boolean): WebSocketLike | null {
     if (terminal) this.closed = true;
     this.clearHelloDeadline();
+    this.clearSessionKeys();
+    this.clearEphemeralKey();
     this.updatePeerReady(false);
     this.lifecycleGeneration += 1;
     this.connecting = false;

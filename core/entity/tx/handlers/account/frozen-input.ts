@@ -1,5 +1,6 @@
 import type { AccountInput, AccountReplica } from '../../../../types/account';
 import type { EntityState } from '../../../types';
+import { acceptsInboundAccountInput } from '../../../../account/consensus/dispute/policy';
 import {
   accountInputAck,
   accountInputProposal,
@@ -33,7 +34,7 @@ export const rejectFrozenAccountInput = (
   // Finalization removes activeDispute but deliberately leaves the Account
   // permanently closed. No ordinary peer frame may cross this fence. A future
   // recovery mechanism must use a new, bilateral, domain-separated protocol.
-  if ((account.status ?? 'active') === 'active') return false;
+  if (acceptsInboundAccountInput(account, input)) return false;
   const incomingProposal = accountInputProposal(input);
   const incomingAck = accountInputAck(input);
   const proposalTxTypes = incomingProposal?.frame.accountTxs.map(tx => tx.type) ?? [];

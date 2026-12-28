@@ -28,6 +28,7 @@ test('connecting to a remote runtime first closes the embedded one and clears it
   const xln = {
     main: async () => env,
     clearSignerKeys: (seed: string) => void order.push(`clear ${seed}`),
+    clearHtlcSecrets: () => {},
     EmbeddedRuntimeAdapter: class extends Adapter {
       mode = 'embedded';
       constructor(private readonly host: { main: (seed: string) => Promise<unknown> }) { super(); }

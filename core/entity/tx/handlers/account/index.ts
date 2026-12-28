@@ -16,6 +16,7 @@ import { getPerfMs } from '../../../../support/time';
 import { AccountInputEvidenceError } from '../../../../account/input/input-rejection';
 import { resolveInboundAccount } from './inbound-account';
 import { rejectFrozenAccountInput } from './frozen-input';
+import { acceptsInboundAccountInput } from '../../../../account/consensus/dispute/policy';
 import type { CommittedAccountEffects } from './committed-input';
 import {
   finishAccountConsensusInput,
@@ -228,9 +229,9 @@ const prepareAccountInputToEntity = (
   const authorityScope = accountConsensusContext.accountAuthorityExecutionScope;
   const stagePrepared = authorityScope?.hasPreparedAccountInput?.(input.fromEntityId, input) === true;
   const refuseStatusChange = (code: string): never => {
-    authorityScope?.refuseStatusChange?.(input, accountId => {
+    authorityScope?.refuseStatusChange?.(input, (accountId, laterInput) => {
       const found = state.accounts.get(accountId);
-      return found && (found.status ?? 'active') === 'active';
+      return found && acceptsInboundAccountInput(found, laterInput);
     });
     throw new AccountFrameRejectionError(`${code}:${counterpartyId}`);
   };

@@ -16,9 +16,11 @@ import {
   unixSToUnixMsClamped,
 } from '../../protocol/units';
 import { requireAccountClauseEvaluatorAddress } from '../../account/consensus/helpers';
-import { proofBodyAwaitsReveals } from '../tx/handlers/dispute/start-admission';
-import { hasRefusedSentBatchOps } from '../tx/dispute-finalize-guards';
-import { selectFinalProof } from '../tx/handlers/dispute/finalize-proof';
+import { requiresCounterDisputeRoute } from '../tx/handlers/dispute/start-hanko';
+import { hasRefusedSentBatchOps, scrubDisputeFinalizationsForCounterparty } from '../tx/dispute-finalize-guards';
+import { selectFinalProof, verifyCounterProofIdentity } from '../tx/handlers/dispute/finalize-proof';
+import { batchAddCounterDispute, initJBatch } from '../../jurisdiction/machine/batch';
+import { addMessage } from '../frame-events';
 import type { EntityRuntimeContext } from '../runtime-context';
 import { applyEntityAccountEnvelopeUpdate } from '../account-envelope-update';
 import type { AccountReplica } from '../../types/account';
@@ -78,7 +80,51 @@ const findQueuedDisputeFinalizations = (
   return { draftHasFinalize, sentHasFinalize, queuedReadyAtSec };
 };
 
-/** The non-starter closes before T when its newer proof changes the outcome and no Payment or Pull may still be revealed. */
+const findQueuedCounterDispute = (
+  replica: EntityTransitionContext,
+  accountId: string,
+): boolean => {
+  const accountIdNorm = accountId.toLowerCase();
+  const draft = replica.state.jBatchState?.batch?.counterDisputes || [];
+  const sent = replica.state.jBatchState?.sentBatch?.batch?.counterDisputes || [];
+  return draft.some(entry => String(entry?.counterentity || '').toLowerCase() === accountIdNorm)
+    || sent.some(entry => String(entry?.counterentity || '').toLowerCase() === accountIdNorm);
+};
+
+const tryQueueLateCounterDispute = (
+  env: EntityRuntimeContext,
+  replica: EntityTransitionContext,
+  visible: AccountReplica,
+  accountId: string,
+  plan: DueHookPlan,
+): boolean => {
+  const active = visible.activeDispute;
+  if (!active || active.selectedCounterNonce !== undefined) return false;
+  if (findQueuedCounterDispute(replica, accountId)) return false;
+  if ((visible.state.leftEntity === replica.state.entityId) === active.startedByLeft) return false;
+  if (env.state.jReplicas.size === 0) return false;
+  const selection = selectFinalProof(replica.state, replica.state, visible, accountId, env);
+  if (!selection?.shouldUseCounterProof) return false;
+  const clauseEvaluator = requireAccountClauseEvaluatorAddress(env.state, visible.state);
+  if (!requiresCounterDisputeRoute(replica.state, visible, accountId, selection, env, clauseEvaluator)) return false;
+  verifyCounterProofIdentity(replica.state, visible, accountId, selection);
+  const jBatchState = replica.state.jBatchState ??= initJBatch();
+  scrubDisputeFinalizationsForCounterparty(jBatchState.batch, accountId);
+  batchAddCounterDispute(jBatchState, {
+    counterentity: accountId,
+    initialNonce: active.initialNonce,
+    initialProofbodyHash: active.initialProofbodyHash,
+    counterNonce: selection.finalNonce,
+    proposerIsLeft: selection.proposerIsLeft,
+    counterProofbody: selection.finalProofbody,
+    sig: selection.finalizeSig,
+  });
+  plan.shouldBroadcastQueuedDisputeFinalizations = true;
+  addMessage(replica.state, `🛡️ Locked newer state N${selection.finalNonce} before dispute T`);
+  return true;
+};
+
+/** The non-starter closes before T when its newer proof changes the outcome, no Payment or Pull may still be revealed, and the Hanko passes standard 7d verification. */
 const mayCloseAtOnce = (
   env: EntityRuntimeContext,
   replica: EntityTransitionContext,
@@ -87,6 +133,7 @@ const mayCloseAtOnce = (
 ): boolean => {
   const activeDispute = visible.activeDispute;
   if (!activeDispute || activeDispute.selectedCounterNonce !== undefined) return false;
+  if (findQueuedCounterDispute(replica, accountId)) return false;
   if ((visible.state.leftEntity === replica.state.entityId) === activeDispute.startedByLeft) return false;
   if (env.state.jReplicas.size === 0) return false;
   const selection = selectFinalProof(replica.state, replica.state, visible, accountId, env);
@@ -97,7 +144,7 @@ const mayCloseAtOnce = (
     && selection.finalProofbody.transformers.length === 0
   )) return false;
   const clauseEvaluator = requireAccountClauseEvaluatorAddress(env.state, visible.state);
-  return !proofBodyAwaitsReveals(selection.finalProofbody, clauseEvaluator);
+  return !requiresCounterDisputeRoute(replica.state, visible, accountId, selection, env, clauseEvaluator);
 };
 
 const tryHandleQueuedDisputeFinalization = (
@@ -188,7 +235,10 @@ export const processDisputeDeadlineHook = (
     return;
   }
   // One wake at T: a secret learnt meanwhile goes on chain by its own derived deadline.
+  // If a peer rotated its board after DisputeStarted (current -> grace), queue the
+  // missing counterDispute here before T rather than sleeping until T with no lock.
   if (nowSec < timeoutSec && !mayCloseAtOnce(env, replica, visible, accountId)) {
+    tryQueueLateCounterDispute(env, replica, visible, accountId, plan);
     retryDisputeDeadline(replica, hook, timeoutSec * 1000 - nowMs);
     crontabLog.debug('dispute.wait_timeout', { account: shortId(accountId), nowSec, timeoutSec, currentJBlock });
     return;
