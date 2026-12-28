@@ -514,14 +514,15 @@ contract EntityGovernanceAdversarialTest is XlnFixture {
     bytes32 xferHash = ep.computeEntityTransferHankoHash(entityNum, signer[0], ctrlTokenId, total, aNonce);
     ep.entityTransferTokens(entityNum, signer[0], ctrlTokenId, total, _signHanko(entityId, BOARD_PK, xferHash));
 
-    // Before sync, CONTROL voting fails with ShareDepositoryRequired because token isn't linked yet.
+    // Owner Ruling #2: CONTROL is auto-registered on primary `dep` at entity registration,
+    // so before E2R deposit CONTROL voting reverts ShareSupporterHasNoShares (not ShareDepositoryRequired).
     {
       bytes32 preDigest = ep.computeBoardProposalHash(entityId, newBoardHash, ProposerType.CONTROL, 1);
-      vm.expectRevert(EntityRegistry.ShareDepositoryRequired.selector);
+      vm.expectRevert(EntityRegistry.ShareSupporterHasNoShares.selector);
       ep.proposeBoard(entityId, newBoardEncoded, ProposerType.CONTROL, _sortedSingle(_hanko(0, preDigest)));
     }
 
-    // Unrelated permissionless caller (actor 3) syncs the token id on Depository!
+    // Unrelated permissionless caller (actor 3) syncs/returns the registered internal token id on Depository!
     vm.prank(signer[3]);
     uint256 internalTokenId = ep.syncControlReserveToken(entityId, address(dep));
     assertGt(internalTokenId, 0);

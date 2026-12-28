@@ -217,9 +217,10 @@ contract GovernanceAuditRegressionsTest is XlnFixture {
     ep.proposeBoard(entityId, newBoard, ProposerType.CONTROL, _sortedSingle(_hanko(0, digest)));
   }
 
-  /// @notice Verifies A12-02b fix: issuer self-collateralization of its own C
-  ///         reserve now reverts E4(), leaving `hasExternalCirculatingControl` false
-  ///         and keeping Board treasury releases unblocked.
+  /// @notice Verifies Owner Ruling #2: issuer may move its own CONTROL shares
+  ///         into Account collateral (for trading / instant IPO), which locks
+  ///         unilateral Board dilution (`hasExternalCirculatingControl == true`),
+  ///         while EntityRegistryOps still blocks issuer self-voting (`TreasuryCannotVote`).
   function test_A12_02_issuerSelfCollateralizationInflatesCirculatingAndLocksBoard() public {
     (uint256 entityNum, bytes32 entityId) = _registerEntity();
     vm.warp(vm.getBlockTimestamp() + 10);
@@ -238,16 +239,24 @@ contract GovernanceAuditRegressionsTest is XlnFixture {
     bytes memory encoded = abi.encode(b);
     uint256 batchNonce = dep.entityNonces(entityId) + 1;
     bytes32 batchHash = XlnHanko.batchHash(dep.DOMAIN_SEPARATOR(), address(dep), entityId, encoded, batchNonce);
-    vm.expectRevert(E4.selector);
     dep.processBatch(entityId, encoded, _signHanko(entityId, BOARD_PK, batchHash), batchNonce);
 
-    assertEq(dep._reserves(entityId, ctrlId), 100);
-    assertFalse(ep.hasExternalCirculatingControl(entityNum));
+    assertEq(dep._reserves(entityId, ctrlId), 0);
+    assertTrue(ep.hasExternalCirculatingControl(entityNum));
 
+    // Unilateral Board treasury release is blocked once shares leave issuer reserve.
     uint256 nonce = ep.entityActionNonces(entityId) + 1;
-    bytes32 h = ep.computeReleaseControlSharesHankoHash(entityNum, address(dep), 1, 0, "allowed", nonce);
-    ep.releaseControlShares(entityNum, address(dep), 1, 0, "allowed", _signHanko(entityId, BOARD_PK, h));
-    assertEq(dep._reserves(entityId, ctrlId), 101);
+    bytes32 h = ep.computeReleaseControlSharesHankoHash(entityNum, address(dep), 1, 0, "blocked", nonce);
+    vm.expectRevert(EntityRegistry.ControlAuthorityRequired.selector);
+    ep.releaseControlShares(entityNum, address(dep), 1, 0, "blocked", _signHanko(entityId, BOARD_PK, h));
+
+    // Issuer still cannot self-vote with its own CONTROL shares.
+    vm.warp(vm.getBlockTimestamp() + 10);
+    bytes memory newBoard = _singleBoard(signer[2]);
+    uint256 cNonce = ep.controlActionNonces(entityId) + 1;
+    bytes32 propDigest = ep.computeBoardProposalHash(entityId, keccak256(newBoard), ProposerType.CONTROL, cNonce);
+    vm.expectRevert(EntityRegistry.TreasuryCannotVote.selector);
+    ep.proposeBoard(entityId, newBoard, ProposerType.CONTROL, _sortedSingle(_signHanko(entityId, BOARD_PK, propDigest)));
   }
 
   // ─────────── A16 / XLNC-2: Issuer own-CONTROL outflow lock & treasury consolidation ───────────

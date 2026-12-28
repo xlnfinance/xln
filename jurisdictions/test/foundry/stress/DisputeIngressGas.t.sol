@@ -15,20 +15,22 @@ contract DisputeIngressGasTest is DisputeGasFixture {
     return _body(1, 32, 0, 0, false);
   }
 
-  function _donatePublicCompanyShares() private {
+  function _donatePublicCompanyShares() private returns (uint256 lastTokenId) {
     bytes32[] memory members = new bytes32[](1);
     members[0] = bytes32(uint256(uint160(signer[2])));
     uint16[] memory powers = new uint16[](1);
     powers[0] = 1;
     bytes memory board = abi.encode(Board(1, members, powers, 0, 0, 0));
     // No Foundation listing, mintToReserve, storage injection or A/B signature.
-    // Each public company releases its own real ERC1155 shares into custody.
-    for (uint256 tokenId = 2; tokenId <= 128; tokenId++) {
+    // Each public company auto-registers CONTROL + DIVIDEND on registration and releases real ERC1155 shares.
+    for (uint256 i = 0; i < 127; i++) {
       uint256 company = ep.registerNumberedEntity(board);
       entity[2] = bytes32(company);
+      uint256 tokenId = dep.getTokensLength() - 2;
+      assertEq(dep.getTokensLength() - 1, tokenId + 1, "CONTROL and DIVIDEND auto-register on registration");
       bytes32 releaseHash = ep.computeReleaseControlSharesHankoHash(company, address(dep), 2, 0, "fund", 1);
       ep.releaseControlShares(company, address(dep), 2, 0, "fund", _hanko(2, releaseHash));
-      assertEq(dep.getTokensLength() - 1, tokenId);
+      assertEq(dep.getTokensLength() - 1, tokenId + 1, "release reuses auto-registered token ids");
       // Move all 2 shares out of the issuer's own reserve in a single R2R (anti-dilution locks
       // subsequent issuer outflows once external shares circulate), then fund both R2C legs from entity[3].
       Batch memory distribute = XlnHanko.emptyBatch();
@@ -53,6 +55,7 @@ contract DisputeIngressGasTest is DisputeGasFixture {
       assertEq(dep._reserves(entity[2], tokenId), 0, "donor deliberately spends its own shares");
       (uint256 collateral,) = dep._collaterals(XlnHanko.accountKey(entity[0], entity[1]), tokenId);
       assertEq(collateral, 2, "unsolicited custody is not signed asset admission");
+      lastTokenId = tokenId;
     }
   }
 
@@ -62,7 +65,7 @@ contract DisputeIngressGasTest is DisputeGasFixture {
     bytes32 hash = keccak256(abi.encode(proof));
     bool proposerIsLeft = entity[1] < entity[0];
     bytes memory sig = _hanko(1, XlnHanko.disputeProofHash(address(dep), XlnHanko.accountKey(entity[0], entity[1]), 1, proposerIsLeft, hash, proof.watchSeed));
-    _donatePublicCompanyShares();
+    uint256 lastTokenId = _donatePublicCompanyShares();
     Batch memory start = XlnHanko.emptyBatch();
     start.disputeStarts = new InitialDisputeProof[](1);
     start.disputeStarts[0] = InitialDisputeProof(entity[1], 1, proposerIsLeft, hash, proof, proof.watchSeed, sig, args, "", bytes32(0));
@@ -76,7 +79,7 @@ contract DisputeIngressGasTest is DisputeGasFixture {
     finish.disputeFinalizations[0] = FinalDisputeProof(entity[1], 1, 1, proposerIsLeft, hash, proof,
       args, "", "", starterIsLeft, false);
     console.log("finalize total conservative gas", _submitBudget(0, finish));
-    (uint256 unsolicited,) = dep._collaterals(XlnHanko.accountKey(entity[0], entity[1]), 128);
+    (uint256 unsolicited,) = dep._collaterals(XlnHanko.accountKey(entity[0], entity[1]), lastTokenId);
     assertEq(unsolicited, 2, "exit touches only assets in the original signed proof");
   }
 }
