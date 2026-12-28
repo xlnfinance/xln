@@ -21,7 +21,7 @@ const otherSigner = addr('b2');
 // A third of the original order lands exactly on a uint16 step.
 const unit = 65_535n;
 
-const order = (orderId: string, user: string, ask: boolean, amount: bigint): CrossJurisdictionSwapRoute => ({
+const order = (orderId: string, user: string, ask: boolean, amount: bigint, target = amount): CrossJurisdictionSwapRoute => ({
   ...buildPreparedCrossJurisdictionRoute({
     orderId,
     sourceHubSignerId: ask ? signer : otherSigner,
@@ -32,7 +32,7 @@ const order = (orderId: string, user: string, ask: boolean, amount: bigint): Cro
     },
     target: {
       entityId: ask ? sibling : hub, counterpartyEntityId: user,
-      jurisdiction: jref(ask ? remote : local), tokenId: 1, amount,
+      jurisdiction: jref(ask ? remote : local), tokenId: 1, amount: target,
     },
     status: 'resting',
     createdAt: 1_000,
@@ -41,16 +41,13 @@ const order = (orderId: string, user: string, ask: boolean, amount: bigint): Cro
   status: 'resting',
 });
 
-const trade = (makerAmount: bigint, firstAmount: bigint, maxOrders: number) => {
+const venue = (maker: CrossJurisdictionSwapRoute, maxOrders: number) => {
   const state = makeState(hub, signer, local, entity('11'));
   const ext = createOrderbookExtState({
     entityId: hub, name: 'Hub', referenceTokenId: 1, minTradeSize: 0n,
     spreadDistribution: { makerBps: 0, takerBps: 10_000, hubBps: 0, makerReferrerBps: 0, takerReferrerBps: 0 },
   });
   state.orderbookExt = ext;
-  const maker = order('maker', entity('11'), true, makerAmount);
-  const first = order('first', entity('22'), false, firstAmount);
-  const second = order('second', entity('33'), false, unit);
   const { venueId } = deriveCanonicalCrossJurisdictionMarket(maker);
   replaceOrderbookPair(ext, venueId, createBook({ bucketWidthTicks: 1n, maxOrders, stpPolicy: 1 }));
   const submit = (routes: CrossJurisdictionSwapRoute[]) => {
@@ -67,9 +64,16 @@ const trade = (makerAmount: bigint, firstAmount: bigint, maxOrders: number) => {
     return outputs.flatMap(output => output.entityTxs ?? []);
   };
   expect(submit([maker])).toHaveLength(0);
+  return { readBook: () => ext.books.get(venueId)!, routes: state.crossJurisdictionSwaps!, submit };
+};
+
+const trade = (makerAmount: bigint, firstAmount: bigint, maxOrders: number) => {
+  const { readBook, routes, submit } = venue(order('maker', entity('11'), true, makerAmount), maxOrders);
+  const first = order('first', entity('22'), false, firstAmount);
+  const second = order('second', entity('33'), false, unit);
   // Sorting gives first priority. A duplicate admission must not buy a second time.
   const outputs = submit([second, first, first]);
-  return { book: ext.books.get(venueId)!, routes: state.crossJurisdictionSwaps!, outputs };
+  return { book: readBook(), routes, outputs };
 };
 
 for (const slots of [1, 4]) {
@@ -92,4 +96,19 @@ test('the earlier partially filled bid keeps FIFO priority over a later resting 
   expect(getBookSideLevels(book, 0)[0]?.orderIds).toEqual([
     swapKey(entity('22'), 'first'), swapKey(entity('33'), 'second'),
   ]);
+});
+
+test('a full book cancels a bid atomically when only its canonical remainder requires a slot', () => {
+  const { readBook, routes, submit } = venue(order('maker', entity('11'), true, 30_000n, 15_000n), 1);
+  // At 0.6 only multiples of five execute. The ask at 0.5 takes 20,004 of 20,005 offered lots.
+  // The preview leaves one raw lot, but the signed target has five left and the quote still covers three.
+  const rounded = order('rounded', entity('22'), false, 12_006n, 20_009n);
+  const outputs = submit([rounded]);
+  expect(outputs).toMatchObject([{
+    type: 'crossJurisdictionFillNotice',
+    data: { orderId: 'rounded', fillSeq: 0, cumulativeExecutionTargetAmount: 0n, cancelRemainder: true },
+  }]);
+  expect(routes.get('maker')?.status).toBe('resting');
+  expect(getBookSideLevels(readBook(), 1)).toMatchObject([{ qtyLots: 30_000n }]);
+  expect(getBookSideLevels(readBook(), 0)).toEqual([]);
 });
