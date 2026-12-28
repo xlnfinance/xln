@@ -44,31 +44,6 @@
 	background: var(--surface-2);
 }
 
-.bs-k {
-	display: flex;
-	align-items: center;
-	gap: 4px;
-	font-size: 11px;
-	font-weight: 600;
-	letter-spacing: 0.02em;
-	line-height: 1.25;
-	text-transform: uppercase;
-	color: var(--ink-3);
-	white-space: normal;
-	overflow: visible;
-	text-overflow: clip;
-}
-
-.bs-v {
-	display: block;
-	margin-top: 4px;
-	font-size: 14px;
-	font-weight: 650;
-	color: var(--display);
-	font-variant-numeric: tabular-nums;
-	overflow-wrap: anywhere;
-}
-
 /* Tactile institutional action bar */
 .wallet-actions {
 	margin-top: 20px;
@@ -82,56 +57,6 @@
 	background: var(--surface-2);
 }
 
-.unified-capacity-head {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
-	flex-wrap: wrap;
-	font-size: 12px;
-	color: var(--ink-2);
-	margin-bottom: 8px;
-}
-
-.unified-capacity-metric {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-}
-
-.unified-capacity-metric strong {
-	color: var(--display);
-	font-weight: 650;
-}
-
-.unified-capacity-metric.right {
-	margin-left: auto;
-	font-size: 11px;
-}
-
-.capacity-breakdown > summary {
-	display: block;
-	width: 100%;
-	list-style: none;
-	cursor: pointer;
-}
-
-.capacity-breakdown > summary::before,
-.rcpan-security-strip:empty {
-	display: none;
-}
-
-.capacity-breakdown .rcpan-scale::after {
-	content: "";
-	position: absolute;
-	inset: 0;
-	background:
-		repeating-linear-gradient(90deg, transparent 0 calc(10% - 1px), currentColor calc(10% - 1px) 10%) top / 100% 65% no-repeat,
-		repeating-linear-gradient(90deg, transparent 0 calc(1% - 1px), currentColor calc(1% - 1px) 1%) top / 100% 25% no-repeat;
-	opacity: 0.4;
-	pointer-events: none;
-}
-
 .rcpan-scale {
 	position: relative;
 	display: flex;
@@ -142,52 +67,6 @@
 	background: var(--surface-3);
 	padding: 2px;
 	overflow: visible;
-}
-
-.rcpan-half {
-	display: flex;
-	height: 100%;
-	min-width: 0;
-	gap: 2px;
-	overflow: hidden;
-}
-
-.rcpan-half.out {
-	border-radius: 999px 0 0 999px;
-	justify-content: flex-end;
-}
-
-.rcpan-half.in {
-	border-radius: 0 999px 999px 0;
-	justify-content: flex-start;
-}
-
-.rc-seg {
-	height: 100%;
-	border-radius: 2px;
-	transition: width var(--dur-slow) var(--ease);
-}
-
-.rc-coll { background: var(--coll); }
-.rc-risk { background: var(--risk); }
-.rc-debt { background: var(--debt); }
-.rc-room { background: color-mix(in srgb, var(--ink-2) 24%, transparent); }
-.rc-empty { background: var(--line-2); border-radius: var(--radius-pill); }
-
-.rcpan-notch {
-	flex: 0 0 2px;
-	height: 16px;
-	margin: 0 4px;
-	border-radius: 2px;
-	background: var(--display);
-}
-
-.rcpan-security-strip {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 8px;
-	margin-top: 12px;
 }
 
 .sec-chip {
@@ -205,15 +84,6 @@
 .sec-chip.risk { color: var(--ink); }
 .sec-chip.debt { color: var(--ink); }
 .sec-chip.hold { color: var(--hold); }
-
-.sec-chip.xray-btn {
-	margin-left: auto;
-	cursor: pointer;
-	color: var(--accent);
-	background: var(--accent-dim);
-	border-color: color-mix(in srgb, var(--accent) 30%, transparent);
-}
-.sec-chip.xray-btn:hover { border-color: var(--accent); }
 
 /* Watchtower & Protection Card */
 .recovery-coverage-card .side-box {
@@ -288,13 +158,6 @@
 
 .shell-switcher { display: flex; flex-direction: column; gap: 6px; padding: 8px 0 4px; }
 .shell-switcher.compact { flex-direction: row; align-items: center; padding: 0; }
-.shell-switcher-meta {
-	font-size: 11px;
-	font-weight: 600;
-	letter-spacing: 0.05em;
-	text-transform: uppercase;
-	color: var(--ink-3);
-}
 .shell-pill {
 	border: 0;
 	background: transparent;
@@ -310,7 +173,6 @@
 .shell-switcher.compact .shell-pill { padding: 4px 6px; font-weight: 500; color: var(--ink-3); }
 .shell-switcher.compact .shell-pill.active { background: none; box-shadow: none; color: var(--ink-2); }
 
-.pro-flow-strip { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 20px; }
 .pro-flow-chip {
 	display: inline-flex;
 	align-items: center;
@@ -335,12 +197,6 @@
 	border-top: 1px solid var(--line);
 }
 
-.home-shell-switch-compact { display: none; }
-
-@media (max-width: 1099px) {
-	.home-shell-switch-compact { display: inline-flex; }
-}
-
 @media (max-width: 760px) {
 	.balance-sheet-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 	.bs-cell:nth-child(odd) { border-left: 0; }
@@ -354,13 +210,6 @@
 .inspector-card {
 	margin-bottom: 16px;
 	border-color: color-mix(in srgb, var(--accent) 32%, var(--line-2));
-}
-.inspector-head {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
-	margin-bottom: 12px;
 }
 .what-if-strip {
 	margin-top: 8px;
@@ -400,12 +249,6 @@
 .ux-help[open] > :not(summary) {
 	margin-top: 6px;
 }
-.rate-hero {
-	font-size: 16px;
-	font-weight: 700;
-	color: var(--accent);
-	letter-spacing: -0.02em;
-}
 
 /* Upgrade 1: Kinetic Tabular Balance + What-If Hero Morph */
 .kn-root {
@@ -441,27 +284,6 @@
 .kn-roll-down {
 	animation: kn-roll-down 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
-.rt .r.what-if-hero-wrap {
-	display: inline-flex;
-	align-items: center;
-	gap: 8px;
-}
-.what-if-hero {
-	border-bottom: 1.5px dashed color-mix(in srgb, var(--accent) 68%, transparent);
-	padding-bottom: 2px;
-}
-.what-if-delta-pill {
-	display: inline-flex;
-	align-items: center;
-	padding: 2px 8px;
-	border-radius: var(--radius-pill);
-	background: var(--accent-dim);
-	color: var(--accent);
-	font-size: 11px;
-	font-weight: 600;
-	font-variant-numeric: tabular-nums;
-	white-space: nowrap;
-}
 
 /* Upgrade 2: Instant Recipient Stamp + Hold-to-Confirm Progress Ring */
 .recipient-stamp {
@@ -479,12 +301,6 @@
 	display: flex;
 	flex-direction: column;
 	gap: 2px;
-}
-.recipient-stamp-head {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	min-width: 0;
 }
 .recipient-stamp-name {
 	font-size: 13px;

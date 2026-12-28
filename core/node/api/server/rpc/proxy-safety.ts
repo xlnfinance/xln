@@ -1,5 +1,6 @@
 import { HDNodeWallet, Mnemonic, Transaction } from 'ethers';
 import { isRecord } from '../../../../support/boundary-guards';
+import { readBoundedBodyText } from '../../../../support/net/http-body-limit';
 
 // The browser bridge holds no signing authority. An allowlist fails closed for
 // new client methods, including signing variants such as eth_signTypedData_v4,
@@ -127,39 +128,20 @@ function findForbiddenRpcProxyMethod(bodyText: string): string | null {
   return null;
 }
 
-const readBoundedText = async (
+const readBoundedText = (
   message: Pick<Request | Response, 'body' | 'headers'>,
   maximumBytes: number,
   tooLargeStatus: 413 | 502,
   codePrefix: string,
-): Promise<string> => {
-  const declared = Number(message.headers.get('content-length') || '');
-  if (Number.isSafeInteger(declared) && declared > maximumBytes) {
-    throw new RpcProxyError(tooLargeStatus, `${codePrefix}_TOO_LARGE`, `bytes=${declared}:max=${maximumBytes}`);
-  }
-  if (!message.body) return '';
-  const reader = message.body.getReader();
-  const decoder = new TextDecoder('utf-8', { fatal: true });
-  let text = '';
-  let bytes = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value) continue;
-      bytes += value.byteLength;
-      if (bytes > maximumBytes) {
-        throw new RpcProxyError(tooLargeStatus, `${codePrefix}_TOO_LARGE`, `bytes>${maximumBytes}`);
-      }
-      text += decoder.decode(value, { stream: true });
-    }
-    return text + decoder.decode();
-  } catch (error) {
-    await reader.cancel().catch(() => undefined);
-    if (error instanceof RpcProxyError) throw error;
-    throw new RpcProxyError(tooLargeStatus === 413 ? 400 : 502, `${codePrefix}_INVALID`, 'invalid-utf8');
-  }
-};
+): Promise<string> =>
+  readBoundedBodyText(message, {
+    maxBytes: maximumBytes,
+    fatalUtf8: true,
+    onTooLarge: (bytes, max) =>
+      new RpcProxyError(tooLargeStatus, `${codePrefix}_TOO_LARGE`, `bytes=${bytes}:max=${max}`),
+    onInvalidUtf8: () =>
+      new RpcProxyError(tooLargeStatus === 413 ? 400 : 502, `${codePrefix}_INVALID`, 'invalid-utf8'),
+  });
 
 export const readBoundedProxyRequest = (request: Request): Promise<string> =>
   readBoundedText(request, MAX_RPC_PROXY_REQUEST_BYTES, 413, 'RPC_PROXY_REQUEST');

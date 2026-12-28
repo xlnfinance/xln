@@ -4,22 +4,20 @@ import { CUSTOM_CONTRACT_TEMPLATES } from '../../../runtime/clause-lab/templates
 import { requireBoundaryRecord } from '../../../protocol/boundary-validation';
 import { safeStringify } from '../../../protocol/serialization';
 import { isSameOriginAssistantRequest } from './assistant/policy';
+import { readBoundedBodyText } from '../../../support/net/http-body-limit';
 import type { RuntimeReplica } from '../../../runtime/types';
 import type { ClauseSimulationInput } from '../../../runtime/clause-lab/types';
 
 let compilerBusy = false;
 const readBody = async (request: Request): Promise<Record<string, unknown>> => {
   if (!request.body || !request.headers.get('content-type')?.startsWith('application/json')) throw new Error('CLAUSE_JSON_REQUIRED');
-  const reader = request.body.getReader(); const chunks: Uint8Array[] = []; let length = 0;
-  for (;;) {
-    const chunk = await reader.read(); if (chunk.done) break;
-    length += chunk.value.length;
-    if (length > 131072) { await reader.cancel(); throw new Error('CLAUSE_REQUEST_TOO_LARGE'); }
-    chunks.push(chunk.value);
-  }
-  const bytes = new Uint8Array(length); let offset = 0;
-  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
-  return requireBoundaryRecord(JSON.parse(new TextDecoder().decode(bytes)), 'CLAUSE_REQUEST');
+  const text = await readBoundedBodyText(request, {
+    maxBytes: 131072,
+    requireBody: true,
+    onMissingBody: () => new Error('CLAUSE_JSON_REQUIRED'),
+    onTooLarge: () => new Error('CLAUSE_REQUEST_TOO_LARGE'),
+  });
+  return requireBoundaryRecord(JSON.parse(text), 'CLAUSE_REQUEST');
 };
 
 const requireDomain = (data: Record<string, unknown>, env: RuntimeReplica | null) => {

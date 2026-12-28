@@ -36,7 +36,7 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 	const send = (txs: Parameters<typeof sendEntityTxs>[2]) => sendEntityTxs(wallet.entityId, wallet.signerId, txs);
 	const run = async (label: string, work: () => Promise<void>) => {
 		setBusy(true);
-		try { await work(); toast(label); onClose(); navigate('/batch'); }
+		try { await work(); toast(label, 'info', 'dispute-action'); onClose(); navigate('/batch'); }
 		catch (error) { toast(error instanceof Error ? error.message : String(error), 'danger'); }
 		finally { setBusy(false); }
 	};

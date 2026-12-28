@@ -268,7 +268,7 @@ export function Move() {
 				if (funding) releaseFundingSubmission(fundingKey);
 				throw error;
 			}
-			toast(from === 'account' ? `Asked ${displayEntityName(wallet.names, sourceAccountId)} to sign` : 'Added to your J-batch');
+			toast(from === 'account' ? `Asked ${displayEntityName(wallet.names, sourceAccountId)} to sign` : 'Added to your J-batch', 'info', 'move-submitted');
 			navigate('/batch', funding ? { state: { payment: paymentReviewHref(funding.draft) } } : undefined);
 		});
 		return txHash;
@@ -278,7 +278,7 @@ export function Move() {
 		await submit(max ? 'approve-max' : 'approve', async () => {
 			if (max) await approveDepositoryMax(wallet.entityId, wallet.signerId, externalRow.tokenAddress, tokenId);
 			else await approveDepository(wallet.entityId, wallet.signerId, externalRow.tokenAddress, amount, tokenId);
-			toast(max ? `The xln contract may now take any amount of ${meta.symbol} from your own address` : `The xln contract may now take ${formatMoney(amount, meta.decimals)} ${meta.symbol} from your own address`);
+			toast(max ? `The xln contract may now take any amount of ${meta.symbol} from your own address` : `The xln contract may now take ${formatMoney(amount, meta.decimals)} ${meta.symbol} from your own address`, 'info', 'move-approve');
 		});
 	};
 	const addToken = async (): Promise<void> => {
@@ -286,7 +286,7 @@ export function Move() {
 		const signerId = wallet.signerId;
 		await submit('token', async () => {
 			await sendEntityTxs(wallet.entityId, signerId, [buildAddTokenTx(intent.targetHubId, tokenId)]);
-			toast(`Asked ${displayEntityName(wallet.names, intent.targetHubId)} to accept ${meta.symbol}`);
+			toast(`Asked ${displayEntityName(wallet.names, intent.targetHubId)} to accept ${meta.symbol}`, 'info', 'move-add-token');
 		});
 	};
 	// A payment that waits for its top-up has already named the token.

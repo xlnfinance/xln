@@ -1,3 +1,5 @@
+import { readBoundedBodyText } from '../../../../support/net/http-body-limit';
+
 type AssistantMessage = Readonly<{
   role: 'system' | 'user' | 'assistant';
   content: string;
@@ -32,27 +34,13 @@ const assertExactKeys = (value: Record<string, unknown>, allowed: readonly strin
   if (unexpected) throw new AssistantInputError(code, `Unexpected field: ${unexpected}`);
 };
 
-const readLimitedText = async (request: Request): Promise<string> => {
-  const contentLength = Number(request.headers.get('content-length') || '0');
-  if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) {
-    throw new AssistantInputError('AI_BODY_TOO_LARGE', `Request exceeds ${MAX_BODY_BYTES} bytes.`);
-  }
-  if (!request.body) throw new AssistantInputError('AI_BODY_REQUIRED', 'Assistant request body is required.');
-  const reader = request.body.getReader();
-  const decoder = new TextDecoder();
-  let size = 0;
-  let text = '';
-  while (true) {
-    const chunk = await reader.read();
-    if (chunk.done) return text + decoder.decode();
-    size += chunk.value.byteLength;
-    if (size > MAX_BODY_BYTES) {
-      await reader.cancel('AI_BODY_TOO_LARGE');
-      throw new AssistantInputError('AI_BODY_TOO_LARGE', `Request exceeds ${MAX_BODY_BYTES} bytes.`);
-    }
-    text += decoder.decode(chunk.value, { stream: true });
-  }
-};
+const readLimitedText = (request: Request): Promise<string> =>
+  readBoundedBodyText(request, {
+    maxBytes: MAX_BODY_BYTES,
+    requireBody: true,
+    onMissingBody: () => new AssistantInputError('AI_BODY_REQUIRED', 'Assistant request body is required.'),
+    onTooLarge: () => new AssistantInputError('AI_BODY_TOO_LARGE', `Request exceeds ${MAX_BODY_BYTES} bytes.`),
+  });
 
 const parseMessage = (value: unknown): AssistantMessage => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -152,26 +140,10 @@ export const sanitizeAssistantCatalog = (
   });
 };
 
-export const readAssistantCatalogPayload = async (response: Response): Promise<unknown> => {
-  const contentLength = Number(response.headers.get('content-length') || '0');
-  if (Number.isFinite(contentLength) && contentLength > MAX_CATALOG_BYTES) {
-    throw new Error('AI_CATALOG_TOO_LARGE');
-  }
-  if (!response.body) throw new Error('AI_CATALOG_BODY_MISSING');
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let size = 0;
-  let text = '';
-  while (true) {
-    const chunk = await reader.read();
-    if (chunk.done) break;
-    size += chunk.value.byteLength;
-    if (size > MAX_CATALOG_BYTES) {
-      await reader.cancel('AI_CATALOG_TOO_LARGE');
-      throw new Error('AI_CATALOG_TOO_LARGE');
-    }
-    text += decoder.decode(chunk.value, { stream: true });
-  }
-  text += decoder.decode();
-  return JSON.parse(text);
-};
+export const readAssistantCatalogPayload = async (response: Response): Promise<unknown> =>
+  JSON.parse(await readBoundedBodyText(response, {
+    maxBytes: MAX_CATALOG_BYTES,
+    requireBody: true,
+    onMissingBody: () => new Error('AI_CATALOG_BODY_MISSING'),
+    onTooLarge: () => new Error('AI_CATALOG_TOO_LARGE'),
+  }));

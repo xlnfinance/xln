@@ -1,5 +1,13 @@
 import { describe, expect, test } from 'bun:test';
-import { API_BODY_MAX_BYTES, WATCHTOWER_PROXY_BODY_MAX_BYTES, enforceApiBodyLimit } from '../../../node/api/server/http-body-limit';
+import {
+  API_BODY_MAX_BYTES,
+  WATCHTOWER_PROXY_BODY_MAX_BYTES,
+  enforceApiBodyLimit,
+} from '../../../node/api/server/http-body-limit';
+import {
+  readBoundedBodyBytes,
+  readBoundedBodyText,
+} from '../../../support/net/http-body-limit';
 
 describe('API recovery transport limits', () => {
   test('real HTTP accepts a 2 MiB recovery request while ordinary commands retain 1 MiB', async () => {
@@ -67,5 +75,74 @@ describe('server body limits at the canonical streamed boundary', () => {
     expect(await enforceApiBodyLimit(post('/api/faucet/offchain', API_BODY_MAX_BYTES))).toBeNull();
     expect((await enforceApiBodyLimit(post('/api/faucet/offchain', API_BODY_MAX_BYTES + 1)))?.status).toBe(413);
     expect((await enforceApiBodyLimit(post('/rpc', 1_102_884)))?.status).toBe(413);
+  });
+});
+
+describe('shared bounded streaming body readers', () => {
+  test('readBoundedBodyBytes cancels stream on overflow and enforces declared content-length', async () => {
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([1, 2, 3, 4]));
+        controller.enqueue(new Uint8Array([5, 6, 7, 8]));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const req = new Request('http://127.0.0.1/test', { method: 'POST', body: stream });
+    await expect(
+      readBoundedBodyBytes(req, {
+        maxBytes: 5,
+        onTooLarge: (bytes, max) => new Error(`TOO_LARGE:${bytes}:${max}`),
+      }),
+    ).rejects.toThrow('TOO_LARGE:8:5');
+    expect(cancelled).toBe(true);
+
+    const declared = new Request('http://127.0.0.1/test', {
+      method: 'POST',
+      headers: { 'content-length': '100' },
+      body: 'hi',
+    });
+    await expect(
+      readBoundedBodyBytes(declared, {
+        maxBytes: 10,
+        onTooLarge: (bytes, max) => new Error(`TOO_LARGE:${bytes}:${max}`),
+      }),
+    ).rejects.toThrow('TOO_LARGE:100:10');
+  });
+
+  test('readBoundedBodyText enforces requireBody, overflow cancel, and fatal UTF-8', async () => {
+    const empty = new Request('http://127.0.0.1/empty', { method: 'POST' });
+    await expect(
+      readBoundedBodyText(empty, {
+        maxBytes: 16,
+        requireBody: true,
+        onMissingBody: () => new Error('MISSING_BODY'),
+        onTooLarge: () => new Error('TOO_LARGE'),
+      }),
+    ).rejects.toThrow('MISSING_BODY');
+
+    const badUtf8 = new Request('http://127.0.0.1/bad', {
+      method: 'POST',
+      body: new Uint8Array([0xff, 0xfe]),
+    });
+    await expect(
+      readBoundedBodyText(badUtf8, {
+        maxBytes: 16,
+        fatalUtf8: true,
+        onTooLarge: () => new Error('TOO_LARGE'),
+        onInvalidUtf8: () => new Error('BAD_UTF8'),
+      }),
+    ).rejects.toThrow('BAD_UTF8');
+
+    const ok = new Request('http://127.0.0.1/ok', { method: 'POST', body: 'hello-xln' });
+    expect(
+      await readBoundedBodyText(ok, {
+        maxBytes: 16,
+        fatalUtf8: true,
+        onTooLarge: () => new Error('TOO_LARGE'),
+      }),
+    ).toBe('hello-xln');
   });
 });

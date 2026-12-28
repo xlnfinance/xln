@@ -8,6 +8,7 @@ import type { RuntimeAdapterAuthLevel } from '../../runtime-adapter/types';
 import { deserializeTaggedJson, serializeTaggedJson } from '../../../../protocol/serialization';
 import type { RuntimeReplica } from '../../../../runtime/types';
 import { getErrorCode } from '../../../../protocol/errors/coded-error';
+import { readBoundedBodyBytes } from '../../../../support/net/http-body-limit';
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 export const DEFAULT_CONTROL_BODY_MAX_BYTES = 256 * 1024;
@@ -63,42 +64,11 @@ export class ControlBodyTooLargeError extends Error {
   }
 }
 
-const parseContentLength = (req: Request): number | null => {
-  const raw = req.headers.get('content-length');
-  if (!raw) return null;
-  const parsed = Number(raw);
-  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : null;
-};
-
-export const readCappedControlBytes = async (req: Request, maxBytes: number): Promise<Uint8Array> => {
-  const contentLength = parseContentLength(req);
-  if (contentLength !== null && contentLength > maxBytes) {
-    throw new ControlBodyTooLargeError(contentLength, maxBytes);
-  }
-  if (!req.body) return new Uint8Array();
-
-  const reader = req.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (!value) continue;
-    total += value.byteLength;
-    if (total > maxBytes) {
-      throw new ControlBodyTooLargeError(total, maxBytes);
-    }
-    chunks.push(value);
-  }
-
-  const buffer = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    buffer.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return buffer;
-};
+export const readCappedControlBytes = (req: Request, maxBytes: number): Promise<Uint8Array> =>
+  readBoundedBodyBytes(req, {
+    maxBytes,
+    onTooLarge: (bytes, limit) => new ControlBodyTooLargeError(bytes, limit),
+  });
 
 export const getControlBodyErrorStatus = (error: unknown, defaultStatus: number): number => {
   if (error instanceof ControlBodyTooLargeError) return error.status;

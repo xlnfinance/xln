@@ -3,6 +3,7 @@ import type { JAdapter, JWalletAllowanceRead } from '../../../../jurisdiction/ad
 import { createStructuredLogger } from '../../../../support/logger';
 import { safeStringify } from '../../../../protocol/serialization';
 import { requireBoundaryRecord, requireExactBoundaryKeys } from '../../../../protocol/boundary-validation';
+import { readBoundedBodyText } from '../../../../support/net/http-body-limit';
 
 export const MAX_WALLET_SNAPSHOT_BODY_BYTES = 32 * 1024;
 export const MAX_WALLET_SNAPSHOT_TOKEN_ADDRESSES = 128;
@@ -20,38 +21,18 @@ export class RequestBodyError extends Error {
   }
 }
 
-export const readCappedRequestText = async (
+export const readCappedRequestText = (
   request: Request,
   maxBytes: number,
   codePrefix: string,
-): Promise<string> => {
-  const declared = Number(request.headers.get('content-length') || '');
-  if (Number.isSafeInteger(declared) && declared > maxBytes) {
-    throw new RequestBodyError(413, `${codePrefix}_BODY_TOO_LARGE`, `bytes=${declared}:max=${maxBytes}`);
-  }
-  if (!request.body) return '';
-  const reader = request.body.getReader();
-  const decoder = new TextDecoder('utf-8', { fatal: true });
-  let text = '';
-  let total = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value) continue;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        throw new RequestBodyError(413, `${codePrefix}_BODY_TOO_LARGE`, `bytes>${maxBytes}`);
-      }
-      text += decoder.decode(value, { stream: true });
-    }
-    return text + decoder.decode();
-  } catch (error) {
-    await reader.cancel().catch(() => undefined);
-    if (error instanceof RequestBodyError) throw error;
-    throw new RequestBodyError(400, `${codePrefix}_JSON_INVALID`, 'invalid-utf8');
-  }
-};
+): Promise<string> =>
+  readBoundedBodyText(request, {
+    maxBytes,
+    fatalUtf8: true,
+    onTooLarge: (bytes, limit) =>
+      new RequestBodyError(413, `${codePrefix}_BODY_TOO_LARGE`, `bytes=${bytes}:max=${limit}`),
+    onInvalidUtf8: () => new RequestBodyError(400, `${codePrefix}_JSON_INVALID`, 'invalid-utf8'),
+  });
 
 const parseCappedJsonRecord = async (
   request: Request,

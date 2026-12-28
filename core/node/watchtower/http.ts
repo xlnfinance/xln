@@ -1,4 +1,5 @@
 import { CodedError, getErrorCode } from '../../protocol/errors/coded-error';
+import { readBoundedBodyText } from '../../support/net/http-body-limit';
 import { assertWatchtowerSubmissionSupported } from './submission-support';
 import { ethers } from 'ethers';
 import { serializeTaggedJson } from '../../protocol/serialization';
@@ -39,42 +40,12 @@ export const resolveAppointmentBodyLimit = (store: Pick<WatchtowerStore, 'maxSto
     store.maxStoredBytesPerLookupKey + APPOINTMENT_ENVELOPE_MAX_BYTES,
   );
 
-const parseContentLength = (request: Request): number | null => {
-  const header = request.headers.get('content-length');
-  if (!header) return null;
-  const parsed = Number(header);
-  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : null;
-};
-
-const readCappedRequestBody = async (request: Request, maxBytes: number): Promise<string> => {
-  const contentLength = parseContentLength(request);
-  if (contentLength !== null && contentLength > maxBytes) {
-    throw new CodedError('TOWER_BODY_TOO_LARGE', `TOWER_BODY_TOO_LARGE: bytes=${contentLength} max=${maxBytes}`);
-  }
-  if (!request.body) return '';
-
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (!value) continue;
-    total += value.byteLength;
-    if (total > maxBytes) {
-      throw new CodedError('TOWER_BODY_TOO_LARGE', `TOWER_BODY_TOO_LARGE: bytes=${total} max=${maxBytes}`);
-    }
-    chunks.push(value);
-  }
-
-  const buffer = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    buffer.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder().decode(buffer);
-};
+const readCappedRequestBody = (request: Request, maxBytes: number): Promise<string> =>
+  readBoundedBodyText(request, {
+    maxBytes,
+    onTooLarge: (bytes, max) =>
+      new CodedError('TOWER_BODY_TOO_LARGE', `TOWER_BODY_TOO_LARGE: bytes=${bytes} max=${max}`),
+  });
 
 /** HTTP bytes are untrusted until the endpoint-specific decoder accepts them. */
 const parseJsonBody = async (

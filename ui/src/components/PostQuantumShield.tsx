@@ -165,7 +165,7 @@ export function PostQuantumShield() {
     <div className="card" data-testid="post-quantum-shield">
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
         <h3 className="caps" style={{ margin: 0 }}>Keys against quantum computers</h3>
-        <span className="note" data-testid="pq-hybrid-badge">Encryption: X25519 + ML-KEM-768</span>
+        <span className="note" data-testid="pq-hybrid-badge">PQ keys ready · transport upgrade planned</span>
       </div>
 
       {!seed && !storedPqRoot ? (

@@ -7,6 +7,7 @@ import {
 } from '../../runtime-adapter/security/auth';
 import { safeStringify } from '../../../../protocol/serialization';
 import type { RuntimeReplica } from '../../../../runtime/types';
+import { readBoundedBodyText } from '../../../../support/net/http-body-limit';
 
 const DEFAULT_PAIRING_TTL_MS = 60_000;
 const DEFAULT_CAPABILITY_TTL_MS = 60 * 60 * 1_000;
@@ -73,12 +74,18 @@ const bodyRejection = (error: LocalPairingBodyRejection): Response =>
   jsonResponse({ ok: false, error }, error === 'LOCAL_PAIRING_BODY_TOO_LARGE' ? 413 : 400);
 
 const readJsonBody = async (request: Request): Promise<Record<string, unknown> | Response> => {
-  const declaredBytes = Number(request.headers.get('content-length') || 0);
-  if (Number.isFinite(declaredBytes) && declaredBytes > MAX_BODY_BYTES) {
-    return bodyRejection('LOCAL_PAIRING_BODY_TOO_LARGE');
+  let text: string;
+  try {
+    text = await readBoundedBodyText(request, {
+      maxBytes: MAX_BODY_BYTES,
+      onTooLarge: () => new Error('LOCAL_PAIRING_BODY_TOO_LARGE'),
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message === 'LOCAL_PAIRING_BODY_TOO_LARGE') {
+      return bodyRejection('LOCAL_PAIRING_BODY_TOO_LARGE');
+    }
+    throw error;
   }
-  const text = await request.text();
-  if (Buffer.byteLength(text) > MAX_BODY_BYTES) return bodyRejection('LOCAL_PAIRING_BODY_TOO_LARGE');
   let value: unknown;
   try {
     value = JSON.parse(text);

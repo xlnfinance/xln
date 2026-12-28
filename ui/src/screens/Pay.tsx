@@ -432,7 +432,7 @@ export function Pay() {
 				description: invoice && descriptionLocked ? invoiceNote(invoice).description : description,
 				route: chosen,
 			});
-			toast(`Payment submitted: ${exact(chosen.recipientAmount)} to ${displayEntityName(wallet.names, target)}`);
+			toast(`Payment submitted: ${exact(chosen.recipientAmount)} to ${displayEntityName(wallet.names, target)}`, 'info', 'payment-submitted');
 			navigate('/', { replace: Boolean(invoice) });
 		} catch (error) {
 			toast(error instanceof Error ? error.message : String(error), 'danger');
