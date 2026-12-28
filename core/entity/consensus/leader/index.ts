@@ -7,7 +7,8 @@ import type { ConsensusConfig, EntityBftQC, EntityLeaderState, EntityLeaderCerti
 import { isFrozenBaseJPrefixRollAuthorized } from '../../../jurisdiction/machine/history/j-prefix-consensus';
 import { compareStableText, serializeTaggedJson } from '../../../protocol/serialization';
 import { cloneIsolatedProposedEntityFrame } from '../../state/input-clone';
-import { getQueuedAccountIds, hasQueuedOrPendingAccountWork } from '../account/work-index';
+import { getQueuedAccountIds, hasProposableAccount, hasQueuedOrPendingAccountWork } from '../account/work-index';
+import type { EntityRuntimeContext } from '../../runtime-context';
 import { hasActionableSettlementContinuation } from '../account/settlement-continuation';
 import { cloneEntityBftQC } from './bft-votes';
 import { normalizeEntityRef } from '../../../support/boundary-guards';
@@ -258,7 +259,7 @@ export const getEntityQuorumSafetyWarning = (config: ConsensusConfig): string | 
 };
 
 /** Admission and timeout scheduling must agree when the first work after an idle period arrives. */
-export const hasEntityLeaderWork = (replica: EntityReplica): boolean => {
+export const hasEntityLeaderWork = (replica: EntityReplica, env?: EntityRuntimeContext): boolean => {
   const certifiedJPrefixAhead = Boolean(
     replica.jPrefixRound?.certificate &&
     replica.jPrefixRound.certificate.selected.scannedThroughHeight > replica.state.lastFinalizedJHeight,
@@ -274,11 +275,16 @@ export const hasEntityLeaderWork = (replica: EntityReplica): boolean => {
     certifiedJPrefixAhead ||
     isFrozenBaseJPrefixRollAuthorized(replica, replica.jPrefixRound?.certificate)
   ) return true;
-  // Waiting for a peer's ACK alone cannot justify another rotation at the same height.
-  const { leaderState, height } = replica.state;
-  const justRotated = leaderState?.changedAtHeight === height && leaderState.view > 0;
-  const accountWork = justRotated
-    ? getQueuedAccountIds(replica.state).size > 0
-    : hasQueuedOrPendingAccountWork(replica.state);
-  return accountWork || hasActionableSettlementContinuation(replica.state);
+  const { state, leaderVotes } = replica;
+  const { leaderState, height } = state;
+  if (hasActionableSettlementContinuation(state)) return true;
+  if (!hasQueuedOrPendingAccountWork(state)) return false;
+  if (leaderState?.changedAtHeight !== height || leaderState.view === 0) return true;
+  // Waiting for an ACK or a blocked queue cannot initiate a second rotation at this height.
+  if (env ? hasProposableAccount(env, state) : getQueuedAccountIds(state).size > 0) return true;
+  if (!leaderVotes?.size) return false;
+  // A seat that has already abandoned this view may need our vote to finish the change.
+  const key = leaderVoteCollectionKey(buildReplicaLeaderVoteBody(replica));
+  return [...leaderVotes].some(([id, vote]) =>
+    id !== replica.signerId.toLowerCase() && leaderVoteCollectionKey(vote) === key);
 };

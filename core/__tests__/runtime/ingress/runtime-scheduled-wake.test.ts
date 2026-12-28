@@ -393,10 +393,18 @@ describe('runtime scheduled wake', () => {
       proposal: { frame: account.pendingFrame, frameHanko: `0x${'53'.repeat(65)}` },
     };
     state.accounts = accountsWith(state, peer, account);
+    state.leaderState = { activeValidatorId: leader, view: 0, changedAtHeight: 2 };
+    expect(votesAgainstLeader(waiting)).toBe(1);
     state.leaderState = { activeValidatorId: third, view: 2, changedAtHeight: 1 };
     expect(votesAgainstLeader(waiting)).toBe(1);
     state.leaderState = { activeValidatorId: third, view: 2, changedAtHeight: 2 };
     expect(votesAgainstLeader(waiting)).toBe(0);
+    const current = { ...buildReplicaLeaderVoteBody(waiting), voterId: leader, signature: '0x' };
+    waiting.leaderVotes = new Map([[leader, { ...current, fromView: 1, toView: 2 }]]);
+    expect(votesAgainstLeader(waiting)).toBe(0);
+    waiting.leaderVotes = new Map([[leader, current]]);
+    expect(votesAgainstLeader(waiting)).toBe(1);
+    delete waiting.leaderVotes;
 
     // Another Account with queued work still needs the leader, even at the same height.
     const other = entityId('54');
@@ -407,6 +415,9 @@ describe('runtime scheduled wake', () => {
     });
     state.accounts = accountsWith(state, other, queued);
     expect(votesAgainstLeader(waiting)).toBe(1);
+    const blocked = { ...queued, pendingFrame: { ...queued.currentFrame, height: 1, timestamp: 1, stateHash: entityId('55') } };
+    state.accounts = accountsWith(state, other, blocked);
+    expect(votesAgainstLeader(waiting)).toBe(0);
   });
 
   test('rejects a scheduled wake forged through external ingress', () => {

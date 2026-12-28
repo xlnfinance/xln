@@ -572,25 +572,29 @@ const recordFetchFailure = (
   }
 };
 
-const fetchJson = async (
+type FetchJsonOutcome =
+  | { ok: true; payload: Record<string, unknown> }
+  | { ok: false; rateLimited: boolean };
+
+const fetchJsonOutcome = async (
   url: string,
   timeoutMs = 2_000,
   expectedPending = false,
-): Promise<Record<string, unknown> | null> => {
+): Promise<FetchJsonOutcome> => {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetchLoopback(url, { signal: controller.signal });
     if (!response.ok) {
       recordFetchFailure(url, 'http', `status=${response.status}`, expectedPending);
-      return null;
+      return { ok: false, rateLimited: response.status === 429 };
     }
     let payload: unknown;
     try {
       payload = await response.json();
     } catch (error) {
       recordFetchFailure(url, 'decode', errorMessage(error), expectedPending);
-      return null;
+      return { ok: false, rateLimited: false };
     }
     if (!isRecord(payload)) {
       recordFetchFailure(
@@ -599,16 +603,25 @@ const fetchJson = async (
         `type=${Array.isArray(payload) ? 'array' : typeof payload}`,
         expectedPending,
       );
-      return null;
+      return { ok: false, rateLimited: false };
     }
     fetchFailureLog.delete(url);
-    return payload;
+    return { ok: true, payload };
   } catch (error) {
     recordFetchFailure(url, 'transport', errorMessage(error), expectedPending);
-    return null;
+    return { ok: false, rateLimited: false };
   } finally {
     clearTimeout(timer);
   }
+};
+
+const fetchJson = async (
+  url: string,
+  timeoutMs = 2_000,
+  expectedPending = false,
+): Promise<Record<string, unknown> | null> => {
+  const outcome = await fetchJsonOutcome(url, timeoutMs, expectedPending);
+  return outcome.ok ? outcome.payload : null;
 };
 
 const getHubChildByEntityId = (hubEntityId: string): HubChild | null => {
@@ -700,9 +713,9 @@ const pollHubHealth = async (child: HubChild): Promise<void> => {
   const infoUrl = `${apiBase}/api/info`;
   const healthUrl = `${apiBase}/api/health`;
   const awaitingFirstHealth = child.lastInfo === null && child.lastHealth === null;
-  const [rawInfo, rawHealth] = await Promise.all([
+  const [rawInfo, healthOutcome] = await Promise.all([
     fetchJson(infoUrl, CHILD_HEALTH_TIMEOUT_MS, awaitingFirstHealth),
-    fetchJson(healthUrl, CHILD_HEALTH_TIMEOUT_MS, awaitingFirstHealth),
+    fetchJsonOutcome(healthUrl, CHILD_HEALTH_TIMEOUT_MS, awaitingFirstHealth),
   ]);
   if (
     child.proc !== proc ||
@@ -718,9 +731,9 @@ const pollHubHealth = async (child: HubChild): Promise<void> => {
       recordFetchFailure(infoUrl, 'payload', errorMessage(error));
     }
   }
-  if (rawHealth) {
+  if (healthOutcome.ok) {
     try {
-      const validatedHealth = validateHubHealthPayload(rawHealth);
+      const validatedHealth = validateHubHealthPayload(healthOutcome.payload);
       const nextHealth = child.engine === 'rust'
         ? projectNativeH1ReserveHealthForMesh(validatedHealth)
         : validatedHealth;
@@ -732,7 +745,8 @@ const pollHubHealth = async (child: HubChild): Promise<void> => {
       child.consecutiveHealthFailures = (child.consecutiveHealthFailures ?? 0) + 1;
       recordFetchFailure(healthUrl, 'payload', errorMessage(error));
     }
-  } else {
+  } else if (!healthOutcome.rateLimited) {
+    // Never count a hub 429 HUB_BUSY response as an unhealthy/offline failure.
     child.consecutiveHealthFailures = (child.consecutiveHealthFailures ?? 0) + 1;
   }
   const entityIds = new Set<string>();
@@ -750,11 +764,16 @@ const pollHubHealth = async (child: HubChild): Promise<void> => {
   }
 };
 
+const HUB_HEALTH_CACHE_MS = 1_000;
 let hubHealthPollInFlight: Promise<void> | null = null;
+let hubHealthLastPolledAt = 0;
 const pollAllHubHealth = async (): Promise<void> => {
   if (hubHealthPollInFlight) return hubHealthPollInFlight;
+  if (Date.now() - hubHealthLastPolledAt < HUB_HEALTH_CACHE_MS) return;
   hubHealthPollInFlight = Promise.all(hubChildren.map(child => pollHubHealth(child)))
-    .then(() => undefined)
+    .then(() => {
+      hubHealthLastPolledAt = Date.now();
+    })
     .finally(() => {
       hubHealthPollInFlight = null;
     });
@@ -1085,7 +1104,10 @@ const resetSupervisedChildForSpawn = (child: HubChild | MarketMakerChild): void 
   child.restartCount += 1;
   child.lastHealth = null;
   child.lastInfo = null;
-  if ('consecutiveHealthFailures' in child) child.consecutiveHealthFailures = 0;
+  if ('consecutiveHealthFailures' in child) {
+    child.consecutiveHealthFailures = 0;
+    hubHealthLastPolledAt = 0;
+  }
   child.recentStdout = [];
   child.recentStderr = [];
   managedChildFatalRoot.delete(child.name);

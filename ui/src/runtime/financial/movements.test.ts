@@ -459,3 +459,22 @@ test('an order across networks is a swap only after its close, with the amounts 
   // Money that left without anything in return is no order that closed without a trade.
   expect(rowsOf(me, [signed, { logs: [['CrossSwapClosed', { ...nothing, sourceAmount: 40n }]] }])).toMatchObject([{ amount: 40n, quoteAmount: 0n }]);
 });
+
+test('filtered or older activity pages resolve withdrawal fate from external batch marks (ui-2-001)', () => {
+  const r2e: RuntimeActivityEvent = {
+    ...swap('swap'), id: 'r2e-7', height: 7, kind: 'onchain', type: 'j_batch',
+    rawType: 'r2e', status: 'queued', title: 'Withdrew', entityId: 'self', amount: '5000000',
+  };
+  const queued: RuntimeActivityEvent = {
+    ...r2e, id: 'q-8', height: 8, rawType: 'JBatchQueued', status: 'sent', title: 'Batch queued',
+  };
+  const processed: RuntimeActivityEvent = {
+    ...r2e, id: 'p-9', height: 9, rawType: 'HankoBatchProcessed', status: 'confirmed', title: 'Batch mined', txHash: '0xabc',
+  };
+  // While external marks are still loading, show the neutral state instead of "not sent yet".
+  const pendingMarks = walletMovements([r2e], 'self', [], { events: [], fromHeight: Number.POSITIVE_INFINITY });
+  expect(pendingMarks[0]?.state).toBe('result not loaded');
+  // Once unfiltered marks arrive, height-7 withdrawal resolves cleanly to "done".
+  const resolved = walletMovements([r2e], 'self', [], { events: [queued, processed], fromHeight: 0 });
+  expect(resolved[0]).toMatchObject({ tone: 'settled', state: 'done', txHash: '0xabc' });
+});

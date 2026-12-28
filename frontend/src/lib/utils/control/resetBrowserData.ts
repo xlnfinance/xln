@@ -59,6 +59,7 @@ const RETIRED_DEPLOYMENT_STORAGE_KEYS = new Set([
   'xln-wallet-skin',
   'xln-wallet-shell-preference',
   'xln-web-security-banner-dismissed',
+  'xln-ui-copilot-threads',
 ]);
 const STORAGE_KEYS = new Set([
   ...RETIRED_DEPLOYMENT_STORAGE_KEYS,
@@ -78,7 +79,6 @@ const STORAGE_KEYS = new Set([
   'xln-ui-copilot-width',
   'xln-ui-copilot-provider',
   'xln-ui-copilot-share-context',
-  'xln-ui-copilot-threads',
 ]);
 const FIRST_OPEN = 'xln-first-testnet-open:';
 export const firstTestnetOpenKey = (vaultId: string) => FIRST_OPEN + vaultId;
@@ -91,6 +91,7 @@ const STORAGE_PREFIXES = [
   'xln-remote-runtime-accepted:',
   'xln-runtime-recovery-discovery:',
   'xln-ui-copilot-threads:',
+  'xln-ui-copilot-key:',
 ];
 
 const RETIRED_DEPLOYMENT_DATABASES = new Set(['xln-runtime-command-journal-v1']);

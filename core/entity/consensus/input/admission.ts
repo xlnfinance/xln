@@ -102,7 +102,7 @@ const addAdmittedTransactions = (
     workingReplica.mempool.length === 0 &&
     !workingReplica.proposal &&
     !workingReplica.lockedFrame &&
-    !hasEntityLeaderWork(workingReplica);
+    !hasEntityLeaderWork(workingReplica, env);
   if (!localCanPropose && (workingReplica.lastConsensusProgressAt === undefined || wasIdle)) {
     workingReplica.lastConsensusProgressAt = env.state.timestamp;
   }

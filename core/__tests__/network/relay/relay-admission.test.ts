@@ -12,6 +12,7 @@ const relay = () => {
   const store = createRelayStore('test-relay');
   const reserve = (ip = remote, at = 1_000, req = request) => reserveRelayUpgrade(store, req, ip, at);
   return {
+    store,
     connect(...args: Parameters<typeof reserve>): RelaySlot {
       const slot = reserve(...args);
       if (slot instanceof Response) throw new Error('Unexpected relay refusal');
@@ -140,6 +141,35 @@ test('an empty sibling socket wakes exactly once when its address can fit the dr
   expect(ready).toBe(1);
   holder.release();
   expect(ready).toBe(1);
+});
+
+test('late drain after release cannot re-add bytes to either buffer counter', () => {
+  const { connect, store } = relay();
+  const slot = connect();
+  const pool = store.admission!;
+  slot.noteBuffered(4 * MiB);
+  expect(pool.buffered).toBe(4 * MiB);
+  expect(pool.bufferedByIp.get(remote)).toBe(4 * MiB);
+  slot.release();
+  expect(pool.buffered).toBe(0);
+  expect(pool.bufferedByIp.has(remote)).toBe(false);
+  slot.drain(2 * MiB);
+  expect(pool.buffered).toBe(0);
+  expect(pool.bufferedByIp.has(remote)).toBe(false);
+});
+
+test('a default-size waiter wakes on sibling release below the global limit', () => {
+  const { connect, store } = relay();
+  const holder = connect();
+  const sibling = connect();
+  holder.noteBuffered(12 * MiB);
+  expect(sibling.canSend(store.admission!.perIpBufferedCap)).toBe(false);
+  let woke = 0;
+  sibling.whenWritable(() => { woke++; });
+  expect(woke).toBe(0);
+  holder.release();
+  expect(woke).toBe(1);
+  sibling.release();
 });
 
 test('releasing an address holder wakes open siblings and forgets closed ones', () => {

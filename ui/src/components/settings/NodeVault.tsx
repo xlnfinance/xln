@@ -198,8 +198,9 @@ export function NodeVault() {
                 />
               </label>
               <p className="note" data-testid="brainvault-work-estimate">
-                A browser needs about {formatRuntimeDurationRounded(estimate.recoveryMs)} for this: 3 seconds per shard, not
-                measured on this device.
+                {multiplier >= 8
+                  ? 'Only a node can open this wallet, a browser cannot (memory multiplier above 7).'
+                  : `A browser needs about ${formatRuntimeDurationRounded(estimate.recoveryMs)} for this: 3 seconds per shard, not measured on this device.`}
               </p>
               <p className="note">The node shows its own time when it is done.</p>
               {progress && (

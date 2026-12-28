@@ -30,6 +30,18 @@ describe('Copilot audit P2 regressions (ui-2-002, ui-2-003, ui-2-004)', () => {
     });
     expect((badAmount.state?.['draft'] as Record<string, unknown>)['amount']).toBeUndefined();
 
+    const numericDraft = resolveDraftHandoff({
+      type: 'draft_tx',
+      kind: 'pay',
+      rationale: 'Numeric amount and symbol',
+      params: { to: '0xabc', amount: 12.5, symbol: 'USDC' },
+    });
+    expect(numericDraft.state?.['draft']).toEqual({
+      to: '0xabc',
+      amount: '12.5',
+      symbol: 'USDC',
+    });
+
     const clause = resolveClauseHandoff({
       type: 'draft_clause',
       contractName: '  MyClause  ',
@@ -70,9 +82,15 @@ describe('Copilot audit P2 regressions (ui-2-002, ui-2-003, ui-2-004)', () => {
       useCopilotStore.getState().syncActiveVault('vault-b');
       expect(useCopilotStore.getState().threads[0]?.messages).toEqual([]);
 
-      // Forgetting vault-a deletes its persisted threads.
+      // Forgetting vault-a deletes its persisted threads and the list that belonged to no wallet.
+      storage.set('xln-ui-copilot-threads', '[{"id":"shared"}]');
       clearCopilotVaultThreads('vault-a');
       expect(storage.has('xln-ui-copilot-threads:vault-a')).toBe(false);
+      expect(storage.has('xln-ui-copilot-threads')).toBe(false);
+      // Opening another vault removes that list too.
+      storage.set('xln-ui-copilot-threads', '[{"id":"shared2"}]');
+      useCopilotStore.getState().syncActiveVault('vault-c');
+      expect(storage.has('xln-ui-copilot-threads')).toBe(false);
     } finally {
       (globalThis as { window?: unknown }).window = prevWindow;
     }

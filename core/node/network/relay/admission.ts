@@ -34,7 +34,7 @@ export type RelayPool = ReturnType<typeof createPool>;
 export class RelaySlot {
   private timer?: ReturnType<typeof setTimeout>;
   private stallTimer: ReturnType<typeof setTimeout> | undefined;
-  private wsRef?: { close?(code?: number, reason?: string): unknown };
+  private wsRef?: RelayFlow;
   private lastDrainAt = 0;
   private drainedInWindow = 0;
   private closed = false;
@@ -60,7 +60,7 @@ export class RelaySlot {
     this.timer = setTimeout(() => ws.close(1013, 'hello-timeout'), Math.max(0, this.deadline - Date.now()));
   }
 
-  bindSocket(ws: { close?(code?: number, reason?: string): unknown }): void {
+  bindSocket(ws: RelayFlow): void {
     this.wsRef = ws;
   }
 
@@ -75,18 +75,26 @@ export class RelaySlot {
     if (this.isLocal || this.closed || this.buffered <= 0 || !this.wsRef?.close) return;
     if (this.stallTimer) return;
     this.lastDrainAt = now;
-    this.stallTimer = setTimeout(() => {
-      this.stallTimer = undefined;
-      if (!this.closed && this.buffered > 0) {
-        const ws = this.wsRef;
-        try {
-          this.release();
-        } finally {
-          ws?.close?.(1013, 'send-buffer-stalled');
+    const timer = setTimeout(() => {
+      if (this.stallTimer !== timer) return;
+      const ws = this.wsRef;
+      try {
+        // Some transports report a drain only when the entire queue empties.
+        const remaining = ws?.getBufferedAmount?.();
+        if (remaining !== undefined && remaining < this.buffered) this.drain(remaining);
+      } finally {
+        // A full drain clears the timer. Enough cumulative progress replaces it.
+        if (this.stallTimer === timer) {
+          try {
+            this.release();
+          } finally {
+            ws?.close?.(1013, 'send-buffer-stalled');
+          }
         }
       }
     }, STALL_CLOSE_MS);
-    this.stallTimer.unref?.();
+    this.stallTimer = timer;
+    timer.unref?.();
   }
 
   // A public market subscription may keep the connection, never the verified peer budget.
@@ -228,6 +236,8 @@ export const sendRelayPayload = <T extends string | Uint8Array>(
   const slot = ws.data?.relaySlot;
   if (!slot) return ws.send(payload);
   slot.bindSocket(ws);
+  const before = ws.getBufferedAmount?.();
+  if (before !== undefined) slot.drain(before);
   const bytes = typeof payload === 'string' ? Buffer.byteLength(payload) : payload.byteLength;
   if (!slot.canSend(bytes)) {
     if (typeof payload === 'string') ws.close?.(1013, 'market-busy');

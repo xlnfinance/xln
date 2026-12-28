@@ -15,6 +15,7 @@ const words = (error: unknown): string => error instanceof Error ? error.message
 export function ClauseLab() {
   const location = useLocation();
   const appliedDraftKeyRef = useRef<string | null>(null);
+  const opSeqRef = useRef(0);
   const [templates, setTemplates] = useState<ClauseTemplate[]>([]);
   const [templateId, setTemplateId] = useState('');
   const [source, setSource] = useState('');
@@ -28,26 +29,31 @@ export function ClauseLab() {
   const [rules, setRules] = useState('');
   const [models, setModels] = useState<string[]>([]);
   const [model, setModel] = useState('');
-  const run = async (action: () => Promise<void>) => {
+  const run = async (action: (seq: number) => Promise<void>) => {
+    const seq = ++opSeqRef.current;
     setBusy(true); setError('');
-    try { await action(); } catch (error) { setError(words(error)); } finally { setBusy(false); }
+    try { await action(seq); } catch (error) { if (opSeqRef.current === seq) setError(words(error)); } finally { if (opSeqRef.current === seq) setBusy(false); }
   };
   const selectTemplate = (id: string, items = templates) => {
     const template = items.find(item => item.id === id);
     if (!template) throw new Error('This template does not exist.');
-    setTemplateId(id); setSource(template.source); setContractName(template.contractName); setArtifact(null); setEncoded('');
+    opSeqRef.current += 1;
+    setTemplateId(id); setSource(template.source); setContractName(template.contractName); setArtifact(null); setEncoded(''); setBusy(false);
   };
   useEffect(() => {
     const state = location.state as { draftSource?: unknown; contractName?: unknown } | null;
     if (!state || typeof state.draftSource !== 'string' || !state.draftSource.trim()) return;
     if (appliedDraftKeyRef.current === location.key) return;
     appliedDraftKeyRef.current = location.key;
+    opSeqRef.current += 1;
+    setTemplateId('');
     setSource(state.draftSource.slice(0, 64_000));
-    if (typeof state.contractName === 'string' && state.contractName.trim()) {
-      setContractName(state.contractName.trim().slice(0, 80));
-    }
+    setContractName(typeof state.contractName === 'string' && state.contractName.trim()
+      ? state.contractName.trim().slice(0, 80)
+      : 'CustomClause');
     setArtifact(null);
     setEncoded('');
+    setBusy(false);
   }, [location.key, location.state]);
 
   useEffect(() => {
@@ -60,10 +66,12 @@ export function ClauseLab() {
       const ids = rows.map(row => String(row.id)); setModels(ids); setModel(ids[0] ?? '');
     }).catch(error => setNotice('The AI does not answer: ' + words(error)));
   }, []);
-  const generate = async () => {
-    const template = templates.find(item => item.id === templateId);
+  const generate = async (seq: number) => {
+    const template = templates.find(item => item.id === templateId) ?? templates[0];
     if (!template || !rules.trim() || !model) throw new Error('Choose a model and describe the rules.');
-    setSource(await generateClauseSource(rules, model, template)); setContractName('CustomClause'); setArtifact(null);
+    const generated = await generateClauseSource(rules, model, template);
+    if (opSeqRef.current !== seq) return;
+    setSource(generated); setContractName('CustomClause'); setArtifact(null);
   };
   return <div className="screen fade-in stack" style={{ gap: 20 }}>
     <PageHead title="Clause lab" parent={MORE} />
@@ -76,10 +84,10 @@ export function ClauseLab() {
         <button className="btn" disabled={busy || !model} onClick={() => void run(generate)}>Write the draft</button></details>
       <label className="field">Contract name<input className="input" value={contractName} onChange={event => { setContractName(event.target.value); setArtifact(null); }} /></label>
       <label className="field">Solidity source<textarea className="input" data-testid="custom-source" style={{ minHeight: 300, fontFamily: 'monospace' }} value={source} onChange={event => { setSource(event.target.value); setArtifact(null); }} /></label>
-      <button className="btn primary" disabled={busy || !source} data-testid="custom-compile" onClick={() => void run(async () => { setArtifact(await compileClause(source, contractName)); setValues({}); setEncoded(''); })}>{busy ? 'Working…' : 'Compile'}</button>
+      <button className="btn primary" disabled={busy || !source} data-testid="custom-compile" onClick={() => void run(async (seq) => { const compiled = await compileClause(source, contractName); if (opSeqRef.current !== seq) return; setArtifact(compiled); setValues({}); setEncoded(''); })}>{busy ? 'Working…' : 'Compile'}</button>
       {artifact ? <><p data-testid="custom-compiled">Compiled with {artifact.compilerVersion} · {(artifact.runtimeBytecode.length - 2) / 2} code bytes</p>
         <ArgumentFields fields={artifact.schemas.params} values={values} onChange={setValues} prefix="param" />
-        <button className="btn" onClick={() => void run(async () => { setEncoded(encodeClauseFields(artifact.schemas.params, fieldArguments(artifact.schemas.params, values))); })}>Show the encoded parameters</button>
+        <button className="btn" disabled={busy} onClick={() => { setError(''); try { setEncoded(encodeClauseFields(artifact.schemas.params, fieldArguments(artifact.schemas.params, values))); } catch (err) { setError(words(err)); } }}>Show the encoded parameters</button>
         {encoded ? <code>{encoded}</code> : null}</> : null}
     </section>
     {error ? <p role="alert">{error}</p> : null}{notice ? <p role="status">{notice}</p> : null}

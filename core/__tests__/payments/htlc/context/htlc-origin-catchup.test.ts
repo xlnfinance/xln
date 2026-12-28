@@ -62,6 +62,16 @@ test('a payment belongs to the vote that first reaches quorum within one frame',
   });
   const voteB: EntityTx = { type: 'vote', data: { proposalId, voter: b, choice: 'yes' } };
   const voteC: EntityTx = { type: 'vote', data: { proposalId, voter: c, choice: 'yes' } };
+  const proposal = state.proposals.get(proposalId)!;
+  proposal.refused = 'closed';
+  expect(getEffectiveHtlcFrameTxs(state, [voteB, voteC])).toEqual([]);
+  delete proposal.refused;
+  const duplicateA: EntityTx = { type: 'vote', data: { proposalId, voter: a, choice: 'yes' } };
+  expect(getEffectiveHtlcFrameTxs(state, [duplicateA, voteB])).toEqual([]);
+  for (const choice of ['no', 'abstain'] as const) {
+    const declined: EntityTx = { type: 'vote', data: { proposalId, voter: b, choice } };
+    expect(getEffectiveHtlcFrameTxs(state, [declined, voteB, voteC])).toEqual([]);
+  }
   expect(getEffectiveHtlcFrameTxs(state, [voteB, voteB])).toEqual([]);
   expect(getEffectiveHtlcFrameTxs(state, [voteB, voteC])).toEqual([payment]);
 
@@ -286,6 +296,19 @@ test.each([2n, 3n])('WAL replays the votes reaching quorum %s and co-validators 
   expect(votes.replayed).toBe(true);
   expect(votes.txs).toEqual(frame.txs);
   expect(votes.entityContext.htlc).toEqual(replayed.entityContext.htlc);
+  // The same prefix with an uncertified profile rejects the whole command that crossed quorum.
+  const uncertified = structuredClone(advertisedProfiles);
+  delete uncertified[0]!.metadata.profileHanko;
+  infrastructure.replayEntityContexts.set(`${board.entityId}:${voterId}:1`, {
+    ...frame.entityContext, gossipProfiles: uncertified,
+  });
+  await expect(fitEntityProposalToWireBudget({
+    env: proposer.env, replica: { ...validator.replica, signerId: voterId },
+    proposalTxs: [...frame.txs, deferred],
+  })).rejects.toMatchObject({
+    txType: 'entityCommand', frameTx: frame.txs.at(-1),
+    rejection: `HTLC_PAYMENT_PROFILE_AUTHORITY_INVALID:${uncertified[0]!.entityId}:entity_certification_missing`,
+  });
   delete infrastructure.replayEntityContexts;
   board.bindMutatedFrame(frame, proposer, false);
   const rejected = await applyEntityInput(validator.env, validator.replica, {

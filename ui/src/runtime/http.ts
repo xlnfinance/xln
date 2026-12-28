@@ -62,6 +62,12 @@ async function fetchJsonChecked(
 	let result: Record<string, unknown>;
 	try {
 		response = await fetch(url, { ...init, signal: controller.signal });
+	} catch (error) {
+		const aborted = controller.signal.aborted || (error instanceof DOMException && error.name === 'AbortError');
+		if (aborted) throw new Error(`Request timed out after ${timeoutMs} ms`);
+		throw new Error(error instanceof Error && error.message ? error.message : 'Failed to fetch');
+	}
+	try {
 		result = await readJson(response);
 	} catch (error) {
 		const aborted = controller.signal.aborted || (error instanceof DOMException && error.name === 'AbortError');

@@ -30,7 +30,7 @@ import {
   type CopilotModelOption,
 } from './providers';
 import { ProviderSettings } from './ProviderSettings';
-import { buildCopilotHistory, useCopilotStore } from './store';
+import { buildCopilotHistory, registerCopilotStreamAbort, useCopilotStore } from './store';
 import './copilot.css';
 
 export type CopilotWorkspaceVariant = 'full' | 'docked' | 'popover';
@@ -50,6 +50,7 @@ export function abortCopilotStream(): void {
   activeStreamMessageId = null;
   useCopilotStore.getState().setStreaming(false);
 }
+registerCopilotStreamAbort(abortCopilotStream);
 
 const isOnlineNow = (): boolean =>
   typeof navigator === 'undefined' ? true : navigator.onLine !== false;
@@ -475,7 +476,7 @@ export function CopilotWorkspace({
             const canRetry =
               isLast &&
               !streaming &&
-              (msg.error === 'Stopped.' || msg.error === 'The answer was cut off.') &&
+              Boolean(msg.error) &&
               prevUser?.role === 'user';
             return (
               <article

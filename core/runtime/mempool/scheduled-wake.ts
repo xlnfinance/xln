@@ -154,7 +154,7 @@ const pendingLeaderTimeout = (
   if (!config.validators.some(id => id.toLowerCase() === authorityReplica.signerId.toLowerCase())) return null;
   const votes = authorityReplica.leaderVotes;
   const leads = isReplicaProposalLeader(authorityReplica);
-  if ((leads && !votes?.size) || !hasEntityLeaderWork(authorityReplica)) return null;
+  if ((leads && !votes?.size) || !hasEntityLeaderWork(authorityReplica, env)) return null;
   const body = buildReplicaLeaderVoteBody(authorityReplica);
   // A board that cannot commit without its leader gains nothing from another one. It waits for
   // that device to return: a vote here would only cost both a new view and its full timeout.

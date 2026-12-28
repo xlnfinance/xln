@@ -140,6 +140,7 @@ const originatedPaymentOwner = (
   const txHashes = new Set(context.htlc.originated
     .filter(originated => originated.route.includes(entityId))
     .map(originated => originated.txHash));
+  if (txHashes.size === 0) return undefined;
   return findHtlcFrameOwner(state, frameTxs, child =>
     child.type === 'htlcPayment' && txHashes.has(hashRawHtlcPaymentTx(child)));
 };
