@@ -57,7 +57,7 @@ export const appendActionReceipt = async (
   // A sweep runs every 30 s and appended a fresh 'skipped' receipt per
   // appointment each time, kept 365 days (about 525 MB per appointment per
   // year). Only a change of state is recorded.
-  if (receipt.status === 'skipped') {
+  if (receipt.status === 'skipped' && !receipt.txHash) {
     const latest = await readLatestActionReceipt(context, receipt.lookupKey);
     if (latest?.status === 'skipped' && latest.appointmentSequence === receipt.appointmentSequence) return;
   }
@@ -72,10 +72,10 @@ export const appendActionReceipt = async (
       && latest.error === receipt.error
     ) return;
   }
-  // Replace a pending tx in place, including a mined transaction that reverted.
-  // A separate error row would leave its pending receipt eligible for every sweep.
+  // Replace a pending tx in place, including a mined transaction that reverted or a superseded tx.
+  // A separate row would leave its pending receipt eligible for every sweep.
   const minedError = receipt.status === 'error' && Number(receipt.blockNumber) > 0;
-  if (receipt.txHash && (receipt.status === 'pending' || receipt.status === 'submitted' || minedError)) {
+  if (receipt.txHash && (receipt.status === 'pending' || receipt.status === 'submitted' || minedError || receipt.status === 'skipped')) {
     const prefix = actionReceiptPrefix(receipt.lookupKey);
     const targetHash = receipt.txHash.toLowerCase();
     for await (const [key, raw] of context.db.iterator({ gte: prefix, lte: `${prefix}\xff`, reverse: true })) {

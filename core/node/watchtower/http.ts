@@ -191,6 +191,7 @@ const verifyLastResortWatch = (
   watch: unknown,
   assertActionRpcUrl: TowerActionRpcPolicy | undefined,
   requireDepositoryAllowlist = false,
+  allowedDepositories?: Readonly<Record<number, string>>,
 ): void => {
   if (!watch || typeof watch !== 'object') {
     throw new Error('TOWER_LAST_RESORT_PAYLOAD_WATCH_MISSING');
@@ -209,7 +210,7 @@ const verifyLastResortWatch = (
   assertWatchtowerDepositoryAllowed(
     Number(candidate['chainId']),
     String(candidate['depositoryAddress']),
-    undefined,
+    allowedDepositories,
     requireDepositoryAllowlist,
   );
   normalizeBytes32(candidate['watchedEntityId'], 'LAST_RESORT_PAYLOAD_WATCH_ENTITY');
@@ -220,6 +221,7 @@ const verifyLastResortPayload = (
   lastResortPayload: TowerAppointmentV1['lastResortPayload'],
   assertActionRpcUrl: TowerActionRpcPolicy | undefined,
   requireDepositoryAllowlist = false,
+  allowedDepositories?: Readonly<Record<number, string>>,
 ): void => {
   if (!lastResortPayload) {
     throw new Error('TOWER_LAST_RESORT_PAYLOAD_MISSING');
@@ -230,7 +232,7 @@ const verifyLastResortPayload = (
   if (lastResortPayload.responseMode !== 'last_resort') {
     throw new Error('TOWER_LAST_RESORT_PAYLOAD_RESPONSE_MODE_UNSUPPORTED');
   }
-  verifyLastResortWatch(lastResortPayload.watch, assertActionRpcUrl, requireDepositoryAllowlist);
+  verifyLastResortWatch(lastResortPayload.watch, assertActionRpcUrl, requireDepositoryAllowlist, allowedDepositories);
   const triggerHint = String(lastResortPayload.triggerHint || '').trim();
   if (!triggerHint || triggerHint.length > 256) {
     throw new Error('TOWER_LAST_RESORT_PAYLOAD_TRIGGER_HINT_INVALID');
@@ -246,6 +248,7 @@ const verifyTowerAppointment = (
   input: unknown,
   assertActionRpcUrl: TowerActionRpcPolicy | undefined,
   requireDepositoryAllowlist = false,
+  allowedDepositories?: Readonly<Record<number, string>>,
 ): TowerAppointmentV1 => {
   const appointment = decodeTowerAppointmentEnvelope(input);
   if (!appointment || appointment.type !== 'tower_appointment' || appointment.version !== 1) {
@@ -270,7 +273,7 @@ const verifyTowerAppointment = (
     throw new Error('TOWER_BACKUP_LAST_RESORT_PAYLOAD_FORBIDDEN');
   }
   if (towerMode === 'delayed_last_resort') {
-    verifyLastResortPayload(appointment.lastResortPayload, assertActionRpcUrl, requireDepositoryAllowlist);
+    verifyLastResortPayload(appointment.lastResortPayload, assertActionRpcUrl, requireDepositoryAllowlist, allowedDepositories);
     if (appointment.replaces !== undefined) throw new Error('TOWER_LAST_RESORT_REPLACES_FORBIDDEN');
   }
   // A backup that does not say which copy it replaces could cover a better one.
@@ -325,7 +328,8 @@ export const handleTowerAppointment = async (
   store: WatchtowerStore,
   assertActionRpcUrl?: TowerActionRpcPolicy,
   requireDepositoryAllowlist = false,
-  onNewLookupKey?: (lookupKey: string) => void,
+  onNewLookupKey?: (lookupKey: string) => (() => void) | void,
+  allowedDepositories?: Readonly<Record<number, string>>,
 ): Promise<Response> => {
   try {
     // The HTTP envelope must be able to carry any bundle that the configured
@@ -336,11 +340,11 @@ export const handleTowerAppointment = async (
     const writeOptions = onNewLookupKey ? { onNewLookupKey } : undefined;
     const receipt = Array.isArray(body)
       ? await store.upsertRecoveryArchive([
-          verifyTowerAppointment(body[0], assertActionRpcUrl, requireDepositoryAllowlist),
-          verifyTowerAppointment(body[1], assertActionRpcUrl, requireDepositoryAllowlist),
+          verifyTowerAppointment(body[0], assertActionRpcUrl, requireDepositoryAllowlist, allowedDepositories),
+          verifyTowerAppointment(body[1], assertActionRpcUrl, requireDepositoryAllowlist, allowedDepositories),
         ], writeOptions)
       : await store.upsertAppointment(
-          verifyTowerAppointment(body, assertActionRpcUrl, requireDepositoryAllowlist),
+          verifyTowerAppointment(body, assertActionRpcUrl, requireDepositoryAllowlist, allowedDepositories),
           writeOptions,
         );
     return new Response(serializeTaggedJson({ ok: true, receipt }), {

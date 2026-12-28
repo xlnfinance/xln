@@ -197,7 +197,7 @@ describe('watchtower same-origin proxy', () => {
         headers: { 'x-real-ip': '203.0.113.31' },
         body: '{}',
       }));
-      expect(seenHeaders).toEqual(['203.0.113.30', '203.0.113.31']);
+      expect(seenHeaders).toEqual(['203.0.113.30', null]);
     } finally {
       globalThis.fetch = originalFetch;
     }

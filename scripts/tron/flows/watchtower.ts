@@ -79,6 +79,7 @@ const startTower = (): StandaloneWatchtowerServer =>
     enableLastResortAgent: true,
     sweepIntervalMs: 1_000,
     allowedRpcUrls: [rpc],
+    allowedDepositories: { [stand.chainId]: stand.contracts.depository },
   });
 
 const relay = async (adapter: JAdapter, party: DrillParty, batch: JBatch): Promise<void> => {

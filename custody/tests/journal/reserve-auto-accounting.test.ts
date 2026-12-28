@@ -11,7 +11,8 @@ import { deriveSignerAddressSync } from '../../../core/account/crypto';
 import { signEntityHashes } from '../../../core/hanko/signing';
 import { ethereumHeaderHash } from '../../../core/jurisdiction/adapter/rpc/state-anchor/rpc-header-hash';
 import { ANCESTOR_STEP, createAncestorWalk } from '../../../core/jurisdiction/adapter/receipt/ancestors';
-import { computeBatchHankoHash, createEmptyBatch, encodeJBatch } from '../../../core/jurisdiction/machine/batch';
+import { computeBatchHankoHash, createEmptyBatch, decodeJBatch, encodeJBatch } from '../../../core/jurisdiction/machine/batch';
+import { abiEncodeJBatch } from '../../../core/jurisdiction/machine/batch/codec';
 import {
   applyCertifiedBoardRegistryEvent,
   cacheCertifiedBoardNodes,
@@ -3452,20 +3453,21 @@ test('custody-1: unpadded valid processBatch calldata in an earlier block does n
 });
 
 test('custody-1: hash-verified undecodable batch is skipped while a hash mismatch still fails the page', async () => {
-  const badSettlementBatch = createEmptyBatch();
-  // Use an unsafe tokenId > 2^53 (valid uint256 in Court._settleDiffs, rejected by decodeJBatch/validateJBatch).
+  // Real Solidity-valid ABI-encoded settlement with tokenId = 2^53 (valid uint256 on-chain,
+  // rejected by TS decodeJBatch/validateJBatch MAX_SAFE_INTEGER bound).
   const bogusBatch = {
-    ...badSettlementBatch,
+    ...createEmptyBatch(),
     settlements: [{
-      counterparty: hubC,
-      nonce: 1n,
-      diffs: [{ tokenId: 2n ** 53n, leftDelta: 0n, rightDelta: 0n, collateralDelta: 0n, ondeltaDelta: 0n }],
+      leftEntity: hubB,
+      rightEntity: hubC,
+      nonce: 1,
+      diffs: [{ tokenId: 2n ** 53n as unknown as number, leftDiff: 0n, rightDiff: 0n, collateralDiff: 0n, ondeltaDiff: 0n }],
       forgiveDebts: [],
-      hankoData: '0x' + '00'.repeat(65),
+      sig: '0x' + '00'.repeat(65),
     }],
   };
-  const undecodableBytes = '0x' + '11'.repeat(64);
-  void bogusBatch;
+  const undecodableBytes = abiEncodeJBatch(bogusBatch);
+  expect(() => decodeJBatch(undecodableBytes)).toThrow();
   const badHash = computeBatchHankoHash(BigInt(chainId), depository, hubB, undecodableBytes, 1n);
   const honestBatch = encodeJBatch(single('r2r'));
   const fx = await fixture(honestBatch, 915n, 11);

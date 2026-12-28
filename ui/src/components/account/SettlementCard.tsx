@@ -18,11 +18,6 @@ import {
 	unverifiedSettlementTokenIds,
 } from '../../runtime/financial/manage';
 
-/**
- * Settlement workspace on this account: who proposed, who signed, and what the
- * wallet can do: sign when it is our turn, or clear it while nobody has signed.
- * Execution and the on-chain batch follow automatically once both hankos are in.
- */
 export type RequeueConfirmResult = 'queued' | 'read_error' | 'not_queued';
 
 export const confirmSettlementRequeue = async (
@@ -45,6 +40,11 @@ export const confirmSettlementRequeue = async (
 	}
 };
 
+/**
+ * Settlement workspace on this account: who proposed, who signed, and what the
+ * wallet can do: sign when it is our turn, or clear it while nobody has signed.
+ * Execution and the on-chain batch follow automatically once both hankos are in.
+ */
 export function SettlementCard({ account, wallet }: { account: AccountView; wallet: WalletView }) {
 	const toast = useApp(s => s.toast);
 	const commandReady = useApp(s => s.commandReady);

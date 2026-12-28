@@ -302,15 +302,20 @@ const prepareAppointment = async (
 export const upsertAppointment = async (
   context: WatchtowerStoreContext,
   appointment: TowerAppointmentV1,
-  options?: { onNewLookupKey?: (lookupKey: string) => void },
+  options?: { onNewLookupKey?: (lookupKey: string) => (() => void) | void },
 ): Promise<TowerReceiptV1> => runSerializedAppointmentWrite(
   context,
   async () => {
     const key = normalizeLookupKey(appointment.lookupKey);
     const existing = await readLookup(context, key);
     const doc = await prepareAppointment(context, appointment, existing ?? emptyStoredDoc(key));
-    if (existing === null) options?.onNewLookupKey?.(key);
-    await writeLookup(context, doc);
+    const refundNewKeyQuota = existing === null ? options?.onNewLookupKey?.(key) : undefined;
+    try {
+      await writeLookup(context, doc);
+    } catch (error) {
+      refundNewKeyQuota?.();
+      throw error;
+    }
     const receipt = doc.receipts[0];
     if (!receipt) throw new Error('TOWER_RECEIPT_MISSING');
     return receipt;
@@ -321,7 +326,7 @@ export const upsertAppointment = async (
 export const upsertRecoveryArchive = async (
   context: WatchtowerStoreContext,
   appointments: readonly [TowerAppointmentV1, TowerAppointmentV1],
-  options?: { onNewLookupKey?: (lookupKey: string) => void },
+  options?: { onNewLookupKey?: (lookupKey: string) => (() => void) | void },
 ): Promise<TowerReceiptV1> => runSerializedAppointmentWrite(context, async () => {
   const [snapshot, tail] = appointments;
   if (appointments.some(item => towerModeOf(item) !== 'blind_backup') ||
@@ -341,11 +346,16 @@ export const upsertRecoveryArchive = async (
       throw new Error('TOWER_ARCHIVE_PAIR_NOT_RETAINED');
   }
   doc.receipts = pinRetainedBundleReceipts(doc.receipts, doc.bundles, context.maxBundlesPerLookupKey);
-  if (existing === null) options?.onNewLookupKey?.(key);
+  const refundNewKeyQuota = existing === null ? options?.onNewLookupKey?.(key) : undefined;
   // Signature, replaced-copy, retention and quota failures leave the prior complete
   // document intact. The blind tower binds visible identity/base metadata; the
   // recipient additionally authenticates and matches the encrypted checkpoint hash.
-  await writeLookup(context, doc);
+  try {
+    await writeLookup(context, doc);
+  } catch (error) {
+    refundNewKeyQuota?.();
+    throw error;
+  }
   const receipt = doc.receipts[0];
   if (!receipt) throw new Error('TOWER_RECEIPT_MISSING');
   return receipt;

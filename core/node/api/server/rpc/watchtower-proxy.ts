@@ -66,7 +66,7 @@ export const handleWatchtowerProxy = async (req: Request, clientIp?: string): Pr
     const upstreamUrl = resolveLocalTowerUrl(target, path);
     const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await req.text();
     const contentType = req.headers.get('content-type');
-    const forwardedIp = (clientIp || req.headers.get('x-real-ip') || '').trim();
+    const forwardedIp = (clientIp || '').trim();
     const { response: upstream, text: payload } = await fetchRpcProxyText(upstreamUrl.toString(), {
       method: req.method,
       headers: {

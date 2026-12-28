@@ -22,6 +22,7 @@ import {
   hasConfiguredWatchtowerDepositoryAllowlist,
   runWatchtowerSweep,
 } from './action';
+import { readMaxWatchtowerFeePerGasWei } from './fee-replacement';
 import { createWatchtowerStore, type WatchtowerStore } from './store';
 import { WatchtowerIpNewKeyQuotaError } from './store/db';
 import { parseWatchtowerTronChainIds } from './submission-support';
@@ -66,6 +67,10 @@ export type StandaloneWatchtowerOptions = {
   maxWritesPerMinute?: number;
   maxNewLookupKeysPerIp?: number;
   rateLimitLoopback?: boolean;
+  /** Explicit allowlist of Depository addresses keyed by chainId (alternative to env/jurisdictions.json). */
+  allowedDepositories?: Readonly<Record<number, string>>;
+  /** Additional proxy socket IPs allowed to supply `X-Real-IP` (e.g., Docker bridge gateway). */
+  trustedProxyIps?: readonly string[];
   /** Explicit local-dev opt-out from the Depository allowlist requirement when enableLastResortAgent is true. */
   allowAnyDepositoryDev?: boolean;
 };
@@ -94,10 +99,12 @@ type StandaloneWatchtowerContext = {
   writeRateLimiter: WriteRateLimiter;
   newKeyQuota: WriteRateLimiter;
   requireDepositoryAllowlist: boolean;
+  trustedProxyIps: ReadonlySet<string>;
 };
 
 type WriteRateLimiter = Readonly<{
   allow(ip: string): boolean;
+  refund(ip: string): void;
 }>;
 
 const RATE_WINDOW_MS = 60_000;
@@ -106,18 +113,32 @@ const RATE_MAX_TRACKED_IPS = 10_000;
 const DEFAULT_MAX_WRITES_PER_MINUTE = 120;
 const DEFAULT_MAX_NEW_KEYS_PER_IP = 64;
 
-const isLoopbackIp = (ip: string): boolean =>
-  ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+const normalizeIp = (ip: string): string => {
+  const trimmed = ip.trim();
+  return trimmed.startsWith('::ffff:') ? trimmed.slice(7) : trimmed;
+};
+
+const isLoopbackIp = (ip: string): boolean => {
+  const normalized = normalizeIp(ip);
+  return normalized === '127.0.0.1' || normalized === '::1';
+};
 
 const VALID_CLIENT_IP = /^[0-9a-fA-F:.]{3,64}$/;
 
-/** Trust `X-Real-IP` only when the immediate TCP socket peer is loopback (nginx / local proxy). */
-export const resolveWatchtowerClientIp = (socketIp: string, request: Request): string => {
-  if (isLoopbackIp(socketIp)) {
-    const forwarded = String(request.headers.get('x-real-ip') || '').trim();
-    if (forwarded && VALID_CLIENT_IP.test(forwarded)) return forwarded;
+/** Trust `X-Real-IP` only when the immediate TCP socket peer is loopback or an explicit trusted proxy. */
+export const resolveWatchtowerClientIp = (
+  socketIp: string,
+  request: Request,
+  trustedProxyIps?: ReadonlySet<string>,
+): string => {
+  const normalizedSocket = normalizeIp(socketIp);
+  const trusted = isLoopbackIp(normalizedSocket) || Boolean(trustedProxyIps?.has(normalizedSocket));
+  if (trusted) {
+    const rawHeader = request.headers.get('x-real-ip');
+    const forwarded = String(rawHeader || '').trim();
+    if (forwarded) return VALID_CLIENT_IP.test(forwarded) ? normalizeIp(forwarded) : 'invalid-forwarded-ip';
   }
-  return socketIp;
+  return normalizedSocket;
 };
 
 const createWindowLimiter = (
@@ -151,6 +172,13 @@ const createWindowLimiter = (
       hits.delete(ip);
       hits.set(ip, recent);
       return true;
+    },
+    refund(ip: string): void {
+      if (!rateLimitLoopback && isLoopbackIp(ip)) return;
+      const prior = hits.get(ip);
+      if (!prior || prior.length === 0) return;
+      prior.pop();
+      if (prior.length === 0) hits.delete(ip);
     },
   };
 };
@@ -196,12 +224,13 @@ const startLastResortSweep = (
   if (!towerPrivateKey) {
     throw new Error('WATCHTOWER_LAST_RESORT_AGENT_PRIVATE_KEY_REQUIRED');
   }
-  // Fail at startup, not at the first dispute, on a malformed trusted TVM chain list.
+  // Fail at startup, not at the first dispute, on a malformed trusted TVM chain list or fee cap.
   parseWatchtowerTronChainIds(process.env['XLN_WATCHTOWER_TRON_CHAIN_IDS']);
+  readMaxWatchtowerFeePerGasWei();
   const requireDepositoryAllowlist = options.enableLastResortAgent === true
     && options.allowAnyDepositoryDev !== true
     && process.env['XLN_WATCHTOWER_ALLOW_ANY_DEPOSITORY_DEV'] !== '1';
-  if (requireDepositoryAllowlist && !hasConfiguredWatchtowerDepositoryAllowlist()) {
+  if (requireDepositoryAllowlist && !hasConfiguredWatchtowerDepositoryAllowlist(options.allowedDepositories)) {
     throw new Error('WATCHTOWER_ALLOWED_DEPOSITORIES_REQUIRED');
   }
   return startIntervalSweep({
@@ -225,6 +254,7 @@ const startLastResortSweep = (
       const result = await runWatchtowerSweep(store, {
         towerPrivateKey,
         requireDepositoryAllowlist,
+        ...(options.allowedDepositories ? { allowedDepositories: options.allowedDepositories } : {}),
         ...(options.allowedRpcUrls ? { allowedRpcUrls: options.allowedRpcUrls } : {}),
       });
       return {
@@ -342,7 +372,9 @@ const handlePublicTowerRoute = async (
       context.requireDepositoryAllowlist,
       () => {
         if (!context.newKeyQuota.allow(clientIp)) throw new WatchtowerIpNewKeyQuotaError();
+        return () => { context.newKeyQuota.refund(clientIp); };
       },
+      context.options.allowedDepositories,
     );
     if (response.ok) context.scheduler.rearm();
     return withCors(response);
@@ -394,6 +426,8 @@ const handleOperatorRoute = async (
     return await handleWatchtowerSweep(request, lookupKey => sweepLock(() => runWatchtowerSweep(store, {
       ...(lookupKey ? { lookupKey } : {}),
       ...(options.towerPrivateKey ? { towerPrivateKey: options.towerPrivateKey } : {}),
+      requireDepositoryAllowlist: context.requireDepositoryAllowlist,
+      ...(options.allowedDepositories ? { allowedDepositories: options.allowedDepositories } : {}),
       ...(options.allowedRpcUrls ? { allowedRpcUrls: options.allowedRpcUrls } : {}),
     })));
   }
@@ -457,7 +491,7 @@ export const startStandaloneWatchtowerServer = (options: StandaloneWatchtowerOpt
   const requireDepositoryAllowlist = options.enableLastResortAgent === true
     && options.allowAnyDepositoryDev !== true
     && process.env['XLN_WATCHTOWER_ALLOW_ANY_DEPOSITORY_DEV'] !== '1';
-  if (requireDepositoryAllowlist && !hasConfiguredWatchtowerDepositoryAllowlist()) {
+  if (requireDepositoryAllowlist && !hasConfiguredWatchtowerDepositoryAllowlist(options.allowedDepositories)) {
     throw new Error('WATCHTOWER_ALLOWED_DEPOSITORIES_REQUIRED');
   }
   const store = createWatchtowerStore({
@@ -505,6 +539,7 @@ export const startStandaloneWatchtowerServer = (options: StandaloneWatchtowerOpt
     ? rawNewKeyLimit
     : DEFAULT_MAX_NEW_KEYS_PER_IP;
   const newKeyQuota = createWindowLimiter(maxNewKeysPerIp, NEW_KEY_WINDOW_MS, options.rateLimitLoopback === true);
+  const trustedProxyIps = new Set((options.trustedProxyIps ?? []).map(normalizeIp).filter(Boolean));
   const context: StandaloneWatchtowerContext = {
     options,
     store,
@@ -519,6 +554,7 @@ export const startStandaloneWatchtowerServer = (options: StandaloneWatchtowerOpt
     writeRateLimiter,
     newKeyQuota,
     requireDepositoryAllowlist,
+    trustedProxyIps,
   };
 
   let serverClosing = false;
@@ -537,7 +573,7 @@ export const startStandaloneWatchtowerServer = (options: StandaloneWatchtowerOpt
         serverInstance.timeout(request, 120);
       }
       const socketIp = serverInstance.requestIP(request)?.address ?? 'unknown';
-      const clientIp = resolveWatchtowerClientIp(socketIp, request);
+      const clientIp = resolveWatchtowerClientIp(socketIp, request, context.trustedProxyIps);
       const pending = handleWatchtowerRequest(context, request, pathname, clientIp);
       inFlightRequests.add(pending);
       const forget = (): void => { inFlightRequests.delete(pending); };
@@ -645,6 +681,10 @@ if (import.meta.main) {
     ? rawMaxNewKeysPerIp
     : DEFAULT_MAX_NEW_KEYS_PER_IP;
   const allowAnyDepositoryDev = process.env['XLN_WATCHTOWER_ALLOW_ANY_DEPOSITORY_DEV'] === '1';
+  const trustedProxyIps = String(process.env['XLN_WATCHTOWER_TRUSTED_PROXIES'] || '')
+    .split(',')
+    .map(value => value.trim())
+    .filter(Boolean);
 
   startStandaloneWatchtowerServer({
     host,
@@ -656,6 +696,7 @@ if (import.meta.main) {
     maxLookupKeys,
     maxBundlesPerLookupKey,
     maxNewLookupKeysPerIp,
+    ...(trustedProxyIps.length > 0 ? { trustedProxyIps } : {}),
     allowAnyDepositoryDev,
     enableLastResortAgent,
     enableOperatorApi,

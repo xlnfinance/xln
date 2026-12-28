@@ -590,6 +590,32 @@ export const getConfiguredOfficialFoundationSignerId = (): string | undefined =>
   return loadJurisdictions().officialFoundationSignerId;
 };
 
+export const parseJurisdictionDepositoriesFromJson = (
+  raw: string,
+  label: string,
+): Readonly<Record<number, string>> => {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    throw new Error(`${label}:json`, { cause: error });
+  }
+  const root = requireBoundaryRecord(parsed, `${label}:root`);
+  const rawJurisdictions = requireBoundaryRecord(root['jurisdictions'], `${label}:jurisdictions`);
+  const map: Record<number, string> = {};
+  for (const [key, rawEntry] of Object.entries(rawJurisdictions)) {
+    const entry = requireBoundaryRecord(rawEntry, `${label}:${key}`);
+    const chainId = requireBoundaryInteger(entry['chainId'], `${label}:${key}:chainId`, 1);
+    const contracts = requireBoundaryRecord(entry['contracts'], `${label}:${key}:contracts`);
+    const depository = String(contracts['depository'] || '').trim().toLowerCase();
+    if (!/^0x[0-9a-f]{40}$/.test(depository)) {
+      throw new Error(`${label}:${key}:depository`);
+    }
+    map[chainId] = depository;
+  }
+  return map;
+};
+
 /**
  * Clear the cache (useful for testing or when file is updated)
  */

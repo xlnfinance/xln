@@ -26,11 +26,11 @@ export const createWatchtowerStore = (options: WatchtowerStoreOptions = {}) => {
     maxLookupKeys: context.maxLookupKeys,
     maxTotalStoredBytes: context.maxTotalStoredBytes,
     signerAddress: context.signer.address.toLowerCase(),
-    upsertAppointment: (appointment: TowerAppointmentV1, writeOptions?: { onNewLookupKey?: (lookupKey: string) => void }) =>
+    upsertAppointment: (appointment: TowerAppointmentV1, writeOptions?: { onNewLookupKey?: (lookupKey: string) => (() => void) | void }) =>
       upsertAppointment(context, appointment, writeOptions),
     upsertRecoveryArchive: (
       appointments: readonly [TowerAppointmentV1, TowerAppointmentV1],
-      writeOptions?: { onNewLookupKey?: (lookupKey: string) => void },
+      writeOptions?: { onNewLookupKey?: (lookupKey: string) => (() => void) | void },
     ) => upsertRecoveryArchive(context, appointments, writeOptions),
     getLatest: (lookupKey: string) => getLatest(context, lookupKey),
     getLatestReceipt: (lookupKey: string) => getLatestReceipt(context, lookupKey),

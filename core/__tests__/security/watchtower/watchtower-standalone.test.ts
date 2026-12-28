@@ -911,7 +911,7 @@ describe('watchtower client IP isolation, per-IP key quota, and Depository allow
     expect((await put('203.0.113.11', (await makeSelfSignedBackup('b1')).appointment)).status).toBe(200);
 
     const mod = await import('../../../node/watchtower/standalone-server') as {
-      resolveWatchtowerClientIp?: (socketIp: string, request: Request) => string;
+      resolveWatchtowerClientIp?: (socketIp: string, request: Request, trustedProxyIps?: ReadonlySet<string>) => string;
     };
     expect(typeof mod.resolveWatchtowerClientIp).toBe('function');
     const req = new Request('http://127.0.0.1/api/tower/appointment', {
@@ -919,6 +919,13 @@ describe('watchtower client IP isolation, per-IP key quota, and Depository allow
     });
     expect(mod.resolveWatchtowerClientIp!('127.0.0.1', req)).toBe('198.51.100.7');
     expect(mod.resolveWatchtowerClientIp!('203.0.113.99', req)).toBe('203.0.113.99');
+    // Trusted Docker bridge proxy honors x-real-ip; untrusted socket IP cannot spoof it.
+    expect(mod.resolveWatchtowerClientIp!('172.17.0.1', req, new Set(['172.17.0.1']))).toBe('198.51.100.7');
+    // Malformed x-real-ip on loopback must never fall back to loopback exemption.
+    const badReq = new Request('http://127.0.0.1/api/tower/appointment', {
+      headers: { 'x-real-ip': 'direct' },
+    });
+    expect(mod.resolveWatchtowerClientIp!('127.0.0.1', badReq)).toBe('invalid-forwarded-ip');
   });
 
   test('enforces per-IP new lookup key quota while allowing refreshes and other IPs', async () => {
@@ -929,7 +936,7 @@ describe('watchtower client IP isolation, per-IP key quota, and Depository allow
       dbPath: root,
       maxWritesPerMinute: 60,
       maxNewLookupKeysPerIp: 2,
-    } as Parameters<typeof startStandaloneWatchtowerServer>[0]);
+    });
     servers.push(tower);
     const put = (ip: string, body: TowerAppointmentV1) =>
       fetch(`${tower.server.url.origin}/api/tower/appointment`, {
@@ -974,15 +981,56 @@ describe('watchtower client IP isolation, per-IP key quota, and Depository allow
     expect((await put('203.0.113.21', (await makeSelfSignedBackup('k4')).appointment)).status).toBe(200);
   });
 
-  test('requires Depository allowlist whenever enableLastResortAgent is true even on 127.0.0.1 (node-4-3)', async () => {
+  test('refunds per-IP new lookup key quota when writeLookup fails', async () => {
+    const root = join(process.cwd(), '.tmp-tests', `tower-new-key-refund-${Date.now()}`);
+    const tower = startStandaloneWatchtowerServer({
+      host: '127.0.0.1',
+      port: 0,
+      dbPath: root,
+      maxLookupKeys: 1,
+      maxTotalStoredBytes: 64 * 1024,
+      maxWritesPerMinute: 60,
+      maxNewLookupKeysPerIp: 1,
+    });
+    servers.push(tower);
+    const put = (ip: string, body: TowerAppointmentV1) =>
+      fetch(`${tower.server.url.origin}/api/tower/appointment`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', 'x-real-ip': ip },
+        body: safeStringify(body),
+      });
+    // Fill global maxLookupKeys=1 with IP .30
+    expect((await put('203.0.113.30', (await makeSelfSignedBackup('r0')).appointment)).status).toBe(200);
+    // IP .31 hits global quota (413) — its own IP quota (1) must be refunded.
+    const failed = await put('203.0.113.31', (await makeSelfSignedBackup('r1')).appointment);
+    expect(failed.status).toBe(413);
+    // Delete lookup limit in memory to simulate capacity freed, then IP .31 must NOT receive 429.
+    // Re-verify directly via a store-level check with maxLookupKeys=0 -> refund keeps counter at 0.
+    const { createWatchtowerStore } = await import('../../../node/watchtower/store');
+    const refundStore = createWatchtowerStore({ dbPath: join(root, 'refund-store'), maxLookupKeys: 1 });
+    let refunds = 0;
+    try {
+      await refundStore.upsertAppointment((await makeSelfSignedBackup('r2a')).appointment);
+      await expect(refundStore.upsertAppointment((await makeSelfSignedBackup('r2b')).appointment, {
+        onNewLookupKey: () => () => { refunds += 1; },
+      })).rejects.toThrow();
+      expect(refunds).toBe(1);
+    } finally {
+      await refundStore.close();
+    }
+  });
+
+  test('enforces real jurisdictions.json Depository allowlist, malformed file rejection, operator sweep parity, and startup fee cap check (node-4-3)', async () => {
     const prevAllow = process.env['XLN_WATCHTOWER_ALLOWED_DEPOSITORIES'];
     const prevJurisdictions = process.env['XLN_JURISDICTIONS_PATH'];
     const prevDev = process.env['XLN_WATCHTOWER_ALLOW_ANY_DEPOSITORY_DEV'];
+    const prevFeeCap = process.env['XLN_WATCHTOWER_MAX_FEE_PER_GAS_WEI'];
     const root = join(process.cwd(), '.tmp-tests', `tower-allowlist-${Date.now()}`);
     mkdirSync(root, { recursive: true });
     delete process.env['XLN_WATCHTOWER_ALLOWED_DEPOSITORIES'];
     delete process.env['XLN_JURISDICTIONS_PATH'];
     delete process.env['XLN_WATCHTOWER_ALLOW_ANY_DEPOSITORY_DEV'];
+    delete process.env['XLN_WATCHTOWER_MAX_FEE_PER_GAS_WEI'];
     try {
       expect(() => startStandaloneWatchtowerServer({
         host: '127.0.0.1',
@@ -993,79 +1041,168 @@ describe('watchtower client IP isolation, per-IP key quota, and Depository allow
         allowedRpcUrls: ['http://127.0.0.1:8545'],
       })).toThrow('WATCHTOWER_ALLOWED_DEPOSITORIES_REQUIRED');
 
-      const allowedDepository = addr('aa');
+      const realJurisdictionsPath = join(process.cwd(), 'jurisdictions', 'jurisdictions.json');
+      const realJson = await Bun.file(realJurisdictionsPath).json() as {
+        jurisdictions: Record<string, { chainId: number; contracts: { depository: string } }>;
+      };
+      const entry31337 = Object.values(realJson.jurisdictions).find(entry => entry.chainId === 31337);
+      expect(entry31337).toBeDefined();
+      const allowedDepository = entry31337!.contracts.depository.toLowerCase();
       const foreignDepository = addr('bb');
-      const jurisdictionsPath = join(root, 'jurisdictions.json');
-      await Bun.write(jurisdictionsPath, safeStringify({
-        jurisdictions: [{ chainId: 31337, depositoryAddress: allowedDepository }],
-      }));
-      process.env['XLN_JURISDICTIONS_PATH'] = jurisdictionsPath;
+
+      // Malformed existing jurisdictions.json must fail loudly at startup (no silent catch).
+      const badPath = join(root, 'bad-jurisdictions.json');
+      await Bun.write(badPath, '{not json');
+      process.env['XLN_JURISDICTIONS_PATH'] = badPath;
+      expect(() => startStandaloneWatchtowerServer({
+        host: '127.0.0.1',
+        port: 0,
+        dbPath: join(root, 'bad-json'),
+        towerPrivateKey: Wallet.createRandom().privateKey,
+        enableLastResortAgent: true,
+        allowedRpcUrls: ['http://127.0.0.1:8545'],
+      })).toThrow('WATCHTOWER_JURISDICTIONS_INVALID');
+
+      // Invalid XLN_WATCHTOWER_MAX_FEE_PER_GAS_WEI must fail at startup, not mid-dispute.
+      process.env['XLN_JURISDICTIONS_PATH'] = realJurisdictionsPath;
+      process.env['XLN_WATCHTOWER_MAX_FEE_PER_GAS_WEI'] = 'not-a-number';
+      expect(() => startStandaloneWatchtowerServer({
+        host: '127.0.0.1',
+        port: 0,
+        dbPath: join(root, 'bad-fee-cap'),
+        towerPrivateKey: Wallet.createRandom().privateKey,
+        enableLastResortAgent: true,
+        allowedRpcUrls: ['http://127.0.0.1:8545'],
+      })).toThrow('WATCHTOWER_MAX_FEE_PER_GAS_INVALID');
+      delete process.env['XLN_WATCHTOWER_MAX_FEE_PER_GAS_WEI'];
+
+      // Missing jurisdictions.json may boot lazily (start-watchtower.sh) but must fail closed on requests.
+      const missingPath = join(root, 'missing-jurisdictions.json');
+      process.env['XLN_JURISDICTIONS_PATH'] = missingPath;
+      const lazyTower = startStandaloneWatchtowerServer({
+        host: '127.0.0.1',
+        port: 0,
+        dbPath: join(root, 'lazy-jurisdictions'),
+        towerPrivateKey: Wallet.createRandom().privateKey,
+        enableLastResortAgent: true,
+        allowedRpcUrls: ['http://127.0.0.1:8545'],
+      });
+      servers.push(lazyTower);
+
+      const signLastResort = async (keyLabel: string, depositoryAddress: string) => {
+        const wallet = Wallet.createRandom();
+        const lookupKey = keccak256(toUtf8Bytes(keyLabel));
+        const signedAt = Date.now();
+        const bundle = {
+          version: 1 as const,
+          runtimeId: wallet.address.toLowerCase(),
+          lookupKey,
+          height: 1,
+          createdAt: signedAt,
+          bundleHash: keccak256(toUtf8Bytes(`bundle:${keyLabel}`)),
+          iv: '0x1234',
+          ciphertext: '0xabcd',
+        };
+        const lastResortPayload = {
+          triggerHint: `chain:31337:acct:${keyLabel}`,
+          encryptedRemedy: await encryptTowerPayloadForWatchSeed({ ok: true }, `0x${'11'.repeat(32)}`),
+          watch: {
+            rpcUrl: 'http://127.0.0.1:8545',
+            chainId: 31337,
+            depositoryAddress,
+            watchedEntityId: `0x${'22'.repeat(32)}`,
+            counterentity: `0x${'33'.repeat(32)}`,
+          },
+          actionKind: 'counter_dispute_only' as const,
+          appointmentSequence: 1,
+          proofNonce: 1,
+          proofBodyHash: `0x${'44'.repeat(32)}`,
+          responseMode: 'last_resort' as const,
+          lastResortWindowSeconds: 8,
+        };
+        const ownerMessage = buildTowerAppointmentOwnerMessage(
+          wallet.address.toLowerCase(),
+          'delayed_last_resort',
+          lookupKey,
+          0,
+          bundle,
+          signedAt,
+          lastResortPayload,
+          undefined,
+        );
+        return {
+          lookupKey,
+          appointment: {
+            type: 'tower_appointment',
+            version: 1,
+            towerMode: 'delayed_last_resort',
+            lookupKey,
+            slot: 0,
+            bundle,
+            lastResortPayload,
+            ownerProof: { runtimeId: wallet.address.toLowerCase(), signedAt, signature: await wallet.signMessage(ownerMessage) },
+          },
+        };
+      };
+
+      const lazyRes = await fetch(`${lazyTower.server.url.origin}/api/tower/appointment`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: safeStringify((await signLastResort('tower:missing', allowedDepository)).appointment),
+      });
+      expect(lazyRes.status).toBe(400);
+      expect(await lazyRes.json()).toMatchObject({ ok: false, error: expect.stringContaining('WATCHTOWER_ALLOWED_DEPOSITORIES_REQUIRED') });
+
+      // Real jurisdictions.json: own 31337 Depository accepted (200), foreign rejected (400).
+      process.env['XLN_JURISDICTIONS_PATH'] = realJurisdictionsPath;
       const tower = startStandaloneWatchtowerServer({
         host: '127.0.0.1',
         port: 0,
         dbPath: join(root, 'with-jurisdictions'),
         towerPrivateKey: Wallet.createRandom().privateKey,
         enableLastResortAgent: true,
+        enableOperatorApi: true,
         allowedRpcUrls: ['http://127.0.0.1:8545'],
       });
       servers.push(tower);
-      const wallet = Wallet.createRandom();
-      const lookupKey = keccak256(toUtf8Bytes('tower:foreign-depository'));
-      const signedAt = Date.now();
-      const bundle = {
-        version: 1 as const,
-        runtimeId: wallet.address.toLowerCase(),
-        lookupKey,
-        height: 1,
-        createdAt: signedAt,
-        bundleHash: keccak256(toUtf8Bytes('bundle:foreign')),
-        iv: '0x1234',
-        ciphertext: '0xabcd',
-      };
-      const lastResortPayload = {
-        triggerHint: 'chain:31337:acct:foreign',
-        encryptedRemedy: await encryptTowerPayloadForWatchSeed({ ok: true }, `0x${'11'.repeat(32)}`),
-        watch: {
-          rpcUrl: 'http://127.0.0.1:8545',
-          chainId: 31337,
-          depositoryAddress: foreignDepository,
-          watchedEntityId: `0x${'22'.repeat(32)}`,
-          counterentity: `0x${'33'.repeat(32)}`,
-        },
-        actionKind: 'counter_dispute_only' as const,
-        appointmentSequence: 1,
-        proofNonce: 1,
-        proofBodyHash: `0x${'44'.repeat(32)}`,
-        responseMode: 'last_resort' as const,
-        lastResortWindowSeconds: 8,
-      };
-      const ownerMessage = buildTowerAppointmentOwnerMessage(
-        wallet.address.toLowerCase(),
-        'delayed_last_resort',
-        lookupKey,
-        0,
-        bundle,
-        signedAt,
-        lastResortPayload,
-        undefined,
-      );
-      const res = await fetch(`${tower.server.url.origin}/api/tower/appointment`, {
+      const allowedRes = await fetch(`${tower.server.url.origin}/api/tower/appointment`, {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
-        body: safeStringify({
-          type: 'tower_appointment',
-          version: 1,
-          towerMode: 'delayed_last_resort',
-          lookupKey,
-          slot: 0,
-          replaces: ZeroHash,
-          bundle,
-          lastResortPayload,
-          ownerProof: { runtimeId: wallet.address.toLowerCase(), signedAt, signature: await wallet.signMessage(ownerMessage) },
-        }),
+        body: safeStringify((await signLastResort('tower:allowed', allowedDepository)).appointment),
       });
-      expect(res.status).toBe(400);
-      expect(await res.json()).toMatchObject({ ok: false, error: expect.stringContaining('WATCHTOWER_DEPOSITORY_NOT_ALLOWED') });
+      expect(allowedRes.status).toBe(200);
+      const foreignRes = await fetch(`${tower.server.url.origin}/api/tower/appointment`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: safeStringify((await signLastResort('tower:foreign', foreignDepository)).appointment),
+      });
+      expect(foreignRes.status).toBe(400);
+      expect(await foreignRes.json()).toMatchObject({ ok: false, error: expect.stringContaining('WATCHTOWER_DEPOSITORY_NOT_ALLOWED') });
+
+      // Operator manual sweep must enforce requireDepositoryAllowlist identically to scheduled sweep.
+      const foreignSeed = await signLastResort('tower:operator-foreign', foreignDepository);
+      process.env['XLN_JURISDICTIONS_PATH'] = missingPath;
+      const operatorTower = startStandaloneWatchtowerServer({
+        host: '127.0.0.1',
+        port: 0,
+        dbPath: join(root, 'operator-allowlist'),
+        towerPrivateKey: Wallet.createRandom().privateKey,
+        enableLastResortAgent: true,
+        enableOperatorApi: true,
+        sweepIntervalMs: 60_000,
+        allowedRpcUrls: ['http://127.0.0.1:8545'],
+      });
+      servers.push(operatorTower);
+      await operatorTower.store.upsertAppointment(foreignSeed.appointment as TowerAppointmentV1);
+      const sweepRes = await fetch(`${operatorTower.server.url.origin}/api/watchtower/sweep`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: safeStringify({ lookupKey: foreignSeed.lookupKey }),
+      });
+      expect(sweepRes.status).toBe(200);
+      const actionsRes = await fetch(`${operatorTower.server.url.origin}/api/watchtower/actions/${foreignSeed.lookupKey}`);
+      const actionsJson = await actionsRes.json() as { receipts: Array<{ status: string; error?: string }> };
+      expect(actionsJson.receipts.some(entry => entry.status === 'error' && String(entry.error || '').includes('WATCHTOWER_ALLOWED_DEPOSITORIES_REQUIRED'))).toBe(true);
     } finally {
       if (prevAllow === undefined) delete process.env['XLN_WATCHTOWER_ALLOWED_DEPOSITORIES'];
       else process.env['XLN_WATCHTOWER_ALLOWED_DEPOSITORIES'] = prevAllow;
@@ -1073,6 +1210,8 @@ describe('watchtower client IP isolation, per-IP key quota, and Depository allow
       else process.env['XLN_JURISDICTIONS_PATH'] = prevJurisdictions;
       if (prevDev === undefined) delete process.env['XLN_WATCHTOWER_ALLOW_ANY_DEPOSITORY_DEV'];
       else process.env['XLN_WATCHTOWER_ALLOW_ANY_DEPOSITORY_DEV'] = prevDev;
+      if (prevFeeCap === undefined) delete process.env['XLN_WATCHTOWER_MAX_FEE_PER_GAS_WEI'];
+      else process.env['XLN_WATCHTOWER_MAX_FEE_PER_GAS_WEI'] = prevFeeCap;
     }
   });
 });

@@ -154,6 +154,7 @@ const startWallet = async () => {
 };
 const startTower = async () => {
   service('tower', ['core/node/watchtower/standalone-server.ts', '--host', '127.0.0.1', '--port', String(towerPort)], {
+    ...own,
     XLN_WATCHTOWER_DB_PATH: join(home, 'tower'),
     XLN_WATCHTOWER_ENABLE_LAST_RESORT: '1',
     XLN_WATCHTOWER_PRIVATE_KEY: towerKey,
