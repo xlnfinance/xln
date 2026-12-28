@@ -45,8 +45,11 @@ test('Tools keeps diagnostics out of wallet navigation on desktop and mobile', {
       await expect(page.locator('.directory a[href="' + href + '"]')).toBeVisible();
     }
     await page.screenshot({ path: testInfo.outputPath('tools.png'), fullPage: true });
-    await page.getByRole('button', { name: /deriveDelta/ }).click();
-    await expect(page.getByRole('heading', { name: 'deriveDelta Visualizer' })).toBeVisible();
+    await expect(bar.getByRole('button', { name: 'Language' })).toBeVisible();
+    await page.getByRole('button', { name: /deriveDelta/ }).press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'deriveDelta Visualizer' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Close' })).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('button', { name: /deriveDelta/ })).toBeFocused();
     await page.setViewportSize({ width: 360, height: 800 });
@@ -66,6 +69,25 @@ test('Releases reads the published files and verifies the Foundation signature',
     await expect(page.getByText('Foundation code root verified')).toBeVisible();
     await expect(page.getByRole('link', { name: 'see what changed' })).toHaveAttribute('href', '/agentic/');
     await page.screenshot({ path: testInfo.outputPath('releases.png'), fullPage: true });
+  });
+
+test('A release document that fails leaves the versions in place and loads again on Retry', { tag: '@functional' },
+  async ({ page }) => {
+    await page.route('**/docs-catalog/releases/**/*.md', route => route.abort(), { times: 1 });
+    await page.goto('/releases');
+    await expect(page.locator('.document-error')).toBeVisible();
+    await expect(page.locator('.release-index button').first()).toBeVisible();
+    await page.getByRole('button', { name: 'Retry' }).click();
+    await expect(page.locator('.release-document .markdown-body')).not.toBeEmpty();
+  });
+
+test('Top Jurisdictions shows a failed read and tries again', { tag: '@functional' },
+  async ({ page }) => {
+    await page.route('**/api/market-cap?*', route => route.abort());
+    await page.goto('/market-cap');
+    await page.getByRole('button', { name: 'Top Jurisdictions' }).click();
+    await expect(page.getByText('Live valuation is unavailable')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
   });
 
 test('Status turns red and marks its last values as old when the server stops answering', { tag: '@functional' },

@@ -17,6 +17,7 @@
   } from '@xln/core/node/network/relay/market/cap/market-cap';
   import { readJsonUnknown } from '#lib/utils/boundary/index.ts';
   import MarketCapBoard from './MarketCapBoard.svelte';
+  import MarketCapState from './MarketCapState.svelte';
 
   let data: MarketCapPublicResponse | null = null;
   let loading = true;
@@ -174,6 +175,8 @@
         <article><b>{index + 1}</b><div><strong>{jurisdictionLabel(item.jurisdictionRef)}</strong><span>{item.entityCount} Entities · {item.pricedEntityCount} priced · {item.freshEntityCount} live</span></div><em>{formatUsdTicks(item.marketCapUsdTicks)}</em></article>
       {/each}
     </section>
+  {:else if ranking === 'jurisdictions'}
+    <section class="jurisdictions" aria-label="Jurisdiction leaders"><MarketCapState {loading} {error} reload={() => void load()} /></section>
   {:else if data && data.entries.length > 0 && direction === 'desc' && status === 'all' && !query}
     <section class="leaders" aria-label="Valuation leaders">
       {#each data.entries.slice(0, 3) as entry, index}
