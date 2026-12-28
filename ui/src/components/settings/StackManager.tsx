@@ -75,13 +75,14 @@ export function StackManager() {
       setSigners([]);
     }
     if (!authorized) return;
+    // Record loaded runtime immediately so even a rejected initial load resets the draft on runtime switch.
+    loadedRuntimeIdRef.current = runtimeId;
     const needsHydrate = hydratedRuntimeIdRef.current !== runtimeId;
     setBusy(true);
     setError('');
     void readRemoteStackManager()
       .then(response => {
         if (!active) return;
-        loadedRuntimeIdRef.current = runtimeId;
         setStatus(response.status);
         setSigners(response.signerIds);
         const signerId = response.signerIds[0];

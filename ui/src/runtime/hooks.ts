@@ -11,6 +11,8 @@ export type ReadState<T> = {
   error: string | null;
   loading: boolean;
   refresh: () => void;
+  /** Monotonic counter incremented every time an adapter read settles (success or error), even for identical errors. */
+  settledTick?: number;
 };
 
 /** A read that asks the network. Its answer changes without a new frame too, so it is repeated. */
@@ -78,15 +80,16 @@ export function useAdapterRead<T>(path: string | null, query?: RuntimeAdapterRea
     resolved: { key: string; gen: number } | null;
     data: T | null;
     error: string | null;
+    settledTick: number;
   }>(() => {
     if (!path || path === 'activity' || !activeAdapter || status !== 'connected') {
-      return { resolved: null, data: null, error: null };
+      return { resolved: null, data: null, error: null, settledTick: 0 };
     }
     const cache = getAdapterReadCache(activeAdapter);
     const cached = cache.get<T>(readKey, height);
     return cached.hit
-      ? { resolved: { key: readKey, gen: cache.generation() }, data: cached.value, error: null }
-      : { resolved: null, data: null, error: null };
+      ? { resolved: { key: readKey, gen: cache.generation() }, data: cached.value, error: null, settledTick: 0 }
+      : { resolved: null, data: null, error: null, settledTick: 0 };
   });
   const [manualTick, setManualTick] = useState(0);
   const [catchUpTick, setCatchUpTick] = useState(0);
@@ -128,7 +131,7 @@ export function useAdapterRead<T>(path: string | null, query?: RuntimeAdapterRea
     if (!activityReader) {
       const cached = shared.get<T>(readKey, height);
       if (cached.hit) {
-        setState({ data: cached.value, resolved: { key: readKey, gen: cacheGen }, error: null });
+        setState(prev => ({ data: cached.value, resolved: { key: readKey, gen: cacheGen }, error: null, settledTick: prev.settledTick + 1 }));
         return;
       }
       const request = shared.read<T>(readKey, height, status, () => adapter.read<T>(path, query));
@@ -136,16 +139,17 @@ export function useAdapterRead<T>(path: string | null, query?: RuntimeAdapterRea
       request.promise
         .then(result => {
           if (cancelled || gen !== generation.current) return;
-          setState({ data: result, resolved: { key: readKey, gen: requestGen }, error: null });
+          setState(prev => ({ data: result, resolved: { key: readKey, gen: requestGen }, error: null, settledTick: prev.settledTick + 1 }));
           if (request.height !== height) setCatchUpTick(t => t + 1);
         })
         .catch((readError: unknown) => {
           if (cancelled || gen !== generation.current) return;
-          setState({
+          setState(prev => ({
             data: null,
             resolved: { key: readKey, gen: requestGen },
             error: readError instanceof Error ? readError.message : String(readError),
-          });
+            settledTick: prev.settledTick + 1,
+          }));
           if (request.height !== height) setCatchUpTick(t => t + 1);
         });
       return () => {
@@ -173,16 +177,17 @@ export function useAdapterRead<T>(path: string | null, query?: RuntimeAdapterRea
     request.promise
       .then(result => {
         if (cancelled || gen !== generation.current) return;
-        setState({ data: result, resolved: { key: readKey, gen: cacheGen }, error: null });
+        setState(prev => ({ data: result, resolved: { key: readKey, gen: cacheGen }, error: null, settledTick: prev.settledTick + 1 }));
         if (requestedHeight !== height) setCatchUpTick(t => t + 1);
       })
       .catch((readError: unknown) => {
         if (cancelled || gen !== generation.current) return;
-        setState({
+        setState(prev => ({
           data: null,
           resolved: { key: readKey, gen: cacheGen },
           error: readError instanceof Error ? readError.message : String(readError),
-        });
+          settledTick: prev.settledTick + 1,
+        }));
         if (requestedHeight !== height) setCatchUpTick(t => t + 1);
       });
     return () => {
@@ -199,5 +204,11 @@ export function useAdapterRead<T>(path: string | null, query?: RuntimeAdapterRea
 
   const active = Boolean(path) && status === 'connected';
   const current = active && state.resolved !== null && state.resolved.key === readKey && state.resolved.gen === sharedGen;
-  return { data: current ? state.data : null, error: current ? state.error : null, loading: active && !current, refresh };
+  return {
+    data: current ? state.data : null,
+    error: current ? state.error : null,
+    loading: active && !current,
+    refresh,
+    settledTick: state.settledTick,
+  };
 }

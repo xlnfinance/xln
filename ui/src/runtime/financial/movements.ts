@@ -247,8 +247,9 @@ export function useMovements(
 	const status = useApp(s => s.adapterStatus);
 	const vaultId = useApp(s => s.activeVaultId);
 	const [backfillTick, setBackfillTick] = useState(0);
+	const [backfillRestartNonce, setBackfillRestartNonce] = useState(0);
 	const [awaitingRefreshHead, setAwaitingRefreshHead] = useState(false);
-	const refreshHeadSnapshotRef = useRef<{ data: ActivityPage | null; error: string | null; sawLoading: boolean } | null>(null);
+	const refreshHeadSettledTickRef = useRef<number | null>(null);
 	const query = useMemo(() => ({ ...filters, limit, types: [...types], ...(entityId ? { entityId } : {}) }), [entityId, limit, types, filters]);
 	const page = useAdapterRead<ActivityPage>(entityId ? 'activity' : null, query);
 	const data = useMemo(() => page.data && wholeFrames(page.data), [page.data]);
@@ -315,23 +316,15 @@ export function useMovements(
 		setOlder(next);
 	}, []);
 
-	// Clear waiting-for-refresh flag only after a genuinely new head response arrives (refresh keeps loading=false).
+	// Clear waiting-for-refresh flag once useAdapterRead settles a new read (even with an identical error message).
 	useEffect(() => {
 		if (!awaitingRefreshHead) return;
-		const snap = refreshHeadSnapshotRef.current;
-		if (!snap) {
-			setAwaitingRefreshHead(false);
-			return;
-		}
-		if (marksHead.loading) {
-			snap.sawLoading = true;
-			return;
-		}
-		if (marksHead.data !== snap.data || marksHead.error !== snap.error || snap.sawLoading) {
-			refreshHeadSnapshotRef.current = null;
+		const startTick = refreshHeadSettledTickRef.current;
+		if (startTick === null || (marksHead.settledTick ?? 0) !== startTick) {
+			refreshHeadSettledTickRef.current = null;
 			setAwaitingRefreshHead(false);
 		}
-	}, [awaitingRefreshHead, marksHead.loading, marksHead.data, marksHead.error]);
+	}, [awaitingRefreshHead, marksHead.settledTick]);
 
 	// Preserve marks that slide out of headSlice ONLY when the new head stays contiguous with the previous window.
 	useEffect(() => {
@@ -340,7 +333,10 @@ export function useMovements(
 		prevHeadRef.current = { key: backfillKey, slice: headSlice };
 		if (!prev || prev.key !== backfillKey || !prev.slice.valid) return;
 		const transition = applyEvictedHeadMarks(prev.slice, headSlice, olderRef.current, backfillKey);
-		if (transition.changed) commitOlder(transition.nextOlder);
+		if (transition.changed) {
+			commitOlder(transition.nextOlder);
+			if (transition.nextOlder === null) setBackfillRestartNonce(n => n + 1);
+		}
 	}, [headSlice, backfillKey, commitOlder]);
 
 	const headReachedGenesis = Boolean(headSlice && headSlice.valid && headSlice.reachedGenesis);
@@ -459,7 +455,8 @@ export function useMovements(
 				if (cancelled) return;
 				// Re-read latest head & older state so marks evicted during the async fetch are never overwritten.
 				const currentOlder = olderRef.current && olderRef.current.key === backfillKey ? olderRef.current : null;
-				commitOlder(mergeCompletedBackfill({
+				const liveHead = headSliceRef.current;
+				const nextOlder = mergeCompletedBackfill({
 					backfillKey,
 					merged,
 					coveredFrom,
@@ -471,10 +468,14 @@ export function useMovements(
 					maxPages: MAX_BACKFILL_PAGES,
 					minMoveHeight,
 					self,
-					liveHead: headSliceRef.current,
+					liveHead,
 					fallbackHeadEvents: latestHead.events,
 					currentOlder,
-				}));
+				});
+				commitOlder(nextOlder);
+				if (liveHead && liveHead.valid && nextOlder.toHeight < liveHead.fromHeight - 1) {
+					setBackfillRestartNonce(n => n + 1);
+				}
 			} catch (cause) {
 				if (!cancelled) {
 					const message = cause instanceof Error ? cause.message : String(cause);
@@ -499,7 +500,7 @@ export function useMovements(
 			if (inFlightRef.current === backfillKey) inFlightRef.current = null;
 			setBackfilling(false);
 		};
-	}, [needsBackfill, headReady, minMoveHeight, status, backfillKey, marksQuery, self, headSlice?.fromHeight, commitOlder]);
+	}, [needsBackfill, headReady, minMoveHeight, status, backfillKey, backfillRestartNonce, marksQuery, self, commitOlder]);
 
 	const externalMarks = useMemo<ExternalBatchMarks | undefined>(() => {
 		if (!needsExternalMarks) return undefined;
@@ -540,12 +541,12 @@ export function useMovements(
 		if (needsExternalMarks) {
 			commitOlder(null);
 			prevHeadRef.current = null;
-			refreshHeadSnapshotRef.current = { data: marksHead.data, error: marksHead.error, sawLoading: false };
+			refreshHeadSettledTickRef.current = marksHead.settledTick ?? 0;
 			setAwaitingRefreshHead(true);
 			marksHead.refresh();
 			setBackfillTick(t => t + 1);
 		}
-	}, [page.refresh, needsExternalMarks, marksHead.refresh, marksHead.data, marksHead.error, commitOlder]);
+	}, [page.refresh, needsExternalMarks, marksHead.refresh, marksHead.settledTick, commitOlder]);
 	const accountsKey = accountIds.join(',');
 	const recorded = useMemo(
 		() => walletMovements(data?.events ?? [], entityId, accountsKey ? accountsKey.split(',') : [], externalMarks),

@@ -598,44 +598,47 @@ const runCommand = async (command: SoakCommand, iteration: number, streamOutput:
 
   let timedOut = false;
   let interrupted = false;
-  const signalGroup = (signal: NodeJS.Signals) => {
-    if (!proc.pid) return;
-    try {
-      if (process.platform !== 'win32') process.kill(-proc.pid, signal);
-      else proc.kill(signal);
-    } catch {
-      try { proc.kill(signal); } catch { /* already exited */ }
-    }
-  };
   let killGrace: Promise<void> | null = null;
-  const stopActiveGroup = (signal: NodeJS.Signals) => {
-    signalGroup(signal);
-    if (!killGrace) {
-      killGrace = terminateGateProcessGroup(proc, SOAK_KILL_GRACE_MS);
+  let killError: unknown = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const stopActiveGroup = () => {
+    if (killGrace) return;
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
     }
+    killGrace = terminateGateProcessGroup(proc, SOAK_KILL_GRACE_MS).catch((err) => {
+      killError = err;
+    });
   };
-  const onSignal = (signal: NodeJS.Signals) => {
+  const onSignal = () => {
     interrupted = true;
-    stopActiveGroup(signal);
+    stopActiveGroup();
   };
   process.once('SIGTERM', onSignal);
   process.once('SIGINT', onSignal);
-  const timer = setTimeout(() => {
+  timer = setTimeout(() => {
+    if (interrupted) return;
     timedOut = true;
-    stopActiveGroup('SIGTERM');
+    stopActiveGroup();
   }, command.timeoutMs);
   timer.unref();
 
-  const rawCode = await new Promise<number | null>((resolve, reject) => {
-    proc.once('error', reject);
-    proc.once('exit', resolve);
-  });
-  if (killGrace) await killGrace;
-  process.off('SIGTERM', onSignal);
-  process.off('SIGINT', onSignal);
+  let rawCode: number | null;
+  try {
+    rawCode = await new Promise<number | null>((resolve, reject) => {
+      proc.once('error', reject);
+      proc.once('exit', resolve);
+    });
+    if (killGrace) await killGrace;
+    if (killError) throw killError;
+  } finally {
+    process.off('SIGTERM', onSignal);
+    process.off('SIGINT', onSignal);
+    if (timer) clearTimeout(timer);
+    clearInterval(sampleTimer);
+  }
   const code = timedOut ? 124 : interrupted ? 130 : rawCode;
-  clearTimeout(timer);
-  clearInterval(sampleTimer);
   if (proc.pid) {
     perfSamples.push(readSoakPerfSample(proc.pid));
   }

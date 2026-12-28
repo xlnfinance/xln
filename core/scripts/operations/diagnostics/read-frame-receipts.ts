@@ -125,6 +125,7 @@ async function main() {
   const toHeight = Math.min(targetTo, fromHeight + Math.max(1, args.limit) - 1);
   const PAGE = 500;
   const receipts = [];
+  let skippedUnavailableThroughHeight = 0;
   if (latestHeight >= fromHeight && toHeight >= fromHeight) {
     let cursor = fromHeight;
     while (cursor <= toHeight) {
@@ -141,6 +142,7 @@ async function main() {
           const through = Number(unavailableMatch[2]);
           const nextCursor = Math.min(toHeight + 1, Math.max(cursor + 1, through + 1));
           if (nextCursor > cursor) {
+            skippedUnavailableThroughHeight = Math.max(skippedUnavailableThroughHeight, nextCursor - 1);
             cursor = nextCursor;
             console.warn(`[read-frame-receipts] skipping unavailable activity range below height ${cursor}`);
             continue;
@@ -185,7 +187,10 @@ async function main() {
     }
   }
 
-  console.log(`\nreturned=${filtered.length}`);
+  const skipSuffix = skippedUnavailableThroughHeight > 0
+    ? ` skippedUnavailableThrough=${skippedUnavailableThroughHeight}`
+    : '';
+  console.log(`\nreturned=${filtered.length}${skipSuffix}`);
 }
 
 main().catch((error) => {
