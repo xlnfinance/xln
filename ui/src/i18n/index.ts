@@ -129,7 +129,10 @@ export const subscribeI18n = (listener: () => void): (() => void) => {
   };
 };
 
+let requestedLocale: Locale = DEFAULT_LOCALE;
+
 export const setLocale = async (next: Locale): Promise<void> => {
+  requestedLocale = next;
   if (typeof window !== 'undefined') {
     try {
       window.localStorage.setItem(STORAGE_KEY, next);
@@ -137,27 +140,35 @@ export const setLocale = async (next: Locale): Promise<void> => {
       // Ignore storage quota / privacy mode failures.
     }
   }
-  applyDocumentLang(next);
-  currentLocale = next;
   const cached = cache.get(next);
   if (cached) {
+    currentLocale = next;
     currentDict = cached;
+    applyDocumentLang(next);
     notify();
     return;
   }
   if (next === 'en') {
+    currentLocale = 'en';
     currentDict = en as Dict;
+    applyDocumentLang('en');
     notify();
     return;
   }
-  const loader = LOADERS[next];
-  const mod = await loader();
-  const loaded = mod.default;
-  cache.set(next, loaded);
-  // Guard against a rapid second switch resolving out of order.
-  if (currentLocale === next) {
-    currentDict = loaded;
-    notify();
+  try {
+    const loader = LOADERS[next];
+    const mod = await loader();
+    const loaded = mod.default;
+    cache.set(next, loaded);
+    // Guard against a rapid second switch resolving out of order.
+    if (requestedLocale === next) {
+      currentLocale = next;
+      currentDict = loaded;
+      applyDocumentLang(next);
+      notify();
+    }
+  } catch (error) {
+    console.warn(`[i18n] failed to load locale "${next}"`, error);
   }
 };
 

@@ -1,5 +1,5 @@
 import { originatedRecipient } from './payment-receipt-view';
-import { batchMarks, ownTransactions, reserveMove } from './movement-batch';
+import { batchMarks, ownTransactions, reserveMove, type BatchMarks } from './movement-batch';
 import { cancelledByOwner, closeReasonText, recordedReason, refusedTitle } from './outcomes';
 import type { RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
 
@@ -361,6 +361,7 @@ export function walletMovements(
 	events: RuntimeActivityEvent[],
 	entityId: string | null,
 	accountIds: readonly string[],
+	externalMarks?: BatchMarks | null,
 ): Movement[] {
 	const self = normalizeId(entityId);
 	const accounts = new Set(accountIds.map(normalizeId));
@@ -368,8 +369,10 @@ export function walletMovements(
 	const groups = new Map<string, RuntimeActivityEvent[]>();
 	const order: string[] = [];
 	const singles = new Map<string, Movement>();
-	const marks = batchMarks(events.filter(event => !self || normalizeId(event.entityId) === self));
-	const ownBatches = ownTransactions(marks);
+	const marks: BatchMarks | null = externalMarks !== undefined
+		? externalMarks
+		: batchMarks(events.filter(event => !self || normalizeId(event.entityId) === self));
+	const ownBatches = ownTransactions(marks ?? []);
 	const orders = new Map(events.filter(event => event.rawType === 'placeSwapOffer').map(event => [event.orderId, event]));
 	const directCommands = directPaymentCommands(events.filter(event => !self || normalizeId(event.entityId) === self));
 

@@ -87,7 +87,7 @@ export function ClauseLab() {
       <button className="btn primary" disabled={busy || !source} data-testid="custom-compile" onClick={() => void run(async (seq) => { const compiled = await compileClause(source, contractName); if (opSeqRef.current !== seq) return; setArtifact(compiled); setValues({}); setEncoded(''); })}>{busy ? 'Working…' : 'Compile'}</button>
       {artifact ? <><p data-testid="custom-compiled">Compiled with {artifact.compilerVersion} · {(artifact.runtimeBytecode.length - 2) / 2} code bytes</p>
         <ArgumentFields fields={artifact.schemas.params} values={values} onChange={setValues} prefix="param" />
-        <button className="btn" onClick={() => void run(async () => { setEncoded(encodeClauseFields(artifact.schemas.params, fieldArguments(artifact.schemas.params, values))); })}>Show the encoded parameters</button>
+        <button className="btn" disabled={busy} onClick={() => { setError(''); try { setEncoded(encodeClauseFields(artifact.schemas.params, fieldArguments(artifact.schemas.params, values))); } catch (err) { setError(words(err)); } }}>Show the encoded parameters</button>
         {encoded ? <code>{encoded}</code> : null}</> : null}
     </section>
     {error ? <p role="alert">{error}</p> : null}{notice ? <p role="status">{notice}</p> : null}

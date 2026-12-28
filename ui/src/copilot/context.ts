@@ -1,3 +1,5 @@
+import { buildPendingBatchState } from '@xln/frontend/lib/components/Entity/move/pending-batch';
+import { hasOpenDispute } from '../runtime/financial/manage-accounts';
 import type { WalletView } from '../runtime/views';
 import { formatAmount } from '../runtime/format';
 import { getTokenMeta } from '../runtime/token-meta';
@@ -138,10 +140,9 @@ export function buildCopilotLiveContext(input: Readonly<{
       };
     });
 
-  const activeDisputeCount = accounts.filter(a => Boolean(a.dispute && a.dispute !== 'none')).length;
+  const activeDisputeCount = accounts.filter(a => hasOpenDispute(a)).length;
   const pendingJBatch = Boolean(
-    core?.jBatchState?.batch
-    || core?.jBatchState?.sentBatch
+    (core?.jBatchState ? buildPendingBatchState(core.jBatchState).mode !== null : false)
     || (core?.jBatchState?.recoveryBatches?.length ?? 0) > 0,
   );
   const title = typeof document !== 'undefined' ? (document.querySelector('h1')?.textContent?.trim() ?? '') : '';

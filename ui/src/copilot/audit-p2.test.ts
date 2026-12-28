@@ -82,9 +82,15 @@ describe('Copilot audit P2 regressions (ui-2-002, ui-2-003, ui-2-004)', () => {
       useCopilotStore.getState().syncActiveVault('vault-b');
       expect(useCopilotStore.getState().threads[0]?.messages).toEqual([]);
 
-      // Forgetting vault-a deletes its persisted threads.
+      // Forgetting vault-a deletes its persisted threads AND the retired legacy unscoped key.
+      storage.set('xln-ui-copilot-threads', '[{"id":"legacy"}]');
       clearCopilotVaultThreads('vault-a');
       expect(storage.has('xln-ui-copilot-threads:vault-a')).toBe(false);
+      expect(storage.has('xln-ui-copilot-threads')).toBe(false);
+      // Opening vault-c when legacy key exists cleans it too.
+      storage.set('xln-ui-copilot-threads', '[{"id":"legacy2"}]');
+      useCopilotStore.getState().syncActiveVault('vault-c');
+      expect(storage.has('xln-ui-copilot-threads')).toBe(false);
     } finally {
       (globalThis as { window?: unknown }).window = prevWindow;
     }

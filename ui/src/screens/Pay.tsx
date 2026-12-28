@@ -206,20 +206,27 @@ export function Pay() {
 	const appliedLocationKeyRef = useRef<string | null>(null);
 	const catalogForDraft = useApp(s => s.tokenCatalog);
 	useEffect(() => {
+		let cancelled = false;
 		if (appliedLocationKeyRef.current === location.key) return;
 		const state = location.state as { invoice?: string; draft?: Readonly<Record<string, unknown>> } | null;
 		if (state?.invoice) {
 			const key = location.key;
-			const seqAtStart = invoiceSeq.current + 1;
-			void applyInvoice(state.invoice).then(applied => {
-				if (applied || invoiceSeq.current === seqAtStart) {
-					appliedLocationKeyRef.current = key;
-					navigate({ pathname: location.pathname, search: location.search, hash: location.hash }, { replace: true, state: null });
-				}
+			void applyInvoice(state.invoice).then(() => {
+				if (cancelled) return;
+				appliedLocationKeyRef.current = key;
+				navigate({ pathname: location.pathname, search: location.search, hash: location.hash }, { replace: true, state: null });
 			});
-			return;
+			return () => {
+				cancelled = true;
+			};
 		}
 		if (state?.draft) {
+			const rawTokenId = state.draft['tokenId'];
+			const rawTokenSymbol = state.draft['symbol'] ?? state.draft['tokenSymbol'] ?? state.draft['token'];
+			const hasTokenHint = rawTokenId !== undefined || (typeof rawTokenSymbol === 'string' && rawTokenSymbol.trim().length > 0);
+			// Wait for the token catalog before consuming a draft that names a token.
+			if (hasTokenHint && catalogForDraft.length === 0) return;
+
 			appliedLocationKeyRef.current = location.key;
 			clearInvoice();
 			setPickedEntityId(null);
@@ -232,30 +239,32 @@ export function Pay() {
 			manualDescription.current = memoText;
 			setDescription(memoText);
 
-			// Resolve draft token safely before filling amount so 100 USDC never lands in ETH.
-			const rawTokenId = state.draft['tokenId'];
-			const rawTokenSymbol = state.draft['symbol'] ?? state.draft['tokenSymbol'] ?? state.draft['token'];
+			// Resolve draft token from catalog array strictly so 100 USDC never lands in an unrelated token.
 			let matchedTokenId: number | null = null;
-			if (typeof rawTokenId === 'number' && Number.isSafeInteger(rawTokenId) && rawTokenId > 0) {
-				matchedTokenId = rawTokenId;
-			} else if (typeof rawTokenSymbol === 'string' && rawTokenSymbol.trim()) {
-				const needle = rawTokenSymbol.trim().toLowerCase();
-				const matches = Object.entries(catalogForDraft)
-					.filter(([, entry]) => entry.symbol.toLowerCase() === needle)
-					.map(([id]) => Number(id))
-					.filter(id => Number.isSafeInteger(id) && id > 0);
-				if (matches.length === 1) matchedTokenId = matches[0]!;
+			const byId = typeof rawTokenId === 'number' && Number.isSafeInteger(rawTokenId) && rawTokenId > 0
+				? catalogForDraft.find(entry => entry.tokenId === rawTokenId)
+				: undefined;
+			const needle = typeof rawTokenSymbol === 'string' && rawTokenSymbol.trim()
+				? rawTokenSymbol.trim().toLowerCase()
+				: null;
+			if (byId && (!needle || byId.symbol.toLowerCase() === needle)) {
+				matchedTokenId = byId.tokenId;
+			} else if (rawTokenId === undefined && needle) {
+				const matches = catalogForDraft.filter(entry => entry.symbol.toLowerCase() === needle);
+				if (matches.length === 1) matchedTokenId = matches[0]!.tokenId;
 			}
-			const hasTokenHint = rawTokenId !== undefined || (typeof rawTokenSymbol === 'string' && rawTokenSymbol.trim().length > 0);
 			if (matchedTokenId !== null) setTokenId(matchedTokenId);
 			const rawAmount = state.draft['amount'];
-			if ((!hasTokenHint || matchedTokenId !== null) && typeof rawAmount === 'string' && rawAmount.trim()) {
+			if (matchedTokenId !== null && typeof rawAmount === 'string' && rawAmount.trim()) {
 				setAmountText(rawAmount.trim());
 			} else {
 				setAmountText('');
 			}
 			navigate({ pathname: location.pathname, search: location.search, hash: location.hash }, { replace: true, state: null });
 		}
+		return () => {
+			cancelled = true;
+		};
 	}, [location.key, location.pathname, location.search, location.hash, location.state, applyInvoice, clearInvoice, navigate, catalogForDraft]);
 
 	const known = useMemo(

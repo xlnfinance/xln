@@ -228,7 +228,7 @@ export const sanitizeStoredThreads = (raw: unknown): { threads: CopilotThread[];
 const initialThreads = (vaultId: string | null = readActiveVaultId()): CopilotThread[] => {
   if (typeof window !== 'undefined' && vaultId !== null) {
     try {
-      window.localStorage.removeItem(THREADS_KEY_PREFIX);
+      window.localStorage.removeItem(THREADS_KEY);
     } catch {
       // Ignore storage errors.
     }
@@ -236,6 +236,11 @@ const initialThreads = (vaultId: string | null = readActiveVaultId()): CopilotTh
   const { threads, migrated } = sanitizeStoredThreads(readJsonUnknown(threadStorageKey(vaultId)));
   if (migrated) persistThreads(threads, vaultId);
   return threads;
+};
+
+let streamAbortHandler: (() => void) | null = null;
+export const registerCopilotStreamAbort = (fn: (() => void) | null): void => {
+  streamAbortHandler = fn;
 };
 
 const persistThreads = (
@@ -251,17 +256,20 @@ export const clearCopilotVaultThreads = (vaultId: string | null | undefined): vo
   if (typeof window !== 'undefined') {
     try {
       window.localStorage.removeItem(key);
-      window.localStorage.removeItem(THREADS_KEY_PREFIX);
+      window.localStorage.removeItem(THREADS_KEY);
     } catch {
       // Ignore storage errors.
     }
   }
   const current = useCopilotStore.getState();
   if (normalized === current.activeVaultId) {
+    streamAbortHandler?.();
     const fresh = makeThread();
     useCopilotStore.setState({
       activeVaultId: null,
       streaming: false,
+      activeSpotlight: null,
+      activeWalkthrough: null,
       threads: [fresh],
       activeThreadId: fresh.id,
     });
@@ -369,11 +377,14 @@ export const useCopilotStore = create<CopilotStore>((set, get) => ({
   syncActiveVault: vaultId => {
     const normalized = vaultId?.trim().toLowerCase() || null;
     if (normalized === get().activeVaultId) return;
+    streamAbortHandler?.();
     const loaded = initialThreads(normalized);
     const first = loaded[0] ?? makeThread();
     set({
       activeVaultId: normalized,
       streaming: false,
+      activeSpotlight: null,
+      activeWalkthrough: null,
       threads: loaded.length > 0 ? loaded : [first],
       activeThreadId: first.id,
     });
