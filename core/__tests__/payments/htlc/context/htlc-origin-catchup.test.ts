@@ -194,8 +194,8 @@ test('htlcPayment uses preceding certified catch-up height for preparation and v
 // The board leader picks the route and the Profiles in its frame. Both are
 // genuine here: the hub simply never advertised the token. That proposal is the
 // leader's fault, so it must not halt the co-validators that judge it.
-test('co-validators reject a proposed payment over a hop that does not advertise the token', async () => {
-  const board = createEntityProposalFixture('origin-unadvertised-token', 2n);
+test.each([2n, 3n])('WAL replays the votes reaching quorum %s and co-validators reject an unadvertised token', async threshold => {
+  const board = createEntityProposalFixture('origin-unadvertised-token', threshold);
   const { frame, proposer } = await board.buildHonestProposal();
   const validator = board.createValidator('2');
   const jurisdiction = makeJurisdiction('unadvertised', 31337, '33', '44');
@@ -233,7 +233,7 @@ test('co-validators reject a proposed payment over a hop that does not advertise
     return signProfileRuntimeRoute(keys, profile, signers[0]!);
   };
   const profilesWith = async (hubTokenId: number) => (await Promise.all([
-    certify(board.entityId, boardSigners, 2n, { [hub]: 1 }),
+    certify(board.entityId, boardSigners, threshold, { [hub]: 1 }),
     certify(hub, [hubSigner], 1n, { [board.entityId]: 1, [target]: hubTokenId }),
     certify(target, [targetSigner], 1n, { [hub]: 1 }),
   ])).sort((left, right) => left.entityId < right.entityId ? -1 : 1);
@@ -245,22 +245,27 @@ test('co-validators reject a proposed payment over a hop that does not advertise
   validator.replica.state.config.jurisdiction = jurisdiction;
   validator.replica.state.accounts = validator.replica.state.accounts
     .updated(hub, makeAccount(board.entityId, hub, jurisdiction));
-  // The board approves the payment; the leader's own vote completes the quorum.
+  // One vote was committed before this frame. Each subsequent vote is its own signed command.
   const voterId = proposer.signerId;
+  const action = buildEntityTransactionProposalAction([payment]);
   validator.replica.state.proposals = new Map([['payment', {
-    id: 'payment', proposer: validator.signerId, boardHash: '', boardEpoch: 0, actionHash: '', created: 0,
-    action: { type: 'entity_transaction', data: { txs: [payment] } },
+    id: 'payment', proposer: validator.signerId, boardHash: board.entityId, boardEpoch: 0,
+    action, actionHash: hashEntityProposalAction(action), created: 0,
     votes: new Map([[validator.signerId, 'yes']]),
   }]]);
-  frame.txs = [signedEntityCommandTx(buildSignedEntityCommand(proposer.env, validator.replica.state, voterId, [
-    { type: 'vote', data: { proposalId: 'payment', voter: voterId, choice: 'yes' } },
-  ]))];
+  const voters = threshold === 3n ? [proposer, board.createValidator('3')] : [proposer];
+  frame.txs = voters.map(({ env, signerId }) =>
+    signedEntityCommandTx(buildSignedEntityCommand(env, validator.replica.state, signerId, [
+      { type: 'vote', data: { proposalId: 'payment', voter: signerId, choice: 'yes' } },
+    ])));
+  const effective = getEffectiveHtlcFrameTxs(validator.replica.state, frame.txs);
+  expect(effective).toEqual([payment]);
   frame.entityContext.gossipProfiles = await profilesWith(2);
   expect(() => quoteHtlcPaymentRoute(frame.entityContext.gossipProfiles, payment.data.route, 1, payment.data.amount))
     .toThrow(`HTLC_PAYMENT_PROFILE_TOKEN_NOT_ADVERTISED:${hub}:${target}:1`);
   const advertisedProfiles = await profilesWith(1);
   frame.entityContext.htlc.originated = await materializeOriginatedHtlcPayments({
-    state: { ...validator.replica.state, timestamp: frame.timestamp }, proposalTxs: [payment],
+    state: { ...validator.replica.state, timestamp: frame.timestamp }, proposalTxs: effective,
     profiles: advertisedProfiles, height: 1, resolveRoute: async () => [],
   });
   // Replay has only the context of the committed frame, which is smaller than the one live measured.
@@ -274,6 +279,13 @@ test('co-validators reject a proposed payment over a hop that does not advertise
     proposalTxs: [payment, deferred],
   });
   expect(replayed.txs).toEqual([payment]);
+  const votes = await fitEntityProposalToWireBudget({
+    env: proposer.env, replica: { ...validator.replica, signerId: voterId },
+    proposalTxs: [...frame.txs, deferred],
+  });
+  expect(votes.replayed).toBe(true);
+  expect(votes.txs).toEqual(frame.txs);
+  expect(votes.entityContext.htlc).toEqual(replayed.entityContext.htlc);
   delete infrastructure.replayEntityContexts;
   board.bindMutatedFrame(frame, proposer, false);
   const rejected = await applyEntityInput(validator.env, validator.replica, {
