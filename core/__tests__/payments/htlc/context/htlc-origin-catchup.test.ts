@@ -534,7 +534,54 @@ test('WAL replay wire-budget accepts cumulative yes-votes crossing quorum in one
   const board = createEntityProposalFixture('cumulative-replay-wire-budget', 3n);
   const { proposer } = await board.buildHonestProposal();
   const [a, b, c] = proposer.replica.state.config.validators;
-  const target = entity('b2');
+  const jurisdiction = makeJurisdiction('replay-quorum', 31337, '33', '44');
+  const domain = { chainId: jurisdiction.chainId!, depositoryAddress: jurisdiction.depositoryAddress! };
+  const keys = createEmptyEnv('cumulative-replay-wire-budget:profiles');
+  const key = (label: string) => deriveSignerKeySync('cumulative-replay-wire-budget', label);
+  const targetSigner = deriveSignerAddressSync('cumulative-replay-wire-budget', 'target').toLowerCase();
+  registerSignerKey(keys, targetSigner, key('target'));
+  for (const [label, signer] of [['1', a!], ['2', b!], ['3', c!]] as const) {
+    registerSignerKey(keys, signer.toLowerCase(), key(label));
+  }
+  const target = generateLazyEntityId([targetSigner], 1n).toLowerCase();
+  const certify = async (id: string, signers: string[], threshold: bigint, peer: string) => {
+    const profile: Profile = {
+      entityId: id.toLowerCase(),
+      entityEncryptionPublicKey: id === board.entityId
+        ? proposer.replica.state.entityEncryptionPublicKey
+        : deriveEntityEncryptionPublicKey(hexlify(key('target')), id.toLowerCase()),
+      name: 'member', avatar: '', bio: '', website: '', lastUpdated: 1,
+      runtimeId: signers[0]!.toLowerCase(), runtimeEncPubKey: `0x${'12'.repeat(32)}`,
+      publicAccounts: [peer], wsUrl: null, relays: [],
+      metadata: { isHub: true, routingFeePPM: 0, baseFee: 0n, jurisdiction: { name: jurisdiction.name, ...domain } },
+      accounts: [{
+        counterpartyId: peer, domain, tokenCapacities: { 1: { inCapacity: 1000n, outCapacity: 1000n } },
+      }],
+    };
+    const digest = computeProfileHash(profile);
+    const normalizedSigners = signers.map(s => s.toLowerCase());
+    profile.metadata.profileHanko = await buildQuorumHanko(
+      keys,
+      id.toLowerCase(),
+      digest,
+      normalizedSigners.slice(0, Number(threshold)).map(signerId => ({ signerId, signature: signAccountFrame(keys, signerId, digest) })),
+      {
+        mode: 'proposer-based',
+        threshold,
+        validators: normalizedSigners,
+        shares: Object.fromEntries(normalizedSigners.map(s => [s, 1n])),
+      },
+    );
+    return signProfileRuntimeRoute(keys, profile, normalizedSigners[0]!);
+  };
+  proposer.replica.state.config.jurisdiction = jurisdiction;
+  proposer.replica.state.timestamp = 1_000;
+  proposer.replica.state.accounts = proposer.replica.state.accounts
+    .updated(target, makeAccount(board.entityId, target, jurisdiction));
+  const sortedProfiles = (await Promise.all([
+    certify(board.entityId, [a!, b!, c!], 3n, target),
+    certify(target, [targetSigner], 1n, board.entityId),
+  ])).sort((left, right) => left.entityId < right.entityId ? -1 : left.entityId > right.entityId ? 1 : 0);
   const payment: EntityTx = {
     type: 'htlcPayment',
     data: {
@@ -557,17 +604,14 @@ test('WAL replay wire-budget accepts cumulative yes-votes crossing quorum in one
   });
   const voteB: EntityTx = { type: 'vote', data: { proposalId, voter: b!, choice: 'yes', comment: '' } };
   const voteC: EntityTx = { type: 'vote', data: { proposalId, voter: c!, choice: 'yes', comment: '' } };
-  const txHash = hashRawHtlcPaymentTx(payment);
   const replicaKey = `${proposer.replica.entityId}:${proposer.replica.signerId}`;
-  const minimalProfile = (entityId: string): Profile => ({
-    entityId: entityId.toLowerCase(),
-    entityEncryptionPublicKey: proposer.replica.state.entityEncryptionPublicKey,
-    name: 'member', avatar: '', bio: '', website: '', lastUpdated: 1,
-    runtimeId: a!, runtimeEncPubKey: `0x${'12'.repeat(32)}`, publicAccounts: [], wsUrl: null, relays: [],
-    metadata: { isHub: false, routingFeePPM: 0, baseFee: 0n }, accounts: [],
+  const originated = await materializeOriginatedHtlcPayments({
+    state: proposer.replica.state,
+    proposalTxs: [payment],
+    profiles: sortedProfiles,
+    height: proposer.replica.state.height + 1,
+    resolveRoute: async () => [board.entityId, target],
   });
-  const sortedProfiles = [minimalProfile(board.entityId), minimalProfile(target)]
-    .sort((left, right) => left.entityId < right.entityId ? -1 : left.entityId > right.entityId ? 1 : 0);
   const persistedContext = {
     version: 1 as const,
     proposerReplicaId: replicaKey,
@@ -580,24 +624,7 @@ test('WAL replay wire-budget accepts cumulative yes-votes crossing quorum in one
     htlc: {
       version: 1 as const,
       entries: [],
-      originated: [{
-        txHash,
-        targetEntityId: target,
-        nextHopEntityId: target,
-        tokenId: 1,
-        recipientAmount: 10n,
-        maxSenderDebit: 10n,
-        senderLockAmount: 10n,
-        totalFee: 0n,
-        route: [board.entityId, target],
-        deliveryMode: 'instant' as const,
-        description: '',
-        hashlock: `0x${'aa'.repeat(32)}`,
-        timelock: 1_000_000n,
-        startedAtMs: 1_000,
-        revealBeforeHeight: 100,
-        envelope: { version: 'xln:htlc-opaque:aes-gcm' as const, ciphertext: Buffer.alloc(64, 1).toString('base64') },
-      }],
+      originated,
     },
   };
   const env = createEmptyEnv('cumulative-replay-wire-budget:replay');
@@ -605,15 +632,12 @@ test('WAL replay wire-budget accepts cumulative yes-votes crossing quorum in one
     ...(env.infrastructure ?? {}),
     replayEntityContexts: new Map([[`${replicaKey}:${proposer.replica.state.height + 1}`, persistedContext]]),
   } as never;
-  // Proves ordered cumulative expansion passed schema validation AND that an uncertified
-  // profile attributes the rejection cleanly back to voteC (the vote crossing threshold).
-  await expect(fitEntityProposalToWireBudget({
+  const fitted = await fitEntityProposalToWireBudget({
     env,
     replica: proposer.replica,
     proposalTxs: [voteB, voteC],
     usePersistedReplayContext: true,
-  })).rejects.toMatchObject({
-    txType: 'vote',
-    frameTx: voteC,
   });
+  expect(fitted.replayed).toBe(true);
+  expect(fitted.txs).toEqual([voteB, voteC]);
 });

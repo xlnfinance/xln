@@ -82,8 +82,8 @@ export function ClauseLab() {
       <details><summary>Let the AI write a draft</summary><div className="field"><span className="field-label">Model</span><Picker label="Model" testId="custom-model" value={model} onChange={setModel} choices={models.map(id => ({ id, name: id, mark: null }))} /></div>
         <label className="field">Rules<textarea className="input" maxLength={4000} value={rules} onChange={event => setRules(event.target.value)} /></label>
         <button className="btn" disabled={busy || !model} onClick={() => void run(generate)}>Write the draft</button></details>
-      <label className="field">Contract name<input className="input" value={contractName} onChange={event => { setContractName(event.target.value); setArtifact(null); }} /></label>
-      <label className="field">Solidity source<textarea className="input" data-testid="custom-source" style={{ minHeight: 300, fontFamily: 'monospace' }} value={source} onChange={event => { setSource(event.target.value); setArtifact(null); }} /></label>
+      <label className="field">Contract name<input className="input" value={contractName} onChange={event => { opSeqRef.current += 1; setContractName(event.target.value); setArtifact(null); setEncoded(''); setBusy(false); }} /></label>
+      <label className="field">Solidity source<textarea className="input" data-testid="custom-source" style={{ minHeight: 300, fontFamily: 'monospace' }} value={source} onChange={event => { opSeqRef.current += 1; setSource(event.target.value); setArtifact(null); setEncoded(''); setBusy(false); }} /></label>
       <button className="btn primary" disabled={busy || !source} data-testid="custom-compile" onClick={() => void run(async (seq) => { const compiled = await compileClause(source, contractName); if (opSeqRef.current !== seq) return; setArtifact(compiled); setValues({}); setEncoded(''); })}>{busy ? 'Working…' : 'Compile'}</button>
       {artifact ? <><p data-testid="custom-compiled">Compiled with {artifact.compilerVersion} · {(artifact.runtimeBytecode.length - 2) / 2} code bytes</p>
         <ArgumentFields fields={artifact.schemas.params} values={values} onChange={setValues} prefix="param" />

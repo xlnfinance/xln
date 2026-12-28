@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import type { RuntimeAdapterReadQuery, RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
 import type { RuntimeAdapterActivityPage } from '@xln/core/node/api/runtime-adapter/types';
 import { useAdapterRead } from '../hooks';
@@ -15,7 +15,9 @@ type ActivityPage = RuntimeAdapterActivityPage & { availability: 'complete' | 'p
 /** What the fate of a move is read from. A search, a time range or an older page leaves these records out. */
 const FATE_TYPES = ['j_batch', 'j_event', 'settlement'];
 const FATE_LIMIT = 200;
-const NOTHING_KNOWN = { events: [], fromHeight: Number.POSITIVE_INFINITY };
+/** A batch usually ends within so many frames after its move. */
+const FATE_FRAMES = 500;
+const NOTHING_KNOWN = { events: [], fromHeight: Number.POSITIVE_INFINITY, newest: false };
 
 type Cursored = { events: RuntimeActivityEvent[]; limit: number; nextBeforeHeight: number | null };
 
@@ -51,13 +53,18 @@ export function useMovements(
 	const page = useAdapterRead<ActivityPage>(entityId ? 'activity' : null, query);
 	const data = useMemo(() => page.data && wholeFrames(page.data), [page.data]);
 	const cut = Object.keys(filters).some(key => key !== 'scanLimit') || FATE_TYPES.some(type => !types.includes(type));
-	const fateQuery = useMemo(() => ({ limit: FATE_LIMIT, types: FATE_TYPES, ...(entityId ? { entityId } : {}) }), [entityId]);
+	const fateBefore = filters.beforeHeight === undefined ? undefined : filters.beforeHeight + FATE_FRAMES;
+	const fateQuery = useMemo(() => ({ limit: FATE_LIMIT, types: FATE_TYPES, ...(entityId ? { entityId } : {}), ...(fateBefore === undefined ? {} : { beforeHeight: fateBefore }) }), [entityId, fateBefore]);
 	const fatePage = useAdapterRead<ActivityPage>(entityId && cut ? 'activity' : null, fateQuery);
 	const fates = useMemo(() => {
 		if (!cut) return undefined;
 		const known = fatePage.data && wholeFrames(fatePage.data);
-		return known ? { events: known.events, fromHeight: known.nextBeforeHeight ?? 0 } : NOTHING_KNOWN;
-	}, [cut, fatePage.data]);
+		if (!known) return NOTHING_KNOWN;
+		return { events: known.events, fromHeight: known.nextBeforeHeight ?? 0, newest: fateBefore === undefined || known.toHeight < fateBefore - 1 };
+	}, [cut, fatePage.data, fateBefore]);
+	const refreshPage = page.refresh;
+	const refreshFates = fatePage.refresh;
+	const refresh = useCallback(() => { refreshPage(); if (cut) refreshFates(); }, [refreshPage, refreshFates, cut]);
 	const accountsKey = accountIds.join(',');
 	const recorded = useMemo(
 		() => walletMovements(data?.events ?? [], entityId, accountsKey ? accountsKey.split(',') : [], fates),
@@ -72,7 +79,7 @@ export function useMovements(
 		movements,
 		loading: page.loading,
 		error: page.error,
-		refresh: page.refresh,
+		refresh,
 		nextBeforeHeight: data?.nextBeforeHeight ?? null,
 		unavailableThroughHeight: data?.unavailableThroughHeight ?? 0,
 		partial: data?.availability === 'partial',
