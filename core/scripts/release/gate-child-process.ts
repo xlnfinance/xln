@@ -63,13 +63,26 @@ export const runGateStep = async <S extends GateCommand>(
   proc.stdout.on('data', forward(process.stdout));
   proc.stderr.on('data', forward(process.stderr));
   let termination: Promise<void> | null = null;
-  const timer = setTimeout(() => { termination = terminateGateProcessGroup(proc); }, step.timeoutMs);
+  const stopGroup = () => {
+    if (!termination) termination = terminateGateProcessGroup(proc);
+    return termination;
+  };
+  const onSignal = (signal: NodeJS.Signals) => {
+    void stopGroup().finally(() => {
+      process.exit(signal === 'SIGINT' ? 130 : 143);
+    });
+  };
+  process.once('SIGTERM', onSignal);
+  process.once('SIGINT', onSignal);
+  const timer = setTimeout(() => { void stopGroup(); }, step.timeoutMs);
   timer.unref();
   const code = await new Promise<number | null>((resolve, reject) => {
     proc.once('error', reject);
     proc.once('exit', resolve);
   });
   clearTimeout(timer);
+  process.removeListener('SIGTERM', onSignal);
+  process.removeListener('SIGINT', onSignal);
   if (termination) await termination;
   const resultCode = termination !== null ? 124 : code;
   return { ...step, status: resultCode === 0 ? 'pass' : 'fail', code: resultCode, durationMs: Date.now() - startedAt };

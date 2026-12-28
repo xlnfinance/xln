@@ -22,9 +22,13 @@ const getArg = (name: string, defaultValue = ''): string =>
 const hasFlag = (name: string): boolean => hasCliFlag(args, name);
 
 const parseOptionalNumber = (value: string): number | undefined => {
-  if (!value.trim()) return undefined;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed)) {
+    throw new Error(`Invalid numeric CLI option: "${value}"`);
+  }
+  return parsed;
 };
 
 const parseOptionalBigInt = (value: string): bigint | undefined => {
@@ -41,8 +45,15 @@ const parseIds = (value: string): string[] =>
 const parseNumbers = (value: string): number[] =>
   value
     .split(',')
-    .map(part => Number(part.trim()))
-    .filter(part => Number.isFinite(part) && part > 0);
+    .map(part => part.trim())
+    .filter(Boolean)
+    .map(part => {
+      const parsed = Number(part);
+      if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+        throw new Error(`Invalid positive integer CLI value: "${part}"`);
+      }
+      return parsed;
+    });
 
 const printUsage = (): void => {
   console.log(`

@@ -20,7 +20,7 @@ import type { StorageHead } from '../../../node/storage/types';
 import { RemoteRuntimeAdapter } from '../../../node/api/runtime-adapter/remote';
 import {
   E2E_FATAL_LOG_TAIL_LINES,
-  findFirstRuntimeFatalLogHit,
+  createIncrementalRuntimeFatalLogScanner,
   tailLog,
 } from '../../e2e/harness/e2e-fatal-log-monitor';
 import { stopProcessGroup } from '../../e2e/runners/process-group';
@@ -336,7 +336,7 @@ const smokeStartedAt = Date.now();
 const stages: BootstrapStage[] = [];
 const recordedStages = new Set<string>();
 let fatalStageBudgetError: string | null = null;
-const fatalLogScannedLinesByPath = new Map<string, number>();
+const fatalLogScannersByPath = new Map<string, ReturnType<typeof createIncrementalRuntimeFatalLogScanner>>();
 const eventsJsonlPath = process.env['XLN_LOCAL_PROD_SMOKE_EVENTS_JSONL'] || join(workDir, 'bootstrap-events.jsonl');
 const marketMakerEventsJsonlPath =
   process.env['XLN_MARKET_MAKER_BOOTSTRAP_EVENTS_JSONL'] || join(workDir, 'mm-bootstrap-events.jsonl');
@@ -584,9 +584,13 @@ const logPath = (name: string): string => join(workDir, `${name}.log`);
 const assertNoFatalChildLogs = (stage: string): void => {
   for (const child of children) {
     const path = logPath(child.name);
-    let fromLine = fatalLogScannedLinesByPath.get(path) ?? 0;
-    let hit = findFirstRuntimeFatalLogHit(path, fromLine);
-    while (hit) {
+    let scanner = fatalLogScannersByPath.get(path);
+    if (!scanner) {
+      scanner = createIncrementalRuntimeFatalLogScanner(path);
+      fatalLogScannersByPath.set(path, scanner);
+    }
+    const hit = scanner.scan();
+    if (hit) {
       const tail = tailLog(path, E2E_FATAL_LOG_TAIL_LINES);
       emitDebugEvent('fatal-log-hit', {
         stage,
@@ -604,7 +608,6 @@ const assertNoFatalChildLogs = (stage: string): void => {
         `--- last ${E2E_FATAL_LOG_TAIL_LINES} lines (${path}) ---\n${tail}`,
       );
     }
-    fatalLogScannedLinesByPath.set(path, readFileSync(path, 'utf8').split('\n').length);
   }
 };
 

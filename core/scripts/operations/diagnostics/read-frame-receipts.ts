@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 
-import { createEmptyEnv, getPersistedLatestHeight, readPersistedFrameJournals } from '../../../runtime';
+import { createEmptyEnv, getPersistedLatestHeight, readPersistedRuntimeActivityJournals } from '../../../runtime';
 import { safeStringify } from '../../../protocol/serialization';
 
 type Args = {
@@ -112,19 +112,23 @@ async function main() {
     env.dbNamespace = env.runtimeId;
   }
 
+  const latestHeight = await getPersistedLatestHeight(env);
   if (args.tail !== undefined) {
-    const latestHeight = await getPersistedLatestHeight(env);
     const tail = Math.max(1, args.tail);
     args.toHeight = latestHeight;
     args.fromHeight = Math.max(1, latestHeight - tail + 1);
     args.limit = Math.max(args.limit, tail);
   }
 
-  const receipts = await readPersistedFrameJournals(env, {
-    fromHeight: args.fromHeight,
-    ...(args.toHeight === undefined ? {} : { toHeight: args.toHeight }),
-    limit: args.limit,
-  });
+  const fromHeight = Math.max(1, args.fromHeight);
+  const targetTo = args.toHeight === undefined ? latestHeight : Math.min(latestHeight, args.toHeight);
+  const toHeight = Math.min(targetTo, fromHeight + Math.max(1, args.limit) - 1);
+  const receipts = [];
+  if (latestHeight >= fromHeight && toHeight >= fromHeight) {
+    for await (const receipt of readPersistedRuntimeActivityJournals(env, fromHeight, toHeight)) {
+      if (receipt) receipts.push(receipt);
+    }
+  }
 
   const filtered = receipts
     .map((receipt) => {

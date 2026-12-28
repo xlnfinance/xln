@@ -124,6 +124,6 @@ const main = async (): Promise<void> => {
 if (import.meta.main)
   main().catch(async error => {
     console.error('[e2e-monitor] failed:', error instanceof Error ? error.stack || error.message : String(error));
-    await stopRunner();
+    if (!hasFlag('no-kill')) await stopRunner();
     process.exit(1);
   });

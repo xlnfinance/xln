@@ -150,7 +150,7 @@ const profileCommands: Record<SoakProfile, SoakCommand[]> = {
   release: [
     // The gate stops its own steps at their budgets; this cap only ends a gate
     // that outlived all of them. A fixed 30 minutes killed a green 42-minute gate.
-    { name: 'CI gate', command: 'bun run gate:ci', timeoutMs: gateBudgetMs('ci') },
+    { name: 'CI gate', command: 'bun run gate:ci:release', timeoutMs: gateBudgetMs('ci') },
     { name: 'hub 10k storage benchmark', command: 'bun run bench:radapter:hub10k', timeoutMs: 1_200_000 },
   ],
   swap: [
@@ -573,6 +573,7 @@ const runCommand = async (command: SoakCommand, iteration: number, streamOutput:
   const proc: ChildProcessByStdio<null, Readable, Readable> = spawn('sh', ['-lc', command.command], {
     cwd: process.cwd(),
     env: sanitizeChildProcessEnv(process.env),
+    detached: process.platform !== 'win32',
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const perfSamples: SoakPerfSample[] = [];
@@ -595,18 +596,30 @@ const runCommand = async (command: SoakCommand, iteration: number, streamOutput:
     if (streamOutput) process.stderr.write(prefixedOutput(iteration, command, text));
   });
 
+  let timedOut = false;
+  const signalGroup = (signal: NodeJS.Signals) => {
+    if (!proc.pid) return;
+    try {
+      if (process.platform !== 'win32') process.kill(-proc.pid, signal);
+      else proc.kill(signal);
+    } catch {
+      try { proc.kill(signal); } catch { /* already exited */ }
+    }
+  };
   const timer = setTimeout(() => {
-    proc.kill('SIGTERM');
+    timedOut = true;
+    signalGroup('SIGTERM');
     setTimeout(() => {
-      if (proc.exitCode === null) proc.kill('SIGKILL');
+      if (proc.exitCode === null) signalGroup('SIGKILL');
     }, SOAK_KILL_GRACE_MS).unref();
   }, command.timeoutMs);
   timer.unref();
 
-  const code = await new Promise<number | null>((resolve, reject) => {
+  const rawCode = await new Promise<number | null>((resolve, reject) => {
     proc.once('error', reject);
     proc.once('exit', resolve);
   });
+  const code = timedOut ? 124 : rawCode;
   clearTimeout(timer);
   clearInterval(sampleTimer);
   if (proc.pid) {

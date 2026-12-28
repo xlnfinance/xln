@@ -778,3 +778,4 @@ console.log(`HLT_REPLAY_REPORT path=${outputPath}`);
 printAccountAuthorityExecutionLedger();
 const opCountersPath = dumpOpCounters('hlt-replay', 'complete');
 if (opCountersPath) console.log(`HLT_REPLAY_OP_COUNTERS path=${opCountersPath}`);
+replayIdleWatch.stop();
