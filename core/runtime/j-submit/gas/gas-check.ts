@@ -32,7 +32,7 @@ type FoundationQuote = {
 
 /** What a person has to know before signing chain work, and why signed work does not arrive. Amounts are in wei, on TRON in sun. */
 export type JGasCheck = {
-  /** The draft and the transaction already sent can have entirely different fees. */
+  /** The draft fee, or the first signed call while neither a draft nor a sent batch exists. */
   foundationFee?: FoundationQuote;
   sentFoundationFee?: FoundationQuote;
   /** The coin that the signer of this Entity has. Null when the network did not answer; `chainError` says why. */
@@ -85,23 +85,25 @@ const ORDINARY_WAITS = new Set([
   'STALE_FINALIZATION_AWAITING_FINALITY',
 ]);
 
-const gasUnitsOf = (batches: readonly JBatch[]): bigint =>
-  batches.some(batch => batch.disputeFinalizations.some(({ finalProofbody }) => finalProofbody.transformers.length > 0))
+const gasUnitsOf = (batch: JBatch): bigint =>
+  batch.disputeFinalizations.some(({ finalProofbody }) => finalProofbody.transformers.length > 0)
     ? BigInt(JURISDICTION.PROCESS_BATCH_GAS_LIMIT)
     : ORDINARY_GAS;
 
-/** What one signature sends now leaves in several transactions. The order that broadcasts them also counts them. */
-const gasOfEach = ({ jBatchState, timestamp }: EntityState): bigint[] => {
-  if (!jBatchState) return [];
-  const sent = jBatchState.sentBatch ? [gasUnitsOf([jBatchState.sentBatch.batch])] : [];
+/** A later transaction may have a different payer. Keep the first call in the same order we use for gas. */
+const gasPlan = ({ jBatchState, timestamp }: EntityState) => {
+  let first = jBatchState?.sentBatch?.batch;
+  const gasUnits = first ? [gasUnitsOf(first)] : [];
+  if (!jBatchState) return { first, gasUnits };
   let queue: Parameters<typeof nextBroadcast>[0] = jBatchState;
-  const units: bigint[] = [];
   for (;;) {
     // An exit that is not due yet leaves too, only later.
     const next = nextBroadcast(queue, Math.floor(timestamp / 1000), false) ?? nextBroadcast(queue, Number.MAX_SAFE_INTEGER, false);
-    if (!next) return [...sent, ...units];
-    units.push(gasUnitsOf([next.selected]));
-    queue = { batch: next.draft, recoveryBatches: next.recoveryBatches, ...(next.batchClass === 'dispute' ? { ordinaryNext: true } : {}) };
+    if (!next) return { first, gasUnits };
+    first ??= next.selected;
+    gasUnits.push(gasUnitsOf(next.selected));
+    const ordinaryNext = next.batchClass === 'dispute' || (next.batchClass === 'deadline' && queue.ordinaryNext);
+    queue = { batch: next.draft, recoveryBatches: next.recoveryBatches, ...(ordinaryNext ? { ordinaryNext: true } : {}) };
   }
 };
 
@@ -127,6 +129,9 @@ export const collectGasFacts = (env: RuntimeReplica, replica: EntityReplica): Co
   const adapter = getLiveJAdapter(env, state.config.jurisdiction?.name ?? '');
   const sent = state.jBatchState?.sentBatch?.batch;
   const draft = state.jBatchState?.batch;
+  const { first, gasUnits } = gasPlan(state);
+  // Between a confirmation and the next automatic send, only the signed queue may remain.
+  const preview = draft && !isBatchEmpty(draft) ? draft : sent ? undefined : first;
   const batches = [sent, draft].flatMap(batch => batch ? [batch] : []);
   const local = getMatchingJSubmitState(replica);
   const failure = local?.terminalFailure ?? local?.lastFailure;
@@ -138,12 +143,12 @@ export const collectGasFacts = (env: RuntimeReplica, replica: EntityReplica): Co
     leads: isEntityActiveLeader(replica),
     // Without its network a signed transaction cannot be read, and the reason and the deadline are needed most then.
     wires: adapter ? decodePreparedJWires(signed?.rawTransaction, signed?.competingTransactions, adapter.mode === 'tron') : null,
-    gasUnits: gasOfEach(state),
-    draft: foundationDraft(state),
+    gasUnits,
+    draft: preview ? foundationDraft(state, preview) : null,
     sentDraft: sent ? foundationDraft(state, sent) : null,
     sentIdentity: sent ? { entityId: state.entityId, height: state.height } : null,
-    draftIdentity: draft && !isBatchEmpty(draft) ? { entityId: state.entityId, height: state.height } : null,
-    signerPays: ((sent ?? draft)?.externalTokenToReserve.length ?? 0) > 0,
+    draftIdentity: preview ? { entityId: state.entityId, height: state.height } : null,
+    signerPays: (first?.externalTokenToReserve.length ?? 0) > 0,
     failure: failure && !onlyWaits ? {
       message: failure.message,
       failedAt: failure.failedAt,

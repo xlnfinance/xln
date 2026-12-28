@@ -1,7 +1,6 @@
 import { Link, useLocation } from 'react-router-dom';
-import { buildPendingBatchState } from '@xln/frontend/lib/components/Entity/move/pending-batch';
 import { PageHead } from '../components/PageHead';
-import { BatchStarts, PendingBatch } from '../components/PendingBatch';
+import { BatchStarts, PendingBatch, walletBatchState } from '../components/PendingBatch';
 import { Icon } from '../components/Icons';
 import { useApp } from '../runtime/store';
 import { useWallet } from '../runtime/views';
@@ -14,10 +13,10 @@ export function Batch() {
   const { state } = useLocation() as { state: { payment?: string } | null };
   // The other side signs a move out of an Account first, so it cannot be in the J-batch yet.
   const unsigned = wallet.accounts.filter(account => account.settlement === 'awaiting_them' || account.dispute === 'preparing');
-  const { mode } = buildPendingBatchState(wallet.frame?.activeEntity?.core?.jBatchState);
+  const { mode } = walletBatchState(wallet.frame?.activeEntity?.core?.jBatchState);
   return (
     <div className="screen fade-in">
-      <PageHead title={t('batch.title')} sub={`Operations for ${wallet.jurisdiction || 'this Jurisdiction'} wait here for your signature.`} />
+      <PageHead title={t('batch.title')} sub={mode === 'signed' ? 'These operations are signed and waiting to be sent.' : `Operations for ${wallet.jurisdiction || 'this Jurisdiction'} wait here for your signature.`} />
       {state?.payment ? (
         <div className="card">
           <p className="note">{t('batch.paymentStaysSaved')}</p>
