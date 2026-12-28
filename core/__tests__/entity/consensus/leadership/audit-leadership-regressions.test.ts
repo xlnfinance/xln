@@ -7,6 +7,7 @@ import { applyEntityInput } from '../../../../entity/consensus';
 import {
   buildEntityLeaderCertificate,
   buildEntityLeaderVoteBody,
+  getEntityLeaderTimeoutMs,
   hashEntityLeaderVoteBody,
   markLocalEntityLeaderTimeoutVote,
 } from '../../../../entity/consensus/leader';
@@ -40,7 +41,7 @@ import { buildRouteOutputKey } from '../../../../runtime/delivery/identity';
 import { serializeTaggedJson, deserializeTaggedJson } from '../../../../protocol/serialization';
 import { applyRuntimeInput, createEmptyEnv } from '../../../../runtime';
 import { createDueScheduledWakeInputs, refreshScheduledWakeIndex } from '../../../../runtime/mempool/scheduled-wake';
-import { provisionTestEntityEncryptionKey, registerTestSigner } from '../../../helpers/cross-j';
+import { entity, makeAccount, provisionTestEntityEncryptionKey, registerTestSigner } from '../../../helpers/cross-j';
 
 describe('audit entity consensus and leadership regressions', () => {
   test('S2-2: multi-signer boards reject j_anchor admission immediately', () => {
@@ -87,7 +88,7 @@ describe('audit entity consensus and leadership regressions', () => {
     expect(() => applyJAnchor(createEntityFrameCandidateState(state), anchorTx.data, env)).toThrow('J_ANCHOR_SINGLE_SIGNER_ONLY');
   });
 
-  test('S3-1: idle follower resets lastConsensusProgressAt on newly admitted work', async () => {
+  test.each(['empty', 'waiting for a peer after rotation'])('S3-1: idle follower resets lastConsensusProgressAt on newly admitted work when %s', async idle => {
     const env = createEmptyEnv('s3-1');
     env.scenarioMode = true;
     env.quietRuntimeLogs = true;
@@ -116,6 +117,18 @@ describe('audit entity consensus and leadership regressions', () => {
       lastFinalizedJHeight: 0,
       leaderState: { activeValidatorId: v1, view: 0, changedAtHeight: 0 },
     } as unknown as EntityState;
+    if (idle === 'waiting for a peer after rotation') {
+      base.leaderState = { activeValidatorId: '2', view: 1, changedAtHeight: base.height };
+      const peer = entity('51');
+      const account = makeAccount(entityId, peer);
+      account.pendingFrame = { ...account.currentFrame, height: 1, timestamp: base.timestamp, stateHash: entity('52') };
+      account.pendingAccountInput = {
+        kind: 'ack_frame', fromEntityId: entityId, toEntityId: peer,
+        domain: account.state.domain, disputeConfig: account.state.disputeConfig,
+        proposal: { frame: account.pendingFrame, frameHanko: `0x${'53'.repeat(65)}` },
+      };
+      base.accounts = PersistentEntityAccountMap.empty(entityId, computeEntityAccountValueHash).updated(peer, account);
+    }
     env.state.timestamp = 3_601_000;
     provisionTestEntityEncryptionKey(env, entityId);
     const follower: EntityReplica = {
@@ -138,6 +151,10 @@ describe('audit entity consensus and leadership regressions', () => {
     env.state.eReplicas.set(`${base.entityId}:3`, admitted.workingReplica);
     refreshScheduledWakeIndex(env);
     expect(createDueScheduledWakeInputs(env, env.state.timestamp)).toEqual([]);
+    const nextView = (base.leaderState?.view ?? 0) + 1;
+    const dueAt = env.state.timestamp + getEntityLeaderTimeoutMs(nextView);
+    expect(createDueScheduledWakeInputs(env, dueAt - 1)).toEqual([]);
+    expect(createDueScheduledWakeInputs(env, dueAt)).toMatchObject([{ leaderTimeoutVote: { toView: nextView } }]);
   });
 
   test('GPT local timeout fence rejects superseded proposals even after peer votes reset leaderVotes', async () => {
