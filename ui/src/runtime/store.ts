@@ -329,8 +329,11 @@ type AppState = {
   setUiLocked: (locked: boolean) => void;
 
   /** The company form as it was typed, memory only: its own advice sends the person to another screen for gas. */
-  formationDraft: FormationForm | null;
+  formationDraft: (FormationForm & { failure?: string }) | null;
+  formationRevision: number;
   keepFormationDraft: (draft: FormationForm | null) => void;
+  /** Only the submission that cleared this draft may put it back on failure. */
+  startFormation: (draft: FormationForm) => (message: string) => void;
 
   adapterStatus: RuntimeAdapterStatus;
   height: number;
@@ -578,11 +581,29 @@ export const useApp = create<AppState>((set, get) => ({
     // Do NOT clear the persisted ScreenLock marker here: tab takeover calls lockAll(),
     // and clearing it would let a reload bypass an explicit ScreenLock.
     for (const root of Object.values(get().sessionPqRoots)) root.fill(0);
-    set({ sessionSeeds: {}, sessionPqRoots: {}, formationDraft: null, uiLocked: false });
+    set({ sessionSeeds: {}, sessionPqRoots: {}, formationDraft: null, formationRevision: get().formationRevision + 1, uiLocked: false });
   },
 
   formationDraft: null,
-  keepFormationDraft: formationDraft => set({ formationDraft }),
+  formationRevision: 0,
+  keepFormationDraft: formationDraft => set({ formationDraft, formationRevision: get().formationRevision + 1 }),
+  startFormation: draft => {
+    const { activeVaultId, formationRevision } = get();
+    const revision = formationRevision + 1;
+    set({ formationDraft: null, formationRevision: revision });
+    return failure => {
+      // Leaving the page is fine. A later edit, submission, or lock owns the slot now.
+      const current = get();
+      if (current.activeVaultId !== activeVaultId || current.formationRevision !== revision) return;
+      const { approval } = draft;
+      const validApproval = approval && approval.request.expiresAt > Date.now() ? approval : null;
+      set({
+        formationDraft: { ...draft, approval: validApproval, failure },
+        formationRevision: revision + 1,
+        lastFailure: failure,
+      });
+    };
+  },
 
   adapterStatus: 'disconnected',
   height: 0,

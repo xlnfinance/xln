@@ -17,17 +17,84 @@ const { BoardForm, RegistrationsUnderWay } = await import('./Formation');
 const { useApp } = await import('../runtime/store');
 
 const me = `0x${'11'.repeat(20)}`;
-const page = (signerId = me) => renderToStaticMarkup(
+const page = (signerId = me, network = 'Testnet') => renderToStaticMarkup(
   <MemoryRouter>
-    <BoardForm signerId={signerId} network="Testnet" chainId={31_337} registry={`0x${'22'.repeat(20)}`} busy={false} setBusy={() => {}} />
+    <BoardForm signerId={signerId} network={network} chainId={31_337} registry={`0x${'22'.repeat(20)}`} busy={false} setBusy={() => {}} />
   </MemoryRouter>,
 );
 
-test('the company form comes back as it was typed, until the wallet is locked', () => {
-  useApp.getState().keepFormationDraft({
-    network: 'Testnet', signerId: me, name: 'Corner Bakery', quorum: '2', approval: null,
-    directors: [{ address: me, weight: '1' }, { address: `0x${'33'.repeat(20)}`, weight: '1' }],
+const bakery = {
+  network: 'Testnet', signerId: me, name: 'Corner Bakery', quorum: '2', approval: null,
+  directors: [{ address: me, weight: '1' }, { address: `0x${'33'.repeat(20)}`, weight: '1' }],
+};
+
+test('a late refusal returns the submitted board and the error to a form reopened before the reply', () => {
+  const { keepFormationDraft, startFormation } = useApp.getState();
+  keepFormationDraft(bakery);
+  const refuse = startFormation(bakery);
+  expect(page()).not.toContain('Corner Bakery');
+  const changes: string[] = [];
+  const unsubscribe = useApp.subscribe((state, previous) => {
+    if (state.formationDraft !== previous.formationDraft) changes.push(state.formationDraft?.name ?? '');
   });
+  try {
+    refuse('insufficient funds');
+    expect(changes).toEqual(['Corner Bakery']);
+    const restored = page();
+    expect(restored).toContain('value="Corner Bakery"');
+    expect(restored).toContain('data-testid="formation-cosigner"');
+    expect(restored).toContain('role="alert"');
+    expect(page(me, 'Other')).not.toContain('Corner Bakery');
+    expect(page(`0x${'44'.repeat(20)}`)).not.toContain('Corner Bakery');
+  } finally {
+    unsubscribe();
+    keepFormationDraft(null);
+    useApp.getState().setLastFailure('');
+  }
+});
+
+test('a late refusal never overwrites an edit, a cleared or resubmitted draft, or a locked wallet', () => {
+  const { keepFormationDraft, startFormation, lockAll } = useApp.getState();
+  const newer = { ...bakery, name: 'Flower shop' };
+  const first = startFormation(bakery);
+  keepFormationDraft(newer);
+  first('First refusal');
+  expect(useApp.getState().formationDraft).toBe(newer);
+  const second = startFormation(newer);
+  keepFormationDraft(bakery);
+  keepFormationDraft(null);
+  second('Second refusal');
+  expect(useApp.getState().formationDraft).toBeNull();
+  const third = startFormation(bakery);
+  const fourth = startFormation(newer);
+  third('Third refusal');
+  expect(useApp.getState().formationDraft).toBeNull();
+  lockAll();
+  fourth('Fourth refusal');
+  expect(useApp.getState().formationDraft).toBeNull();
+});
+
+test('a failed registration keeps the original request only while it is still current', async () => {
+  const { createBoardConsent } = await import('../runtime/financial/board-consent');
+  const { startFormation, keepFormationDraft, setLastFailure } = useApp.getState();
+  const request = createBoardConsent({
+    ...bakery, chainId: 31_337, registry: `0x${'22'.repeat(20)}`, thresholdText: bakery.quorum,
+  });
+  try {
+    startFormation({ ...bakery, approval: { request, signatures: [] } })('Network offline');
+    expect(useApp.getState().formationDraft?.approval?.request).toBe(request);
+    const expired = { ...request, expiresAt: Date.now() - 1 };
+    startFormation({ ...bakery, approval: { request: expired, signatures: [] } })('Network offline');
+    expect(useApp.getState().formationDraft?.approval).toBeNull();
+    expect(useApp.getState().formationDraft?.directors).toEqual(bakery.directors);
+  } finally {
+    keepFormationDraft(null);
+    setLastFailure('');
+  }
+});
+
+test('the company form comes back as it was typed, until the wallet is locked', () => {
+  useApp.getState().keepFormationDraft(bakery);
   const back = page();
   expect(back).toContain('value="Corner Bakery"');
   expect(back).toContain(`value="0x${'33'.repeat(20)}"`);

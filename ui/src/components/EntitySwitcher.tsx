@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useI18n } from '../i18n/useI18n';
 import { useApp } from '../runtime/store';
 import { useServedEntities } from '../runtime/entities';
 import { entityRows } from '../runtime/entity-rows';
@@ -23,6 +24,7 @@ import { Picker } from './Picker';
  * the entity we left and waits there. Under the list a new entity can be created.
  */
 export function EntitySwitcher({ name, status }: { name: string; status: ReactNode }) {
+	const { t } = useI18n();
 	const activeEntityId = useApp(s => s.activeEntityId);
 	const switchTo = useSwitchEntity();
 	const navigate = useNavigate();
@@ -56,7 +58,7 @@ export function EntitySwitcher({ name, status }: { name: string; status: ReactNo
 			foot={close => (
 				<button type="button" className="picker-create" data-testid="entity-switcher-create"
 					onClick={() => { close(); navigate('/ownership', { state: { create: true } }); }}>
-					<Icon name="plus" size={16} />Create a new entity
+					<Icon name="plus" size={16} />{t('nav.createEntity')}
 				</button>
 			)}
 			className="entity-switch"
