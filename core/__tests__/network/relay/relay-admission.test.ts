@@ -123,6 +123,45 @@ test('per-IP buffered bytes cap isolates a non-reading address and resists 1-byt
   expect(attacker2.canSend(1)).toBe(true);
 });
 
+test('an empty sibling socket wakes exactly once when its address can fit the dropped frame', () => {
+  const { connect } = relay();
+  const full = Math.max(32 * MiB, resolveRuntimeWsMaxMessageBytes());
+  const cap = Math.max(32 * MiB, Math.floor(full / 2));
+  const holder = connect();
+  const sibling = connect();
+  holder.noteBuffered(cap);
+  expect(sibling.canSend(2)).toBe(false);
+  let ready = 0;
+  sibling.whenWritable(() => { ready++; }, 2);
+  holder.drain(cap - 1);
+  expect(ready).toBe(0);
+  holder.drain(cap - 2);
+  expect(sibling.canSend(2)).toBe(true);
+  expect(ready).toBe(1);
+  holder.release();
+  expect(ready).toBe(1);
+});
+
+test('releasing an address holder wakes open siblings and forgets closed ones', () => {
+  const { connect } = relay();
+  const full = Math.max(32 * MiB, resolveRuntimeWsMaxMessageBytes());
+  const holder = connect();
+  const sibling = connect();
+  const closed = connect();
+  holder.noteBuffered(full);
+  expect(sibling.canSend(full)).toBe(false);
+  const ready: string[] = [];
+  sibling.whenWritable(() => { ready.push('open'); }, full);
+  closed.whenWritable(() => { ready.push('closed'); }, full);
+  closed.release();
+  holder.drain(1);
+  expect(ready).toEqual([]);
+  holder.release();
+  expect(ready).toEqual(['open']);
+  holder.drain(full);
+  expect(sibling.canSend(full)).toBe(true);
+});
+
 test('drain re-checks pool buffer after each wake and isolates throwing callbacks', () => {
   const { connect } = relay();
   const full = Math.max(32 * MiB, resolveRuntimeWsMaxMessageBytes());

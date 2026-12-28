@@ -4,6 +4,7 @@ import { maybeHandleRelayDebugRequest } from '../network/relay/debug-http';
 import type { RelayStore } from '../network/relay/store';
 import { handleKnownProfileRequest } from '../api/server/network/gossip-profiles';
 import { DebugEntityLimitError, getDebugEntityEntries, parseDebugEntityLimit } from './hub/public-discovery';
+import { hasHealthyHubRuntime } from './health/health-model';
 import type { HubChild, MarketMakerChild } from './orchestrator-types';
 
 type OrchestratorDebugApiDeps = {
@@ -154,7 +155,7 @@ const handleDebugActivity = async (deps: OrchestratorDebugApiDeps): Promise<Resp
   const hubPages: ActivityPageLike[] = [];
   const failures: Array<{ hub: string; apiPort: number; error: string }> = [];
 
-  const liveChildren = deps.hubChildren.filter((child) => child.proc?.exitCode === null && child.lastHealth);
+  const liveChildren = deps.hubChildren.filter(hasHealthyHubRuntime);
   await Promise.all(liveChildren.map(async (child) => {
     const upstreamUrl = `http://${deps.hubApiHost}:${child.apiPort}${deps.pathname}${deps.url.search}`;
     try {

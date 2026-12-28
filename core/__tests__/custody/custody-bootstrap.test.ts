@@ -16,6 +16,9 @@ import {
   waitForHttpReady,
   type ManagedChild,
 } from '../../node/orchestrator/bootstrap/custody-bootstrap';
+import { buildAggregatedHubHealth } from '../../node/orchestrator/health/aggregated-health-projections';
+import { findHealthyHub } from '../../node/orchestrator/health/health-model';
+import { listConnectedMarketHubEntityIds } from '../../node/orchestrator/hub/market-client';
 import { buildPublicHubDiscoveryPayload, getDebugEntityEntries } from '../../node/orchestrator/hub/public-discovery';
 import type { HubChild } from '../../node/orchestrator/orchestrator-types';
 import { createRelayStore, type RelayStore } from '../../node/network/relay/store';
@@ -377,7 +380,10 @@ describe('the hubs that the exchange opens its Accounts with', () => {
       relayStore.clients.set(rt, {} as never);
       return {
         name: `H${digit}`,
+        engine: overrides.engine ?? 'typescript',
         proc: { exitCode: null, signalCode: overrides.signalCode ?? null },
+        exitSignal: null,
+        recentStderr: [],
         lastHealth: { entityId: id, runtimeId: rt, directWsUrl: 'wss://hub.example/ws' },
         lastInfo: {
           entityId: id,
@@ -394,12 +400,12 @@ describe('the hubs that the exchange opens its Accounts with', () => {
       } as unknown as HubChild;
     };
 
+    const stale = makeHub('2', { consecutiveHealthFailures: 3 });
+    const live = makeHub('1', { engine: 'rust', consecutiveHealthFailures: 1 });
+    const hubChildren = [stale, makeHub('3', { signalCode: 'SIGKILL' }), live];
+    announce(relayStore, 'H2', '2', 1);
     const payload = buildPublicHubDiscoveryPayload({
-      hubChildren: [
-        makeHub('1', { consecutiveHealthFailures: 1 }),
-        makeHub('2', { consecutiveHealthFailures: 3 }),
-        makeHub('3', { signalCode: 'SIGKILL' }),
-      ],
+      hubChildren,
       relayStore,
       defaultJurisdiction: null,
       includeOffline: true,
@@ -408,5 +414,21 @@ describe('the hubs that the exchange opens its Accounts with', () => {
     expect(byName.get('H1')).toBe(true);
     expect(byName.get('H2')).toBe(false);
     expect(byName.get('H3')).toBe(false);
+    const debug = getDebugEntityEntries({
+      requestUrl: new URL('http://localhost/api/debug/entities?online=true'),
+      relayStore,
+      hubChildren,
+      limit: 10,
+    });
+    expect(debug.map(entry => entry.entityId)).toEqual([hubId('1')]);
+    const health = buildAggregatedHubHealth(hubChildren, new Set<string>(), 'localhost');
+    expect(health.map(h => h.online)).toEqual([false, false, true]);
+    expect(listConnectedMarketHubEntityIds(hubChildren)).toEqual([hubId('1')]);
+    expect(findHealthyHub(hubChildren)).toBe(live);
+    expect(findHealthyHub(hubChildren, 'typescript')).toBeNull();
+
+    stale.consecutiveHealthFailures = 0;
+    expect(findHealthyHub(hubChildren, 'typescript')).toBe(stale);
+    expect(listConnectedMarketHubEntityIds(hubChildren)).toEqual([hubId('1'), hubId('2')]);
   });
 });

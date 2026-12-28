@@ -1,6 +1,7 @@
 import { type RelayStore } from '../../network/relay/store';
 import { normalizeRuntimeId } from '../../network/p2p/auth/runtime-id';
 import { compareStableText } from '../../../protocol/serialization';
+import { hasHealthyHubRuntime, hubProcessAvailable } from '../health/health-model';
 import type { HubChild } from '../orchestrator-types';
 import { getJurisdictionStackId, parseJurisdictionStackIdentity } from '../../../jurisdiction/machine/jurisdiction-stack';
 import { hubReach } from '../../../entity/profile/hub-reach';
@@ -84,9 +85,7 @@ const collectOperatorHubs = (
     const directWsUrl = String(child.lastHealth?.directWsUrl || '').trim();
     const apiReachable = Boolean(child.lastInfo || child.lastHealth);
     const online =
-      child.proc?.exitCode === null
-      && (child.proc?.signalCode ?? null) === null
-      && (child.consecutiveHealthFailures ?? 0) < 3
+      hubProcessAvailable(child)
       && apiReachable
       && Boolean(normalizedRuntimeId)
       && (relayStore.clients.has(normalizedRuntimeId) || Boolean(directWsUrl));
@@ -346,6 +345,8 @@ export const getDebugEntityEntries = (input: {
     });
   }
 
+  // A gossip connection cannot override the health of a managed process.
+  const onlineManaged = new Set<string>();
   for (const child of hubChildren) {
     const primaryEntityId = String(child.lastInfo?.entityId || child.lastHealth?.entityId || '').trim();
     const hubEntities = child.lastInfo?.hubEntities?.length
@@ -356,23 +357,20 @@ export const getDebugEntityEntries = (input: {
       }];
     const runtimeId = String(child.lastInfo?.runtimeId || child.lastHealth?.runtimeId || '') || undefined;
     const normalizedRuntimeId = normalizeRuntimeId(runtimeId);
-    const online =
-      child.proc?.exitCode === null
-      && (child.proc?.signalCode ?? null) === null
-      && (child.consecutiveHealthFailures ?? 0) < 3
-      && Boolean(child.lastHealth);
+    const online = hasHealthyHubRuntime(child);
     for (const entry of hubEntities) {
       const entityId = String(entry?.entityId || '').trim();
       if (!entityId) continue;
       const entryIsHub = entry?.isHub !== false;
       const key = entityId.toLowerCase();
+      if (online) onlineManaged.add(key);
       const existing = entities.get(key);
       entities.set(key, {
         entityId,
         runtimeId: normalizedRuntimeId || runtimeId || existing?.runtimeId,
         name: String(entry?.name || existing?.name || child.name || entityId).trim(),
         isHub: entryIsHub,
-        online: existing?.online === true || online,
+        online: onlineManaged.has(key),
         lastUpdated: Math.max(existing?.lastUpdated || 0, serverTime),
         accounts: existing?.accounts || [],
         publicAccounts: existing?.publicAccounts || [],

@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 
+import { bindHealthToCandidate } from './candidate-health-binding';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
@@ -161,16 +162,19 @@ const loadPolicy = (path: string): CappedTestnetPolicy => {
 
 export const buildCappedTestnetGateSteps = (
   policy: CappedTestnetPolicy,
-  options: { skipSoak: boolean },
+  options: { skipSoak: boolean; gitHead?: string },
 ): GateStep[] => {
   const soakMinutes = Math.floor(asFiniteNumber(policy.soakMinutes) ?? MAINNET_GATE.soakMinutes);
+  const healthCommand = options.gitHead
+    ? bindHealthToCandidate('bun run prod:health:capped-testnet', options.gitHead)
+    : 'bun run prod:health:capped-testnet';
   const steps: GateStep[] = [
     { name: 'source check', command: 'bun run check', timeoutMs: 1_200_000 },
     { name: 'security audit pack', command: 'bun run security:audit-pack', timeoutMs: 120_000 },
     { name: 'release gate', command: 'bun run gate:release', timeoutMs: 7_200_000 },
     { name: 'full e2e gate', command: 'bun run test:e2e:full', timeoutMs: 7_200_000 },
     { name: 'watchtower smoke', command: 'bun run test:watchtower:smoke', timeoutMs: 240_000 },
-    { name: 'capped topology health', command: 'bun run prod:health:capped-testnet', timeoutMs: 180_000 },
+    { name: 'capped topology health', command: healthCommand, timeoutMs: 180_000 },
   ];
   if (!options.skipSoak) {
     steps.push({
@@ -210,7 +214,7 @@ const main = async (): Promise<void> => {
     process.env[TEST_ARTIFACT_CLEANUP_DONE_ENV] = '1';
   }
 
-  const steps = buildCappedTestnetGateSteps(policy, { skipSoak: args.skipSoak });
+  const steps = buildCappedTestnetGateSteps(policy, { skipSoak: args.skipSoak, gitHead: source.head });
   const baseReport = {
     verdict: args.dryRun ? 'DRY_RUN' : 'RUNNING',
     startedAt: new Date().toISOString(),
@@ -237,6 +241,19 @@ const main = async (): Promise<void> => {
   if (firstRed) {
     writeReport(args.outPath, { ...baseReport, verdict: 'CAPPED_TESTNET_FAIL', results });
     process.exit(firstRed.code ?? 1);
+  }
+  const finalSource = readGateSource();
+  if (finalSource.head !== source.head || (!args.allowDirty && finalSource.dirty)) {
+    const verdict = 'CAPPED_TESTNET_FAIL';
+    writeReport(args.outPath, {
+      ...baseReport,
+      verdict,
+      error: `SOURCE_DRIFT:${source.head}->${finalSource.head}`,
+      finalDirtyWorktree: finalSource.dirty,
+      finishedAt: new Date().toISOString(),
+      results,
+    });
+    throw new Error(`CAPPED_TESTNET_SOURCE_DRIFT:${source.head}->${finalSource.head}`);
   }
   const verdict = cappedTestnetVerdict(Boolean(source.dirty), args.skipSoak);
   writeReport(args.outPath, { ...baseReport, verdict, finishedAt: new Date().toISOString(), results });

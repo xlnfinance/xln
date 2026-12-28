@@ -11,6 +11,7 @@ import {
   decodeMarketPairCatalogPayload,
   decodeMarketSnapshotPayload,
 } from '../../network/relay/market/wire';
+import { hasHealthyHubRuntime } from '../health/health-model';
 import type { HubChild } from '../orchestrator-types';
 
 type HubMarketLocation = Readonly<{
@@ -25,7 +26,7 @@ class MarketSnapshotUnavailableError extends Error {
 
 export const listConnectedMarketHubEntityIds = (children: readonly HubChild[]): string[] => Array.from(new Set(
   children.flatMap(child => {
-    if (child.proc?.exitCode !== null || child.proc?.signalCode !== null || !child.lastHealth) return [];
+    if (!hasHealthyHubRuntime(child)) return [];
     return [
       child.lastInfo?.entityId,
       child.lastHealth.entityId,

@@ -116,7 +116,7 @@ import {
   type MarketMakerStartDeps,
 } from './market-maker/node/mm-recovery-spawn';
 import { buildPrometheusMetrics } from './prometheus';
-import { deriveResetHealthOk } from './health/health-model';
+import { deriveResetHealthOk, findHealthyHub, hasHealthyHubRuntime } from './health/health-model';
 import {
   buildAggregatedBootstrapReserveHealth,
   buildAggregatedCustodyHealth,
@@ -626,13 +626,7 @@ const getHubChildByEntityId = (hubEntityId: string): HubChild | null => {
 const getConnectedMarketHubEntityIds = (): string[] => listConnectedMarketHubEntityIds(hubChildren);
 
 const getHealthyHubChild = (requiredEngine?: HubChild['engine']): HubChild | null =>
-  hubChildren.find((candidate) =>
-    (requiredEngine === undefined || candidate.engine === requiredEngine) &&
-    candidate.proc?.exitCode === null &&
-    candidate.proc?.signalCode === null &&
-    candidate.lastHealth &&
-    candidate.lastHealth.runtime?.halted !== true
-  ) || null;
+  findHealthyHub(hubChildren, requiredEngine);
 
 const getExitedHubChild = (): HubChild | null =>
   hubChildren.find((child) =>
@@ -1091,6 +1085,7 @@ const resetSupervisedChildForSpawn = (child: HubChild | MarketMakerChild): void 
   child.restartCount += 1;
   child.lastHealth = null;
   child.lastInfo = null;
+  if ('consecutiveHealthFailures' in child) child.consecutiveHealthFailures = 0;
   child.recentStdout = [];
   child.recentStderr = [];
   managedChildFatalRoot.delete(child.name);
@@ -1415,7 +1410,7 @@ const fetchRouteMarketSnapshots = async (
 ): Promise<Map<string, MarketSnapshotOrderDepth>> => {
   const child = getHubChildByEntityId(hubEntityId);
   if (!child || pairIds.length === 0) return new Map();
-  if (child.proc?.exitCode !== null || child.proc?.signalCode !== null || !child.lastHealth) return new Map();
+  if (!hasHealthyHubRuntime(child)) return new Map();
   let snapshots: MarketSnapshotPayload[];
   try {
     snapshots = await fetchHubMarketSnapshots(child, hubEntityId, pairIds, 20);

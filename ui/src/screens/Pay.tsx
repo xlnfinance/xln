@@ -202,10 +202,27 @@ export function Pay() {
 	}, [applyInvoice, location, navigate, toast]);
 
 	// Deep link: /#pay/<invoice> lands here with the full href in navigation state.
+	// Apply at most once per location.key so reconnects or failed reads never overwrite edits (ui-3-02).
+	const appliedLocationKeyRef = useRef<string | null>(null);
 	useEffect(() => {
-		const state = location.state as { invoice?: string } | null;
-		if (state?.invoice) void applyInvoice(state.invoice);
-	}, [location.state, applyInvoice]);
+		if (appliedLocationKeyRef.current === location.key) return;
+		const state = location.state as { invoice?: string; draft?: Readonly<Record<string, unknown>> } | null;
+		if (state?.invoice) {
+			appliedLocationKeyRef.current = location.key;
+			void applyInvoice(state.invoice);
+			return;
+		}
+		if (state?.draft) {
+			appliedLocationKeyRef.current = location.key;
+			const to = state.draft['to'] ?? state.draft['recipient'] ?? state.draft['counterpartyId'];
+			if (typeof to === 'string' && to.trim()) setToText(to.trim());
+			if (typeof state.draft['amount'] === 'string' && state.draft['amount'].trim()) {
+				setAmountText(state.draft['amount'].trim());
+			}
+			const memo = state.draft['memo'] ?? state.draft['note'];
+			if (typeof memo === 'string' && memo.trim()) setDescription(memo.trim());
+		}
+	}, [location.key, location.state, applyInvoice]);
 
 	const known = useMemo(
 		() =>

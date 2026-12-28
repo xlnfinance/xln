@@ -6,6 +6,7 @@ import { useApp, type VaultKind, type VaultMeta } from '../../runtime/store';
 import { lockEmbeddedRuntime } from '../../runtime/adapter';
 import { workLabel } from '../../runtime/brainvault';
 import { forgetBackups, latestBackup, RECOVERY_CHANGED, towerFindings } from '../../runtime/backup-records';
+import { clearCopilotVaultThreads } from '../../copilot/store';
 import { forgetProtection } from '../../runtime/protection-session';
 import { setManualGateFlag } from '../../runtime/hosted';
 import { hasPasswordVault } from '../../../../frontend/src/lib/security/passwordVault';
@@ -134,6 +135,7 @@ export function ForgetVault() {
       await removeVault(vault.id);
       forgetBackups(vault.id);
       forgetProtection(vault.id);
+      clearCopilotVaultThreads(vault.id);
       navigate('/', { replace: true });
       toast('Wallet forgotten on this device.');
     } catch (error) {

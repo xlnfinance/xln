@@ -1,4 +1,5 @@
 import { cpus, freemem, loadavg, totalmem } from 'node:os';
+import { hubProcessAvailable } from './health-model';
 import type { AggregatedHealth, HubChild, ManagedRuntimeSpec, MarketMakerChild } from '../orchestrator-types';
 
 type ProcessLease = {
@@ -34,11 +35,7 @@ export const createProcessHealthBuilder = (deps: ProcessHealthDeps) => {
         pid: child.proc?.pid ?? null,
         leasePid: lease?.pid ?? null,
         leaseOwnerId: lease?.ownerId ?? null,
-        online:
-          child.proc?.exitCode === null &&
-          child.proc?.signalCode === null &&
-          (child.consecutiveHealthFailures ?? 0) < 3 &&
-          child.lastHealth?.runtime?.halted !== true,
+        online: hubProcessAvailable(child),
         exitCode: child.exitCode,
         exitSignal: child.exitSignal,
         startedAt: child.startedAt,

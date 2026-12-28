@@ -26,20 +26,19 @@ const createPool = () => {
     perIpBufferedCap,
     buffered: 0,
     bufferedByIp: new Map<string, number>(),
-    waiters: new Map<RelaySlot, () => void>(),
+    waiters: new Map<RelaySlot, { size: number; notify: () => void }>(),
   };
 };
 export type RelayPool = ReturnType<typeof createPool>;
 
 export class RelaySlot {
   private timer?: ReturnType<typeof setTimeout>;
-  private stallTimer?: ReturnType<typeof setTimeout>;
+  private stallTimer: ReturnType<typeof setTimeout> | undefined;
   private wsRef?: { close?(code?: number, reason?: string): unknown };
   private lastDrainAt = 0;
   private drainedInWindow = 0;
   private closed = false;
   private buffered = 0;
-  private onDrain: (() => void) | undefined;
   private readonly peer;
   private readonly publicFrames = createFrameBudget(8, 2 * MiB, 32, MiB);
 
@@ -80,8 +79,11 @@ export class RelaySlot {
       this.stallTimer = undefined;
       if (!this.closed && this.buffered > 0) {
         const ws = this.wsRef;
-        this.release();
-        ws?.close?.(1013, 'send-buffer-stalled');
+        try {
+          this.release();
+        } finally {
+          ws?.close?.(1013, 'send-buffer-stalled');
+        }
       }
     }, STALL_CLOSE_MS);
     this.stallTimer.unref?.();
@@ -122,6 +124,7 @@ export class RelaySlot {
   }
 
   noteBuffered(bytes: number, now = Date.now()): void {
+    if (this.closed && bytes !== 0) return;
     const prev = this.buffered;
     const delta = bytes - prev;
     this.pool.buffered += delta;
@@ -152,40 +155,35 @@ export class RelaySlot {
     return !this.isLocal && !this.closed && this.buffered > 0 && now - this.lastDrainAt >= STALL_CLOSE_MS;
   }
 
-  whenWritable(notify: () => void): void {
+  whenWritable(notify: () => void, size = this.pool.maxPayload): void {
     if (this.closed) return;
-    if (this.buffered) this.onDrain = notify;
-    else if (this.pool.buffered > this.pool.maxPayload) this.pool.waiters.set(this, notify);
+    // An empty socket can still be waiting for another socket at the same address.
+    if (!this.buffered && this.pool.buffered <= this.pool.maxPayload && this.canSend(size)) return;
+    const pending = this.pool.waiters.get(this);
+    this.pool.waiters.set(this, { size: Math.min(size, pending?.size ?? size), notify });
   }
 
   drain(bytes: number): void {
-    const congested = this.pool.buffered > this.pool.maxPayload;
+    const previous = this.buffered;
     this.noteBuffered(bytes);
-    if (!bytes && this.onDrain) {
-      this.pool.waiters.set(this, this.onDrain);
-      this.onDrain = undefined;
-    } else if (!congested) return;
-    if (this.pool.buffered <= this.pool.maxPayload) {
-      let hasError = false;
-      let firstError: unknown;
-      for (const [slot, notify] of this.pool.waiters) {
-        if (this.pool.buffered > this.pool.maxPayload) break;
-        this.pool.waiters.delete(slot);
-        if (slot.closed) continue;
-        if (slot.buffered) slot.onDrain = notify;
-        else {
-          try {
-            notify();
-          } catch (error) {
-            if (!hasError) {
-              hasError = true;
-              firstError = error;
-            }
-          }
+    if (bytes >= previous || !this.pool.waiters.size) return;
+    let hasError = false;
+    let firstError: unknown;
+    for (const [slot, { size, notify }] of this.pool.waiters) {
+      // A notification can immediately refill either budget.
+      if (this.pool.buffered > this.pool.maxPayload) break;
+      if (slot.buffered || !slot.canSend(size)) continue;
+      this.pool.waiters.delete(slot);
+      try {
+        notify();
+      } catch (error) {
+        if (!hasError) {
+          hasError = true;
+          firstError = error;
         }
       }
-      if (hasError) throw firstError;
     }
+    if (hasError) throw firstError;
   }
 
   release(): void {
@@ -194,7 +192,6 @@ export class RelaySlot {
     this.clearStallTimer();
     this.activate();
     this.freeSocket();
-    this.onDrain = undefined;
     this.pool.waiters.delete(this);
     this.drain(0);
   }

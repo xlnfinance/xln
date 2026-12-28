@@ -224,6 +224,7 @@ export function DatabaseInspector() {
             ))}
           </div>
         ) : null}
+        {error ? <p role="alert" className="note issue" data-testid="db-inspector-error" style={{ marginTop: 12 }}>{error}</p> : null}
         {verification ? (
           <details open style={{ marginTop: 12 }}>
             <summary className="note" style={{ cursor: 'pointer' }}>Result of the check</summary>
@@ -270,7 +271,6 @@ export function DatabaseInspector() {
           <h3 className="caps">Records in the databases</h3>
           <button type="button" className="btn sm ghost" disabled={busy} onClick={() => void discoverDbs()}>Scan again</button>
         </div>
-        {error ? <p role="alert" className="note issue">{error}</p> : null}
         <div className="inspector-toolbar">
           <div className="segc" role="group" aria-label="Database filter">
             {(['all', 'core', 'infra'] as const).map(entry => (
