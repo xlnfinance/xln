@@ -46,10 +46,10 @@ import {
   type ApplyEntityInputResult,
 } from '../input/types';
 import { pruneReplicaFinalizedJHistory, runLocalPostCommitHooks } from '../j-prefix/prefix-round';
-import { dropNonLeaderScheduledWakes, isEntityActiveLeader } from '../leader';
+import { dropNonLeaderScheduledWakes, isReplicaProposalLeader } from '../leader';
 import { activeRoundFor, effectiveProposalPrepareSigner, sendRoundProgress } from '../leader/bft-round';
 import { computeBoardConsensusBounds } from '../leader/bft-votes';
-import { getLastOpenActivation, getObservedBoards, getWatchedTo, isOnLatestBoard } from './board-activation';
+import { getLastOpenActivation, getNextAuthority, getObservedBoards, getWatchedTo, isOnLatestBoard } from './board-activation';
 import { getCertifyingBoard, openFullState, packFullState, type OpenedFullState } from './full-state';
 import { getOtherHolders, getOtherSeats, mayReceive, waitsForFirstState } from './board-seats';
 
@@ -219,7 +219,7 @@ const installFullState = (
   delete workingReplica.pendingLeaderCertificate;
   delete workingReplica.jPrefixRound;
   pruneReplicaFinalizedJHistory(workingReplica);
-  workingReplica.isProposer = isEntityActiveLeader(workingReplica);
+  workingReplica.isProposer = isReplicaProposalLeader(getNextAuthority(env, workingReplica).replica);
   dropNonLeaderScheduledWakes(workingReplica, workingReplica.isProposer);
   workingReplica.lastConsensusProgressAt = env.state.timestamp;
   storageChanges.push(
@@ -274,6 +274,7 @@ const endHold = async (context: ApplyEntityInputContext, silence: boolean): Prom
   const { memberSync: sync, state } = workingReplica;
   if (!sync || state.height < sync.signsFrom || !hasHeardEnough(env, workingReplica, sync, silence)) return false;
   delete workingReplica.memberSync;
+  dropNonLeaderScheduledWakes(workingReplica, isReplicaProposalLeader(getNextAuthority(env, workingReplica).replica));
   if (!sync.knowsOwnVotes) {
     // Counterexample: the lost device voted for frame 1 of a new board, and this watcher shows that board only later.
     // The next frame settles every vote below it.

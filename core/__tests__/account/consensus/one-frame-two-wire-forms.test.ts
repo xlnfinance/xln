@@ -59,7 +59,7 @@ for (const field of ['watchSeed', 'ack'] as const) for (const workers of ['0', '
     await pay(peer, victim, 5n);
     expect(sent.copies()).toBe(2);
     const queued = victim.env.runtimeMempool!.entityInputs.flatMap(input => input.entityTxs ?? []).filter(proposalOf);
-    console.log('QUEUED', field, workers, queued.length);
+    expect(queued.length).toBe(2);
 
     // The next step of the production loop.
     const outcome = await xln.processRuntime(victim.env, []).then(() => 'committed', (error: Error) => error.message);
@@ -75,5 +75,96 @@ for (const field of ['watchSeed', 'ack'] as const) for (const workers of ['0', '
     await pay(peer, victim, 1n);
     await settle(devices);
     expect(state(victim).accounts.get(peer.personal)!.currentFrame.stateHash).toBe(accounts()[0].currentFrame.stateHash);
+  }, 60_000);
+}
+
+for (const workers of ['0', '1'] as const) {
+  test(`[refuseStaleFrame(H+1), duplicateFrame(H)] in one Entity frame cannot halt the Runtime, workers ${workers}`, async () => {
+    process.env['XLN_TS_ACCOUNT_WORKERS'] = workers;
+    const pair = await openPair();
+    const { left: peer, right: victim, devices, accounts } = pair;
+    // Ensure victim proposed the last frame H so victim.lastOutboundAckFrame is undefined.
+    await pay(victim, peer, 1n);
+    await settle(devices);
+    const victimAcc = state(victim).accounts.get(peer.personal)!;
+    const height = victimAcc.currentHeight;
+    expect(victimAcc.lastOutboundAckFrame).toBeUndefined();
+    const peerHankoForH = victimAcc.counterpartyFrameHanko!;
+    expect(peerHankoForH).toBeDefined();
+    const frameH = structuredClone(victimAcc.currentFrame);
+
+    // Capture a real signed HTLC proposal from peer without delivering it yet.
+    const captured: AccountInputTx[] = [];
+    const infrastructure = peer.env.infrastructure!;
+    const dispatch = infrastructure.directEntityInputsDispatch!;
+    infrastructure.directEntityInputsDispatch = (target, envelope, context) => {
+      for (const input of envelope.entityInputs) {
+        for (const tx of input.entityTxs ?? []) {
+          const proposal = proposalOf(tx);
+          if (proposal) captured.push(proposal);
+        }
+      }
+      return {
+        outcome: 'delivered',
+        code: 'DELIVERED',
+        retryable: false,
+        fatal: false,
+        terminal: false,
+      } as ReturnType<typeof dispatch>;
+    };
+    const lendingOfferTx: EntityTx = {
+      type: 'lendingOffer',
+      data: {
+        positionId: 'lend-1111111111111111',
+        hubEntityId: victim.personal,
+        tokenId: 1,
+        amount: 1n,
+        termId: 'demand',
+        interestBps: 500,
+      },
+    };
+    await submit(peer, lendingOfferTx);
+    await xln.processRuntime(peer.env, []);
+    infrastructure.directEntityInputsDispatch = dispatch;
+    const realStaleTx = captured[0];
+    expect(realStaleTx).toBeDefined();
+    if (!realStaleTx) throw new Error('TEST_REAL_STALE_PROPOSAL_MISSING');
+
+    // Advance wall clock by 60s (> ACCOUNT_NETWORK_ALLOWANCE_MS) so inspectClockPricedTx triggers
+    // ACCOUNT_CLOCK_BACKDATED_FOR_TERMS (disposition: 'stale') -> refuseStaleFrame -> carryRefusalInAck,
+    // minting an unsigned lastOutboundAckFrame at height === startHeight, followed immediately
+    // by a duplicate copy of committed frame H in the exact same Entity frame.
+    const realDateNow = Date.now;
+    const futureNow = realDateNow() + 60_000;
+    Date.now = () => futureNow;
+    try {
+      const dupTx: AccountInputTx = {
+        type: 'accountInput',
+        data: {
+          kind: 'ack_frame',
+          fromEntityId: peer.personal,
+          toEntityId: victim.personal,
+          domain: structuredClone(victimAcc.state.domain),
+          disputeConfig: structuredClone(victimAcc.state.disputeConfig),
+          proposal: { frame: frameH, frameHanko: peerHankoForH },
+        },
+      };
+      xln.enqueueRuntimeInput(victim.env, {
+        runtimeTxs: [],
+        entityInputs: [{ entityId: victim.personal, signerId: victim.signer, entityTxs: [realStaleTx, dupTx] }],
+      });
+      const outcome = await xln.processRuntime(victim.env, []).then(() => 'committed', (error: Error) => error.message);
+      expect({ outcome, operatorStatus: victim.env.infrastructure!.operatorStatus }).toEqual({
+        outcome: 'committed',
+        operatorStatus: undefined,
+      });
+      const afterAcc = state(victim).accounts.get(peer.personal)!;
+      expect(afterAcc.currentHeight).toBe(height);
+      expect(afterAcc.lastOutboundAckFrame?.height).toBe(height);
+      expect(Boolean(afterAcc.lastOutboundAckFrame?.response.ack.frameHanko)).toBe(true);
+      void accounts;
+    } finally {
+      Date.now = realDateNow;
+    }
   }, 60_000);
 }

@@ -699,19 +699,33 @@ export async function runDisputeTransformer(runtimeReplica: RuntimeReplica): Pro
 
     if (!aliceActive) {
       // Autonomous Wave 4B-3a path: verify Alice already finalized on-chain immediately.
+      const aliceIdLower = alice.id.toLowerCase();
+      const hubIdLower = hub.id.toLowerCase();
+      const matchesPair = (sender: string, counter: string): boolean => {
+        const s = sender.toLowerCase();
+        const c = counter.toLowerCase();
+        return (s === aliceIdLower && c === hubIdLower) || (s === hubIdLower && c === aliceIdLower);
+      };
       const startedLogs = await jadapter.depository.queryFilter(jadapter.depository.filters.DisputeStarted());
       const finalizedLogs = await jadapter.depository.queryFilter(jadapter.depository.filters.DisputeFinalized());
-      const startedLog = startedLogs.at(-1);
-      const finalizedLog = finalizedLogs.at(-1);
+      const startedLog = startedLogs.findLast(log => matchesPair(String(log.args.sender), String(log.args.counterentity)));
+      const finalizedLog = finalizedLogs.findLast(log => matchesPair(String(log.args.sender), String(log.args.counterentity)));
       if (!startedLog || !finalizedLog) throw new Error('DISPUTE_TRANSFORMER_ACTIVE_DISPUTE_MISSING');
       disputeStartUnix = Number(startedLog.args.disputeStartTimestamp);
       timeoutUnix = Number(startedLog.args.disputeTimeout);
       assert(disputeStartUnix > 0 && timeoutUnix > disputeStartUnix, 'Active dispute missing absolute unix clock', env);
       const finalizedTx = await jadapter.provider.getTransaction(finalizedLog.transactionHash);
       if (!finalizedTx) throw new Error('DISPUTE_TRANSFORMER_FINALIZED_TX_MISSING');
-      const [, encodedBatch] = jadapter.depository.interface.decodeFunctionData('processBatch', finalizedTx.data);
+      const [batchEntityId, encodedBatch] = jadapter.depository.interface.decodeFunctionData('processBatch', finalizedTx.data);
+      assert(String(batchEntityId).toLowerCase() === aliceIdLower, 'Finalization batch must be sent by Alice', env);
       const decodedBatch = decodeJBatch(String(encodedBatch));
-      finalization = decodedBatch.disputeFinalizations[0];
+      const startedNonce = BigInt(startedLog.args.nonce);
+      const startedProofHash = String(startedLog.args.proofbodyHash).toLowerCase();
+      finalization = decodedBatch.disputeFinalizations.find(entry =>
+        entry.counterentity.toLowerCase() === hubIdLower
+        && BigInt(entry.initialNonce) === startedNonce
+        && entry.initialProofbodyHash.toLowerCase() === startedProofHash,
+      );
       if (!finalization) throw new Error('DISPUTE_TRANSFORMER_FINALIZATION_NOT_DRAFTED');
       const finalizedBlock = await jadapter.provider.getBlock(finalizedLog.blockNumber);
       if (!finalizedBlock) throw new Error('DISPUTE_TRANSFORMER_FINALIZED_BLOCK_MISSING');

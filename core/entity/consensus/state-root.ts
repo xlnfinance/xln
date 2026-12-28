@@ -126,6 +126,9 @@ const projectAccountEnvelopeCollections = (account: AccountReplica, cold = false
             frameHanko: account.shadow.rejectedFrameEvidence.frameHanko,
           },
         }),
+    ...(account.shadow.observedSettledNonce === undefined
+      ? {}
+      : { observedSettledNonce: account.shadow.observedSettledNonce }),
   },
 });
 

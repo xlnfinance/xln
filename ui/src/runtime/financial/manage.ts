@@ -5,7 +5,7 @@
  * view-frame already carries; nothing here reads the env.
  */
 import type { TokenDecimals } from '@xln/core/account/tx/units';
-import type { EntityTx, RuntimeAdapterViewFrame } from '@xln/core/node/api/public/runtime-module';
+import type { EntityTx, JBatch, JBatchState, RuntimeAdapterViewFrame } from '@xln/core/node/api/public/runtime-module';
 import type { SettlementOp } from '@xln/core/types/account';
 import { rebalanceFeeFor, type RebalanceFeePolicy } from '@xln/core/account/tx/handlers/rebalance/request-collateral';
 export { counterpartyFeePolicy, buildRequestCollateralTx } from '@xln/frontend/lib/components/Entity/account/collateral-quote';
@@ -57,6 +57,7 @@ export type SettlementView = {
 	signedByUs: boolean;
 	signedByThem: boolean;
 	revision: number;
+	nonceAtSign?: number;
 	/** Our last step waits for the other side to sign its Account frame; the next one must wait too. */
 	stepPending: boolean;
 	/** Nobody has signed, so either side may still clear it. */
@@ -108,9 +109,61 @@ export function settlementView(doc: Pick<AccountDoc, 'settlement' | 'settlementP
 		signedByUs,
 		signedByThem,
 		revision: Number(workspace.revision || 0),
+		...(workspace.nonceAtSign === undefined ? {} : { nonceAtSign: workspace.nonceAtSign }),
 		stepPending,
 		cancellable: workspace.cancellable,
 	};
+}
+
+const batchHasSettlementFor = (
+	batch: Pick<JBatch, 'settlements' | 'collateralToReserve'>,
+	selfEntityId: string,
+	counterpartyEntityId: string,
+	nonce: number,
+): boolean => {
+	const self = selfEntityId.toLowerCase();
+	const peer = counterpartyEntityId.toLowerCase();
+	return batch.settlements.some(op => {
+		if (op.nonce !== nonce) return false;
+		const left = op.leftEntity.toLowerCase();
+		const right = op.rightEntity.toLowerCase();
+		return (left === self && right === peer) || (left === peer && right === self);
+	}) || batch.collateralToReserve.some(op =>
+		op.nonce === nonce && op.counterparty.toLowerCase() === peer,
+	);
+};
+
+export function isSettlementQueuedInJBatch(
+	jBatchState: JBatchState | undefined,
+	selfEntityId: string,
+	counterpartyEntityId: string,
+	nonceAtSign: number | undefined,
+): boolean {
+	if (!jBatchState || typeof nonceAtSign !== 'number') return false;
+	const batches = [
+		jBatchState.batch,
+		...(jBatchState.sentBatch ? [jBatchState.sentBatch.batch] : []),
+		...(jBatchState.recoveryBatches ?? []),
+	];
+	return batches.some(batch => batchHasSettlementFor(batch, selfEntityId, counterpartyEntityId, nonceAtSign));
+}
+
+export function canRequeueSettlement(params: {
+	selfEntityId: string;
+	counterpartyEntityId: string;
+	disputed: boolean;
+	view: SettlementView;
+	jNonce: number;
+	observedSettledNonce?: number | undefined;
+	jBatchState?: JBatchState | undefined;
+}): boolean {
+	const { selfEntityId, counterpartyEntityId, disputed, view, jNonce, observedSettledNonce, jBatchState } = params;
+	const resumablePhase = view.phase === 'submitted' || (view.phase === 'ready' && view.stepPending);
+	if (!resumablePhase || !view.weExecute || disputed) return false;
+	if (typeof view.nonceAtSign !== 'number') return false;
+	if (Math.max(jNonce, observedSettledNonce ?? 0) >= view.nonceAtSign) return false;
+	if (jBatchState?.sentBatch) return false;
+	return !isSettlementQueuedInJBatch(jBatchState, selfEntityId, counterpartyEntityId, view.nonceAtSign);
 }
 
 export function unverifiedSettlementTokenIds(

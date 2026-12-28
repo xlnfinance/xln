@@ -3,14 +3,17 @@ import { Icon } from '../Icons';
 import { useApp } from '../../runtime/store';
 import { useSubmission } from '../../runtime/hooks';
 import { sendEntityTxs } from '../../runtime/tx';
+import { getAdapter } from '../../runtime/adapter';
 import { formatExactMoney } from '../../runtime/format';
-import type { AccountView, WalletView } from '../../runtime/views';
+import type { AccountView, EntityCore, WalletView } from '../../runtime/views';
 import {
 	buildSettleApproveTx,
 	buildSettleExecuteTx,
 	buildSettleRejectTx,
+	canRequeueSettlement,
 	describeSettlementOp,
 	formatSettlementAmount,
+	isSettlementQueuedInJBatch,
 	settlementView,
 	unverifiedSettlementTokenIds,
 } from '../../runtime/financial/manage';
@@ -58,9 +61,26 @@ export function SettlementCard({ account, wallet }: { account: AccountView; wall
 		if (!signerId) return;
 		await submit('requeue', async () => {
 			await sendEntityTxs(wallet.entityId, signerId, [buildSettleExecuteTx(account.counterpartyId)]);
-			toast('Settlement queued in your J-batch');
+			const fresh = await getAdapter()?.read<EntityCore>(`entity/${wallet.entityId}`).catch(() => null);
+			const queued = isSettlementQueuedInJBatch(
+				fresh?.jBatchState,
+				wallet.entityId,
+				account.counterpartyId,
+				view.nonceAtSign,
+			);
+			if (queued) toast('Settlement queued in your J-batch');
+			else toast('Could not queue settlement — check pending J-batch or signatures', 'danger');
 		});
 	};
+	const showRequeue = canRequeueSettlement({
+		selfEntityId: wallet.entityId,
+		counterpartyEntityId: account.counterpartyId,
+		disputed: account.disputed,
+		view,
+		jNonce: account.doc.state.jNonce ?? 0,
+		observedSettledNonce: account.doc.shadow.observedSettledNonce,
+		jBatchState: wallet.frame?.activeEntity?.core?.jBatchState,
+	});
 	const blocked = busy !== null || view.stepPending || !wallet.signerId || !commandReady;
 
 	return (
@@ -118,7 +138,7 @@ export function SettlementCard({ account, wallet }: { account: AccountView; wall
 					{account.disputed ? '' : ` If ${account.label} does not come back, press Dispute to get your money without it.`}
 				</p>
 			) : null}
-			{view.phase === 'awaiting_you' || (view.cancellable && !account.disputed) || (view.phase === 'submitted' && view.weExecute && !account.disputed && !view.stepPending) ? (
+			{view.phase === 'awaiting_you' || (view.cancellable && !account.disputed) || showRequeue ? (
 				<div className="actions" style={{ marginTop: 12 }}>
 					{view.phase === 'awaiting_you' ? (
 						<button type="button" className="btn primary" disabled={blocked || !metadataVerified || view.hiddenOps > 0} onClick={() => void sign()} data-testid="settlement-sign">
@@ -126,8 +146,8 @@ export function SettlementCard({ account, wallet }: { account: AccountView; wall
 							{busy === 'sign' ? 'Signing…' : 'Sign settlement'}
 						</button>
 					) : null}
-					{view.phase === 'submitted' && view.weExecute && !account.disputed && !view.stepPending ? (
-						<button type="button" className="btn ghost" disabled={blocked} onClick={() => void requeue()} data-testid="settlement-requeue">
+					{showRequeue ? (
+						<button type="button" className="btn ghost" disabled={busy !== null || !wallet.signerId || !commandReady} onClick={() => void requeue()} data-testid="settlement-requeue">
 							{busy === 'requeue' ? 'Queueing…' : 'Queue in J-batch'}
 						</button>
 					) : null}

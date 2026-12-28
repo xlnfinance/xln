@@ -256,12 +256,16 @@ const decodeOutboundEnvelopeUpdates = (
       'replaceBoardHankoRefreshMigration',
       'adoptPostSettlementProof',
       'dropStaleSettlementHankos',
+      'recordObservedSettledNonce',
       'replaceDisputeLifecycle',
       'applyDisputeStarted',
       'applyDisputeFinality',
       'confirmDisputeBookRemoval',
     ].includes(type)) {
       throw new Error(`TS_ACCOUNT_WORKER_OUTBOUND_ENVELOPE_${index}_TYPE_UNKNOWN:${type}`);
+    }
+    if (type === 'recordObservedSettledNonce') {
+      requireInteger(update['nonce'], `TS_ACCOUNT_WORKER_OUTBOUND_ENVELOPE_${index}_NONCE`);
     }
     const causalOrder = row['causalOrder'] === undefined
       ? undefined

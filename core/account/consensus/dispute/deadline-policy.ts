@@ -16,6 +16,8 @@ export type AccountInputSecurityContext = {
   chainId?: number | undefined;
   /** Account committed height at the start of the enclosing Entity frame. */
   entityFrameStartAccountHeight?: number;
+  /** Height of `lastOutboundAckFrame` at the start of the enclosing Entity frame (0 when absent). */
+  entityFrameStartLastAckHeight?: number;
   /** Why our own Entity never accepts this proposal. It is answered like a late frame. */
   refusalReason?: string;
   /** Exact counterparty authority from the consuming Entity's finalized registry. */

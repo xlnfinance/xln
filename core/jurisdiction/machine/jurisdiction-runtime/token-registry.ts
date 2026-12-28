@@ -58,8 +58,8 @@ export const mergeJurisdictionTokenRegistry = (
   for (const token of incoming) {
     const current = byId.get(token.tokenId);
     if (current) {
-      // Compare structural asset identity only; an issuer may rename symbol/name on-chain.
-      // Preserve the committed display strings so rescanning historical logs never halts.
+      // Compare structural asset identity (tokenId, tokenType, address, externalTokenId, decimals);
+      // preserve committed symbol/name so issuer metadata renames never halt historical rescans.
       if (
         current.tokenId !== token.tokenId
         || current.tokenType !== token.tokenType

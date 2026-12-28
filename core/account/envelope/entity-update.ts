@@ -46,6 +46,7 @@ export type AccountEnvelopeUpdate =
     }>
   | Readonly<{ type: 'adoptPostSettlementProof' }>
   | Readonly<{ type: 'dropStaleSettlementHankos' }>
+  | Readonly<{ type: 'recordObservedSettledNonce'; nonce: number }>
   | Readonly<{
       type: 'replaceDisputeLifecycle';
       status: AccountReplica['status'];
@@ -107,6 +108,15 @@ export const applyAccountEnvelopeUpdate = (
   }
   if (update.type === 'dropStaleSettlementHankos') {
     dropStaleSettlementHankos(account);
+    return undefined;
+  }
+  if (update.type === 'recordObservedSettledNonce') {
+    if (Number.isSafeInteger(update.nonce) && update.nonce > 0) {
+      account.shadow.observedSettledNonce = Math.max(
+        account.shadow.observedSettledNonce ?? 0,
+        update.nonce,
+      );
+    }
     return undefined;
   }
   if (update.type === 'replaceDisputeLifecycle') {

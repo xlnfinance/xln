@@ -1392,6 +1392,81 @@ describe('atomic settlement Account transition', () => {
     expect(state.jBatchState).toBeUndefined();
   });
 
+  test('executor re-queues a cleared signed settlement identically when matching submit sits in pendingFrame vs mempool', async () => {
+    const runWithSubmitIn = async (placement: 'mempool' | 'pendingFrame', markAlreadySettled: boolean) => {
+      const env = createEmptyEnv(`settlement-requeue-${placement}-${markAlreadySettled}`);
+      const jurisdiction = makeJurisdiction(`settlement-requeue-${placement}`, 31337, 'a1', 'b2');
+      const signerA = registerTestSigner(env, `settlement-requeue-${placement}-${markAlreadySettled}`, '1');
+      const signerB = registerTestSigner(env, `settlement-requeue-${placement}-${markAlreadySettled}`, '2');
+      const entityA = generateLazyEntityId([signerA], 1n).toLowerCase();
+      const entityB = generateLazyEntityId([signerB], 1n).toLowerCase();
+      const [leftEntity, rightEntity] = entityA < entityB ? [entityA, entityB] : [entityB, entityA];
+      const leftSigner = leftEntity === entityA ? signerA : signerB;
+      const rightSigner = rightEntity === entityA ? signerA : signerB;
+      const leftState = makeState(leftEntity, leftSigner, jurisdiction, rightEntity);
+      const rightState = makeState(rightEntity, rightSigner, jurisdiction, leftEntity);
+      addReplica(env, leftState, leftSigner);
+      addReplica(env, rightState, rightSigner);
+      installProofStack(env, rightState);
+      const upsertTx = transition({
+        kind: 'upsert',
+        revision: 1,
+        ops: [{ type: 'r2r', tokenId: 1, amount: 4n }],
+        executorIsLeft: true,
+      });
+      expect((await applyEntityAccountTx(rightState, leftEntity, upsertTx, true, 1_000)).ok).toBe(true);
+      expect((await applyEntityAccountTx(leftState, rightEntity, upsertTx, true, 1_000)).ok).toBe(true);
+      await commitHankoStep(env, rightState, leftState, 2_000);
+      await commitHankoStep(env, leftState, rightState, 3_000);
+      await commitHankoStep(env, rightState, leftState, 4_000);
+
+      const account = writableAccount(leftState, rightEntity);
+      expect(account.state.settlementWorkspace!.status).toBe('ready_to_submit');
+      if (markAlreadySettled) {
+        account.shadow.observedSettledNonce = account.state.settlementWorkspace!.nonceAtSign;
+      }
+      const submitTx = transition({
+        kind: 'submit',
+        revision: 1,
+        workspaceHash: account.state.settlementWorkspace!.workspaceHash,
+      });
+      if (placement === 'mempool') {
+        account.mempool.push(submitTx);
+      } else {
+        account.pendingFrame = {
+          height: account.currentHeight + 1,
+          timestamp: leftState.timestamp,
+          jHeight: 0,
+          accountTxs: [submitTx],
+          prevFrameHash: account.currentFrame.stateHash,
+          accountStateRoot: account.currentFrame.accountStateRoot,
+          stateHash: `0x${'ab'.repeat(32)}`,
+        };
+      }
+      sealWritableAccounts(leftState);
+      const res = await handleSettleExecute(leftState, {
+        type: 'settle_execute',
+        data: { counterpartyEntityId: rightEntity },
+      }, env);
+      return {
+        settlementQueued: res.settlementQueued,
+        accountTxs: res.accountTxs,
+        draftOps: res.newState.jBatchState?.batch.settlements.length ?? 0,
+        messages: res.newState.messages?.slice(-1) ?? [],
+      };
+    };
+
+    const inMempool = await runWithSubmitIn('mempool', false);
+    const inPendingFrame = await runWithSubmitIn('pendingFrame', false);
+    expect(inMempool).toMatchObject({ settlementQueued: true, accountTxs: [], draftOps: 1 });
+    expect(inPendingFrame).toEqual(inMempool);
+
+    const settledInMempool = await runWithSubmitIn('mempool', true);
+    const settledInPendingFrame = await runWithSubmitIn('pendingFrame', true);
+    expect(settledInMempool).toMatchObject({ settlementQueued: false, accountTxs: [], draftOps: 0 });
+    expect(settledInPendingFrame).toEqual(settledInMempool);
+  });
+
   test('stale approvals, wrong executors and signed cancellations refuse only the request', async () => {
     const env = createEmptyEnv('settlement-transition-non-executor');
     const jurisdiction = makeJurisdiction('settlement-transition', 31337, 'a1', 'b2');

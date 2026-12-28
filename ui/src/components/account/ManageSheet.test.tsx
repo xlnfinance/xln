@@ -205,8 +205,15 @@ test('an open settlement offers only the step that can still be taken, and names
     lastModifiedByLeft: true, executorIsLeft: true, status: 'awaiting_counterparty', revision: 1, memo: '',
     leftSigned: false, rightSigned: false, cancellable: true,
   };
-  const render = (isLeft: boolean, doc: object) =>
-    renderToStaticMarkup(<MemoryRouter><SettlementCard account={{ ...hubOn(31337), isLeft, doc } as unknown as AccountView} wallet={wallet} /></MemoryRouter>);
+  const render = (isLeft: boolean, doc: object, jBatchState?: unknown) => {
+    const account = {
+      ...hubOn(31337),
+      isLeft,
+      doc: { state: { jNonce: 0 }, shadow: {}, ...doc },
+    };
+    const w = jBatchState ? { ...wallet, frame: { activeEntity: { core: { jBatchState } } } } : wallet;
+    return renderToStaticMarkup(<MemoryRouter><SettlementCard account={account as unknown as AccountView} wallet={w as unknown as WalletView} /></MemoryRouter>);
+  };
   const ours = render(true, { settlement: open });
   expect(ours).toContain('Cancel settlement');
   expect(ours).not.toContain('settlement-sign');
@@ -216,16 +223,29 @@ test('an open settlement offers only the step that can still be taken, and names
   const silent = render(true, { settlementPending: true });
   expect(silent).toContain('Hub 1 has not answered your last step yet.');
   expect(silent).not.toContain('<button');
-  const signed = { ...open, status: 'submitted', leftSigned: true, rightSigned: true, cancellable: false };
+  const signed = { ...open, status: 'submitted', leftSigned: true, rightSigned: true, cancellable: false, nonceAtSign: 3 };
   for (const status of ['ready_to_submit', 'submitted']) {
     expect(render(true, { settlement: { ...signed, status } })).toContain('href="/batch"');
   }
-  const submittedOurs = render(true, { settlement: signed });
+  const emptyBatch = { batch: { settlements: [], collateralToReserve: [] } };
+  const submittedOurs = render(true, { settlement: signed }, emptyBatch);
   expect(submittedOurs).toContain('settlement-requeue');
   expect(submittedOurs).not.toContain('settlement-sign');
   expect(submittedOurs).not.toContain('settlement-cancel');
-  expect(render(false, { settlement: signed })).not.toContain('<button');
-  expect(render(false, { settlement: signed })).not.toContain('href="/batch"');
+  const queuedInDraft = {
+    batch: {
+      settlements: [],
+      collateralToReserve: [{ nonce: 3, counterparty: hubOn(31337).counterpartyId }],
+    },
+  };
+  expect(render(true, { settlement: signed }, queuedInDraft)).not.toContain('settlement-requeue');
+  const busySent = { batch: { settlements: [], collateralToReserve: [] }, sentBatch: { batch: { settlements: [], collateralToReserve: [] } } };
+  expect(render(true, { settlement: signed }, busySent)).not.toContain('settlement-requeue');
+  expect(render(true, { settlement: signed, shadow: { observedSettledNonce: 3 } }, emptyBatch)).not.toContain('settlement-requeue');
+  const readyPending = { ...signed, status: 'ready_to_submit' };
+  expect(render(true, { settlement: readyPending, settlementPending: true }, emptyBatch)).toContain('settlement-requeue');
+  expect(render(false, { settlement: signed }, emptyBatch)).not.toContain('<button');
+  expect(render(false, { settlement: signed }, emptyBatch)).not.toContain('href="/batch"');
 });
 
 test('load testing exists only for an account signed on a valueless chain, even when opened by tab id', async () => {

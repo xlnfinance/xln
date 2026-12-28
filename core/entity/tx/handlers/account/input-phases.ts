@@ -202,7 +202,11 @@ export const prepareAccountConsensusRun = (
       finalizedJHeight: state.lastFinalizedJHeight ?? 0,
       owningEntityIsHub: Boolean(state.hubRebalanceConfig),
       ...(options?.entityFrameStartAccounts !== undefined
-        ? { entityFrameStartAccountHeight: options.entityFrameStartAccounts.get(context.counterpartyId)?.currentHeight ?? 0 }
+        ? {
+            entityFrameStartAccountHeight: options.entityFrameStartAccounts.get(context.counterpartyId)?.currentHeight ?? 0,
+            entityFrameStartLastAckHeight:
+              options.entityFrameStartAccounts.get(context.counterpartyId)?.lastOutboundAckFrame?.height ?? 0,
+          }
         : {}),
       ...(state.config.jurisdiction?.chainId !== undefined
         ? { chainId: state.config.jurisdiction.chainId }

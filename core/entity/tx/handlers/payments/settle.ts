@@ -692,10 +692,9 @@ const isOnlyPendingMatchingSubmit = (
   workspace: SettlementWorkspace,
   workspaceHash: string,
 ): boolean => {
-  if (account.pendingFrame?.accountTxs.some(tx => tx.type === 'settle_transition')) return false;
   let found = false;
-  for (const tx of account.mempool) {
-    if (tx.type !== 'settle_transition') continue;
+  const check = (tx: AccountTx): boolean => {
+    if (tx.type !== 'settle_transition') return true;
     if (
       tx.data.kind !== 'submit'
       || tx.data.revision !== workspace.revision
@@ -704,8 +703,28 @@ const isOnlyPendingMatchingSubmit = (
       return false;
     }
     found = true;
+    return true;
+  };
+  for (const tx of account.mempool) {
+    if (!check(tx)) return false;
+  }
+  for (const tx of account.pendingFrame?.accountTxs ?? []) {
+    if (!check(tx)) return false;
   }
   return found;
+};
+
+const skipSettleExecute = (
+  newState: EntityState,
+  outputs: EntityInput[],
+  accountTxs: AccountTxTarget[],
+  message: string,
+  logEvent: string,
+  fields: Record<string, unknown>,
+) => {
+  addMessage(newState, message);
+  settleLog.warn(logEvent, fields);
+  return { newState, outputs, accountTxs, settlementQueued: false };
 };
 
 export async function handleSettleExecute(
@@ -718,20 +737,20 @@ export async function handleSettleExecute(
   const newState = prepareEntityTxState(entityState, mutableFrameState);
   const outputs: EntityInput[] = [];
   const accountTxs: AccountTxTarget[] = [];
+  const skip = (message: string, logEvent: string, fields: Record<string, unknown>) =>
+    skipSettleExecute(newState, outputs, accountTxs, message, logEvent, fields);
 
   settleLog.debug('execute.start', { entity: shortId(entityState.entityId), counterparty: shortId(counterpartyEntityId) });
 
   const account = newState.accounts.get(counterpartyEntityId);
   if (!account) {
-    addMessage(newState, `⏭️ settle_execute skipped: no account with ${counterpartyEntityId.slice(-4)}`);
-    settleLog.warn('execute.skip_no_account', { counterparty: shortId(counterpartyEntityId) });
-    return { newState, outputs, accountTxs, settlementQueued: false };
+    return skip(`⏭️ settle_execute skipped: no account with ${counterpartyEntityId.slice(-4)}`,
+      'execute.skip_no_account', { counterparty: shortId(counterpartyEntityId) });
   }
   const committed = committedWorkspace(account);
   if (!committed) {
-    addMessage(newState, `⏭️ settle_execute skipped: no workspace with ${counterpartyEntityId.slice(-4)}`);
-    settleLog.warn('execute.skip_no_workspace', { counterparty: shortId(counterpartyEntityId) });
-    return { newState, outputs, accountTxs, settlementQueued: false };
+    return skip(`⏭️ settle_execute skipped: no workspace with ${counterpartyEntityId.slice(-4)}`,
+      'execute.skip_no_workspace', { counterparty: shortId(counterpartyEntityId) });
   }
 
   const { workspace, workspaceHash } = committed;
@@ -739,64 +758,39 @@ export async function handleSettleExecute(
   const pendingSubmit = isOnlyPendingMatchingSubmit(account, workspace, workspaceHash);
   const queuedAlready = typeof workspace.nonceAtSign === 'number'
     && hasQueuedSettlementOp(newState.jBatchState, newState.entityId, counterpartyEntityId, workspace.nonceAtSign);
-  const canRequeuePendingSubmit = pendingSubmit && !queuedAlready && workspace.executorIsLeft === iAmLeft;
-  // Reject pending transitions whenever the executor is not re-queueing a cleared signed settlement.
-  if (!canRequeuePendingSubmit) assertNoPendingSettlementTransition(account);
+  const settledNonce = Math.max(account.state.jNonce ?? 0, account.shadow.observedSettledNonce ?? 0);
+  const alreadySettledOnChain = typeof workspace.nonceAtSign === 'number' && settledNonce >= workspace.nonceAtSign;
+  // Reject pending transitions whenever the executor is not resolving its own matching submit.
+  if (!(pendingSubmit && workspace.executorIsLeft === iAmLeft)) assertNoPendingSettlementTransition(account);
+  if (alreadySettledOnChain) {
+    return skip('⏭️ settle_execute skipped: settlement already settled on-chain',
+      'execute.skip_already_settled', { counterparty: shortId(counterpartyEntityId), nonce: workspace.nonceAtSign, settledNonce });
+  }
   const alreadySubmitted = workspace.status === 'submitted' || pendingSubmit;
   if (alreadySubmitted && queuedAlready) {
-    addMessage(newState, `⏭️ settle_execute skipped: settlement already submitted`);
-    settleLog.warn('execute.skip_already_submitted', { counterparty: shortId(counterpartyEntityId) });
-    return { newState, outputs, accountTxs, settlementQueued: false };
+    return skip('⏭️ settle_execute skipped: settlement already submitted',
+      'execute.skip_already_submitted', { counterparty: shortId(counterpartyEntityId) });
   }
-
   if (workspace.executorIsLeft !== iAmLeft) {
-    throw rejectFailure(
-      'SETTLEMENT_EXECUTOR_MISMATCH',
-      `SETTLEMENT_EXECUTOR_MISMATCH:expected=${workspace.executorIsLeft ? 'left' : 'right'}`,
-    );
+    throw rejectFailure('SETTLEMENT_EXECUTOR_MISMATCH', `SETTLEMENT_EXECUTOR_MISMATCH:expected=${workspace.executorIsLeft ? 'left' : 'right'}`);
   }
   const counterpartyHanko = iAmLeft ? workspace.rightHanko : workspace.leftHanko;
   if (counterpartyHanko === undefined) {
-    addMessage(newState, `⏭️ settle_execute skipped: missing counterparty signature`);
-    settleLog.warn('execute.skip_missing_counterparty_hanko', { counterparty: shortId(counterpartyEntityId), iAmLeft });
+    return skip('⏭️ settle_execute skipped: missing counterparty signature',
+      'execute.skip_missing_counterparty_hanko', { counterparty: shortId(counterpartyEntityId), iAmLeft });
+  }
+  const prepared = provenSettlementExecution(env, entityState, account, workspace, alreadySubmitted);
+  if (!(await areSettlementExecutionHankosCurrent(env, entityState, account, counterpartyEntityId, counterpartyHanko, prepared))) {
     return { newState, outputs, accountTxs, settlementQueued: false };
   }
-  const prepared = provenSettlementExecution(
-    env,
-    entityState,
-    account,
-    workspace,
-    alreadySubmitted,
-  );
-  if (!(await areSettlementExecutionHankosCurrent(
-    env, entityState, account, counterpartyEntityId, counterpartyHanko, prepared,
-  ))) {
-    return { newState, outputs, accountTxs, settlementQueued: false };
-  }
-  if (
-    !queueSettlementExecution(
-      newState,
-      counterpartyEntityId,
-      counterpartyHanko,
-      disableC2RShortcut,
-      prepared,
-    )
-  ) {
+  if (!queueSettlementExecution(newState, counterpartyEntityId, counterpartyHanko, disableC2RShortcut, prepared)) {
     return { newState, outputs, accountTxs, settlementQueued: false };
   }
   settleLog.debug('execute.j_batch_added', { diffs: prepared.diffs.length, requeued: alreadySubmitted });
-
   if (!alreadySubmitted) {
     accountTxs.push({
       accountId: counterpartyEntityId,
-      tx: {
-        type: 'settle_transition',
-        data: {
-          kind: 'submit',
-          revision: workspace.revision,
-          workspaceHash,
-        },
-      },
+      tx: { type: 'settle_transition', data: { kind: 'submit', revision: workspace.revision, workspaceHash } },
     });
   }
   addMessage(
@@ -805,7 +799,6 @@ export async function handleSettleExecute(
       ? `✅ Settlement re-queued (${prepared.diffs.length} diffs) - use j_broadcast to commit`
       : `✅ Settlement submission queued (${prepared.diffs.length} diffs) - use j_broadcast to commit`,
   );
-
   return { newState, outputs, accountTxs, settlementQueued: true };
 }
 

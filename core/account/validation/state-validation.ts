@@ -153,6 +153,9 @@ const validateRebalanceState = (
     rebalance['submittedAtByToken'],
     `${context}.shadow.rebalance.submittedAtByToken`,
   );
+  if (shadow['observedSettledNonce'] !== undefined) {
+    requireBoundaryInteger(shadow['observedSettledNonce'], `${context}.shadow.observedSettledNonce`);
+  }
 };
 
 /**

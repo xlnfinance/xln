@@ -309,6 +309,29 @@ const peekValidDeadline = (env: RuntimeReplica): DeadlineEntry | null => {
 export const getNextScheduledWakeTimestamp = (env: RuntimeReplica): number | null =>
   peekValidDeadline(env)?.dueAt ?? null;
 
+const buildLeaderTimeoutVoteInput = (
+  replica: EntityReplica,
+  body: NonNullable<ReturnType<typeof pendingLeaderTimeout>>['body'],
+): EntityInput => {
+  const hasMatchingHighQC = Boolean(
+    replica.lockedQC &&
+    replica.lockedFrame &&
+    replica.lockedQC.height === body.targetHeight &&
+    replica.lockedQC.frameHash.toLowerCase() === replica.lockedFrame.hash.toLowerCase(),
+  );
+  const preparedFrame = hasMatchingHighQC ? buildPreparedFrameEvidence(replica.lockedFrame) : undefined;
+  const vote: EntityLeaderTimeoutVote = {
+    ...body,
+    voterId: replica.signerId.toLowerCase(),
+    signature: '',
+    ...(hasMatchingHighQC && preparedFrame && replica.lockedQC
+      ? { preparedFrame, highQC: cloneEntityBftQC(replica.lockedQC) }
+      : {}),
+  };
+  markLocalEntityLeaderTimeoutVote(vote);
+  return { entityId: replica.entityId, signerId: replica.signerId, leaderTimeoutVote: vote };
+};
+
 export const createDueScheduledWakeInputs = (env: RuntimeReplica, now: number): EntityInput[] => {
   const next = peekValidDeadline(env);
   if (!next || next.dueAt > now) return [];
@@ -319,8 +342,9 @@ export const createDueScheduledWakeInputs = (env: RuntimeReplica, now: number): 
       input.entityTxs?.some(tx => tx.type === 'scheduledWake'))
     .map(input => replicaKey(input.entityId, input.signerId)));
   for (const replica of env.state.eReplicas.values()) {
-    // A held seat proposes nothing, so a wake in its queue stays there. It must not keep the seat from asking.
-    if (!replica.memberSync && replica.mempool.some(tx => tx.type === 'scheduledWake')) {
+    // Only the active leader can propose a queued wake; stale non-leader wakes must not suppress timeouts.
+    if (!replica.memberSync && isReplicaProposalLeader(getNextAuthority(env, replica).replica)
+      && replica.mempool.some(tx => tx.type === 'scheduledWake')) {
       queued.add(replicaKey(replica.entityId, replica.signerId));
     }
   }
@@ -351,28 +375,7 @@ export const createDueScheduledWakeInputs = (env: RuntimeReplica, now: number): 
       continue;
     }
     if (timedOut) {
-      const { body } = leaderTimeout;
-      const hasMatchingHighQC = Boolean(
-        replica.lockedQC &&
-        replica.lockedFrame &&
-        replica.lockedQC.height === body.targetHeight &&
-        replica.lockedQC.frameHash.toLowerCase() === replica.lockedFrame.hash.toLowerCase(),
-      );
-      const preparedFrame = hasMatchingHighQC ? buildPreparedFrameEvidence(replica.lockedFrame) : undefined;
-      const vote: EntityLeaderTimeoutVote = {
-        ...body,
-        voterId: replica.signerId.toLowerCase(),
-        signature: '',
-        ...(hasMatchingHighQC && preparedFrame && replica.lockedQC
-          ? { preparedFrame, highQC: cloneEntityBftQC(replica.lockedQC) }
-          : {}),
-      };
-      markLocalEntityLeaderTimeoutVote(vote);
-      inputs.push({
-        entityId: replica.entityId,
-        signerId: replica.signerId,
-        leaderTimeoutVote: vote,
-      });
+      inputs.push(buildLeaderTimeoutVoteInput(replica, leaderTimeout.body));
       index.consumed.push(entry);
       queued.add(key);
       continue;

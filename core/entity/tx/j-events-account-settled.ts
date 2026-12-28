@@ -8,6 +8,7 @@ import { getKnownTokenIds } from '../../account/utils';
 import { requireCanonicalJurisdictionEvents } from '../../jurisdiction/machine/events/event-normalization';
 import { createStructuredLogger, shortId } from '../../support/logger';
 import { getEntityAccountForWrite } from '../state/persistent-account-map';
+import { applyEntityAccountEnvelopeUpdate } from '../account-envelope-update';
 import { cloneJBatch, editRecoveryBatches, supersedeSentBatch } from '../../jurisdiction/machine/batch';
 import { scrubSettlementOpsForCounterparty } from './dispute-finalize-guards';
 import { queueLocalJBatchBroadcast } from './j-events-batch';
@@ -95,32 +96,18 @@ export const applyAccountSettledJEvent = (
   candidateEffects: EntityCandidateEffect[],
   ownSentBatchWillAck = false,
 ): void => {
-  const {
-    entityState,
-    newState,
-    event,
-    blockNumber,
-    accountTxs,
-    dirtyAccounts,
-    outputs,
-  } = context;
+  const { entityState, newState, event, blockNumber, accountTxs, dirtyAccounts, outputs } = context;
   if (event.type !== 'AccountSettled') {
     throw haltRuntimeFailure("J_EVENT_ACCOUNT_SETTLED_ROUTE_MISMATCH", `J_EVENT_ACCOUNT_SETTLED_ROUTE_MISMATCH:${event.type}`);
   }
-  const { leftEntity, rightEntity, tokenId, leftReserve, rightReserve, collateral, nonce } =
-    event.data;
+  const { leftEntity, rightEntity, tokenId, leftReserve, rightReserve, collateral, nonce } = event.data;
   const tokenIdNum = Number(tokenId);
   const myEntityId = entityState.entityId.toLowerCase();
   const leftId = String(leftEntity).toLowerCase();
   const rightId = String(rightEntity).toLowerCase();
   const myIsLeft = myEntityId === leftId;
-  const myIsRight = myEntityId === rightId;
-  if (!myIsLeft && !myIsRight) {
-    jEventLog.warn('account_settled.wrong_entity', {
-      entity: shortId(entityState.entityId),
-      left: shortId(leftId),
-      right: shortId(rightId),
-    });
+  if (!myIsLeft && myEntityId !== rightId) {
+    jEventLog.warn('account_settled.wrong_entity', { entity: shortId(entityState.entityId), left: shortId(leftId), right: shortId(rightId) });
     return;
   }
   const counterpartyId = String(myIsLeft ? rightEntity : leftEntity);
@@ -144,6 +131,13 @@ export const applyAccountSettledJEvent = (
   const account = getEntityAccountForWrite(newState.accounts, counterpartyId);
   if (!account) throw new Error(`ACCOUNT_SETTLED_WRITE_ACCOUNT_MISSING:${counterpartyId}`);
   dirtyAccounts.add(counterpartyId.toLowerCase());
+  const observedNonce = Number(nonce);
+  if (Number.isSafeInteger(observedNonce) && observedNonce > 0) {
+    applyEntityAccountEnvelopeUpdate(context.env, counterpartyId, account, {
+      type: 'recordObservedSettledNonce',
+      nonce: observedNonce,
+    });
+  }
   account.state.lastFinalizedJHeight ??= 0;
 
   const normalized = requireCanonicalJurisdictionEvents([event]);

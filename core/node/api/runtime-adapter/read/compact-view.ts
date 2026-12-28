@@ -83,7 +83,7 @@ type RuntimeAdapterActiveDispute = Pick<NonNullable<StorageAccountDoc['activeDis
 >;
 /** What a person reads before signing or refusing a settlement. Hankos and compiled proofs stay with the Account. */
 type RuntimeAdapterAccountSettlement = Pick<SettlementWorkspace,
-  'workspaceHash' | 'ops' | 'lastModifiedByLeft' | 'executorIsLeft' | 'status' | 'revision'
+  'workspaceHash' | 'ops' | 'lastModifiedByLeft' | 'executorIsLeft' | 'status' | 'revision' | 'nonceAtSign'
 > & {
   memo: string;
   /** All operations; more than `ops` holds means that this view shows only a part. */
@@ -114,6 +114,7 @@ type RuntimeAdapterAccountDoc = Omit<StorageAccountDoc, 'state' | 'pendingWithdr
       policy: NativeMapView<AccountRebalanceShadow['policy']>;
       submittedAtByToken: NativeMapView<AccountRebalanceShadow['submittedAtByToken']>;
     };
+    observedSettledNonce?: number;
   };
 };
 export type RuntimeAdapterAccountViewPage = Omit<RuntimeAdapterAccountPage, 'items'> & {
@@ -214,6 +215,7 @@ const compactSettlementForView = (workspace: SettlementWorkspace): RuntimeAdapte
   executorIsLeft: workspace.executorIsLeft,
   status: workspace.status,
   revision: workspace.revision,
+  ...(workspace.nonceAtSign === undefined ? {} : { nonceAtSign: workspace.nonceAtSign }),
   // A cut inside an emoji would leave half a character, which is not valid text.
   memo: (workspace.memo ?? '').slice(0, SETTLEMENT_VIEW_MEMO_CHARS).replace(/[\uD800-\uDBFF]$/, ''),
   leftSigned: settlementSideHasSigned(workspace, true),
@@ -273,6 +275,7 @@ export const compactAccountDocForView = (
         ...(doc.shadow.rebalance.activeQuote ? { activeQuote: doc.shadow.rebalance.activeQuote } : {}),
         ...(doc.shadow.rebalance.pendingRequest ? { pendingRequest: doc.shadow.rebalance.pendingRequest } : {}),
       },
+      ...(doc.shadow.observedSettledNonce === undefined ? {} : { observedSettledNonce: doc.shadow.observedSettledNonce }),
     },
   };
 

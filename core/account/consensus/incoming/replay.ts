@@ -275,10 +275,10 @@ const isOpenEntityFrameMissingAck = (
   account: AccountReplica,
   receivedHeight: number,
   ack: { frameHash: string; frameHanko?: string | undefined },
-  securityContext: AccountInputSecurityContext,
+  startHeight: number | undefined,
 ): boolean =>
-  securityContext.entityFrameStartAccountHeight !== undefined
-  && receivedHeight > securityContext.entityFrameStartAccountHeight
+  startHeight !== undefined
+  && receivedHeight > startHeight
   && !ack.frameHanko
   && sameAccountFrameHash(ack.frameHash, account.currentFrame.stateHash);
 
@@ -301,7 +301,7 @@ const rebuildDuplicateCommittedAckFrame = async (
       events,
     );
   }
-  if (isOpenEntityFrameMissingAck(account, receivedHeight, { frameHash, frameHanko: account.currentFrameHanko }, securityContext)) {
+  if (isOpenEntityFrameMissingAck(account, receivedHeight, { frameHash, frameHanko: account.currentFrameHanko }, securityContext.entityFrameStartAccountHeight)) {
     return accountInputApplied({ events });
   }
   const frameHanko = await requireCurrentFrameHanko(
@@ -363,9 +363,9 @@ const reuseLastOutboundDuplicateAck = async (
   )) return null;
   const ack = accountInputAck(cached.response);
   if (!ack) throw new Error(`DUPLICATE_ACK_CACHED_RESPONSE_MISSING_ACK:${receivedHeight}`);
-  // A second wire form of the same frame arrived in the same open Entity frame;
-  // our Hanko is attached only at Entity commit, and the first copy already owes the ACK.
-  if (isOpenEntityFrameMissingAck(account, receivedHeight, ack, securityContext)) {
+  // A second wire form of the same frame, or a refusal-minted ACK for the current height,
+  // arrived in the same open Entity frame; our Hanko is attached only at Entity commit.
+  if (isOpenEntityFrameMissingAck(account, receivedHeight, ack, securityContext.entityFrameStartLastAckHeight)) {
     return accountInputApplied({ events });
   }
   await requireVerifiedDuplicateAckHanko(
@@ -401,7 +401,7 @@ const reusePendingDuplicateAck = async (
     receivedHeight,
     input.fromEntityId,
   )) return null;
-  if (isOpenEntityFrameMissingAck(account, receivedHeight, pendingAck, securityContext)) {
+  if (isOpenEntityFrameMissingAck(account, receivedHeight, pendingAck, securityContext.entityFrameStartAccountHeight)) {
     return accountInputApplied({ events });
   }
   await requireVerifiedDuplicateAckHanko(

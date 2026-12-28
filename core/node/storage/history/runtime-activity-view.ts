@@ -22,6 +22,7 @@ const KEY_FRAME_EVENT_CHUNK = 0x03;
 // single large received Account frame never breaks activity reads or custody journals.
 const EVENT_CHUNK_PAYLOAD_BYTES = 8_192;
 const CHUNKED_EVENT_MARKER = 1;
+const MAX_CHUNKED_EVENT_BYTES = 64 * 1024 * 1024;
 // Bound disposable `-history-views` write queue depth. Authoritative WAL
 // and activity history stay intact unless explicitly reset at a floor.
 const MAX_PENDING_ACTIVITY_FRAMES = 64;
@@ -260,6 +261,9 @@ const appendFrame = async (
       batch.put(eventKey(frame.height, ordinal), value);
       continue;
     }
+    if (value.byteLength > MAX_CHUNKED_EVENT_BYTES) {
+      throw new Error(`RUNTIME_ACTIVITY_VIEW_EVENT_TOO_LARGE:${frame.height}:${ordinal}:${value.byteLength}`);
+    }
     const chunkCount = Math.ceil(value.byteLength / EVENT_CHUNK_PAYLOAD_BYTES);
     const descriptor = encodeBuffer({
       __xlnChunkedEvent: CHUNKED_EVENT_MARKER,
@@ -353,7 +357,12 @@ const readFrame = async (
       const chunkCount = requireBoundaryInteger(descriptor['chunkCount'], `RUNTIME_ACTIVITY_VIEW_CHUNK_COUNT_INVALID:${height}:${ordinal}`);
       const totalBytes = requireBoundaryInteger(descriptor['totalBytes'], `RUNTIME_ACTIVITY_VIEW_CHUNK_BYTES_INVALID:${height}:${ordinal}`);
       const expectedChunkCount = Math.ceil(totalBytes / EVENT_CHUNK_PAYLOAD_BYTES);
-      if (chunkCount < 1 || totalBytes < MAX_STORAGE_RECORD_BYTES || chunkCount !== expectedChunkCount) {
+      if (
+        chunkCount < 1
+        || totalBytes < MAX_STORAGE_RECORD_BYTES
+        || totalBytes > MAX_CHUNKED_EVENT_BYTES
+        || chunkCount !== expectedChunkCount
+      ) {
         throw new Error(`RUNTIME_ACTIVITY_VIEW_EVENT_DESCRIPTOR_INVALID:${height}:${ordinal}`);
       }
       const chunks: Buffer[] = [];

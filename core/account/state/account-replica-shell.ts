@@ -107,6 +107,9 @@ const forkShadow = (shadow: AccountReplica['shadow']): AccountReplica['shadow'] 
             frame: copyFrame(shadow.rejectedFrameEvidence.frame),
           },
         }),
+    ...(shadow.observedSettledNonce === undefined
+      ? {}
+      : { observedSettledNonce: shadow.observedSettledNonce }),
   };
 };
 

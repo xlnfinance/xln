@@ -154,22 +154,29 @@ const applyInbound = async (
     input.creditorPolicySnapshot,
   );
   assertIncreasingOrders(input.inputs, 'TS_ACCOUNT_WORKER_INBOUND_ORDER');
-  // Capture each Account's committed height at the start of this Entity frame so
-  // duplicate wire forms within the same frame know the ACK Hanko is not attached yet.
+  // Capture each Account's committed and cached-ACK heights at the start of this
+  // Entity frame so unsigned ACKs minted inside the frame are recognized cleanly.
   const frameStartHeightByAccount = new Map<string, number>();
+  const frameStartLastAckHeightByAccount = new Map<string, number>();
   const effects: TsAccountWorkerEffect[] = [];
   for (const item of input.inputs) {
     const account = workspace.forWrite(item.accountId);
     let entityFrameStartAccountHeight = frameStartHeightByAccount.get(item.accountId);
+    let entityFrameStartLastAckHeight = frameStartLastAckHeightByAccount.get(item.accountId);
     if (entityFrameStartAccountHeight === undefined) {
       entityFrameStartAccountHeight = account.currentHeight;
       frameStartHeightByAccount.set(item.accountId, entityFrameStartAccountHeight);
+    }
+    if (entityFrameStartLastAckHeight === undefined) {
+      entityFrameStartLastAckHeight = account.lastOutboundAckFrame?.height ?? 0;
+      frameStartLastAckHeightByAccount.set(item.accountId, entityFrameStartLastAckHeight);
     }
     const result = await applyAccountInput(context, account, item.input, {
       entityTimestamp: input.entityTimestamp,
       finalizedJHeight: input.finalizedJHeight,
       owningEntityIsHub: input.owningEntityIsHub,
       entityFrameStartAccountHeight,
+      entityFrameStartLastAckHeight,
       ...(input.chainId !== undefined ? { chainId: input.chainId } : {}),
       ...(item.refusalReason === undefined ? {} : { refusalReason: item.refusalReason }),
       verifyHanko: context.verifyHanko,

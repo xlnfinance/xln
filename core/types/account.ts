@@ -309,6 +309,8 @@ export interface AccountReplica {
   shadow: {
     rebalance: AccountRebalanceShadowState;
     rejectedFrameEvidence?: AccountRejectedFrameEvidence;
+    /** Highest AccountSettled nonce observed on-chain for this pair, even before bilateral j_event_claim commits. */
+    observedSettledNonce?: number;
   };
 }
 

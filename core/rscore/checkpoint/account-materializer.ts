@@ -477,6 +477,9 @@ const envelopeCollections = (
             frameHanko: shadow.rejectedFrameEvidence.frameHanko,
           },
         }),
+    ...(shadow.observedSettledNonce === undefined
+      ? {}
+      : { observedSettledNonce: shadow.observedSettledNonce }),
   };
   requireCanonicalEqual(projectedShadow, shadowValue, 'SHADOW');
   return { pendingWithdrawals, shadow };

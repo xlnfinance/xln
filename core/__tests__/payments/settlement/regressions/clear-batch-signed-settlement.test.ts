@@ -115,7 +115,107 @@ test('"Remove all" on the J-batch page leaves an Account that can still pay or s
       settlementQueued: left() === 1,
       paymentsCommitted: offdelta(accountOf()) !== before,
       workspace: accountOf().state.settlementWorkspace?.status,
-    }).not.toEqual({ settlementQueued: false, paymentsCommitted: false, workspace: 'submitted' });
+    }).toEqual({
+      settlementQueued: true,
+      paymentsCommitted: false,
+      workspace: 'submitted',
+    });
+  } finally { await adapter.close(); }
+}, 120_000);
+
+test('mined settlement with offline peer (unsigned j_event_claim) cannot be re-queued, and unrelated r2r broadcasts cleanly', async () => {
+  const { adapter, pair, owner, peer, accountOf, draft, mineAndObserve } = await openWithdrawal();
+  try {
+    const left = () => draft().settlements.length + draft().collateralToReserve.length;
+    const observeOnly = async (device: Device, batch: JBatch): Promise<number> => {
+      const signed = prepareSignedBatch(batch, device.personal, `0x${Buffer.from(deriveSignerKeySync(device.seed, '1')).toString('hex')}`,
+        BigInt(boardNetwork.chainId), adapter.addresses.depository, 1n);
+      const receipt = await adapter.processBatch(device.personal, signed.encodedBatch, signed.hankoData, signed.nextNonce);
+      const block = { blockNumber: 2, blockHash: word(2) };
+      const events = receipt.events.map(event => ({ ...event, ...block, transactionHash: word(1_002) }));
+      const observed = buildJEventObservationInput(device.env, events, { ...block, adapterLabel: 'test' })!.input;
+      xln.enqueueRuntimeInput(device.env, appendJHistoryRange(observed, buildJHistoryRangeRuntimeInput(device.env, [observed], 2, block.blockHash,
+        undefined, [{ jHeight: 2, jBlockHash: block.blockHash }])?.input ?? null));
+      await xln.processRuntime(device.env, []);
+      await xln.processRuntime(device.env, []);
+      return events.filter(event => (event as { name?: string }).name === 'AccountSettled' || event.type === 'AccountSettled').length;
+    };
+    const batch = createEmptyBatch();
+    batch.settlements.push(...draft().settlements);
+    batch.collateralToReserve.push(...draft().collateralToReserve);
+    expect(await observeOnly(owner, batch)).toBeGreaterThan(0);
+
+    // Peer never signed j_event_claim: jNonce is still 0, workspace still submitted, observedSettledNonce >= 1.
+    const workspaceNonce = accountOf().state.settlementWorkspace?.nonceAtSign ?? 0;
+    expect(workspaceNonce).toBeGreaterThanOrEqual(1);
+    expect(accountOf().state.settlementWorkspace?.status).toBe('submitted');
+    expect(accountOf().state.jNonce).toBeLessThan(workspaceNonce);
+    expect(accountOf().shadow.observedSettledNonce ?? 0).toBeGreaterThanOrEqual(workspaceNonce);
+
+    // Attempt re-queue: must be skipped cleanly and leave every batch queue empty.
+    await submit(owner, { type: 'settle_execute', data: { counterpartyEntityId: peer.personal } } as EntityTx);
+    await xln.processRuntime(owner.env, []);
+    expect(left()).toBe(0);
+    expect(state(owner).jBatchState?.recoveryBatches ?? []).toEqual([]);
+    expect(state(owner).jBatchState?.sentBatch).toBeUndefined();
+
+    // Unrelated r2r in the next batch must still encode and execute on chain without reverting E2.
+    await submit(owner, {
+      type: 'r2r',
+      data: { tokenId: 1, toEntityId: peer.personal, amount: 5n },
+    } as EntityTx);
+    await xln.processRuntime(owner.env, []);
+    expect(draft().reserveToReserve.length).toBe(1);
+    expect(left()).toBe(0);
+    const r2rBatch = createEmptyBatch();
+    r2rBatch.reserveToReserve.push(...draft().reserveToReserve);
+    const signedR2r = prepareSignedBatch(r2rBatch, owner.personal, `0x${Buffer.from(deriveSignerKeySync(owner.seed, '1')).toString('hex')}`,
+      BigInt(boardNetwork.chainId), adapter.addresses.depository, 2n);
+    const r2rReceipt = await adapter.processBatch(owner.personal, signedR2r.encodedBatch, signedR2r.hankoData, signedR2r.nextNonce);
+    expect(r2rReceipt.events.some(event => (event as { name?: string }).name === 'HankoBatchProcessed' || event.type === 'HankoBatchProcessed')).toBe(true);
+    expect(pair.devices.length).toBe(2);
+    void mineAndObserve;
+  } finally { await adapter.close(); }
+}, 120_000);
+
+test('older AccountSettled nonce from a 1-unit deposit does not block re-queue of a newer cleared settlement', async () => {
+  const { adapter, pair, owner, peer, accountOf, draft, mineAndObserve } = await openWithdrawal();
+  try {
+    const left = () => draft().settlements.length + draft().collateralToReserve.length;
+    // Settle withdrawal #1 (nonce 1) so jNonce advances to 1.
+    const first = createEmptyBatch();
+    first.settlements.push(...draft().settlements);
+    first.collateralToReserve.push(...draft().collateralToReserve);
+    await mineAndObserve(owner, first);
+    expect(accountOf().state.settlementWorkspace).toBeUndefined();
+
+    // Open withdrawal #2 (nonceAtSign = 2), then clear draft.
+    const [move2] = buildMoveTxs(owner.personal, {
+      from: 'account', to: 'reserve', tokenId: 1, amount: 10n, sourceAccountId: peer.personal,
+      targetHubId: '', targetEntityId: owner.personal, reserveRecipientId: owner.personal, externalRecipient: '', tokenAddress: '',
+    } as unknown as Parameters<typeof buildMoveTxs>[1]);
+    await submit(owner, move2!);
+    await settle(pair.devices);
+    if (accountOf().state.settlementWorkspace?.status !== 'submitted') {
+      await approve(peer, owner);
+      await settle(pair.devices);
+    }
+    const secondNonce = accountOf().state.settlementWorkspace!.nonceAtSign!;
+    expect(secondNonce).toBeGreaterThan(1);
+    await submit(owner, { type: 'j_clear_batch', data: { reason: 'wallet' } } as EntityTx);
+    await settle(pair.devices);
+    expect(left()).toBe(0);
+
+    // Observe a 1-unit reserveToCollateral deposit emitting AccountSettled with nonce < secondNonce.
+    const deposit1 = createEmptyBatch();
+    deposit1.reserveToCollateral.push({ tokenId: 1, receivingEntity: owner.personal, pairs: [{ entity: peer.personal, amount: 1n }] });
+    await mineAndObserve(owner, deposit1);
+    expect(accountOf().shadow.observedSettledNonce ?? 0).toBeLessThan(secondNonce);
+
+    // Legitimate re-queue of withdrawal #2 must still succeed.
+    await submit(owner, { type: 'settle_execute', data: { counterpartyEntityId: peer.personal } } as EntityTx);
+    await settle(pair.devices);
+    expect(left()).toBe(1);
   } finally { await adapter.close(); }
 }, 120_000);
 

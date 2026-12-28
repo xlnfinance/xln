@@ -231,8 +231,13 @@ const makeRefusedBatchPredicate = (
     const active = state.accounts.get(peer)?.activeDispute;
     return active !== undefined && (!requireObservedOnChain || active.observedOnChain === true);
   };
-  const settles = (peer: string | undefined, nonce: number): boolean =>
-    !inDispute(peer) && (peer === undefined || nonce > (state.accounts.get(peer)?.state.jNonce ?? 0));
+  const settles = (peer: string | undefined, nonce: number): boolean => {
+    if (inDispute(peer)) return false;
+    if (peer === undefined) return true;
+    const account = state.accounts.get(peer);
+    const settled = Math.max(account?.state.jNonce ?? 0, account?.shadow.observedSettledNonce ?? 0);
+    return nonce > settled;
+  };
   return { inDispute, settles, self };
 };
 
