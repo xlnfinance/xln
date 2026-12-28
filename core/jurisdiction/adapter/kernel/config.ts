@@ -15,13 +15,13 @@ import { createStructuredLogger } from '../../../support/logger';
 import { parseRebalancePolicyUsd } from '../../../extensions/rebalance/usd';
 import { isBrowser } from '../../../support/platform-crypto';
 import { siteOrigin } from '../../../support/site-origin';
-import { XLNC_MAINNET_CHAIN_ID } from '../chain-ids';
+import { catalogStatus, XLNC_MAINNET_CHAIN_ID } from '../chain-ids';
 import { xlncCatalogRpc, xlncWalletRpc } from './xlnc-rpc';
 
 const jurisdictionConfigLog = createStructuredLogger('runtime.jurisdiction_config');
 
-export const isActiveJurisdictionStatus = (value: unknown): boolean =>
-  String(value ?? 'active').trim().toLowerCase() === 'active';
+export const isActiveJurisdictionStatus = (value: unknown, chainId?: number): boolean =>
+  catalogStatus(chainId, value) === 'active';
 
 /**
  * Load available jurisdictions from config
@@ -61,8 +61,8 @@ async function loadJurisdictionConfigs(): Promise<Map<string, JurisdictionConfig
 
     const jData = data as Record<string, unknown>;
     const contracts = jData['contracts'];
-    const status = String(jData['status'] ?? 'active').trim().toLowerCase();
-    if (!isActiveJurisdictionStatus(status)) {
+    const status = catalogStatus(jData['chainId'], jData['status']);
+    if (status !== 'active') {
       jurisdictionConfigLog.debug('entry_skipped_inactive', { key, status });
       continue;
     }

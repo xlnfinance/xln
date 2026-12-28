@@ -1,12 +1,12 @@
 import { expect, test } from 'bun:test';
 import { decodeRlp, encodeRlp, toBeHex, toQuantity, Wallet, ZeroHash } from 'ethers';
-import { XLNC_NETWORK_IDS } from '../../core/jurisdiction/adapter/chain-ids';
+import { XLNC_NETWORK_IDS } from '../../../core/jurisdiction/adapter/chain-ids';
 import {
   ethereumHeaderHash,
   jurisdictionHeaderHash,
-} from '../../core/jurisdiction/adapter/rpc/state-anchor/rpc-header-hash';
-import evidence from '../../docs/evidence/xlnc-20261219/gas-lab.json';
-import { CHAIN_ID } from './network';
+} from '../../../core/jurisdiction/adapter/rpc/state-anchor/rpc-header-hash';
+import evidence from '../../../docs/evidence/xlnc-20261219/gas-lab.json';
+import { CHAIN_ID } from '../network';
 
 const header = evidence.fullBlockHeader;
 const OWN_ID = XLNC_NETWORK_IDS.first + 7;

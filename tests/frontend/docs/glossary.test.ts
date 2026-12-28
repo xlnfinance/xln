@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { firstTerms, glossaryMatches, parseGlossary, slugify } from './glossary.ts';
+import { firstTerms, glossaryMatches, parseGlossary, slugify } from '../../../frontend/src/lib/docs/glossary';
 
-const markdown = readFileSync(new URL('../../../../docs/glossary.md', import.meta.url), 'utf8');
+const markdown = readFileSync(new URL('../../../docs/glossary.md', import.meta.url), 'utf8');
 const { terms, reference } = parseGlossary(markdown);
 
 test('every published term has a unique anchor and its related links reach the named entries', () => {

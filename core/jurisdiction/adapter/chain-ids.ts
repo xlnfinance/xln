@@ -4,6 +4,13 @@ import type { JAdapterConfig } from './types';
 export const XLNC_CHAIN_ID = 391337;
 /** Reserved for the separate mainnet deployment. This id never grants test privileges. */
 export const XLNC_MAINNET_CHAIN_ID = 2050;
+
+/** A launch announcement for XLNC needs an explicit active status before clients may use it. */
+export function catalogStatus(chainId: unknown, status: unknown): string {
+  if (status === undefined || status === null) return chainId === XLNC_MAINNET_CHAIN_ID ? 'pending' : 'active';
+  return typeof status === 'string' ? status.trim().toLowerCase() : 'invalid';
+}
+
 /**
  * Chain ids of the networks that anybody starts with the same scripts (`bun run jurisdiction:new`).
  * The id is the one fact about a chain that every wallet, hub and signed record already holds, so it

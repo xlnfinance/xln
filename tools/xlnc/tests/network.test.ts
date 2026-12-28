@@ -4,8 +4,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { encodeRlp, toBeHex, ZeroHash } from 'ethers';
-import { DEV_CHAIN_IDS, VALUELESS_CHAIN_IDS } from '../../core/jurisdiction/adapter/chain-ids';
-import { executionBlock } from './deployment-evidence';
+import { DEV_CHAIN_IDS, VALUELESS_CHAIN_IDS } from '../../../core/jurisdiction/adapter/chain-ids';
+import { executionBlock } from '../deployment-evidence';
 import {
   assertNativeNetwork,
   BLOCK_PERIOD_SECONDS,
@@ -29,7 +29,7 @@ import {
   VALIDATOR_INDEXES,
   XLNC,
   XLNC_SMOKE,
-} from './network';
+} from '../network';
 
 test('XLNC devnet fixes four validators, a 3/4 quorum, a 10M gas limit and a floating base fee', () => {
   const { genesis, blockchain } = generatorConfig('0x0000000000000000000000000000000000000001', XLNC);
@@ -217,7 +217,7 @@ test('missing QBFT blob metadata still requires complete non-blob transactions',
 });
 
 test('XLNC refuses remote, forwarded and simulated wallet endpoints', async () => {
-  const { createJAdapter } = await import('../../core/jurisdiction/adapter/kernel/factory');
+  const { createJAdapter } = await import('../../../core/jurisdiction/adapter/kernel/factory');
   for (const rpcUrl of [
     'https://example.invalid:19455',
     'http://127.0.0.1:19455@other.invalid/',

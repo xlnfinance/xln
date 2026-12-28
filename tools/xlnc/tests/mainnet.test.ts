@@ -1,12 +1,12 @@
-import { encodeSingleSignerFoundationBoardPayload } from '../../core/hanko/onchain-domain';
-import { planMainnetDeployment } from './deployment-plan';
+import { encodeSingleSignerFoundationBoardPayload } from '../../../core/hanko/onchain-domain';
+import { planMainnetDeployment } from '../deployment-plan';
 import { createHash } from 'node:crypto';
-import { safeStringify } from '../../core/protocol/serialization';
-import { readInstallation } from './sync/mainnet-observer';
+import { safeStringify } from '../../../core/protocol/serialization';
+import { readInstallation } from '../sync/mainnet-observer';
 import { expect, test } from 'bun:test';
 import { encodeRlp, getCreateAddress, toBeHex, ZeroAddress, ZeroHash } from 'ethers';
-import { verifyMainnetGenesis, XLNC_MAINNET_PROFILE } from './mainnet';
-import { generatorConfig } from './network';
+import { verifyMainnetGenesis, XLNC_MAINNET_PROFILE } from '../mainnet';
+import { generatorConfig } from '../network';
 
 const deployer = toBeHex(101, 20);
 const validator = toBeHex(102, 20);

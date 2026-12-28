@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { id, keccak256, ZeroAddress, ZeroHash } from 'ethers';
-import { encodeSingleSignerFoundationBoardPayload } from '../../core/hanko/onchain-domain';
-import { assertGenesisShares } from './foundation';
+import { encodeSingleSignerFoundationBoardPayload } from '../../../core/hanko/onchain-domain';
+import { assertGenesisShares } from '../foundation';
 
 test('Foundation #1 requires one matching bootstrap and exactly 100 billion of both share classes', () => {
   const recipient = '0x1111111111111111111111111111111111111111';

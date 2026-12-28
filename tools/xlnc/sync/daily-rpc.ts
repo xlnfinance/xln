@@ -1,5 +1,5 @@
 import { getAddress, Interface, toBeHex, toQuantity, type JsonRpcProvider } from 'ethers';
-import { isTronChainId, isXlncKindChainId, XLNC_MAINNET_CHAIN_ID } from '../../../core/jurisdiction/adapter/chain-ids';
+import { catalogStatus, isTronChainId, isXlncKindChainId, XLNC_MAINNET_CHAIN_ID } from '../../../core/jurisdiction/adapter/chain-ids';
 import { createXlnJsonRpcProvider } from '../../../core/jurisdiction/adapter/kernel/factory';
 import {
   createNativeTronClient, parseNativeTronHeader, readBoundTronSolidHeader,
@@ -36,7 +36,7 @@ export function dailySources(text: string, baseUrl?: string): Source[] {
   const sources: Source[] = [];
   for (const raw of Object.values(rows)) {
     const row = fields(raw);
-    const status = row['status'] ?? 'active';
+    const status = catalogStatus(row['chainId'], row['status']);
     if (status === 'disabled' || status === 'pending') continue;
     requireFact(status === 'active', 'DAILY_NETWORK_STATUS');
     const { chainId, entityRegistryDeploymentBlock, genesisHash, tronFullHost, tronSolidityHost } = row;

@@ -1,4 +1,5 @@
 import type { RuntimeReplica, XLNModule } from '@xln/core/node/api/public/runtime-module';
+import { XLNC_MAINNET_CHAIN_ID } from '@xln/core/jurisdiction/adapter/chain-ids';
 import { stoppedXlncObserverStatus } from '@xln/core/jurisdiction/adapter/kernel/xlnc-rpc';
 import { formatClockFaultSentence } from './clock-fault';
 import { nodeMessages } from './desktop';
@@ -23,6 +24,9 @@ export type ChainSyncView = {
 } | {
   state: 'history-conflict';
   conflicts: { jurisdiction: string; block: number }[];
+} | {
+  state: 'starting';
+  jurisdiction: string;
 } | {
   /** Its node gives no usable answer; `reason` says more when the wallet knows it. */
   state: 'silent';
@@ -72,7 +76,7 @@ class NodeBehindChainError extends Error {}
 export const assertNodeFollowsChain = (network: string, tipSeconds: number, nowMs = Date.now()): void => {
   const minutes = (nowMs / 1000 - tipSeconds) / 60;
   if (minutes > MAX_NODE_LAG_MINUTES)
-    throw new NodeBehindChainError(`The ${network} node is ${Math.ceil(minutes).toLocaleString('en-US')} minutes behind this device's clock. Check the clock, or choose another RPC in Settings.`);
+    throw new NodeBehindChainError(`The ${network} node is ${Math.ceil(minutes).toLocaleString('en-US')} minutes behind this device's clock. Check the clock.`);
 };
 
 const authenticatedThrough = (status: DrainStatus): number =>
@@ -172,7 +176,7 @@ export const networkFault = (
     .find(replica => replica.entityId.toLowerCase() === entityId.toLowerCase());
   const network = owner?.state.config.jurisdiction?.name ?? '';
   return views.find(view => {
-    if (view.state === 'syncing') return false;
+    if (view.state === 'syncing' || view.state === 'starting') return false;
     if (view.state === 'stopped') return true;
     return view.state === 'history-conflict'
       ? view.conflicts.some(conflict => conflict.jurisdiction === network)
@@ -182,6 +186,7 @@ export const networkFault = (
 
 /** Pending finality or a durable cursor can block completion too, so a stall names no single cause. */
 export const chainSyncText = (view: ChainSyncView): string => {
+  if (view.state === 'starting') return `${nodeMessages.starting} Payments on ${view.jurisdiction} stay paused until sync completes.`;
   if (view.state === 'stopped') {
     const clockFault = formatClockFaultSentence(view.error);
     if (clockFault) return clockFault;
@@ -277,10 +282,14 @@ export const openEachNetwork = async (
   const views = new Map<string, ChainSyncView>();
   let ended = false;
   const active = (): boolean => !ended && owns();
+  const fixedRpc = (name: string) => env.state.jReplicas.get(name)?.chainId === XLNC_MAINNET_CHAIN_ID;
   const show = (name: string, view: ChainSyncView | null): void => {
     // Both say that the watcher ended for good. The block of a history conflict says more, in whichever order they come.
     const shown = views.get(name)?.state;
     if ((shown === 'halted' || shown === 'history-conflict') && view?.state !== 'history-conflict') return;
+    if (view?.state === 'halted' && !view.reason && fixedRpc(name)) {
+      view = { ...view, reason: `The wallet stopped following ${name} after an unverifiable reply. Check the connection and reopen the wallet.` };
+    }
     if (view) views.set(name, view);
     else views.delete(name);
     network.publish(names.flatMap(other => views.get(other) ?? []));
@@ -296,12 +305,16 @@ export const openEachNetwork = async (
           show(name, { state: 'halted', jurisdiction: name, reason: nodeMessages[stopped] });
           return null;
         }
-        console.warn(`[chain-catchup] the ${name} node gives no usable answer and is asked again`, error);
-        show(name, {
-          state: 'silent',
-          jurisdiction: name,
-          reason: error instanceof NodeBehindChainError ? error.message : null,
-        });
+        const fixed = fixedRpc(name);
+        if (fixed && error instanceof Error && error.name === 'RpcTransportUnavailableError' && error.message === 'XLNC_OBSERVER_NOT_READY') {
+          show(name, { state: 'starting', jurisdiction: name });
+        } else {
+          console.warn(`[chain-catchup] the ${name} node gives no usable answer and is asked again`, error);
+          const reason = error instanceof NodeBehindChainError
+            ? error.message + (fixed ? '' : ' Or choose another RPC in Settings.')
+            : fixed ? `The ${name} node gives no usable answer.` : null;
+          show(name, { state: 'silent', jurisdiction: name, reason });
+        }
         await network.pause();
         assertSessionOwned(active);
       }

@@ -1,4 +1,5 @@
 import { isUsableContractAddress } from '../../machine/contract-address';
+import { catalogStatus, XLNC_MAINNET_CHAIN_ID } from '../chain-ids';
 import { loadJurisdictions } from './jurisdiction-loader';
 import { normalizeLoopbackUrl } from '../../../support/net/loopback-url';
 import { requireBoundaryRecord } from '../../../protocol/boundary-validation';
@@ -32,11 +33,8 @@ export type CliJurisdictionSelectionOptions = {
   jurisdictionKey?: string | undefined;
 };
 
-const normalizeStatus = (entry: RawJurisdictionEntry): string =>
-  String(entry.status || 'active').trim().toLowerCase();
-
 const isActive = (entry: RawJurisdictionEntry): boolean =>
-  normalizeStatus(entry) === 'active';
+  catalogStatus(entry.chainId, entry.status) === 'active';
 
 const hasRequiredContracts = (entry: RawJurisdictionEntry): boolean =>
   isUsableContractAddress(entry.contracts?.['depository']) &&
@@ -115,7 +113,8 @@ export const selectCliJurisdiction = (
       requireBoundaryRecord(entry, `CLI_JURISDICTION_ENTRY_INVALID:${key}`),
     ]),
   );
-  const allEntries = Object.entries(jurisdictions);
+  const allEntries = Object.entries(jurisdictions)
+    .filter(([, entry]) => entry.chainId !== XLNC_MAINNET_CHAIN_ID || isActive(entry));
 
   const requestedKey = String(options.jurisdictionKey || '').trim().toLowerCase();
   if (requestedKey) {

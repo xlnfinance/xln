@@ -3,9 +3,9 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { encodeRlp, toBeHex, ZeroHash } from 'ethers';
-import { XLNC_NETWORK_IDS } from '../../core/jurisdiction/adapter/chain-ids';
-import { assertFree } from './jurisdiction';
-import { fullNodeArgs, generatorConfig, rpcPort, validateGenesis, type Network } from './network';
+import { XLNC_NETWORK_IDS } from '../../../core/jurisdiction/adapter/chain-ids';
+import { assertFree } from '../jurisdiction';
+import { fullNodeArgs, generatorConfig, rpcPort, validateGenesis, type Network } from '../network';
 
 const OWN: Network = {
   name: 'acme',
@@ -14,7 +14,7 @@ const OWN: Network = {
   blockPeriodSeconds: 5,
   rpcPort: 19_500,
 };
-const HOME_COMMAND = join(import.meta.dir, 'jurisdiction.ts');
+const HOME_COMMAND = join(import.meta.dir, '../jurisdiction.ts');
 
 test('an own genesis has its own id, period and number of authorities, and is never taken for another network', () => {
   const deployer = toBeHex(99, 20);

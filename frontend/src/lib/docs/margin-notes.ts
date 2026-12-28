@@ -7,7 +7,7 @@ export interface MarginNote {
 const GLOSSARY_TERMS: Readonly<Record<string, { title: string; body: string }>> = {
   proofbody: {
     title: 'ProofBody (≤ 176 KiB)',
-    body: 'Co-signed bilateral state envelope containing Account nonce, token list, offdeltas, Allowances, and Clause roots for unilateral Court submission.',
+    body: 'Account data presented to the Court, including token amounts, conditions and each party’s response time. InitialDisputeProof carries the nonce separately.',
   },
   r2c: {
     title: 'ReserveToCollateral (R2C)',

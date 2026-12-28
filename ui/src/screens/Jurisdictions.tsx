@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { formatUnits } from 'ethers';
+import { XLNC_MAINNET_CHAIN_ID } from '@xln/core/jurisdiction/adapter/chain-ids';
 import type { JReplica } from '@xln/core/types/jurisdiction-runtime';
 import { getJurisdictionIdentityRef } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
 import { getDesktopBridge, nodeMessages } from '../runtime/desktop';
@@ -275,6 +276,7 @@ function LocalJurisdictions() {
 }
 
 function FullNode() {
+  const launched = useApp(state => [...state.networks.values()].some(row => row.chainId === XLNC_MAINNET_CHAIN_ID && row.open));
   const desktop = getDesktopBridge();
   const [status, setStatus] = useState<keyof typeof nodeMessages>('checking');
   useEffect(() => {
@@ -294,13 +296,18 @@ function FullNode() {
   }, [desktop]);
   return (
     <NetworkSection title="Become a full node">
-      <p role="status" className="note">
-        {desktop ? nodeMessages[status] : 'Browsers and extensions use RPC. Run a full node on your computer to verify XLNC blocks locally.'}
-      </p>
+      {!launched && (
+        <p className="note">XLNC mainnet is in preparation. Only local test nodes are available here.</p>
+      )}
+      {(launched || (desktop && (status === 'running' || status === 'starting'))) && (
+        <p role="status" className="note">
+          {desktop ? nodeMessages[status] : 'Browsers and extensions use RPC. Run a full node on your computer to verify XLNC blocks locally.'}
+        </p>
+      )}
       <details className="jurisdiction-disclosure">
-        <summary>Set up a local XLNC node</summary>
+        <summary>{launched ? 'Set up a local XLNC node' : 'Requirements for a local test node'}</summary>
         <div className="network-section-body">
-          {!desktop && (
+          {launched && !desktop && (
             <a className="btn" href="https://xln.finance/install" target="_blank" rel="noopener noreferrer">Get the desktop app</a>
           )}
           <p className="note">

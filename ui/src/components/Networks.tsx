@@ -65,6 +65,7 @@ export function NetworkRpc({
   return (
     <NetworkRpcControls
       name={name}
+      chainId={network?.chainId}
       active={active}
       watcherReceiptCommitment={network?.watcherReceiptCommitment}
       onReplace={async rpc => {

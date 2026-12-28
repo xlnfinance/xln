@@ -1,5 +1,6 @@
 import { requireSuccessor } from './mainnet-observer';
-import { xlncEntry } from '../../../core/jurisdiction/adapter/kernel/xlnc-manifest';
+import { isTransientJAdapterStartupError } from '../../../core/jurisdiction/adapter/kernel/retry';
+import { assertXlncCheckpoint, readNetworkRoot, requireXlncResponse, xlncEntry } from '../../../core/jurisdiction/adapter/kernel/xlnc-manifest';
 import { expect, test } from 'bun:test';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -42,6 +43,24 @@ test('daily roots use canonical JSON, one order and no transport or operator fie
   expect(() => readVerifiedManifest(raw.replace(header.stateRoot, id('different')), now)).toThrow('DAILY_ROOT_MISMATCH');
   expect(() => readVerifiedManifest('{"root":null,' + raw.slice(1), now)).toThrow();
   expect(() => readVerifiedManifest(JSON.stringify({ ...manifest, rpc: 'private' }), now)).toThrow();
+});
+
+test('a service outage or clock difference keeps XLNC offline without ending wallet restoration', () => {
+  const raw = safeStringify(buildDailyManifest([native], now, null));
+  function canRetry(read: () => unknown) {
+    try {
+      read();
+    } catch (error) {
+      return isTransientJAdapterStartupError(error);
+    }
+    throw new Error('Expected the observation to be rejected');
+  }
+  expect(canRetry(() => requireXlncResponse(new Response(null, { status: 503 }), 'ROOT'))).toBe(true);
+  expect(canRetry(() => requireXlncResponse(new Response(null, { status: 503 }), 'RPC'))).toBe(true);
+  expect(canRetry(() => readNetworkRoot(raw, now - 1))).toBe(true);
+  expect(canRetry(() => readNetworkRoot(raw, now + 2 * day))).toBe(true);
+  expect(canRetry(() => readNetworkRoot(raw.replace(header.stateRoot, id('other')), now))).toBe(false);
+  expect(readNetworkRoot(raw, now).entries).toEqual([native]);
 });
 
 test('invalid evidence is refused even when its digest matches', () => {
@@ -94,6 +113,15 @@ const secondStack = {
 };
 const chainsFor = (jurisdictions: unknown) => dailyChains(JSON.stringify({ jurisdictions }), 'https://example.org');
 
+test('the daily collector requires explicit XLNC activation, independent of whitespace or case', () => {
+  const row = { ...sourceRow(native), chainId: 2050, rpc: '/rpc3' };
+  const other = sourceRow(publicChain);
+  for (const status of [undefined, null, 'disabled', 'pending']) {
+    expect(chainsFor({ other, xlnc: { ...row, status } }).map(chain => chain.chainId)).toEqual([1]);
+  }
+  expect(chainsFor({ xlnc: { ...row, status: ' Active ' } })[0]?.chainId).toBe(2050);
+});
+
 test('one observation per chain includes every active deployment, even with a later genesis pin', () => {
   const rows = [publicChain, native, tron];
   const first = rows.map(entry => ({ ...sourceRow(entry), genesisHash: undefined }));
@@ -130,7 +158,7 @@ test('one chain cannot silently select an RPC, a native TRON host or a mainnet g
   for (const host of ['tronFullHost', 'tronSolidityHost']) {
     expect(() => chainsFor({ a, b: { ...b, [host]: '/other' } })).toThrow('DAILY_TRON_SOURCE_MISMATCH');
   }
-  const pinned = { ...sourceRow(native), chainId: 2050 };
+  const pinned = { ...sourceRow(native), chainId: 2050, status: 'active' };
   const unpinned = { ...pinned, ...secondStack, genesisHash: undefined };
   expect(() => chainsFor({ pinned, unpinned })).toThrow('DAILY_MAINNET_PINS');
   expect(() => chainsFor({ unpinned, pinned })).toThrow('DAILY_MAINNET_PINS');
@@ -167,6 +195,25 @@ test('a daily update keeps the last complete file, chains across a skipped day a
   } finally {
     await rm(root, { recursive: true });
   }
+});
+
+test('after sleep a missing checkpoint can catch up, but a conflicting block or genesis is terminal', () => {
+  const origin = { number: '0x0', hash: native.genesisHash };
+  const point = { number: '0x' + native.number.toString(16), hash: native.hash, stateRoot: native.stateRoot };
+  const retry = (genesis: unknown, checkpoint: unknown) => {
+    try {
+      assertXlncCheckpoint(native, genesis, checkpoint);
+    } catch (error) {
+      return isTransientJAdapterStartupError(error);
+    }
+    throw new Error('Expected a missing or conflicting point to stop startup');
+  };
+  expect(retry(origin, null)).toBe(true);
+  expect(retry({ ...origin, hash: ZeroHash }, null)).toBe(false);
+  expect(retry(origin, { ...point, number: '0x0' })).toBe(false);
+  expect(retry(origin, { ...point, hash: id('different block') })).toBe(false);
+  expect(retry(origin, { ...point, stateRoot: ZeroHash })).toBe(false);
+  expect(() => assertXlncCheckpoint(native, origin, point)).not.toThrow();
 });
 
 test('the observer rejects forks between adjacent days and binds checkpoint and deployment', () => {

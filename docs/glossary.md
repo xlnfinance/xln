@@ -308,7 +308,7 @@ A request for the contracts to enforce a signed agreement when the parties canno
 
 ### Dispute window
 
-The time available to submit an answer after someone starts a dispute. After the deadline, the contracts can finalize the case using the evidence they have.
+The time allowed to submit a competing signed Account state. A separate call finalizes the dispute. Some payment or swap conditions require the parties to wait for a later deadline.
 
 **Related** [Dispute](#dispute) · [Watchtower](#watchtower) · [Counter-dispute](#counter-dispute)
 
@@ -326,7 +326,7 @@ The TRON resource used to run smart contracts. XLN estimates how much of a call 
 
 ### Enforceable debt
 
-The amount still unpaid after the contracts apply a settlement or dispute result. The Depository collects the shortfall from available funds in the same token, in queue order.
+The shortfall recorded when collateral and the debtor’s available reserve cannot cover a dispute outcome. The Depository collects the debt from the debtor’s reserve of the same token, in queue order.
 
 **Related** [Reserve](#reserve) · [Outstanding debt](#outstanding-debt) · [Court](#court)
 
@@ -404,7 +404,7 @@ Entity number 1 in a specific registry. Its authority, assets and fees belong to
 
 ### Foundation fee
 
-In the proposed batch rules, a submitting party other than Entity 1 pays one fixed reserve-token amount when at least six eligible operations are grouped together. Reserve transfers, collateral additions and releases, and settlements count toward the threshold.
+When the fee is enabled, the submitting Entity pays a fixed amount in a reserve token once per batch with at least six eligible operations. Entity 1 is exempt. Each reserve-to-reserve transfer, collateral addition, collateral release or settlement counts once, regardless of its value.
 
 **Related** [J-batch](#j-batch) · [Foundation](#foundation) · [Fee](#fee)
 
@@ -704,9 +704,9 @@ A result that one machine passes to its parent. For example, an AccountOutput te
 
 ### Outstanding debt
 
-An unpaid amount recorded by the Depository when a settlement leaves a shortfall. The Depository pays the oldest debts first from the debtor's reserve of the same token.
+The part of a dispute award that remains unpaid after the available collateral and reserve are used. The Depository pays the oldest debts first from the debtor’s reserve of the same token.
 
-**Related** [Reserve](#reserve) · [Settlement](#settlement) · [Net balance](#net-balance)
+**Related** [Reserve](#reserve) · [Dispute](#dispute) · [Net balance](#net-balance)
 
 ### Overlay
 
@@ -956,7 +956,7 @@ The latest block the watcher has checked in its current scan. An Entity may stil
 
 ### Secured balance
 
-The part of your balance in an Account that the collateral locked for that Account covers. Moving that collateral back to a reserve requires agreement from both parties.
+The portion of an Account balance covered by locked collateral. The parties can release the collateral together, or either party can start a dispute so the contracts can distribute it.
 
 **Related** [Collateral](#collateral) · [Unsecured balance](#unsecured-balance) · [Settlement](#settlement)
 
@@ -1160,7 +1160,7 @@ A service a party can authorize to answer a dispute while it is offline. That pe
 
 ### Withdrawal queue
 
-The list of signed savings withdrawal requests awaiting payout by a hub. The hub serves them in order of when they are due and needs enough capacity in each Account to pay.
+The list of signed savings withdrawal requests waiting for a hub to pay them. The hub considers requests in the order it accepted them. A smaller request can be paid first if the Account lacks capacity for an earlier one.
 
 **Related** [Savings](#savings) · [Send capacity](#send-capacity) · [Hub](#hub)
 
@@ -1228,7 +1228,7 @@ For the `Runtime / Entity / Account / Jurisdiction` layer matrix (`*Replica`, `*
 - ACK: acceptance of the preceding proposal identified by Account-frame height and hash.
 - `ack`: `AccountInput` carrying only an ACK (wire tag `1`).
 - `ack_frame`: proposal-carrying `AccountInput` (wire tag `0`); applies an optional ACK first, then the new proposal.
-- Account proposal work: Stage-3 sharded worker request (`TsAccountWorkerBatchRequest.proposals` alongside `txs` in `core/runtime/workers/account/protocol.ts`).
+- Account proposal work: Stage-3 sharded worker request (`TsProposeAccountFramesRequest.proposals` alongside `txs` in `core/runtime/workers/account/protocol.ts`).
 - Paybook / Orderbook / Lendbook: Entity engines in `core/books/{pay,swap,lend}/` coupling bilateral Clauses across Accounts ([clauses-and-books.md §3](core/clauses-and-books.md#3-entity-books)).
 - Crontab: deterministic scheduled work indexed by controlled Runtime-frame timestamp.
 - Logical shard: deterministic state partition (`4,096` Account shards) independent of CPU worker count; `Worker` is an execution thread in the shared pool; `JOIN` is the stage barrier ([parallel.md](parallel.md)).

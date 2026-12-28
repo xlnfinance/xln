@@ -3,6 +3,13 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { JurisdictionSyncBar, computeSyncMetrics, resolveJurisdictionSync } from './JurisdictionSyncBar';
 import { chainSyncText } from '../runtime/chain-catchup';
 
+test('observer startup is neither an outage nor completed sync in the network menu', () => {
+  const status = resolveJurisdictionSync('Local', 12, 12, [{ state: 'starting', jurisdiction: 'Local' }]);
+  const html = renderToStaticMarkup(<JurisdictionSyncBar name="Local" {...status} />);
+  expect(html).toContain('Starting the local XLNC observer');
+  expect(html).not.toMatch(/Watching|Unreachable|aria-valuenow|%/);
+});
+
 test('a restored wallet distinguishes the saved block from the new watcher on both surfaces', () => {
   const view = { jurisdiction: 'Ethereum', state: 'syncing', through: 0, target: 19170, finalizedRoot: 19169 } as const;
   const menu = resolveJurisdictionSync('Ethereum', 19169, 19169, [view]);

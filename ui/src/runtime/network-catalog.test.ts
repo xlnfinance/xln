@@ -19,6 +19,8 @@ test('a pending XLNC or an unrelated endpoint stays closed in the menu', () => {
     });
     expect(rows).toEqual([{ name: 'XLNC', state: 'closed' }]);
   }
+  expect(publishedRpc(2050, '/rpc3', ' Active ')).toBe(publishedRpc(2050, '/rpc3', 'active'));
+  expect(publishedRpc(2050, '/rpc3', null)).toBeUndefined();
   expect(publishedRpc(31338, '/rpc2', 'active')).toBe('/rpc2');
 });
 

@@ -45,7 +45,8 @@ function startFullNode() {
 			root: ROOT, packaged: app.isPackaged, home: app.getPath('home'), directory: process.env.XLNC_HOME,
 		});
 		if (!observer.begin(plan.status, process.env)) return;
-		fullNode = spawnObserver(ROOT, plan, process.env, (error, source) => {
+		const env = { ...process.env, XLNC_DESKTOP_ORIGIN: serverBaseUrl };
+		fullNode = spawnObserver(ROOT, plan, env, (error, source) => {
 			if (source?.pid && fullNode !== source) return;
 			if (!source?.pid) fullNode = null;
 			if (stoppingNode || quit.quitting) return;

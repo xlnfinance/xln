@@ -145,6 +145,8 @@ test('the daily root exposes one exact file outside the runtime stores and exclu
   expect(body).toContain('alias /var/lib/xln-daily-root/jurisdictions.json;');
   expect(body).toContain('default_type application/json;');
   expect(body).toContain('expires -1;');
+  expect(body).toContain('add_header Access-Control-Allow-Origin "*" always;');
+  expect(body).not.toContain('Access-Control-Allow-Credentials');
   expect(routes).toContain('location = /.well-known/xln { return 404; }');
   expect(routes).toContain('location ^~ /.well-known/xln/ { return 404; }');
   expect(routes).not.toContain('/var/lib/xln/');

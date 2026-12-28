@@ -127,6 +127,7 @@
   let currentDoc = $state<DocEntry | null>(null);
   let currentDocId = $state('');
   let renderedHtml = $state('');
+  let glossaryIntro = $state('');
   let terms = $state.raw<readonly GlossaryTerm[]>([]);
   let headings = $state<TocHeading[]>([]);
   let prevNav = $state<{ label: string; docId: string } | null>(null);
@@ -352,6 +353,8 @@
       const glossary = doc.id === 'glossary' ? parseGlossary(source) : null;
       const prepared = prepareInstitutionalMarkdown(glossary?.intro ?? source);
       const content = glossary ? prepareInstitutionalMarkdown(glossary.reference).markdown : prepared.markdown;
+      // The document header and chapter links have their own controls. Render only the author’s introduction here.
+      glossaryIntro = glossary ? await renderMarkdown(doc, prepared.markdown) : '';
       terms = glossary?.terms ?? [];
       prevNav = resolvePagerTarget(doc.path, prepared.prevLink);
       nextNav = resolvePagerTarget(doc.path, prepared.nextLink);
@@ -360,6 +363,7 @@
     } catch (error) {
       loadError = `Failed to load document: ${errorMessage(error)}`;
       renderedHtml = '';
+      glossaryIntro = '';
       headings = [];
       terms = [];
     } finally {
@@ -376,6 +380,7 @@
   }
 
   async function handleArticleClick(event: MouseEvent) {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const target = event.target;
     if (!(target instanceof HTMLElement)) return;
     const anchor = target.closest('a[data-doc-link="1"]');
@@ -400,6 +405,7 @@
         ...section,
         items: section.items.filter((item) =>
           [
+            sidebarLabel(item),
             item.title,
             item.summary,
             item.path,
@@ -544,6 +550,9 @@
         {#if terms.length}
           <div class="glossary-intro">
             {@render docHeader(currentDoc)}
+            {#if glossaryIntro}
+              <div class="glossary-lead">{@html glossaryIntro}</div>
+            {/if}
             <Glossary {terms} referenceId={headings[0]?.id ?? 'terms'} />
           </div>
         {/if}
@@ -1222,6 +1231,14 @@
   }
 
   .glossary-intro .doc-meta-row { margin-bottom: 32px; }
+  .glossary-lead {
+    max-width: 70ch;
+    margin-bottom: 24px;
+    line-height: 1.6;
+    color: #4a4953;
+  }
+  .glossary-lead :global(p) { margin: 0; }
+  .glossary-lead :global(a) { color: #6b16c9; text-underline-offset: 3px; }
   .glossary-intro .doc-title {
     font-size: clamp(2.35rem, 4vw, 3.15rem);
     font-weight: 500;
@@ -1245,10 +1262,14 @@
       background: #08070d;
       color: #f9f9fb;
     }
-    .glossary-doc :is(.docs-sidebar, .state-box) {
+    .glossary-doc :is(.docs-sidebar, .state-box, .margin-note-card) {
       background: #0f0e16;
       border-color: #282631;
     }
+    .glossary-doc .margin-note-card { border-left-color: #bd96ff; }
+    .glossary-doc :is(.margin-note-tag, .margin-note-close) { color: #b4b2bf; }
+    .glossary-doc .margin-note-title { color: #f9f9fb; }
+    .glossary-doc :is(.margin-note-body, .glossary-lead) { color: #c1bfcb; }
     .glossary-doc :is(.search-field, .catalog-button, .mobile-close) {
       background: #15141d;
       border-color: #34323d;
@@ -1269,7 +1290,8 @@
     .glossary-doc .markdown-body,
     .glossary-doc .markdown-body :global(:is(p, li, td)) { color: #c1bfcb; }
     .glossary-doc .markdown-body :global(:is(h2, h3, h4, th, strong, td:first-child)) { color: #f9f9fb; }
-    .glossary-doc .markdown-body :global(a) { color: #caa8ff; }
+    .glossary-doc :is(.markdown-body, .glossary-lead) :global(a) { color: #caa8ff; }
+    .glossary-doc .markdown-body :global(a:hover) { text-decoration-color: currentColor; }
     .glossary-doc .markdown-body :global(code) { color: #e8e4ef; background: #211e2c; }
     .glossary-doc .markdown-body :global(.docs-math-inline-rendered),
     .glossary-doc .markdown-body :global(.docs-math-inline-rendered *) { color: #e8e4ef; }

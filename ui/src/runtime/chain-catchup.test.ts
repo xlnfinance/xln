@@ -13,7 +13,7 @@ import { createEmptyEnv, startRuntimeLoop, stopRuntimeLoopAndWait } from '@xln/c
 import type { PendingNumberedRegistration } from '@xln/core/runtime/types';
 import { ensureRuntimeInfrastructure } from '@xln/core/runtime/envelope/replica-envelope';
 import { getRuntimeCommandReadiness, transitionRuntimeLifecycle } from '@xln/core/runtime/replica/lifecycle';
-import { addReplica, addr, entity, makeJurisdiction, makeState } from '../../../core/__tests__/helpers/cross-j';
+import { addReplica, addr, entity, installJurisdictions, makeJurisdiction, makeState } from '../../../core/__tests__/helpers/cross-j';
 import {
   assertNodeFollowsChain,
   chainSyncText,
@@ -363,7 +363,9 @@ const twoNetworks = (second: 'Tron' | 'XLNC' = 'Tron') => {
   const owners = { Ethereum: entity('11'), Tron: entity('22'), XLNC: entity('33') };
   addReplica(env, makeState(owners.Ethereum, addr('41'), makeJurisdiction('Ethereum', 31_337, 'd1', 'e1')), addr('41'));
   const secondChainId = second === 'XLNC' ? XLNC_MAINNET_CHAIN_ID : 31_338;
-  addReplica(env, makeState(owners[second], addr('42'), makeJurisdiction(second, secondChainId, 'd2', 'e2')), addr('42'));
+  const jurisdiction = makeJurisdiction(second, secondChainId, 'd2', 'e2');
+  if (second === 'XLNC') installJurisdictions(env, jurisdiction);
+  addReplica(env, makeState(owners[second], addr('42'), jurisdiction), addr('42'));
   setRuntimeDeliveryReady(env, false);
   const ready = (...entityIds: string[]): boolean => getRuntimeCommandReadiness(env, {
     runtimeTxs: [], entityInputs: entityIds.map(entityId => ({ entityId, signerId: addr('41'), entityTxs: [] })),
@@ -419,6 +421,55 @@ test('a registration that a reload interrupted goes on when its own network open
   await opening;
   await Bun.sleep(0);
   expect(resumed).toEqual([cafe.request.intentId, bakery.request.intentId]);
+});
+
+test('XLNC startup waits for the local observer and resumes without directing the owner to another RPC', async () => {
+  const { env, owners, published, ready, open } = twoNetworks('XLNC');
+  let attempts = 0;
+  await open({
+    capture: async (name, show) => {
+      if (name === 'XLNC') assertXlncObserverStatus(++attempts === 1 ? 'starting' : 'running');
+      return () => { show(null); return true; };
+    },
+    pause: async () => {
+      expect(attempts).toBe(1);
+      const views = published.at(-1) ?? [];
+      expect(views).toEqual([{ state: 'starting', jurisdiction: 'XLNC' }]);
+      expect(networkFault(env, owners.XLNC, views)).toBeUndefined();
+      expect(ready(owners.XLNC)).toBe(false);
+      const notice = views.map(chainSyncText).join(' ');
+      expect(notice).toContain('Starting the local XLNC observer');
+      expect(notice).not.toContain('another RPC');
+    },
+    opened: async () => {},
+  });
+  expect(attempts).toBe(2);
+  expect(ready(owners.Ethereum, owners.XLNC)).toBe(true);
+  expect(published.at(-1)).toEqual([]);
+});
+
+test('an unanswered request or a halted watcher on the fixed XLNC endpoint never suggests another RPC', async () => {
+  const { published, open } = twoNetworks('XLNC');
+  let attempts = 0;
+  let halt = () => {};
+  await open({
+    capture: async (name, show) => {
+      if (name === 'XLNC') {
+        if (++attempts === 1) throw new Error('RPC timeout');
+        if (attempts === 2) assertNodeFollowsChain(name, 0);
+        halt = () => show({ state: 'halted', jurisdiction: name });
+      }
+      return () => { show(null); return true; };
+    },
+    pause: async () => {},
+    opened: async () => {},
+  });
+  halt();
+  const notices = published.flat().map(chainSyncText).join(' ');
+  expect(notices).toContain('no usable answer');
+  expect(notices).toContain('Check the clock');
+  expect(notices).toContain('stopped following XLNC');
+  expect(notices).not.toContain('another RPC');
 });
 
 test('desktop waits through observer startup, then stops only XLNC when its profile is missing', async () => {

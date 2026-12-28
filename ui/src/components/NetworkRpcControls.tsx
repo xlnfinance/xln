@@ -1,13 +1,16 @@
 import { useState } from 'react';
+import { XLNC_MAINNET_CHAIN_ID } from '@xln/core/jurisdiction/adapter/chain-ids';
 import type { JReplica } from '@xln/core/types/jurisdiction-runtime';
 
 export function NetworkRpcControls({
   name,
+  chainId,
   active,
   watcherReceiptCommitment,
   onReplace,
 }: {
   name: string;
+  chainId?: JReplica['chainId'];
   active: string;
   watcherReceiptCommitment: JReplica['watcherReceiptCommitment'];
   onReplace: (rpc: string) => Promise<void>;
@@ -15,6 +18,15 @@ export function NetworkRpcControls({
   const [rpc, setRpc] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ error: boolean; text: string } | null>(null);
+  const address = (
+    <p className="note">
+      RPC address{' '}
+      <span className="mono" data-testid={`network-rpc-active-${name}`}>
+        {active || 'none'}
+      </span>
+    </p>
+  );
+  if (chainId === XLNC_MAINNET_CHAIN_ID) return address;
   const replace = async (): Promise<void> => {
     setBusy(true);
     setNotice(null);
@@ -35,12 +47,7 @@ export function NetworkRpcControls({
         void replace();
       }}
     >
-      <p className="note">
-        RPC address{' '}
-        <span className="mono" data-testid={`network-rpc-active-${name}`}>
-          {active || 'none'}
-        </span>
-      </p>
+      {address}
       <label className="field">
         Another RPC address for this network
         <input

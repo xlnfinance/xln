@@ -35,12 +35,18 @@ function requireFreePort(port: number) {
   });
 }
 
-export function observerArgs(network: Network, root: string, file: string): string[] {
+export function observerArgs(network: Network, root: string, file: string, desktopOrigin?: string): string[] {
+  // The desktop server owns a stable loopback port. A CLI node needs no browser access.
+  if (desktopOrigin !== undefined) {
+    const port = Number(/^http:\/\/127\.0\.0\.1:([1-9]\d{3,4})$/.exec(desktopOrigin)?.[1]);
+    requireFact(port >= 1024 && port <= 65535, 'DESKTOP_ORIGIN');
+  }
   return [
     ...fullNodeArgs(network, root, OBSERVER).filter(arg =>
       !arg.startsWith('--data-storage-format=') && !arg.startsWith('--sync-min-peers=') &&
       !arg.startsWith('--sync-mode=') && !arg.startsWith('--genesis-file=') && !arg.startsWith('--rpc-http-api=')),
     '--rpc-http-api=ETH,NET,WEB3,QBFT',
+    ...(desktopOrigin ? ['--rpc-http-cors-origins=' + desktopOrigin] : []),
     ...(network.nativeDevnet ? [] : ['--Xdns-enabled=true']),
     '--sync-mode=SNAP',
     '--snapsync-synchronizer-pre-checkpoint-headers-only-enabled=true',
@@ -83,6 +89,7 @@ export async function waitForNode(network: Network, pin: Checkpoint, signal: Abo
   const deadline = observerDeadline(network, Date.now());
   while (!signal.aborted && Date.now() < deadline) {
     await Bun.sleep(500);
+    if (signal.aborted) return;
     let head;
     try {
       if (await localRpc(port, 'eth_syncing') !== false) continue;
@@ -102,6 +109,7 @@ export async function waitForNode(network: Network, pin: Checkpoint, signal: Abo
         genesis['hash'] === pin.genesisHash && block['hash'] === pin.hash && block['stateRoot'] === pin.stateRoot &&
         quantity(block['number']) === pin.number, 'OBSERVER_ANCHOR');
     }
+    if (signal.aborted) return;
     return height;
   }
   if (signal.aborted) return;
@@ -139,7 +147,8 @@ export async function runObserver(root: string, signal: AbortSignal) {
   const config = await observerGenesis(root, pin);
   signal.throwIfAborted();
   console.log('XLNC_OBSERVER_CHECKPOINT:' + pin.number);
-  const child = spawn(besu, observerArgs(network, root, config), { stdio: ['ignore', 'inherit', 'inherit'] });
+  const origin = process.env['XLNC_DESKTOP'] === '1' ? process.env['XLNC_DESKTOP_ORIGIN'] : undefined;
+  const child = spawn(besu, observerArgs(network, root, config, origin), { stdio: ['ignore', 'inherit', 'inherit'] });
   const pending = new AbortController();
   let escalation: ReturnType<typeof setTimeout> | undefined;
   const stop = () => {
@@ -163,7 +172,7 @@ export async function runObserver(root: string, signal: AbortSignal) {
       waitForNode(network, pin, pending.signal).then(async height => {
         if (height === undefined || signal.aborted || pending.signal.aborted) return;
         if (site) await site.accept();
-        if (!signal.aborted) console.log('XLNC_OBSERVER_READY:' + height);
+        if (!signal.aborted && !pending.signal.aborted) console.log('XLNC_OBSERVER_READY:' + height);
       }),
     ]);
     await closed;

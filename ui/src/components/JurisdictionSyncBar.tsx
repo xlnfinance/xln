@@ -1,7 +1,8 @@
 import '../styles/sync-bar.css';
 import { checkingSavedProgress, type ChainSyncView } from '../runtime/chain-catchup';
+import { nodeMessages } from '../runtime/desktop';
 
-export type SyncBarState = 'synced' | 'syncing' | 'stalled' | 'silent' | 'halted' | 'history-conflict';
+export type SyncBarState = 'synced' | 'starting' | 'syncing' | 'stalled' | 'silent' | 'halted' | 'history-conflict';
 
 export type ResolvedSyncBar = Readonly<{
   through: number;
@@ -21,15 +22,12 @@ export function resolveJurisdictionSync(
 ): ResolvedSyncBar {
   const stoppedView = syncViews.find(view => view.state === 'stopped');
   const conflictView = syncViews.find(view => view.state === 'history-conflict' && view.conflicts.some(c => c.jurisdiction === name));
-  const matchingSync = syncViews.find(view =>
-    (view.state === 'syncing' || view.state === 'stalled' || view.state === 'silent' || view.state === 'halted')
-    && view.jurisdiction === name,
-  );
+  const matchingSync = syncViews.find(view => 'jurisdiction' in view && view.jurisdiction === name);
   const state: SyncBarState = stoppedView
     ? 'halted'
     : conflictView
       ? 'history-conflict'
-      : matchingSync && (matchingSync.state === 'syncing' || matchingSync.state === 'stalled' || matchingSync.state === 'silent' || matchingSync.state === 'halted')
+      : matchingSync && 'jurisdiction' in matchingSync
         ? matchingSync.state
         : 'synced';
   const isActivelyCatchingUp = matchingSync?.state === 'syncing' || matchingSync?.state === 'stalled';
@@ -103,6 +101,16 @@ export function JurisdictionSyncBar({
   detail,
   testId,
 }: JurisdictionSyncBarProps) {
+  if (state === 'starting') {
+    return (
+      <div className="jsync" data-state={state} data-testid={testId ?? `sync-bar-${name}`}>
+        <div className="jsync-head">
+          <strong>{name}</strong>
+          <span className="jsync-status">{nodeMessages.starting}</span>
+        </div>
+      </div>
+    );
+  }
   // Only the drain probe can finish sync. Even at target, the last frame may still be pending.
   const checking = checkingSavedProgress(through, finalizedRoot);
   if ((state === 'syncing' || state === 'stalled') && (checking || through >= target)) {

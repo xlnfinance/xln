@@ -1,5 +1,5 @@
 import { decodeNetworkLogo, type NetworkLogo } from '@xln/core/jurisdiction/adapter/kernel/network-logo';
-import { XLNC_CHAIN_ID, XLNC_MAINNET_CHAIN_ID, isXlncLocalRpc } from '@xln/core/jurisdiction/adapter/chain-ids';
+import { catalogStatus, XLNC_CHAIN_ID, XLNC_MAINNET_CHAIN_ID, isXlncLocalRpc } from '@xln/core/jurisdiction/adapter/chain-ids';
 import { xlncCatalogRpc, xlncWalletRpc } from '@xln/core/jurisdiction/adapter/kernel/xlnc-rpc';
 import { requireBoundaryRecord, requireString } from '@xln/core/protocol/boundary-validation';
 
@@ -17,9 +17,9 @@ export type NetworkCatalog = ReadonlyMap<string, NetworkInfo>;
 
 /** Announcements stay visible but cannot become a selectable wallet network. */
 export function publishedRpc(chainId: number, rpc: string, status: unknown): string | undefined {
-  const state = String(status ?? '').trim().toLowerCase();
-  if (chainId === XLNC_MAINNET_CHAIN_ID) return state === 'active' ? xlncCatalogRpc(rpc, xlncWalletRpc()) : undefined;
-  if ((state && state !== 'active') || (chainId === XLNC_CHAIN_ID && !isXlncLocalRpc(rpc))) return undefined;
+  if (catalogStatus(chainId, status) !== 'active') return undefined;
+  if (chainId === XLNC_MAINNET_CHAIN_ID) return xlncCatalogRpc(rpc, xlncWalletRpc());
+  if (chainId === XLNC_CHAIN_ID && !isXlncLocalRpc(rpc)) return undefined;
   return rpc;
 }
 

@@ -2,9 +2,9 @@ import { expect, test } from 'bun:test';
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { STACK_ARTIFACTS } from '../../core/jurisdiction/adapter/stack-manager/artifacts';
-import { creationOrder, POST_DEPLOY_NONCE } from './deployment-sequence';
-import { copyStackArtifacts } from './package-artifacts';
+import { STACK_ARTIFACTS } from '../../../core/jurisdiction/adapter/stack-manager/artifacts';
+import { creationOrder, POST_DEPLOY_NONCE } from '../deployment-sequence';
+import { copyStackArtifacts } from '../package-artifacts';
 
 test('devnet deploys every stack artifact once in RPC order and then binds the registry', () => {
   expect([...creationOrder].sort()).toEqual(Object.keys(STACK_ARTIFACTS).sort());
@@ -25,7 +25,7 @@ test('a standalone package preserves verifier paths and fails if EntityRegistryO
     for (const { contractName, path } of Object.values(STACK_ARTIFACTS)) {
       const file = join(source, path);
       await mkdir(dirname(file), { recursive: true });
-      await copyFile(join(import.meta.dir, '../../frontend/static/contracts', contractName + '.json'), file);
+      await copyFile(join(import.meta.dir, '../../../frontend/static/contracts', contractName + '.json'), file);
     }
     await copyStackArtifacts(source, target);
     for (const { path } of Object.values(STACK_ARTIFACTS)) {

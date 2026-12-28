@@ -5,7 +5,7 @@ import type { JAdapterConfig } from '../../../jurisdiction/adapter/types';
 
 /** Bind the server to the deployed stack without granting it a default signer. */
 export function configuredNativeServerJurisdiction(data: JurisdictionsData, key: string) {
-  const active = Object.entries(data.jurisdictions).filter(([, config]) => isActiveJurisdictionStatus(config.status));
+  const active = Object.entries(data.jurisdictions).filter(([, config]) => isActiveJurisdictionStatus(config.status, config.chainId));
   const candidates = key ? active.filter(([name]) => name === key)
     : active.some(([, config]) => config.primary) ? active.filter(([, config]) => config.primary) : active;
   if (candidates.length !== 1) throw new Error('SERVER_JURISDICTION_SELECTION_REQUIRED');
