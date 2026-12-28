@@ -136,6 +136,9 @@
   let activeMarginNote = $state<MarginNote | null>(null);
 
   const requestedDocId = $derived(normalizeDocId(page.url.searchParams.get('doc') || 'readme'));
+  const requestedDocExists = $derived(getDocById(requestedDocId) !== null);
+  const targetDocId = $derived(requestedDocExists ? requestedDocId : 'readme');
+  let scrolledDocId = '';
 
   function normalizeDocId(value: string): string {
     return String(value || '')
@@ -382,6 +385,8 @@
   }
 
   async function handleArticleClick(event: MouseEvent) {
+    // The browser opens these in a new tab or window by itself.
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const target = event.target;
     if (!(target instanceof HTMLElement)) return;
     const anchor = target.closest('a[data-doc-link="1"]');
@@ -428,20 +433,18 @@
     await loadManifest();
     if (!browser || !manifest) return;
 
-    const initialDocId = getDocById(requestedDocId) ? requestedDocId : 'readme';
     if (!page.url.searchParams.get('doc')) {
-      await openDoc(initialDocId, true);
+      await openDoc(targetDocId, true);
       return;
     }
-    await loadDoc(initialDocId);
+    await loadDoc(targetDocId);
   });
 
   $effect(() => {
     if (!manifest || !browser) return;
-    const nextDocId = getDocById(requestedDocId) ? requestedDocId : 'readme';
     // A failed document waits for the person: asked again at once, it would be asked without end.
-    if (nextDocId !== currentDocId && nextDocId !== failedDocId && !isLoadingDoc) {
-      void loadDoc(nextDocId);
+    if (targetDocId !== currentDocId && targetDocId !== failedDocId && !isLoadingDoc) {
+      void loadDoc(targetDocId);
     }
   });
 
@@ -463,6 +466,17 @@
     return bindMarginNotes(articleElement, (note) => {
       activeMarginNote = note;
     });
+  });
+
+  // The article arrives after the navigation ends, so the browser cannot scroll to its section.
+  $effect(() => {
+    if (!articleElement || !renderedHtml || currentDocId !== targetDocId) return;
+    const { hash } = page.url;
+    const section = hash && [...articleElement.querySelectorAll('[id]')]
+      .find((element) => new URL(`#${element.id}`, page.url.href).hash === hash);
+    if (section) section.scrollIntoView();
+    else if (scrolledDocId && scrolledDocId !== currentDocId) window.scrollTo(0, 0);
+    scrolledDocId = currentDocId;
   });
 </script>
 
@@ -525,6 +539,9 @@
       {/if}
     </div>
 
+    {#if manifest && !requestedDocExists}
+      <p class="unknown-doc" role="status" data-testid="docs-unknown">There is no document “{requestedDocId}”. This is the start page of the docs.</p>
+    {/if}
     {#if loadError}
       <div class="state-box error" data-testid="docs-error">
         {loadError}
@@ -668,6 +685,11 @@
     color: #737373;
   }
 
+  .search-field:focus-within {
+    outline: 2px solid #000000;
+    outline-offset: 1px;
+  }
+
   .search-field input {
     width: 100%;
     border: none;
@@ -766,6 +788,12 @@
     padding: 14px 16px;
     border: 1px solid #eaeaea;
     background: #fafafa;
+    color: #525252;
+    font-size: 0.875rem;
+  }
+
+  .unknown-doc {
+    margin: 0 0 24px;
     color: #525252;
     font-size: 0.875rem;
   }
