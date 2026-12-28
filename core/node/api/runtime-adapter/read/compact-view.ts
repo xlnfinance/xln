@@ -4,7 +4,7 @@ import { projectBookPricePageTree, type BookPricePage } from '../../../../books/
 import type { ExternalWalletState } from '../../../../entity/types';
 import type { JBatch, JBatchState, SentJBatch } from '../../../../jurisdiction/machine/batch';
 import { J_BATCH_CONTRACT_LIMITS } from '../../../../jurisdiction/machine/batch/limits';
-import { ORDINARY_FAMILIES } from '../../../../jurisdiction/machine/batch/partition';
+import { ORDINARY_FAMILIES, signatureWords } from '../../../../jurisdiction/machine/batch/partition';
 import { DEBT_ENFORCEMENT_CHUNK } from '../../../../jurisdiction/machine/batch/reserve-simulation';
 
 import type { StorageAccountDoc, StorageEntityCoreDoc } from '../../../storage/types';
@@ -390,6 +390,7 @@ const compactJBatchForView = (batch: JBatch | undefined): JBatch | undefined => 
       ...op,
       diffs: compactArrayTail(op.diffs, 100) ?? [],
       forgiveDebts: compactArrayTail(op.forgiveDebts, 100) ?? [],
+      signatureWords: signatureWords(op),
       sig: op.sig && op.sig !== '0x' ? '[redacted]' : '',
     })),
     disputeStarts: (compactArrayTail(batch.disputeStarts, BATCH_VIEW_OP_LIMIT) ?? []).map((op) => ({

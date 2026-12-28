@@ -1,6 +1,7 @@
 import { toEntityId } from '../../../protocol/identity';
 import type { DebtEntry } from '../../../types/finance/debt';
 import type { JBatch } from './';
+import { ordinaryCalls } from './partition';
 
 type DraftBatchReserveOpType =
   | 'reserveToReserve'
@@ -472,7 +473,7 @@ export function simulateDraftBatchReserveAvailability(
   lockedOwnControl?: LockedOwnControlConfig,
 ): DraftBatchReserveSimulation {
   return simulateReserveSequence(
-    entityIdInput, currentReserves, batch ? [batch] : [], outgoingDebtInput, outgoingDebts, lockedOwnControl,
+    entityIdInput, currentReserves, batch ? ordinaryCalls(batch) : [], outgoingDebtInput, outgoingDebts, lockedOwnControl,
   );
 }
 
