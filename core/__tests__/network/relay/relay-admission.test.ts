@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { reserveRelayUpgrade, type RelaySlot } from '../../../node/network/relay/admission';
+import { reserveRelayUpgrade, RelaySlot } from '../../../node/network/relay/admission';
 import { createRelayStore } from '../../../node/network/relay/store';
 import { MAX_WS_PREAUTH_MESSAGE_BYTES, resolveRuntimeWsMaxMessageBytes } from '../../../node/network/p2p/ws-protocol';
 
@@ -153,4 +153,36 @@ test('drain re-checks pool buffer after each wake and isolates throwing callback
   // Next drain throws from second waiter, yet third waiter still wakes.
   expect(() => first.drain(0)).toThrow('waiter-boom');
   expect([wokeFirst, wokeSecond, wokeThird]).toEqual([1, 1, 1]);
+});
+
+test('late drain after release does not leak pool.buffered or bufferedByIp (node-2-1)', () => {
+  const store = createRelayStore('test-relay-leak');
+  const slot = reserveRelayUpgrade(store, request, '203.0.113.50', 1_000) as RelaySlot;
+  expect(slot instanceof RelaySlot).toBe(true);
+  slot.noteBuffered(4 * MiB);
+  expect(store.admission!.buffered).toBe(4 * MiB);
+  expect(store.admission!.bufferedByIp.get('203.0.113.50')).toBe(4 * MiB);
+
+  slot.release();
+  expect(store.admission!.buffered).toBe(0);
+  expect(store.admission!.bufferedByIp.has('203.0.113.50')).toBe(false);
+
+  // Late WS drain callback after release must be ignored completely.
+  slot.drain(2 * MiB);
+  expect(store.admission!.buffered).toBe(0);
+  expect(store.admission!.bufferedByIp.has('203.0.113.50')).toBe(false);
+});
+
+test('per-IP whenWritable waiter wakes when sibling socket releases buffer (node-2-1)', () => {
+  const store = createRelayStore('test-relay-ip-waiters');
+  const a = reserveRelayUpgrade(store, request, '203.0.113.51', 1_000) as RelaySlot;
+  const b = reserveRelayUpgrade(store, request, '203.0.113.51', 1_000) as RelaySlot;
+  a.noteBuffered(12 * MiB);
+  expect(b.canSend(store.admission!.perIpBufferedCap)).toBe(false);
+  let woke = 0;
+  b.whenWritable(() => { woke += 1; });
+  expect(woke).toBe(0);
+  a.release();
+  expect(woke).toBe(1);
+  b.release();
 });

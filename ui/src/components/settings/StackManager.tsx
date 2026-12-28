@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { formatEther } from 'ethers';
 import {
   defaultStackStablecoinKind,
@@ -57,12 +57,17 @@ export function StackManager() {
   const [stablecoinEdited, setStablecoinEdited] = useState(false);
   const [error, setError] = useState('');
 
+  const lastRuntimeIdRef = useRef<string | null | undefined>(null);
   useEffect(() => {
     let active = true;
-    setProbe(null);
-    setResult(null);
-    setConfirmed(false);
-    setSigners([]);
+    const runtimeChanged = lastRuntimeIdRef.current !== runtimeId;
+    if (runtimeChanged) {
+      lastRuntimeIdRef.current = runtimeId;
+      setProbe(null);
+      setResult(null);
+      setConfirmed(false);
+      setSigners([]);
+    }
     if (!authorized) return;
     setBusy(true);
     setError('');
@@ -73,7 +78,10 @@ export function StackManager() {
         setSigners(response.signerIds);
         const signerId = response.signerIds[0];
         if (!signerId) throw new Error('No signer is unlocked there that could pay for this.');
-        setDraft({ ...INITIAL, signerId, foundationRecipient: signerId });
+        // Preserve the operator's draft & deployment result across transient reconnects on the same runtime (ui-2-009).
+        if (runtimeChanged) {
+          setDraft({ ...INITIAL, signerId, foundationRecipient: signerId });
+        }
       })
       .catch(cause => {
         if (active) setError(message(cause));
@@ -323,6 +331,11 @@ export function StackManager() {
               >
                 {busy ? 'Deploying and verifying…' : 'Deploy the contracts'}
               </button>
+              {draft.stablecoinKind === 'existing' && !draft.stablecoinAddress.trim() && (
+                <p className="note" data-testid="stack-manager-missing-stablecoin">
+                  Enter the existing USDT address under “More settings” before deploying.
+                </p>
+              )}
             </fieldset>
             {error && (
               <div className="note" data-testid="stack-manager-error" role="alert">

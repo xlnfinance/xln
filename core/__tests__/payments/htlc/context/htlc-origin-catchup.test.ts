@@ -514,4 +514,106 @@ test('getEffectiveHtlcFrameTxs accumulates yes votes in order and expands an app
   const expanded2 = getEffectiveHtlcFrameTxs(state, [voteB, voteC]);
   expect(expanded2).toHaveLength(1);
   expect(expanded2[0]).toEqual(payment);
+
+  // Refused proposal never expands even if votes reach threshold.
+  state.config.threshold = 3n;
+  state.proposals.get(proposalId)!.refused = { height: 1, reason: 'closed' } as never;
+  expect(getEffectiveHtlcFrameTxs(state, [voteB, voteC])).toHaveLength(0);
+  delete state.proposals.get(proposalId)!.refused;
+
+  // In-frame 'no' vote blocks 3-of-3 quorum when C subsequently votes 'yes'.
+  const voteBNo: EntityTx = { type: 'vote', data: { proposalId, voter: b, choice: 'no', comment: '' } };
+  expect(getEffectiveHtlcFrameTxs(state, [voteBNo, voteC])).toHaveLength(0);
+
+  // Duplicate vote inside the same proposal or frame cannot add power or re-trigger execution.
+  const voteADup: EntityTx = { type: 'vote', data: { proposalId, voter: a, choice: 'yes', comment: '' } };
+  expect(getEffectiveHtlcFrameTxs(state, [voteADup, voteB])).toHaveLength(0);
+});
+
+test('WAL replay wire-budget accepts cumulative yes-votes crossing quorum in one frame (books-1 P0)', async () => {
+  const board = createEntityProposalFixture('cumulative-replay-wire-budget', 3n);
+  const { proposer } = await board.buildHonestProposal();
+  const [a, b, c] = proposer.replica.state.config.validators;
+  const target = entity('b2');
+  const payment: EntityTx = {
+    type: 'htlcPayment',
+    data: {
+      targetEntityId: target,
+      tokenId: 1,
+      amount: 10n,
+      maxSenderDebit: 10n,
+      route: [board.entityId, target],
+      deliveryMode: 'instant',
+    },
+  };
+  const proposalId = 'prop-replay-1';
+  proposer.replica.state.proposals.set(proposalId, {
+    id: proposalId,
+    proposer: a!,
+    action: { type: 'entity_transaction', data: { txs: [payment] } },
+    votes: new Map([[a!, { choice: 'yes', comment: '' }]]),
+    status: 'pending',
+    created: 1,
+  });
+  const voteB: EntityTx = { type: 'vote', data: { proposalId, voter: b!, choice: 'yes', comment: '' } };
+  const voteC: EntityTx = { type: 'vote', data: { proposalId, voter: c!, choice: 'yes', comment: '' } };
+  const txHash = hashRawHtlcPaymentTx(payment);
+  const replicaKey = `${proposer.replica.entityId}:${proposer.replica.signerId}`;
+  const minimalProfile = (entityId: string): Profile => ({
+    entityId: entityId.toLowerCase(),
+    entityEncryptionPublicKey: proposer.replica.state.entityEncryptionPublicKey,
+    name: 'member', avatar: '', bio: '', website: '', lastUpdated: 1,
+    runtimeId: a!, runtimeEncPubKey: `0x${'12'.repeat(32)}`, publicAccounts: [], wsUrl: null, relays: [],
+    metadata: { isHub: false, routingFeePPM: 0, baseFee: 0n }, accounts: [],
+  });
+  const sortedProfiles = [minimalProfile(board.entityId), minimalProfile(target)]
+    .sort((left, right) => left.entityId < right.entityId ? -1 : left.entityId > right.entityId ? 1 : 0);
+  const persistedContext = {
+    version: 1 as const,
+    proposerReplicaId: replicaKey,
+    entityId: board.entityId,
+    proposerSignerId: proposer.replica.signerId,
+    parentFrameHash: proposer.replica.state.prevFrameHash ?? `0x${'00'.repeat(32)}`,
+    height: proposer.replica.state.height + 1,
+    gossipProfiles: sortedProfiles,
+    peerAssertions: [],
+    htlc: {
+      version: 1 as const,
+      entries: [],
+      originated: [{
+        txHash,
+        targetEntityId: target,
+        nextHopEntityId: target,
+        tokenId: 1,
+        recipientAmount: 10n,
+        maxSenderDebit: 10n,
+        senderLockAmount: 10n,
+        totalFee: 0n,
+        route: [board.entityId, target],
+        deliveryMode: 'instant' as const,
+        description: '',
+        hashlock: `0x${'aa'.repeat(32)}`,
+        timelock: 1_000_000n,
+        startedAtMs: 1_000,
+        revealBeforeHeight: 100,
+        envelope: { version: 'xln:htlc-opaque:aes-gcm' as const, ciphertext: Buffer.alloc(64, 1).toString('base64') },
+      }],
+    },
+  };
+  const env = createEmptyEnv('cumulative-replay-wire-budget:replay');
+  env.infrastructure = {
+    ...(env.infrastructure ?? {}),
+    replayEntityContexts: new Map([[`${replicaKey}:${proposer.replica.state.height + 1}`, persistedContext]]),
+  } as never;
+  // Proves ordered cumulative expansion passed schema validation AND that an uncertified
+  // profile attributes the rejection cleanly back to voteC (the vote crossing threshold).
+  await expect(fitEntityProposalToWireBudget({
+    env,
+    replica: proposer.replica,
+    proposalTxs: [voteB, voteC],
+    usePersistedReplayContext: true,
+  })).rejects.toMatchObject({
+    txType: 'vote',
+    frameTx: voteC,
+  });
 });

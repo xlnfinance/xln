@@ -215,6 +215,7 @@ const main = async (): Promise<void> => {
   }
 
   const steps = buildCappedTestnetGateSteps(policy, { skipSoak: args.skipSoak, gitHead: source.head });
+  const generatedOutputs = existsSync(args.outPath) ? [] : [args.outPath];
   const baseReport = {
     verdict: args.dryRun ? 'DRY_RUN' : 'RUNNING',
     startedAt: new Date().toISOString(),
@@ -242,8 +243,8 @@ const main = async (): Promise<void> => {
     writeReport(args.outPath, { ...baseReport, verdict: 'CAPPED_TESTNET_FAIL', results });
     process.exit(firstRed.code ?? 1);
   }
-  const finalSource = readGateSource();
-  if (finalSource.head !== source.head || (!args.allowDirty && finalSource.dirty)) {
+  const finalSource = readGateSource(generatedOutputs);
+  if (finalSource.head !== source.head || finalSource.dirty !== source.dirty) {
     const verdict = 'CAPPED_TESTNET_FAIL';
     writeReport(args.outPath, {
       ...baseReport,

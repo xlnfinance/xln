@@ -25,6 +25,7 @@ import { calculateQuorumPower } from '../../entity/consensus/config-validation';
 import { cloneEntityBftQC } from '../../entity/consensus/leader/bft-votes';
 import { getNextAuthority } from '../../entity/consensus/authority/board-activation';
 import { getMemberSyncDueAt } from '../../entity/consensus/authority/member-sync';
+import { hasProposableAccount } from '../../entity/consensus/account/work-index';
 import { boardSyncInput } from '../delivery/topology/board-sync';
 import { silentEntityIds } from '../replica/lifecycle';
 import { listHeldEnds } from '../registration/reveal-carrier';
@@ -156,14 +157,6 @@ const pendingLeaderTimeout = (
   const votes = authorityReplica.leaderVotes;
   const leads = isReplicaProposalLeader(authorityReplica);
   if ((leads && !votes?.size) || !hasEntityLeaderWork(authorityReplica)) return null;
-  // Passive Account proposals / deferred settlement continuations get at most one leader change
-  // per committed height so a healthy leader is never voted out every timeout window forever.
-  if (
-    !hasActiveEntityLeaderWork(authorityReplica) &&
-    authorityReplica.state.leaderState?.changedAtHeight === authorityReplica.state.height
-  ) {
-    return null;
-  }
   const body = buildReplicaLeaderVoteBody(authorityReplica);
   // A board that cannot commit without its leader gains nothing from another one. It waits for
   // that device to return: a vote here would only cost both a new view and its full timeout.
@@ -172,6 +165,18 @@ const pendingLeaderTimeout = (
   const key = leaderVoteCollectionKey(body);
   const voters = [...votes ?? []].filter(([, vote]) => leaderVoteCollectionKey(vote) === key).map(([voterId]) => voterId);
   if (voters.includes(authorityReplica.signerId.toLowerCase())) return null;
+  // Passive Account proposals / deferred settlement continuations get at most one leader change
+  // per committed height (after view 0, when no peer already voted to time out the leader) so a
+  // healthy leader is never voted out forever without suppressing failover after board activation.
+  if (
+    !hasActiveEntityLeaderWork(authorityReplica) &&
+    !hasProposableAccount(env, authorityReplica.state) &&
+    voters.length === 0 &&
+    (authorityReplica.state.leaderState?.view ?? 0) > 0 &&
+    authorityReplica.state.leaderState?.changedAtHeight === authorityReplica.state.height
+  ) {
+    return null;
+  }
   // A leader follows only a seat that already gave up on it, and only when its own work is stuck too.
   if (leads && voters.length === 0) return null;
   return {

@@ -468,7 +468,7 @@ export function OpenAccountSheet({ wallet, invitation, onClose }: {
           {autoCollateral ? (
             <div className="fade-in">
               <div className="field-row" style={{ marginTop: 8 }}>
-                <label className="field">
+                <label className="field" style={{ flex: 1 }}>
                   <span className="field-label">Soft limit</span>
                   <input
                     className="input"
@@ -477,7 +477,7 @@ export function OpenAccountSheet({ wallet, invitation, onClose }: {
                     onChange={event => setEdited(current => ({ ...current, soft: event.target.value }))}
                   />
                 </label>
-                <label className="field">
+                <label className="field" style={{ flex: 1 }}>
                   <span className="field-label">Hard limit</span>
                   <input
                     className="input"
@@ -486,7 +486,7 @@ export function OpenAccountSheet({ wallet, invitation, onClose }: {
                     onChange={event => setEdited(current => ({ ...current, hard: event.target.value }))}
                   />
                 </label>
-                <label className="field">
+                <label className="field" style={{ flex: 1 }}>
                   <span className="field-label">Max fee</span>
                   <input
                     className="input"

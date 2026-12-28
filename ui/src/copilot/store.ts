@@ -226,28 +226,53 @@ export const sanitizeStoredThreads = (raw: unknown): { threads: CopilotThread[];
 };
 
 const initialThreads = (vaultId: string | null = readActiveVaultId()): CopilotThread[] => {
+  if (typeof window !== 'undefined' && vaultId !== null) {
+    try {
+      window.localStorage.removeItem(THREADS_KEY);
+    } catch {
+      // Ignore storage errors.
+    }
+  }
   const { threads, migrated } = sanitizeStoredThreads(readJsonUnknown(threadStorageKey(vaultId)));
   if (migrated) persistThreads(threads, vaultId);
   return threads;
 };
 
-const persistThreads = (threads: readonly CopilotThread[], vaultId: string | null = useCopilotStore?.getState?.().activeVaultId ?? readActiveVaultId()): void => {
+let streamAbortHandler: (() => void) | null = null;
+export const registerCopilotStreamAbort = (fn: (() => void) | null): void => {
+  streamAbortHandler = fn;
+};
+
+const persistThreads = (
+  threads: readonly CopilotThread[],
+  vaultId: string | null = useCopilotStore?.getState ? useCopilotStore.getState().activeVaultId : readActiveVaultId(),
+): void => {
   writeStorage(threadStorageKey(vaultId), JSON.stringify(threads.slice(0, 30).map(stripStoredThread)));
 };
 
 export const clearCopilotVaultThreads = (vaultId: string | null | undefined): void => {
-  const key = threadStorageKey(vaultId);
+  const normalized = vaultId?.trim().toLowerCase() || null;
+  const key = threadStorageKey(normalized);
   if (typeof window !== 'undefined') {
     try {
       window.localStorage.removeItem(key);
+      window.localStorage.removeItem(THREADS_KEY);
     } catch {
       // Ignore storage errors.
     }
   }
   const current = useCopilotStore.getState();
-  if ((vaultId?.trim().toLowerCase() ?? null) === current.activeVaultId) {
+  if (normalized === current.activeVaultId) {
+    streamAbortHandler?.();
     const fresh = makeThread();
-    useCopilotStore.setState({ threads: [fresh], activeThreadId: fresh.id });
+    useCopilotStore.setState({
+      activeVaultId: null,
+      streaming: false,
+      activeSpotlight: null,
+      activeWalkthrough: null,
+      threads: [fresh],
+      activeThreadId: fresh.id,
+    });
   }
 };
 
@@ -352,10 +377,14 @@ export const useCopilotStore = create<CopilotStore>((set, get) => ({
   syncActiveVault: vaultId => {
     const normalized = vaultId?.trim().toLowerCase() || null;
     if (normalized === get().activeVaultId) return;
+    streamAbortHandler?.();
     const loaded = initialThreads(normalized);
     const first = loaded[0] ?? makeThread();
     set({
       activeVaultId: normalized,
+      streaming: false,
+      activeSpotlight: null,
+      activeWalkthrough: null,
       threads: loaded.length > 0 ? loaded : [first],
       activeThreadId: first.id,
     });

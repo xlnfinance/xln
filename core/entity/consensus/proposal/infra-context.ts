@@ -72,15 +72,17 @@ export const recordFailedEntityProposal = (
   error: unknown,
 ): void => {
   if (!(error instanceof MalformedEntityFrameInputError)) return;
-  let outside = txs.filter(tx => proposalNeedsHtlcInfra(replica.state, [tx])).length;
-  for (const [removed, index] of refusedTxIndexes(txs, error).entries()) {
-    // Replay runs the attempt itself once the rest reads State alone, and refuses the others there.
-    if (removed > 0 && outside === 0) return;
+  const remaining = [...txs];
+  const indexes = refusedTxIndexes(txs, error);
+  for (const [removed, index] of indexes.entries()) {
+    // Evaluate HTLC infra dependency on the actual remaining transactions so
+    // cumulative multi-vote approvals keep journaling refused account inputs.
+    if (removed > 0 && !proposalNeedsHtlcInfra(replica.state, remaining)) return;
     env.infrastructure?.failedEntityProposals?.recorded.push({
       entityId: replica.entityId, signerId: replica.signerId, height: replica.state.height + 1,
       txCount: txs.length - removed, rejectedIndex: index - removed,
     });
-    if (proposalNeedsHtlcInfra(replica.state, txs.slice(index, index + 1))) outside -= 1;
+    remaining.splice(index - removed, 1);
   }
 };
 
