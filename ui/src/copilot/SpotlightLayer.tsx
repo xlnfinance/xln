@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { selectorOf } from '../tour/target';
-import { useCopilotStore } from './store';
+import { useCopilotStore, type CopilotSpotlight } from './store';
 
 type Rect = Readonly<{ top: number; left: number; width: number; height: number }>;
 
@@ -33,14 +33,27 @@ export function SpotlightLayer() {
   const navigate = useNavigate();
   const ringRef = useRef<HTMLDivElement>(null);
   const calloutRef = useRef<HTMLElement>(null);
+  const navigatedForRef = useRef<CopilotSpotlight | null>(null);
   const [rect, setRect] = useState<Rect | null>(null);
 
   useEffect(() => {
-    if (!active?.route) return;
-    if (location.pathname !== active.route) {
-      navigate(active.route);
+    if (!active) {
+      navigatedForRef.current = null;
+      return;
     }
-  }, [active?.route, location.pathname, navigate]);
+    if (!active.route) return;
+    if (navigatedForRef.current !== active) {
+      navigatedForRef.current = active;
+      if (location.pathname !== active.route) {
+        navigate(active.route);
+      }
+      return;
+    }
+    // User left the highlighted page — never snap them back (ui-2-008).
+    if (location.pathname !== active.route) {
+      clearWalkthrough();
+    }
+  }, [active, location.pathname, navigate, clearWalkthrough]);
 
   useEffect(() => {
     if (!active) {

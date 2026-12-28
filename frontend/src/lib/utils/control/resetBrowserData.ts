@@ -74,6 +74,11 @@ const STORAGE_KEYS = new Set([
   'xln-inactive-tab-standby',
   'xln-hard-reset',
   'xln-reset-notice',
+  'xln-ui-copilot-mode',
+  'xln-ui-copilot-width',
+  'xln-ui-copilot-provider',
+  'xln-ui-copilot-share-context',
+  'xln-ui-copilot-threads',
 ]);
 const FIRST_OPEN = 'xln-first-testnet-open:';
 export const firstTestnetOpenKey = (vaultId: string) => FIRST_OPEN + vaultId;
@@ -85,6 +90,7 @@ const STORAGE_PREFIXES = [
   'xln-onboarding-complete:',
   'xln-remote-runtime-accepted:',
   'xln-runtime-recovery-discovery:',
+  'xln-ui-copilot-threads:',
 ];
 
 const RETIRED_DEPLOYMENT_DATABASES = new Set(['xln-runtime-command-journal-v1']);
@@ -94,6 +100,7 @@ const RETIRED_DEPLOYMENT_STORAGE_PREFIXES = [
   'xln-onboarding-complete:',
   'xln-remote-runtime-accepted:',
   'xln-runtime-recovery-discovery:',
+  'xln-ui-copilot-threads:',
 ];
 
 /** Another tab gets this long to close its databases. A deletion that waits for it goes on by itself. */
