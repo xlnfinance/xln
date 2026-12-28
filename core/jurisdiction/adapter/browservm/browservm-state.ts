@@ -1,4 +1,5 @@
 import { hexToBytes } from '@ethereumjs/util';
+import { requireExactBoundaryKeys } from '../../../protocol/boundary-validation';
 
 // Testnet has one canonical BrowserVM snapshot. Breaking changes replace v1;
 // stale snapshots fail closed instead of entering a migration branch.
@@ -58,12 +59,6 @@ const boundaryRecord = (value: unknown, code: string): Record<string, unknown> =
   return value as Record<string, unknown>;
 };
 
-const exactBoundaryKeys = (value: Record<string, unknown>, keys: readonly string[], code: string): void => {
-  if (Object.keys(value).length !== keys.length || keys.some(key => !Object.hasOwn(value, key))) {
-    throw new Error(code);
-  }
-};
-
 const boundaryString = (value: unknown, code: string): string => {
   if (typeof value !== 'string') throw new Error(code);
   return value;
@@ -76,9 +71,9 @@ const boundaryInteger = (value: unknown, code: string): number => {
 
 const decodeStoredLog = (value: unknown): BrowserVmStoredReceipt['logs'][number] => {
   const log = boundaryRecord(value, 'BROWSERVM_STORED_LOG_INVALID');
-  exactBoundaryKeys(log, [
+  requireExactBoundaryKeys(log, [
     'address', 'topics', 'data', 'blockNumber', 'transactionHash', 'logIndex',
-  ], 'BROWSERVM_STORED_LOG_FIELDS_INVALID');
+  ], [], 'BROWSERVM_STORED_LOG_FIELDS_INVALID');
   if (!Array.isArray(log['topics']) || log['topics'].some(topic => typeof topic !== 'string')) {
     throw new Error('BROWSERVM_STORED_LOG_TOPICS_INVALID');
   }
@@ -94,10 +89,10 @@ const decodeStoredLog = (value: unknown): BrowserVmStoredReceipt['logs'][number]
 
 const decodeStoredReceipt = (value: unknown): BrowserVmStoredReceipt => {
   const receipt = boundaryRecord(value, 'BROWSERVM_STORED_RECEIPT_INVALID');
-  exactBoundaryKeys(receipt, [
+  requireExactBoundaryKeys(receipt, [
     'transactionHash', 'data', 'blockNumber', 'blockHash', 'from', 'to', 'contractAddress',
     'status', 'type', 'transactionIndex', 'cumulativeGasUsed', 'logsBloom', 'logs',
-  ], 'BROWSERVM_STORED_RECEIPT_FIELDS_INVALID');
+  ], ['gasUsed'], 'BROWSERVM_STORED_RECEIPT_FIELDS_INVALID');
   const nullableString = (field: 'to' | 'contractAddress'): string | null => {
     const valueAtField = receipt[field];
     if (valueAtField === null) return null;
@@ -115,6 +110,9 @@ const decodeStoredReceipt = (value: unknown): BrowserVmStoredReceipt => {
     status: boundaryInteger(receipt['status'], 'BROWSERVM_STORED_RECEIPT_STATUS_INVALID'),
     type: boundaryInteger(receipt['type'], 'BROWSERVM_STORED_RECEIPT_TYPE_INVALID'),
     transactionIndex: boundaryInteger(receipt['transactionIndex'], 'BROWSERVM_STORED_RECEIPT_INDEX_INVALID'),
+    ...(receipt['gasUsed'] === undefined ? {} : {
+      gasUsed: boundaryString(receipt['gasUsed'], 'BROWSERVM_STORED_RECEIPT_GAS_USED_INVALID'),
+    }),
     cumulativeGasUsed: boundaryString(receipt['cumulativeGasUsed'], 'BROWSERVM_STORED_RECEIPT_GAS_INVALID'),
     logsBloom: boundaryString(receipt['logsBloom'], 'BROWSERVM_STORED_RECEIPT_BLOOM_INVALID'),
     logs: receipt['logs'].map(decodeStoredLog),
@@ -131,10 +129,10 @@ const decodeStringPairArray = (value: unknown, code: string): Array<[number, str
 
 const decodeBrowserVmChainCheckpoint = (value: unknown): BrowserVmChainCheckpoint => {
   const chain = boundaryRecord(value, 'BROWSERVM_CHECKPOINT_INVALID');
-  exactBoundaryKeys(chain, [
+  requireExactBoundaryKeys(chain, [
     'blockHeight', 'blockHash', 'blockTimestamp', 'entityRegistryDeploymentBlock',
     'blockHashes', 'blockReceiptRoots', 'txReceipts',
-  ], 'BROWSERVM_CHECKPOINT_FIELDS_INVALID');
+  ], [], 'BROWSERVM_CHECKPOINT_FIELDS_INVALID');
   if (!Array.isArray(chain['txReceipts'])) throw new Error('BROWSERVM_CHECKPOINT_RECEIPTS_INVALID');
   return {
     blockHeight: boundaryInteger(chain['blockHeight'], 'BROWSERVM_CHECKPOINT_HEIGHT_INVALID'),
@@ -161,14 +159,14 @@ const decodeBrowserVmChainCheckpoint = (value: unknown): BrowserVmChainCheckpoin
 
 export const decodeBrowserVmSerializedState = (value: unknown): BrowserVmSerializedState => {
   const state = boundaryRecord(value, 'BROWSERVM_STATE_INVALID');
-  exactBoundaryKeys(state, [
+  requireExactBoundaryKeys(state, [
     'version', 'chainId', 'stateRoot', 'trieData', 'nonce',
     'entityRegistryDeploymentBlock', 'chain', 'addresses',
-  ], 'BROWSERVM_STATE_FIELDS_INVALID');
+  ], [], 'BROWSERVM_STATE_FIELDS_INVALID');
   if (state['version'] !== BROWSERVM_CONTRACT_VERSION) throw new Error('BROWSERVM_STATE_VERSION_INVALID');
   if (!Array.isArray(state['trieData'])) throw new Error('BROWSERVM_STATE_TRIE_INVALID');
   const addresses = boundaryRecord(state['addresses'], 'BROWSERVM_STATE_ADDRESSES_INVALID');
-  exactBoundaryKeys(addresses, ['depository', 'entityRegistry'], 'BROWSERVM_STATE_ADDRESS_FIELDS_INVALID');
+  requireExactBoundaryKeys(addresses, ['depository', 'entityRegistry'], [], 'BROWSERVM_STATE_ADDRESS_FIELDS_INVALID');
   return {
     version: BROWSERVM_CONTRACT_VERSION,
     chainId: boundaryInteger(state['chainId'], 'BROWSERVM_STATE_CHAIN_ID_INVALID'),
