@@ -25,7 +25,7 @@ describe('HTLC prepared Entity context boundary', () => {
     } as EntityTx;
     const wrapped = {
       type: 'entityCommand',
-      data: { txs: [{
+      data: { boardHash: id('7'), boardEpoch: 0, authorSignerId: signerId, nonce: 1n, txs: [{
         type: 'propose',
         data: {
           proposer: signerId,
@@ -35,6 +35,33 @@ describe('HTLC prepared Entity context boundary', () => {
     } as EntityTx;
 
     expect(getEffectiveHtlcFrameTxs(state, [wrapped])).toEqual([payment]);
+  });
+
+  test('a command that the frame drops by its number casts no vote', () => {
+    const [first, second, third] = ['a1', 'b2', 'c3'].map(byte => `0x${byte.repeat(20)}`) as [string, string, string];
+    const boardHash = id('7');
+    const payment = {
+      type: 'htlcPayment',
+      data: { targetEntityId: id('2'), tokenId: 1, amount: 10n, maxSenderDebit: 11n, route: [id('1'), id('2')], deliveryMode: 'instant' },
+    } as EntityTx;
+    const state = {
+      config: { threshold: 2n, validators: [first, second, third], shares: { [first]: 1n, [second]: 1n, [third]: 1n } },
+      entityCommandNonces: { version: 1, boardHash, boardEpoch: 0, bySigner: new Map([[second, { nonce: 4n, commandHash: id('8') }]]) },
+      proposals: new Map([[id('5'), {
+        id: id('5'), proposer: first, votes: new Map([[first, 'yes']]),
+        action: { type: 'entity_transaction', data: { version: 1, actionHash: id('9'), txs: [payment] } },
+      }]]),
+    } as unknown as EntityState;
+    const vote = (nonce: bigint, choice: 'yes' | 'no') => ({
+      type: 'entityCommand',
+      data: { boardHash, boardEpoch: 0, authorSignerId: second, nonce, txs: [{ type: 'vote', data: { proposalId: id('5'), voter: second, choice } }] },
+    }) as unknown as EntityTx;
+
+    // The old "no" is dropped, so the "yes" after it decides, exactly as the frame executes it.
+    expect(getEffectiveHtlcFrameTxs(state, [vote(4n, 'no'), vote(5n, 'yes')])).toEqual([payment]);
+    expect(getEffectiveHtlcFrameTxs(state, [vote(4n, 'yes')])).toEqual([]);
+    // A repeat inside one frame runs once.
+    expect(getEffectiveHtlcFrameTxs(state, [vote(5n, 'yes'), vote(5n, 'yes')])).toEqual([payment]);
   });
 
   test('accepts the exact empty canonical context', () => {

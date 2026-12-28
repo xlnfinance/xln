@@ -143,6 +143,30 @@ export const collectDueScheduledWakeJobs = (
   return jobs.sort(compareJobs);
 };
 
+/** The first deadline that only the leader may sign, apart from the periodic tasks. */
+const earliestLeaderJob = (state: EntityState): number => {
+  let earliest = earliestDerivedDeadline(state) ?? Infinity;
+  for (const hook of state.crontabState?.hooks?.values() ?? []) earliest = Math.min(earliest, hook.triggerAt);
+  return earliest;
+};
+
+/**
+ * Since when this replica waits for the leader. Null: nothing here needs one.
+ *
+ * INVARIANT: a passive Account proposal (its peer owes the answer) costs the board at most one leader change per
+ * committed height after view 0, or a healthy leader would be voted out forever. An overdue deadline has no such limit:
+ * a healthy leader signs it at once, so it proves that this one is gone, and a payment may depend on it.
+ */
+const leaderWaitedSince = (env: RuntimeReplica, replica: EntityReplica, hasVoters: boolean): number | null => {
+  const { state } = replica;
+  const progressAt = replica.lastConsensusProgressAt ?? state.timestamp;
+  if (hasActiveEntityLeaderWork(replica)) return progressAt;
+  const changedHere = (state.leaderState?.view ?? 0) > 0 && state.leaderState?.changedAtHeight === state.height;
+  if (hasEntityLeaderWork(replica) && (hasVoters || !changedHere || hasProposableAccount(env, state))) return progressAt;
+  const jobAt = earliestLeaderJob(state);
+  return Number.isFinite(jobAt) ? Math.max(progressAt, jobAt) : null;
+};
+
 /**
  * The vote this replica signs against the current leader once its work has waited a full timeout.
  * A signed vote is final: that seat never signs in the abandoned view again.
@@ -156,7 +180,7 @@ const pendingLeaderTimeout = (
   if (!config.validators.some(id => id.toLowerCase() === authorityReplica.signerId.toLowerCase())) return null;
   const votes = authorityReplica.leaderVotes;
   const leads = isReplicaProposalLeader(authorityReplica);
-  if ((leads && !votes?.size) || !hasEntityLeaderWork(authorityReplica)) return null;
+  if (leads && !votes?.size) return null;
   const body = buildReplicaLeaderVoteBody(authorityReplica);
   // A board that cannot commit without its leader gains nothing from another one. It waits for
   // that device to return: a vote here would only cost both a new view and its full timeout.
@@ -165,24 +189,10 @@ const pendingLeaderTimeout = (
   const key = leaderVoteCollectionKey(body);
   const voters = [...votes ?? []].filter(([, vote]) => leaderVoteCollectionKey(vote) === key).map(([voterId]) => voterId);
   if (voters.includes(authorityReplica.signerId.toLowerCase())) return null;
-  // Passive Account proposals / deferred settlement continuations get at most one leader change
-  // per committed height (after view 0, when no peer already voted to time out the leader) so a
-  // healthy leader is never voted out forever without suppressing failover after board activation.
-  if (
-    !hasActiveEntityLeaderWork(authorityReplica) &&
-    !hasProposableAccount(env, authorityReplica.state) &&
-    voters.length === 0 &&
-    (authorityReplica.state.leaderState?.view ?? 0) > 0 &&
-    authorityReplica.state.leaderState?.changedAtHeight === authorityReplica.state.height
-  ) {
-    return null;
-  }
   // A leader follows only a seat that already gave up on it, and only when its own work is stuck too.
   if (leads && voters.length === 0) return null;
-  return {
-    body,
-    dueAt: (authorityReplica.lastConsensusProgressAt ?? authorityReplica.state.timestamp) + getEntityLeaderTimeoutMs(body.toView),
-  };
+  const since = leaderWaitedSince(env, authorityReplica, voters.length > 0);
+  return since === null ? null : { body, dueAt: since + getEntityLeaderTimeoutMs(body.toView) };
 };
 
 /**
@@ -218,10 +228,7 @@ const nextReplicaDeadline = (env: RuntimeReplica, replica: EntityReplica, now: n
   const leaderTimeout = pendingLeaderTimeout(env, replica)?.dueAt ?? Infinity;
   const { replica: authorityReplica } = getNextAuthority(env, replica);
   if (!isReplicaProposalLeader(authorityReplica)) return Number.isFinite(leaderTimeout) ? leaderTimeout : null;
-  let next = Math.min(leaderTimeout, earliestDerivedDeadline(authorityReplica.state) ?? Infinity);
-  for (const hook of authorityReplica.state.crontabState?.hooks?.values() ?? []) {
-    next = Math.min(next, hook.triggerAt);
-  }
+  let next = Math.min(leaderTimeout, earliestLeaderJob(authorityReplica.state));
   for (const task of authorityReplica.state.crontabState?.tasks?.values() ?? []) {
     const key = replicaKey(replica.entityId, replica.signerId);
     next = Math.min(next, hubTaskDeadline(getIndex(env), key, authorityReplica.state, task, now, answered) ?? Infinity);

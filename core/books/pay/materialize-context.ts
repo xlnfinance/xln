@@ -33,6 +33,7 @@ import type { EntityInfraContext } from '../../types/entity/infra-context';
 import { canonicalConsensusValuesEqual } from '../../protocol/serialization/binary-codec';
 import { validateHtlcPreparedInfraContext, validatePreparedHtlcBinding } from './prepared-context-validation';
 import { getEffectiveEntityInputTxs } from '../../entity/consensus/output/envelope';
+import { createEntityCommandRunReader } from '../../entity/command';
 import { resolveCanonicalEntityBoardShares } from '../../entity/auth/authorization';
 import { normalizeAccountStateDomain } from '../../account/commitment/state-root';
 import { cryptoPoolEnabled, decryptOnionLayersBatch, type OnionJobItem } from '../../protocol/crypto/crypto-pool';
@@ -74,6 +75,7 @@ export type ExpandedHtlcFrameTx = Readonly<{
 
 /**
  * Single O(N) ordered expansion of frame transactions matching reducer vote semantics:
+ * - skips a command that the frame drops by its number (an old or repeated one)
  * - skips refused proposals (`proposal.refused !== undefined`)
  * - tracks committed + in-frame yes/no/abstain votes per proposal
  * - closes proposal when remaining voters cannot reach threshold
@@ -88,9 +90,10 @@ export const expandEffectiveHtlcFrameTxsWithOwners = (
   const totalShares = [...shares.bySigner.values()].reduce((sum, power) => sum + power, 0n);
   const stagedVotesByProposal = new Map<string, Map<string, 'yes' | 'no' | 'abstain'>>();
   const closedInFrame = new Set<string>();
+  const runs = createEntityCommandRunReader(state);
 
   const expand = (tx: EntityTx, owner: EntityTx): ExpandedHtlcFrameTx[] => {
-    if (tx.type === 'entityCommand') return tx.data.txs.flatMap(child => expand(child, owner));
+    if (tx.type === 'entityCommand') return runs(tx.data) ? tx.data.txs.flatMap(child => expand(child, owner)) : [];
     if (tx.type === 'propose' && tx.data.action.type === 'entity_transaction') {
       const proposerShare = shares.bySigner.get(tx.data.proposer.trim().toLowerCase()) ?? 0n;
       return proposerShare >= state.config.threshold

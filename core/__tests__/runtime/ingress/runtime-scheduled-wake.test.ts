@@ -389,6 +389,19 @@ describe('runtime scheduled wake', () => {
     expect(votesAgainstLeader(passive)).toBe(1);
     passive.state.leaderState = { activeValidatorId: leader, view: 2, changedAtHeight: passive.state.height };
     expect(votesAgainstLeader(passive)).toBe(0);
+
+    // An overdue deadline shows that this leader is gone: the board must not wait for it forever.
+    const hookAt = (triggerAt: number) => scheduleHook(passive.state.crontabState!, { id: 'watchdog:due', triggerAt, type: 'watchdog', data: {} });
+    hookAt(now - 1);
+    expect(votesAgainstLeader(passive)).toBe(0);
+    hookAt(1);
+    expect(votesAgainstLeader(passive)).toBe(1);
+    // The same holds for a board that has no other work at all.
+    const idle = board([leader, follower, third], follower);
+    idle.mempool = [];
+    expect(votesAgainstLeader(idle)).toBe(0);
+    scheduleHook(idle.state.crontabState!, { id: 'watchdog:due', triggerAt: 1, type: 'watchdog', data: {} });
+    expect(votesAgainstLeader(idle)).toBe(1);
   });
 
   test('rejects a scheduled wake forged through external ingress', () => {
