@@ -328,7 +328,7 @@ export function useMovements(
 
 	// Preserve marks that slide out of headSlice ONLY when the new head stays contiguous with the previous window.
 	useEffect(() => {
-		if (!headSlice || !headSlice.valid) return;
+		if (awaitingRefreshHead || !headSlice || !headSlice.valid) return;
 		const prev = prevHeadRef.current;
 		prevHeadRef.current = { key: backfillKey, slice: headSlice };
 		if (!prev || prev.key !== backfillKey || !prev.slice.valid) return;
@@ -336,7 +336,7 @@ export function useMovements(
 		const transition = applyEvictedHeadMarks(prev.slice, headSlice, olderRef.current, backfillKey);
 		if (transition.changed) commitOlder(transition.nextOlder);
 		if (jumped) setBackfillRestartNonce(n => n + 1);
-	}, [headSlice, backfillKey, commitOlder]);
+	}, [awaitingRefreshHead, headSlice, backfillKey, commitOlder]);
 
 	const headReachedGenesis = Boolean(headSlice && headSlice.valid && headSlice.reachedGenesis);
 	const headCoversMinMove = Boolean(
@@ -419,6 +419,7 @@ export function useMovements(
 		let cancelled = false;
 		inFlightRef.current = backfillKey;
 		setBackfilling(true);
+		const topHeight = stitched ? stitched.toHeight : latestHead.fromHeight - 1;
 		void (async () => {
 			try {
 				let cursor: number | null = stitched
@@ -426,7 +427,6 @@ export function useMovements(
 					: latestHead.nextBeforeHeight;
 				let coveredFrom = stitched ? stitched.fromHeight : latestHead.fromHeight;
 				let merged: RuntimeActivityEvent[] = stitched ? [...stitched.events] : [];
-				const topHeight = stitched ? stitched.toHeight : latestHead.fromHeight - 1;
 				let reachedFloor = stitched?.reachedFloor ?? latestHead.reachedGenesis;
 				let pagesFetched = 0;
 				let hitDiscontinuity = false;
@@ -471,27 +471,34 @@ export function useMovements(
 					fallbackHeadEvents: latestHead.events,
 					currentOlder,
 				});
-				commitOlder(nextOlder);
 				if (liveHead && liveHead.valid && nextOlder.toHeight < liveHead.fromHeight - 1) {
+					commitOlder(null);
 					setBackfillRestartNonce(n => n + 1);
+				} else {
+					commitOlder(nextOlder);
 				}
 			} catch (cause) {
 				if (!cancelled) {
 					const message = cause instanceof Error ? cause.message : String(cause);
-					const currentOlder = olderRef.current && olderRef.current.key === backfillKey ? olderRef.current : stitched;
-					const nextTo = currentOlder ? currentOlder.toHeight : latestHead.fromHeight - 1;
 					const liveHead = headSliceRef.current;
-					commitOlder({
-						key: backfillKey,
-						events: currentOlder ? currentOlder.events : [],
-						fromHeight: currentOlder ? currentOlder.fromHeight : latestHead.fromHeight,
-						toHeight: nextTo,
-						reachedFloor: currentOlder?.reachedFloor ?? false,
-						exhaustedForMinHeight: null,
-						error: message,
-					});
+					const existingOlder = olderRef.current && olderRef.current.key === backfillKey ? olderRef.current : null;
+					const contiguousOlder = existingOlder && existingOlder.toHeight >= topHeight && existingOlder.fromHeight <= topHeight + 1
+						? existingOlder
+						: (stitched && liveHead && liveHead.valid && stitched.toHeight >= liveHead.fromHeight - 1 ? stitched : null);
+					const nextTo = contiguousOlder ? contiguousOlder.toHeight : latestHead.fromHeight - 1;
 					if (liveHead && liveHead.valid && nextTo < liveHead.fromHeight - 1) {
+						commitOlder(null);
 						setBackfillRestartNonce(n => n + 1);
+					} else {
+						commitOlder({
+							key: backfillKey,
+							events: contiguousOlder ? contiguousOlder.events : [],
+							fromHeight: contiguousOlder ? contiguousOlder.fromHeight : latestHead.fromHeight,
+							toHeight: nextTo,
+							reachedFloor: contiguousOlder?.reachedFloor ?? false,
+							exhaustedForMinHeight: null,
+							error: message,
+						});
 					}
 				}
 			} finally {
