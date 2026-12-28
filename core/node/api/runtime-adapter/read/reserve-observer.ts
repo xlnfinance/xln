@@ -19,6 +19,7 @@ import { requireJurisdictionChainId } from '../../../../jurisdiction/machine/jur
 import type { CanonicalReceiptMptProof } from '../../../../jurisdiction/machine/receipt-codec';
 import { toEntityId } from '../../../../protocol/identity';
 import { ensureRuntimeInfrastructure } from '../../../../runtime/envelope/replica-envelope';
+import { createStructuredLogger } from '../../../../support/logger';
 import { withRuntimeCommittedRead } from '../../../../runtime/frame/lifecycle/writer-lock';
 import type { AccountStateDomain } from '../../../../types/account';
 import type { CertifiedBoardProof, CertifiedBoardRegistryState } from '../../../../types/entity-board-registry';
@@ -43,6 +44,36 @@ if (!processBatch) throw new Error('DEPOSITORY_PROCESS_BATCH_ABI_MISSING');
 const PROCESS_BATCH_SELECTOR = processBatch.selector.toLowerCase();
 const MAX_PROOF_DESCENDANTS = 256;
 const HUB_ENTITY_ID_PATTERN = /^0x[0-9a-f]{64}$/;
+const reserveObserverLog = createStructuredLogger('runtime.reserve_observer');
+
+/**
+ * Extracts `encodedBatch` from `processBatch(bytes32,bytes,bytes,uint256)` calldata
+ * by ABI offset and length without requiring trailing 32-byte padding on `hankoData`.
+ * Solidity bounds calldata `bytes` by its encoded length, so a valid mined transaction
+ * with a 65-byte Hanko may omit the trailing 31 zero-padding bytes.
+ */
+const extractProcessBatchEncodedBytes = (input: string): string | null => {
+  if (!input.startsWith('0x') && !input.startsWith('0X')) return null;
+  const hex = input.slice(2);
+  if (hex.length < 8 + 64 * 4 || hex.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(hex)) return null;
+  const argsHex = hex.slice(8);
+  const readWord = (byteOffset: number): bigint | null => {
+    const start = byteOffset * 2;
+    if (byteOffset < 0 || start + 64 > argsHex.length) return null;
+    return BigInt(`0x${argsHex.slice(start, start + 64)}`);
+  };
+  const batchOffset = readWord(32);
+  if (batchOffset === null || batchOffset > BigInt(argsHex.length / 2)) return null;
+  const offsetNum = Number(batchOffset);
+  const batchLen = readWord(offsetNum);
+  if (batchLen === null) return null;
+  const lenNum = Number(batchLen);
+  if (!Number.isSafeInteger(lenNum) || lenNum < 0) return null;
+  const dataStart = (offsetNum + 32) * 2;
+  const dataEnd = dataStart + lenNum * 2;
+  if (dataEnd > argsHex.length) return null;
+  return `0x${argsHex.slice(dataStart, dataEnd).toLowerCase()}`;
+};
 const NON_ZERO_BYTES32_PATTERN = /^0x[0-9a-fA-F]{64}$/;
 const ZERO_BYTES32_PATTERN = /^0x0{64}$/;
 
@@ -325,16 +356,26 @@ export async function readReservePage(
     if (!tx.input.toLowerCase().startsWith(PROCESS_BATCH_SELECTOR)) {
       throw new RuntimeAdapterError('E_INTERNAL', `CUSTODY_RESERVE_TX_UNAVAILABLE:${log.transactionHash}`, true);
     }
-    let encodedBatch: string;
-    try { encodedBatch = String(DEPOSITORY_IFACE.decodeFunctionData('processBatch', tx.input)[1]).toLowerCase(); }
-    catch { throw new RuntimeAdapterError('E_INTERNAL', `CUSTODY_RESERVE_BATCH_DECODE_FAILED:${log.transactionHash}`); }
-    let batch: ReturnType<typeof decodeJBatch>;
-    try { batch = decodeJBatch(encodedBatch); }
-    catch { throw new RuntimeAdapterError('E_INTERNAL', `CUSTODY_RESERVE_BATCH_DECODE_FAILED:${log.transactionHash}`); }
+    const encodedBatch = extractProcessBatchEncodedBytes(tx.input);
+    if (encodedBatch === null) {
+      throw new RuntimeAdapterError('E_INTERNAL', `CUSTODY_RESERVE_BATCH_DECODE_FAILED:${log.transactionHash}`);
+    }
     const [issuer, batchHash] = [log.topics[1], log.topics[2]];
     if (!issuer || !batchHash || !log.data || log.data.length !== 66 ||
         computeBatchHankoHash(BigInt(chainId), depository, issuer, encodedBatch, BigInt(log.data)) !== batchHash.toLowerCase()) {
       throw new RuntimeAdapterError('E_INTERNAL', `CUSTODY_RESERVE_BATCH_DECODE_FAILED:${log.transactionHash}`);
+    }
+    let batch: ReturnType<typeof decodeJBatch>;
+    try { batch = decodeJBatch(encodedBatch); }
+    catch (error) {
+      reserveObserverLog.warn('reserve_page.undecodable_verified_batch', {
+        chainId,
+        txHash: log.transactionHash,
+        blockNumber: log.blockNumber,
+        batchHash,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      continue;
     }
     const [reserve] = batch.reserveToReserve;
     const [collateral] = batch.reserveToCollateral;

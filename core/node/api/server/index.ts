@@ -863,7 +863,7 @@ const maybeHandleUpstreamApi = async (
   if (assistantResponse) return assistantResponse;
   if (pathname.startsWith('/api/tron/')) return handleNativeRestProxy(req, JSON_HEADERS);
   if (pathname === '/api/watchtower-proxy' && (req.method === 'GET' || req.method === 'POST' || req.method === 'PUT')) {
-    return handleWatchtowerProxy(req);
+    return handleWatchtowerProxy(req, clientId);
   }
   if (pathname === '/api/tokens') return externalWalletApi.handleTokens(req);
   return null;

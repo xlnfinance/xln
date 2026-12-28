@@ -17,11 +17,16 @@ import {
   handleWatchtowerSweep,
   resolveAppointmentBodyLimit,
 } from './http';
-import { assertWatchtowerRpcUrlAllowed, runWatchtowerSweep } from './action';
+import {
+  assertWatchtowerRpcUrlAllowed,
+  hasConfiguredWatchtowerDepositoryAllowlist,
+  runWatchtowerSweep,
+} from './action';
+import { createWatchtowerStore, type WatchtowerStore } from './store';
+import { WatchtowerIpNewKeyQuotaError } from './store/db';
 import { parseWatchtowerTronChainIds } from './submission-support';
 import { runDisputeWatchSweep } from './dispute-watch';
 import { parseFeeRpcs, startFeeWatch, type FeeWatch } from './fee-balance';
-import { createWatchtowerStore, type WatchtowerStore } from './store';
 import { createPushStore, type PushStore } from './push/store';
 import { createPushSender, type PushSenderConfig } from './push/sender';
 import { createStructuredLogger } from '../../support/logger';
@@ -59,7 +64,10 @@ export type StandaloneWatchtowerOptions = {
   pushSweepIntervalMs?: number;
   pushSender?: PushSenderConfig;
   maxWritesPerMinute?: number;
+  maxNewLookupKeysPerIp?: number;
   rateLimitLoopback?: boolean;
+  /** Explicit local-dev opt-out from the Depository allowlist requirement when enableLastResortAgent is true. */
+  allowAnyDepositoryDev?: boolean;
 };
 
 export type StandaloneWatchtowerServer = {
@@ -84,6 +92,8 @@ type StandaloneWatchtowerContext = {
   operatorApiEnabled: boolean;
   operatorToken: string;
   writeRateLimiter: WriteRateLimiter;
+  newKeyQuota: WriteRateLimiter;
+  requireDepositoryAllowlist: boolean;
 };
 
 type WriteRateLimiter = Readonly<{
@@ -91,19 +101,28 @@ type WriteRateLimiter = Readonly<{
 }>;
 
 const RATE_WINDOW_MS = 60_000;
+const NEW_KEY_WINDOW_MS = 24 * 60 * 60_000;
 const RATE_MAX_TRACKED_IPS = 10_000;
 const DEFAULT_MAX_WRITES_PER_MINUTE = 120;
+const DEFAULT_MAX_NEW_KEYS_PER_IP = 64;
 
 const isLoopbackIp = (ip: string): boolean =>
   ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
 
-const refreshHit = (hits: Map<string, number[]>, ip: string, recent: number[]): void => {
-  hits.delete(ip);
-  hits.set(ip, recent);
+const VALID_CLIENT_IP = /^[0-9a-fA-F:.]{3,64}$/;
+
+/** Trust `X-Real-IP` only when the immediate TCP socket peer is loopback (nginx / local proxy). */
+export const resolveWatchtowerClientIp = (socketIp: string, request: Request): string => {
+  if (isLoopbackIp(socketIp)) {
+    const forwarded = String(request.headers.get('x-real-ip') || '').trim();
+    if (forwarded && VALID_CLIENT_IP.test(forwarded)) return forwarded;
+  }
+  return socketIp;
 };
 
-export const createWriteRateLimiter = (
-  maxWritesPerMinute: number,
+const createWindowLimiter = (
+  maxCount: number,
+  windowMs: number,
   rateLimitLoopback: boolean,
   maxTrackedIps = RATE_MAX_TRACKED_IPS,
 ): WriteRateLimiter => {
@@ -112,15 +131,16 @@ export const createWriteRateLimiter = (
   return {
     allow(ip: string): boolean {
       if (!rateLimitLoopback && isLoopbackIp(ip)) return true;
-      const now = Date.now(), cutoff = now - RATE_WINDOW_MS;
+      const now = Date.now(), cutoff = now - windowMs;
       const prior = hits.get(ip);
       const recent = prior ? prior.filter(ts => ts > cutoff) : [];
-      if (recent.length >= maxWritesPerMinute) {
-        refreshHit(hits, ip, recent);
+      if (recent.length >= maxCount) {
+        hits.delete(ip);
+        hits.set(ip, recent);
         return false;
       }
       if (!prior && hits.size >= maxTrackedIps) {
-        if (now - lastSweepAt >= RATE_WINDOW_MS) {
+        if (now - lastSweepAt >= windowMs) {
           lastSweepAt = now;
           for (const [trackedIp, timestamps] of hits) if (timestamps.every(ts => ts <= cutoff)) hits.delete(trackedIp);
         }
@@ -128,11 +148,18 @@ export const createWriteRateLimiter = (
         if (oldestKey !== undefined) hits.delete(oldestKey);
       }
       recent.push(now);
-      refreshHit(hits, ip, recent);
+      hits.delete(ip);
+      hits.set(ip, recent);
       return true;
     },
   };
 };
+
+export const createWriteRateLimiter = (
+  maxWritesPerMinute: number,
+  rateLimitLoopback: boolean,
+  maxTrackedIps = RATE_MAX_TRACKED_IPS,
+): WriteRateLimiter => createWindowLimiter(maxWritesPerMinute, RATE_WINDOW_MS, rateLimitLoopback, maxTrackedIps);
 
 const watchtowerLog = createStructuredLogger('watchtower.standalone');
 const WATCHTOWER_CORS_HEADERS = {
@@ -171,9 +198,12 @@ const startLastResortSweep = (
   }
   // Fail at startup, not at the first dispute, on a malformed trusted TVM chain list.
   parseWatchtowerTronChainIds(process.env['XLN_WATCHTOWER_TRON_CHAIN_IDS']);
-  const bindHost = options.host || '0.0.0.0';
-  const localOperatorHost = bindHost === '127.0.0.1' || bindHost === 'localhost' || bindHost === '::1';
-  const requireDepositoryAllowlist = options.enableLastResortAgent === true && !localOperatorHost;
+  const requireDepositoryAllowlist = options.enableLastResortAgent === true
+    && options.allowAnyDepositoryDev !== true
+    && process.env['XLN_WATCHTOWER_ALLOW_ANY_DEPOSITORY_DEV'] !== '1';
+  if (requireDepositoryAllowlist && !hasConfiguredWatchtowerDepositoryAllowlist()) {
+    throw new Error('WATCHTOWER_ALLOWED_DEPOSITORIES_REQUIRED');
+  }
   return startIntervalSweep({
     intervalMs,
     resolveDelayMs: async () => {
@@ -302,9 +332,6 @@ const handlePublicTowerRoute = async (
   if (isWriteRoute && !context.writeRateLimiter.allow(clientIp)) return rateLimitedResponse();
   if (pathname === '/api/tower/appointment' && request.method === 'PUT') {
     const { enableLastResortAgent, allowedRpcUrls } = context.options;
-    const bindHost = context.options.host || '0.0.0.0';
-    const localHost = bindHost === '127.0.0.1' || bindHost === 'localhost' || bindHost === '::1';
-    const requireAllowlist = enableLastResortAgent === true && !localHost;
     // A sweeping tower refuses an RPC it would refuse on every later sweep.
     const response = await handleTowerAppointment(
       request,
@@ -312,7 +339,10 @@ const handlePublicTowerRoute = async (
       enableLastResortAgent === true
         ? rpcUrl => { assertWatchtowerRpcUrlAllowed(rpcUrl, allowedRpcUrls); }
         : undefined,
-      requireAllowlist,
+      context.requireDepositoryAllowlist,
+      () => {
+        if (!context.newKeyQuota.allow(clientIp)) throw new WatchtowerIpNewKeyQuotaError();
+      },
     );
     if (response.ok) context.scheduler.rearm();
     return withCors(response);
@@ -424,6 +454,12 @@ export const startStandaloneWatchtowerServer = (options: StandaloneWatchtowerOpt
   if (operatorApiEnabled && !operatorToken && !localOperatorHost) {
     throw new Error('WATCHTOWER_OPERATOR_TOKEN_REQUIRED_FOR_PUBLIC_BIND');
   }
+  const requireDepositoryAllowlist = options.enableLastResortAgent === true
+    && options.allowAnyDepositoryDev !== true
+    && process.env['XLN_WATCHTOWER_ALLOW_ANY_DEPOSITORY_DEV'] !== '1';
+  if (requireDepositoryAllowlist && !hasConfiguredWatchtowerDepositoryAllowlist()) {
+    throw new Error('WATCHTOWER_ALLOWED_DEPOSITORIES_REQUIRED');
+  }
   const store = createWatchtowerStore({
     ...(options.towerId ? { towerId: options.towerId } : {}),
     ...(options.dbPath ? { dbPath: options.dbPath } : {}),
@@ -464,6 +500,11 @@ export const startStandaloneWatchtowerServer = (options: StandaloneWatchtowerOpt
     ? rawRateLimit
     : DEFAULT_MAX_WRITES_PER_MINUTE;
   const writeRateLimiter = createWriteRateLimiter(maxWritesPerMinute, options.rateLimitLoopback === true);
+  const rawNewKeyLimit = options.maxNewLookupKeysPerIp;
+  const maxNewKeysPerIp = rawNewKeyLimit !== undefined && Number.isSafeInteger(rawNewKeyLimit) && rawNewKeyLimit > 0
+    ? rawNewKeyLimit
+    : DEFAULT_MAX_NEW_KEYS_PER_IP;
+  const newKeyQuota = createWindowLimiter(maxNewKeysPerIp, NEW_KEY_WINDOW_MS, options.rateLimitLoopback === true);
   const context: StandaloneWatchtowerContext = {
     options,
     store,
@@ -476,6 +517,8 @@ export const startStandaloneWatchtowerServer = (options: StandaloneWatchtowerOpt
     operatorApiEnabled,
     operatorToken,
     writeRateLimiter,
+    newKeyQuota,
+    requireDepositoryAllowlist,
   };
 
   let serverClosing = false;
@@ -493,8 +536,9 @@ export const startStandaloneWatchtowerServer = (options: StandaloneWatchtowerOpt
         // Watchtower sweeps scan chains and send recovery txs; avoid Bun's default 10s idle timeout.
         serverInstance.timeout(request, 120);
       }
-      const remoteIp = serverInstance.requestIP(request)?.address ?? 'unknown';
-      const pending = handleWatchtowerRequest(context, request, pathname, remoteIp);
+      const socketIp = serverInstance.requestIP(request)?.address ?? 'unknown';
+      const clientIp = resolveWatchtowerClientIp(socketIp, request);
+      const pending = handleWatchtowerRequest(context, request, pathname, clientIp);
       inFlightRequests.add(pending);
       const forget = (): void => { inFlightRequests.delete(pending); };
       void pending.then(forget, forget);
@@ -596,6 +640,12 @@ if (import.meta.main) {
       }
     : { kind: 'console' };
 
+  const rawMaxNewKeysPerIp = Number(process.env['XLN_WATCHTOWER_MAX_NEW_KEYS_PER_IP'] || DEFAULT_MAX_NEW_KEYS_PER_IP);
+  const maxNewLookupKeysPerIp = Number.isSafeInteger(rawMaxNewKeysPerIp) && rawMaxNewKeysPerIp > 0
+    ? rawMaxNewKeysPerIp
+    : DEFAULT_MAX_NEW_KEYS_PER_IP;
+  const allowAnyDepositoryDev = process.env['XLN_WATCHTOWER_ALLOW_ANY_DEPOSITORY_DEV'] === '1';
+
   startStandaloneWatchtowerServer({
     host,
     port,
@@ -605,6 +655,8 @@ if (import.meta.main) {
     maxTotalStoredBytes,
     maxLookupKeys,
     maxBundlesPerLookupKey,
+    maxNewLookupKeysPerIp,
+    allowAnyDepositoryDev,
     enableLastResortAgent,
     enableOperatorApi,
     sweepIntervalMs,

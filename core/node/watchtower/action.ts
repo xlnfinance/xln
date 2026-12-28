@@ -1,6 +1,11 @@
+import { readFileSync } from 'node:fs';
 import {
   assertWatchtowerSubmissionSupported, createWatchtowerSigner, isWatchtowerTronChain, withWatchtowerRpcTimeout,
 } from './submission-support';
+import {
+  repriceChainStuckWatchtowerTxs,
+  readMaxWatchtowerFeePerGasWei,
+} from './fee-replacement';
 import { JsonRpcProvider, Wallet, ethers } from 'ethers';
 import { disputeArgumentCommitment, encodeDisputeHash, starterArgumentsFor } from '../../protocol/dispute/dispute-hash';
 import { Depository__factory, EntityRegistry__factory } from '../../../jurisdictions/typechain-types/index.ts';
@@ -502,9 +507,38 @@ export const assertWatchtowerRpcUrlAllowed = (rpcUrl: string, allowedRpcUrls?: s
   return normalized;
 };
 
+const parseJurisdictionsDepositories = (): Readonly<Record<number, string>> => {
+  const path = String(process.env['XLN_JURISDICTIONS_PATH'] || '').trim();
+  if (!path) return {};
+  try {
+    const parsed = requireBoundaryRecord(
+      JSON.parse(readFileSync(path, 'utf8')),
+      'WATCHTOWER_JURISDICTIONS_INVALID',
+    );
+    const list = Array.isArray(parsed['jurisdictions']) ? parsed['jurisdictions'] : [];
+    const map: Record<number, string> = {};
+    for (const rawItem of list) {
+      if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) continue;
+      const item = rawItem as Record<string, unknown>;
+      const chainId = Number(item['chainId']);
+      const addr = String(item['depositoryAddress'] || '').trim().toLowerCase();
+      if (Number.isSafeInteger(chainId) && chainId >= 1 && ethers.isAddress(addr)) {
+        map[chainId] = addr;
+      }
+    }
+    return map;
+  } catch {
+    return {};
+  }
+};
+
+export const hasConfiguredWatchtowerDepositoryAllowlist = (): boolean =>
+  Boolean(String(process.env['XLN_WATCHTOWER_ALLOWED_DEPOSITORIES'] || '').trim())
+  || Boolean(String(process.env['XLN_JURISDICTIONS_PATH'] || '').trim());
+
 const parseAllowedDepositoriesEnv = (): Readonly<Record<number, string>> => {
   const raw = String(process.env['XLN_WATCHTOWER_ALLOWED_DEPOSITORIES'] || '').trim();
-  if (!raw) return {};
+  if (!raw) return parseJurisdictionsDepositories();
   const map: Record<number, string> = {};
   for (const entry of raw.split(',').map(v => v.trim()).filter(Boolean)) {
     const sep = entry.indexOf(':');
@@ -962,6 +996,7 @@ type WatchtowerSweepContext = {
   signsForTron: (chainId: number) => boolean;
   blockAnchorCache: BlockAnchorCache;
   clauseEvaluatorCache: Map<string, string>;
+  repricedChains: Set<string>;
 };
 
 const appendAppointmentReceipt = (
@@ -1070,6 +1105,87 @@ const hasPendingSubmission = async (
     if (pending !== null && pending !== undefined) return true;
   }
   return false;
+};
+
+const repriceChainLaneOnce = async (
+  context: WatchtowerSweepContext,
+  provider: WatchtowerSweepProvider | JsonRpcProvider,
+  watch: TowerLastResortWatchV1,
+  rpcUrl: string,
+  now: number,
+): Promise<void> => {
+  const laneKey = `${watch.chainId}:${rpcUrl}:${watch.depositoryAddress.toLowerCase()}`;
+  if (context.repricedChains.has(laneKey) || context.signsForTron(watch.chainId)) return;
+  context.repricedChains.add(laneKey);
+  const sender = provider as WatchtowerRpcSender;
+  if (typeof sender.send !== 'function') return;
+  const rpcSend = sender.send.bind(sender);
+  const normalizedDepository = watch.depositoryAddress.toLowerCase();
+  const seen = new Set<string>();
+  const candidates: Array<{ appointment: LastResortTowerAppointment; entry: StoredTowerActionReceipt; txHash: string }> = [];
+  for (const appt of context.revealAppointments) {
+    const apptWatch = appt.lastResortPayload.watch;
+    if (apptWatch?.chainId !== watch.chainId || apptWatch.depositoryAddress?.toLowerCase() !== normalizedDepository) continue;
+    for (const entry of await context.store.listActionReceipts(appt.lookupKey)) {
+      if (
+        (entry.status !== 'pending' && entry.status !== 'submitted')
+        || entry.blockNumber
+        || typeof entry.txHash !== 'string'
+        || !entry.txHash.startsWith('0x')
+      ) continue;
+      const hashKey = entry.txHash.toLowerCase();
+      if (seen.has(hashKey)) continue;
+      seen.add(hashKey);
+      candidates.push({ appointment: appt, entry, txHash: entry.txHash });
+    }
+  }
+  if (candidates.length === 0) return;
+  const signer = context.towerWallet;
+  await repriceChainStuckWatchtowerTxs({
+    provider: { send: rpcSend },
+    signerAddress: signer.address,
+    isTron: false,
+    maxFeePerGasWei: readMaxWatchtowerFeePerGasWei(),
+    rpcTimeoutMs: context.rpcTimeoutMs,
+    candidates,
+    recordMined: async (candidate, blockNumber, status) => {
+      await appendAppointmentReceipt(
+        context, candidate.appointment, now, status === 0 ? 'error' : 'submitted',
+        status === 0 ? 'WATCHTOWER_TX_REVERTED' : undefined,
+        candidate.txHash, blockNumber, candidate.entry.actionKind, candidate.entry.payloadDigest,
+      );
+    },
+    recordReplacement: async (candidate, replacementTxHash) => {
+      await appendAppointmentReceipt(
+        context, candidate.appointment, now, 'pending', undefined,
+        replacementTxHash, 0, candidate.entry.actionKind, candidate.entry.payloadDigest,
+      );
+    },
+    sendReplacement: async tx => {
+      const signed = await signer.signTransaction({
+        chainId: watch.chainId,
+        type: 2,
+        to: tx.to,
+        data: tx.data,
+        nonce: tx.nonce,
+        gasLimit: tx.gasLimit,
+        value: tx.value,
+        maxFeePerGas: tx.maxFeePerGas,
+        maxPriorityFeePerGas: tx.maxPriorityFeePerGas,
+      });
+      const hash = await withWatchtowerRpcTimeout(
+        rpcSend('eth_sendRawTransaction', [signed]),
+        'WATCHTOWER_REPLACEMENT_SEND',
+        context.txSendTimeoutMs,
+      );
+      return typeof hash === 'string' ? { hash } : {};
+    },
+  }).catch((error: unknown) => {
+    revealLog.warn('fee_replacement.lane_failed', {
+      chainId: watch.chainId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  });
 };
 
 type RevealReceiptCandidate = {
@@ -1800,6 +1916,8 @@ const processLastResortAppointment = async (
   // Neither action may stop the other: an unregistered answer is lost at T, a secret at its payment's deadline.
   const [answer] = await Promise.allSettled([answerStaleProof(opened)]);
   const [reveal] = await Promise.allSettled([publishPaymentSecrets(opened)]);
+  // Reprice any still-stuck EIP-1559 lane tx after urgent answers/reveals have had their shot.
+  await repriceChainLaneOnce(context, provider, watch, rpcUrl, createdAt);
   const failures = [answer, reveal].flatMap(result => result.status === 'rejected' ? [result.reason as unknown] : []);
   if (failures.length > 0) throw new Error(failures.map(formatSweepError).join('; '));
   if ([answer, reveal].some(result => result.status === 'fulfilled' && result.value)) return 'submitted';
@@ -1878,7 +1996,7 @@ export const runWatchtowerSweep = async (
     ...(options?.requireDepositoryAllowlist !== undefined ? { requireDepositoryAllowlist: options.requireDepositoryAllowlist } : {}),
     providerFactory, contractFactory, customContractFactory: options?.contractFactory !== undefined,
     signsForTron: chainId => isWatchtowerTronChain(chainId, options?.tronChainIds),
-    blockAnchorCache: new Map(), clauseEvaluatorCache: new Map(),
+    blockAnchorCache: new Map(), clauseEvaluatorCache: new Map(), repricedChains: new Set(),
   };
 
   const byChain = groupBy(lastResortAppointments, item => item?.lastResortPayload?.watch?.chainId);

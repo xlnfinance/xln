@@ -175,4 +175,31 @@ describe('watchtower same-origin proxy', () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  test('forwards client IP as x-real-ip header to the local watchtower', async () => {
+    const originalFetch = globalThis.fetch;
+    const seenHeaders: Array<string | null> = [];
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      seenHeaders.push(headers.get('x-real-ip'));
+      return new Response(safeStringify({ ok: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    try {
+      const url = 'https://localhost:8080/api/watchtower-proxy?target=http%3A%2F%2F127.0.0.1%3A9100&path=%2Fapi%2Ftower%2Fappointment';
+      const proxyWithExplicitIp = handleWatchtowerProxy as (req: Request, clientIp?: string) => Promise<Response>;
+      await proxyWithExplicitIp(new Request(url, { method: 'PUT', body: '{}' }), '203.0.113.30');
+      await handleWatchtowerProxy(new Request(url, {
+        method: 'PUT',
+        headers: { 'x-real-ip': '203.0.113.31' },
+        body: '{}',
+      }));
+      expect(seenHeaders).toEqual(['203.0.113.30', '203.0.113.31']);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });

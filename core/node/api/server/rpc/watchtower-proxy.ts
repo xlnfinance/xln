@@ -51,7 +51,7 @@ const resolveLocalTowerUrl = (target: string, path: string): URL => {
   return resolvedUrl;
 };
 
-export const handleWatchtowerProxy = async (req: Request): Promise<Response> => {
+export const handleWatchtowerProxy = async (req: Request, clientIp?: string): Promise<Response> => {
   try {
     const requestUrl = new URL(req.url);
     const target = String(requestUrl.searchParams.get('target') || '').trim();
@@ -66,11 +66,13 @@ export const handleWatchtowerProxy = async (req: Request): Promise<Response> => 
     const upstreamUrl = resolveLocalTowerUrl(target, path);
     const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await req.text();
     const contentType = req.headers.get('content-type');
+    const forwardedIp = (clientIp || req.headers.get('x-real-ip') || '').trim();
     const { response: upstream, text: payload } = await fetchRpcProxyText(upstreamUrl.toString(), {
       method: req.method,
       headers: {
         accept: req.headers.get('accept') || 'application/json',
         ...(contentType ? { 'content-type': contentType } : {}),
+        ...(forwardedIp ? { 'x-real-ip': forwardedIp } : {}),
       },
       ...(body !== undefined ? { body } : {}),
       redirect: 'error',

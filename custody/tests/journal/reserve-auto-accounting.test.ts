@@ -3426,3 +3426,73 @@ test('a deposit through a hub that the operator took out is still delivered to c
   state.accounts = new Map() as never;
   expect((await read(hubC)).items).toHaveLength(0);
 });
+
+test('custody-1: unpadded valid processBatch calldata in an earlier block does not freeze the reserve page', async () => {
+  const emptyBatch = encodeJBatch(createEmptyBatch());
+  const emptyHash = computeBatchHankoHash(BigInt(chainId), depository, hubB, emptyBatch, 1n);
+  const honestBatch = encodeJBatch(single('r2r'));
+  const fx = await fixture(honestBatch, 914n, 11);
+  const txEmpty = id('tx-unpadded-empty');
+  const txHonest = id('tx-honest-after-unpadded');
+  const chain = await buildChainBlocks(1, 600, id('unpadded-parent'), new Map([
+    [10, { txHash: txEmpty, issuer: hubB, batchHash: emptyHash, nonce: 1n, encodedBatch: emptyBatch }],
+    [11, { txHash: txHonest, issuer: reserveExample.issuer, batchHash: fx.receipt.batchHash, nonce: 914n, encodedBatch: honestBatch }],
+  ]));
+  const fullCalldata = depositoryIface.encodeFunctionData('processBatch', [hubB, emptyBatch, '0x' + 'aa'.repeat(65), 1n]);
+  // Cut the 31 trailing ABI padding bytes of the 65-byte Hanko; Solidity accepts it on-chain.
+  chain.txs.get(txEmpty.toLowerCase())!.input = fullCalldata.slice(0, fullCalldata.length - 62);
+  const { env } = pagedEntity(fx.context.observerState, chain);
+  const page = await resolveRuntimeAdapterRead({ env }, `entity/${custodyEntityId}/reserve-page`, {
+    fromHeight: 1,
+    limit: 64,
+  }) as { toHeight: number; items: Array<{ encodedBatch: string }> };
+  expect(page.toHeight).toBeGreaterThanOrEqual(11);
+  expect(page.items).toHaveLength(1);
+  expect(page.items[0]!.encodedBatch.toLowerCase()).toBe(honestBatch.toLowerCase());
+});
+
+test('custody-1: hash-verified undecodable batch is skipped while a hash mismatch still fails the page', async () => {
+  const badSettlementBatch = createEmptyBatch();
+  // Use an unsafe tokenId > 2^53 (valid uint256 in Court._settleDiffs, rejected by decodeJBatch/validateJBatch).
+  const bogusBatch = {
+    ...badSettlementBatch,
+    settlements: [{
+      counterparty: hubC,
+      nonce: 1n,
+      diffs: [{ tokenId: 2n ** 53n, leftDelta: 0n, rightDelta: 0n, collateralDelta: 0n, ondeltaDelta: 0n }],
+      forgiveDebts: [],
+      hankoData: '0x' + '00'.repeat(65),
+    }],
+  };
+  const undecodableBytes = '0x' + '11'.repeat(64);
+  void bogusBatch;
+  const badHash = computeBatchHankoHash(BigInt(chainId), depository, hubB, undecodableBytes, 1n);
+  const honestBatch = encodeJBatch(single('r2r'));
+  const fx = await fixture(honestBatch, 915n, 11);
+  const txBad = id('tx-verified-undecodable');
+  const txHonest = id('tx-honest-after-undecodable');
+  const chain = await buildChainBlocks(1, 600, id('undecodable-parent'), new Map([
+    [10, { txHash: txBad, issuer: hubB, batchHash: badHash, nonce: 1n, encodedBatch: undecodableBytes }],
+    [11, { txHash: txHonest, issuer: reserveExample.issuer, batchHash: fx.receipt.batchHash, nonce: 915n, encodedBatch: honestBatch }],
+  ]));
+  const { env } = pagedEntity(fx.context.observerState, chain);
+  const page = await resolveRuntimeAdapterRead({ env }, `entity/${custodyEntityId}/reserve-page`, {
+    fromHeight: 1,
+    limit: 64,
+  }) as { toHeight: number; items: Array<{ encodedBatch: string }> };
+  expect(page.toHeight).toBeGreaterThanOrEqual(11);
+  expect(page.items).toHaveLength(1);
+  expect(page.items[0]!.encodedBatch.toLowerCase()).toBe(honestBatch.toLowerCase());
+
+  // Tampered encodedBatch whose hash does not match HankoBatchProcessed.batchHash MUST still fail the page.
+  const tamperedChain = await buildChainBlocks(1, 600, id('tampered-parent'), new Map([
+    [10, { txHash: txBad, issuer: hubB, batchHash: badHash, nonce: 1n, encodedBatch: '0x' + '22'.repeat(64) }],
+  ]));
+  const { env: tamperedEnv } = pagedEntity(fx.context.observerState, tamperedChain);
+  await expect(
+    resolveRuntimeAdapterRead({ env: tamperedEnv }, `entity/${custodyEntityId}/reserve-page`, {
+      fromHeight: 1,
+      limit: 64,
+    }),
+  ).rejects.toThrow('CUSTODY_RESERVE_BATCH_DECODE_FAILED');
+});

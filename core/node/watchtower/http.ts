@@ -19,7 +19,7 @@ import {
   buildTowerAppointmentOwnerMessage,
 } from '../storage/recovery/bundle/crypto';
 import type { WatchtowerStore } from './store';
-import { normalizeLookupKey, WatchtowerGlobalQuotaError } from './store/db';
+import { normalizeLookupKey, WatchtowerGlobalQuotaError, WatchtowerIpNewKeyQuotaError } from './store/db';
 import { assertEncryptedLastResortPayload } from './store/appointments';
 import { assertWatchtowerDepositoryAllowed, type WatchtowerSweepResult } from './action';
 import { PushRegistrationQuotaError, type PushStore } from './push/store';
@@ -150,6 +150,9 @@ const optionalTowerInteger = (value: unknown, label: string): number | undefined
 
 const quotaExceededStatus = (error: unknown, _message: string): number => {
   const code = getErrorCode(error);
+  if (error instanceof WatchtowerIpNewKeyQuotaError || code === 'TOWER_IP_NEW_KEY_QUOTA_EXCEEDED') {
+    return 429;
+  }
   return error instanceof WatchtowerGlobalQuotaError ||
     error instanceof PushRegistrationQuotaError ||
     code === 'TOWER_QUOTA_EXCEEDED' ||
@@ -322,6 +325,7 @@ export const handleTowerAppointment = async (
   store: WatchtowerStore,
   assertActionRpcUrl?: TowerActionRpcPolicy,
   requireDepositoryAllowlist = false,
+  onNewLookupKey?: (lookupKey: string) => void,
 ): Promise<Response> => {
   try {
     // The HTTP envelope must be able to carry any bundle that the configured
@@ -329,12 +333,16 @@ export const handleTowerAppointment = async (
     // appointment metadata; the store still enforces the authoritative quota.
     const body = await parseJsonBody(req, resolveAppointmentBodyLimit(store));
     if (Array.isArray(body) && body.length !== 2) throw new Error('TOWER_ARCHIVE_PAIR_INVALID');
+    const writeOptions = onNewLookupKey ? { onNewLookupKey } : undefined;
     const receipt = Array.isArray(body)
       ? await store.upsertRecoveryArchive([
           verifyTowerAppointment(body[0], assertActionRpcUrl, requireDepositoryAllowlist),
           verifyTowerAppointment(body[1], assertActionRpcUrl, requireDepositoryAllowlist),
-        ])
-      : await store.upsertAppointment(verifyTowerAppointment(body, assertActionRpcUrl, requireDepositoryAllowlist));
+        ], writeOptions)
+      : await store.upsertAppointment(
+          verifyTowerAppointment(body, assertActionRpcUrl, requireDepositoryAllowlist),
+          writeOptions,
+        );
     return new Response(serializeTaggedJson({ ok: true, receipt }), {
       headers: { 'content-type': 'application/json' },
     });

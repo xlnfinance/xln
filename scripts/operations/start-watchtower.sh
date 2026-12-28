@@ -24,8 +24,10 @@ export XLN_WATCHTOWER_ALLOWED_RPC_URLS="${XLN_WATCHTOWER_ALLOWED_RPC_URLS:-http:
 # The tower is red while its signer cannot pay for one answer on these chains.
 export XLN_WATCHTOWER_FEE_RPCS="${XLN_WATCHTOWER_FEE_RPCS:-31337=http://127.0.0.1:8545/,31338=http://127.0.0.1:8546/}"
 export XLN_WATCHTOWER_ENABLE_LAST_RESORT="${XLN_WATCHTOWER_ENABLE_LAST_RESORT:-1}"
-# Reveals are carried only between the stacks of this deployment. The server records them after this process starts.
+# Reveals and Depository allowlist are scoped to the stacks of this deployment.
+# The server writes jurisdictions.json after startup; the watchtower reads it lazily.
 export XLN_JURISDICTIONS_PATH="${XLN_JURISDICTIONS_PATH:-${XLN_MESH_DB_ROOT:-$RDB_ROOT/core/prod-mesh}/jurisdictions.json}"
+export XLN_WATCHTOWER_MAX_NEW_KEYS_PER_IP="${XLN_WATCHTOWER_MAX_NEW_KEYS_PER_IP:-64}"
 # Operator-trusted self-hosted TVM chain ids (comma-separated). Public TRON ids are built in.
 export XLN_WATCHTOWER_TRON_CHAIN_IDS="${XLN_WATCHTOWER_TRON_CHAIN_IDS:-}"
 export XLN_WATCHTOWER_OPERATOR_API="${XLN_WATCHTOWER_OPERATOR_API:-0}"

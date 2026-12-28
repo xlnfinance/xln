@@ -343,8 +343,8 @@ export const createDueScheduledWakeInputs = (env: RuntimeReplica, now: number): 
     .map(input => replicaKey(input.entityId, input.signerId)));
   for (const replica of env.state.eReplicas.values()) {
     // Only the active leader can propose a queued wake; stale non-leader wakes must not suppress timeouts.
-    if (!replica.memberSync && isReplicaProposalLeader(getNextAuthority(env, replica).replica)
-      && replica.mempool.some(tx => tx.type === 'scheduledWake')) {
+    if (!replica.memberSync && replica.mempool.some(tx => tx.type === 'scheduledWake')
+      && isReplicaProposalLeader(getNextAuthority(env, replica).replica)) {
       queued.add(replicaKey(replica.entityId, replica.signerId));
     }
   }

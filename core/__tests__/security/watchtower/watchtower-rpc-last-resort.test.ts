@@ -487,6 +487,7 @@ describe('watchtower rpc last-resort integration', () => {
       maxStoredBytesPerLookupKey: 64 * 1024,
       enableOperatorApi: true,
       enableLastResortAgent: true,
+      allowAnyDepositoryDev: true,
       sweepIntervalMs: 1_000,
       allowedRpcUrls: [rpcUrl],
     });

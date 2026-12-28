@@ -830,4 +830,13 @@ describe('rscore Account materializer', () => {
     });
     expect(materialized.account.lastOutboundAckFrame?.response.ack.disputeHanko?.hanko).toBeUndefined();
   });
+
+  test('cold restore with prior=null preserves observedSettledNonce from the shadow envelope', () => {
+    const account = replica();
+    account.shadow.observedSettledNonce = 7;
+    const row = checkpointRow(restoreWire(account));
+    const plan = planRscoreLocalWitnesses(PEER, { ...row, consensus: row.decoded.consensus }, null);
+    const materialized = materializeRscoreAccountReplica(binding, PEER, row, null, plan);
+    expect(materialized.account.shadow.observedSettledNonce).toBe(7);
+  });
 });

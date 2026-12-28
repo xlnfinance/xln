@@ -65,7 +65,13 @@ export type SettlementView = {
 };
 
 /** Same reading of the workspace as the SvelteKit account preview: sign only when it is our turn. */
-export function settlementView(doc: Pick<AccountDoc, 'settlement' | 'settlementPending'> | null | undefined, isLeft: boolean): SettlementView | null {
+export function settlementView(
+	doc: (Pick<AccountDoc, 'settlement' | 'settlementPending'> & {
+		state?: { jNonce?: number };
+		shadow?: { observedSettledNonce?: number };
+	}) | null | undefined,
+	isLeft: boolean,
+): SettlementView | null {
 	const workspace = doc?.settlement;
 	const stepPending = doc?.settlementPending === true;
 	// Our proposal left, but the other side has not signed the Account frame that carries it.
@@ -91,8 +97,10 @@ export function settlementView(doc: Pick<AccountDoc, 'settlement' | 'settlementP
 		phase = 'ready';
 		label = 'Both signed · going on-chain';
 	} else if (status === 'submitted') {
+		const settledNonce = Math.max(Number(doc?.state?.jNonce ?? 0), Number(doc?.shadow?.observedSettledNonce ?? 0));
+		const confirmed = typeof workspace.nonceAtSign === 'number' && settledNonce >= workspace.nonceAtSign;
 		phase = 'submitted';
-		label = 'Pending on-chain confirmation';
+		label = confirmed ? 'Confirmed on-chain · awaiting peer claim' : 'Pending on-chain confirmation';
 	} else if (status === 'draft') {
 		phase = 'draft';
 		label = 'Draft';

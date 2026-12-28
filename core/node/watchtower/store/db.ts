@@ -33,6 +33,15 @@ export class WatchtowerGlobalQuotaError extends Error {
   }
 }
 
+export class WatchtowerIpNewKeyQuotaError extends Error {
+  readonly code = 'TOWER_IP_NEW_KEY_QUOTA_EXCEEDED';
+
+  constructor() {
+    super('TOWER_IP_NEW_KEY_QUOTA_EXCEEDED');
+    this.name = 'WatchtowerIpNewKeyQuotaError';
+  }
+}
+
 export const normalizeLookupKey = (lookupKey: unknown): string => {
   const normalized = String(lookupKey || '')
     .trim()

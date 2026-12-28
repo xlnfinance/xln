@@ -136,6 +136,7 @@ const startTower = (rpcUrl: string, scheduled: boolean): StandaloneWatchtowerSer
     dbPath: join(dbPath, 'tower.level'),
     towerPrivateKey: Wallet.createRandom().privateKey,
     enableLastResortAgent: scheduled,
+    allowAnyDepositoryDev: true,
     enableOperatorApi: true,
     sweepIntervalMs: 1_000,
     allowedRpcUrls: [rpcUrl],

@@ -2018,7 +2018,7 @@ const server = Bun.serve<OrchestratorWebSocket['data']>({
     }
 
     if (pathname === '/api/watchtower-proxy' && (request.method === 'GET' || request.method === 'POST' || request.method === 'PUT')) {
-      return await handleWatchtowerProxy(request);
+      return await handleWatchtowerProxy(request, assistantClientId);
     }
 
     if (pathname.startsWith('/api/')) {

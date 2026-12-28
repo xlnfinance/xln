@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 import { Icon } from '../Icons';
 import { useApp } from '../../runtime/store';
 import { useSubmission } from '../../runtime/hooks';
-import { sendEntityTxs } from '../../runtime/tx';
+import { waitFor, sendEntityTxs } from '../../runtime/tx';
 import { getAdapter } from '../../runtime/adapter';
 import { formatExactMoney } from '../../runtime/format';
 import type { AccountView, EntityCore, WalletView } from '../../runtime/views';
@@ -23,6 +23,28 @@ import {
  * wallet can do: sign when it is our turn, or clear it while nobody has signed.
  * Execution and the on-chain batch follow automatically once both hankos are in.
  */
+export type RequeueConfirmResult = 'queued' | 'read_error' | 'not_queued';
+
+export const confirmSettlementRequeue = async (
+	readEntity: () => Promise<EntityCore | undefined> | undefined,
+	entityId: string,
+	counterpartyId: string,
+	nonceAtSign: number | undefined,
+	wait: typeof waitFor = waitFor,
+): Promise<RequeueConfirmResult> => {
+	let queued = false;
+	try {
+		await wait(async () => {
+			const fresh = await readEntity();
+			queued = isSettlementQueuedInJBatch(fresh?.jBatchState, entityId, counterpartyId, nonceAtSign);
+			return queued;
+		}, 'settlement-requeue', 3_000, 25);
+		return queued ? 'queued' : 'not_queued';
+	} catch (error) {
+		return error instanceof Error && error.message.startsWith('TIMEOUT:') ? 'not_queued' : 'read_error';
+	}
+};
+
 export function SettlementCard({ account, wallet }: { account: AccountView; wallet: WalletView }) {
 	const toast = useApp(s => s.toast);
 	const commandReady = useApp(s => s.commandReady);
@@ -61,14 +83,14 @@ export function SettlementCard({ account, wallet }: { account: AccountView; wall
 		if (!signerId) return;
 		await submit('requeue', async () => {
 			await sendEntityTxs(wallet.entityId, signerId, [buildSettleExecuteTx(account.counterpartyId)]);
-			const fresh = await getAdapter()?.read<EntityCore>(`entity/${wallet.entityId}`).catch(() => null);
-			const queued = isSettlementQueuedInJBatch(
-				fresh?.jBatchState,
+			const outcome = await confirmSettlementRequeue(
+				() => getAdapter()?.read<EntityCore>(`entity/${wallet.entityId}`),
 				wallet.entityId,
 				account.counterpartyId,
 				view.nonceAtSign,
 			);
-			if (queued) toast('Settlement queued in your J-batch');
+			if (outcome === 'queued') toast('Settlement queued in your J-batch');
+			else if (outcome === 'read_error') toast('Could not verify J-batch state — please refresh', 'danger');
 			else toast('Could not queue settlement — check pending J-batch or signatures', 'danger');
 		});
 	};

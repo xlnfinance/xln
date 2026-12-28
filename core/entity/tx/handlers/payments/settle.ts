@@ -747,6 +747,10 @@ export async function handleSettleExecute(
     return skip(`⏭️ settle_execute skipped: no account with ${counterpartyEntityId.slice(-4)}`,
       'execute.skip_no_account', { counterparty: shortId(counterpartyEntityId) });
   }
+  if (account.status !== 'active') {
+    return skip(`⏭️ settle_execute skipped: account is ${account.status}`,
+      'execute.skip_non_active', { counterparty: shortId(counterpartyEntityId), status: account.status });
+  }
   const committed = committedWorkspace(account);
   if (!committed) {
     return skip(`⏭️ settle_execute skipped: no workspace with ${counterpartyEntityId.slice(-4)}`,

@@ -451,8 +451,28 @@ const envelopeCollections = (
     presentSubmittedRows,
   );
   if (submittedAtByToken.rootHash() !== submittedRoot) fail('SHADOW_SUBMITTED_ROOT_MISMATCH');
+  const shadowRecord =
+    shadowValue && typeof shadowValue === 'object' && !Array.isArray(shadowValue)
+      ? (shadowValue as Record<string, unknown>)
+      : fail('SHADOW_NOT_OBJECT');
+  const rawObservedSettledNonce = shadowRecord['observedSettledNonce'];
+  let envelopeObservedSettledNonce: number | undefined;
+  if (rawObservedSettledNonce !== undefined) {
+    if (
+      typeof rawObservedSettledNonce !== 'number'
+      || !Number.isSafeInteger(rawObservedSettledNonce)
+      || rawObservedSettledNonce < 1
+    ) {
+      fail('SHADOW_OBSERVED_SETTLED_NONCE_INVALID');
+    } else {
+      envelopeObservedSettledNonce = rawObservedSettledNonce;
+    }
+  }
   const shadow: AccountReplica['shadow'] = create
-    ? { rebalance: { policy, submittedAtByToken } }
+    ? {
+        rebalance: { policy, submittedAtByToken },
+        ...(envelopeObservedSettledNonce === undefined ? {} : { observedSettledNonce: envelopeObservedSettledNonce }),
+      }
     : {
         ...prior.shadow,
         rebalance: {
@@ -460,6 +480,7 @@ const envelopeCollections = (
           policy,
           submittedAtByToken,
         },
+        ...(envelopeObservedSettledNonce === undefined ? {} : { observedSettledNonce: envelopeObservedSettledNonce }),
       };
   const projectedShadow = {
     rebalance: {

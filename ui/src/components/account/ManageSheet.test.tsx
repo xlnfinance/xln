@@ -244,8 +244,44 @@ test('an open settlement offers only the step that can still be taken, and names
   expect(render(true, { settlement: signed, shadow: { observedSettledNonce: 3 } }, emptyBatch)).not.toContain('settlement-requeue');
   const readyPending = { ...signed, status: 'ready_to_submit' };
   expect(render(true, { settlement: readyPending, settlementPending: true }, emptyBatch)).toContain('settlement-requeue');
+  expect(render(true, { settlement: signed, shadow: { observedSettledNonce: 3 } }, emptyBatch)).toContain('Confirmed on-chain');
   expect(render(false, { settlement: signed }, emptyBatch)).not.toContain('<button');
   expect(render(false, { settlement: signed }, emptyBatch)).not.toContain('href="/batch"');
+});
+
+test('confirmSettlementRequeue waits for delayed commit, distinguishes read error and timeout', async () => {
+  ensureDom();
+  const { confirmSettlementRequeue } = await import('./SettlementCard');
+  const selfId = wallet.entityId;
+  const peerId = hubOn(31337).counterpartyId;
+  const empty = { jBatchState: { batch: { settlements: [], collateralToReserve: [] } } };
+  const queued = { jBatchState: { batch: { settlements: [], collateralToReserve: [{ nonce: 3, counterparty: peerId }] } } };
+  let polls = 0;
+  const waitImmediate = async (predicate: () => boolean | Promise<boolean>) => {
+    for (let i = 0; i < 4; i++) if (await predicate()) return;
+    throw new Error('TIMEOUT: settlement-requeue');
+  };
+  expect(await confirmSettlementRequeue(
+    async () => (++polls < 3 ? empty : queued) as never,
+    selfId,
+    peerId,
+    3,
+    waitImmediate as never,
+  )).toBe('queued');
+  expect(await confirmSettlementRequeue(
+    async () => { throw new Error('rpc down'); },
+    selfId,
+    peerId,
+    3,
+    waitImmediate as never,
+  )).toBe('read_error');
+  expect(await confirmSettlementRequeue(
+    async () => empty as never,
+    selfId,
+    peerId,
+    3,
+    waitImmediate as never,
+  )).toBe('not_queued');
 });
 
 test('load testing exists only for an account signed on a valueless chain, even when opened by tab id', async () => {

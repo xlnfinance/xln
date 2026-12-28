@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 
 import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
 import { shouldSuppressReturnedAccountTx } from '../../../entity/consensus/frame/tx-effects';
+import { handleSettleExecute } from '../../../entity/tx/handlers/payments/settle';
 import { applyAccountSettledJEvent } from '../../../entity/tx/j-events-account-settled';
 import type { FinalizedJEventContext } from '../../../entity/tx/j-events';
 import { buildAccountProofBody } from '../../../protocol/dispute/proof-builder';
@@ -245,4 +246,25 @@ test('AccountSettled supersedes invalidated sentBatch settlement ops unless own 
   }, [], true);
   expect(acked.state.jBatchState?.sentBatch).toBeDefined();
   expect(acked.outputs).toEqual([]);
+});
+
+test('settle_execute skips cleanly on a dispute_preparing Account without mutating state', async () => {
+  const env = createEmptyEnv('settle-skip-dispute-preparing');
+  env.quietRuntimeLogs = true;
+  const jurisdiction = makeJurisdiction('settle-skip-j', 31_337, 'd9', 'e9');
+  installJurisdictions(env, jurisdiction);
+  const signerId = registerTestSigner(env, 'settle-skip-dispute-preparing');
+  const entityId = entity('41');
+  const counterpartyId = entity('42');
+  const state = makeState(entityId, signerId, jurisdiction, counterpartyId);
+  openWritableEntityAccounts(state);
+  const account = getEntityAccountForWrite(state.accounts, counterpartyId)!;
+  account.status = 'dispute_preparing';
+  const res = await handleSettleExecute(state, {
+    type: 'settle_execute',
+    data: { counterpartyEntityId: counterpartyId },
+  }, env);
+  expect(res.settlementQueued).toBe(false);
+  expect(res.accountTxs).toEqual([]);
+  expect(res.newState.jBatchState).toBeUndefined();
 });
