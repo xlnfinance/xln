@@ -5,15 +5,27 @@ import type { TokenDecimals } from '@xln/core/account/tx/units';
  * the hub runtime's HTTP API, so it is live only against a hosted runtime.
  */
 import { LENDING_TERM_MS, computeLendingInterest, normalizeInterestBps, lendingLoanMaximumAmount } from '@xln/core/books/lend/state';
+import { bpsFromPercent } from '@xln/core/node/api/lending/wallet';
 import type { LendingRisk } from '@xln/core/account/validation/lending-risk';
 import type { DerivedDelta } from '@xln/core/types/account';
 import { formatLimit, parseAmount } from '../format';
 import type { LendingTermId, LendingBankTerms } from '@xln/core/types/finance/lending';
 
+export { bpsFromPercent };
 export {
-  BORROW_REQUEST_MS, bankOfferFor, bpsFromPercent, buildLendingBorrowTx, buildLendingCloseTx, buildLendingOfferTx, buildLendingRepayTx, decodeLendingState,
+  BORROW_REQUEST_MS, bankOfferFor, buildLendingBorrowTx, buildLendingCloseTx, buildLendingOfferTx, buildLendingRepayTx, decodeLendingState,
   earlyCloseLoss, isLendingLoanRepayable, lendingCloseEvaluationNow, percentOf, type HubClockAnchor, type LendingLoan, type LendingSavings, type LendingState,
 } from '@xln/core/node/api/lending/wallet';
+
+/** Only an untouched ceiling may receive the bank's initial suggestion. An explicit zero is valid. */
+export function borrowRateCeiling(text: string | undefined) {
+  if (text === undefined) return null;
+  try {
+    return { ok: true as const, bps: bpsFromPercent(text) };
+  } catch (error) {
+    return { ok: false as const, error: error instanceof Error ? error.message : String(error) };
+  }
+}
 
 export function previewLendingTerms(amount: string, rate: string, decimals: TokenDecimals, late?: { termMs: number; lateMs: number }) {
   if (!amount.trim()) return null;

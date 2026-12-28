@@ -22,14 +22,17 @@ import { getLiveJAdapter } from '../live-jadapters';
  */
 type GasPrice = { units: bigint; later: bigint[]; perUnit: bigint; tip: bigint | null; highest: bigint | null };
 
+type FoundationQuote = {
+  entityId: string;
+  height: number;
+  estimate: Awaited<ReturnType<typeof readFoundationFee>>;
+};
+
 /** What a person has to know before signing chain work, and why signed work does not arrive. Amounts are in wei, on TRON in sun. */
 export type JGasCheck = {
-  /** Estimated on the draft alone. Unavailable is distinct from a zero charge. */
-  foundationFee?: {
-    entityId: string;
-    height: number;
-    estimate: Awaited<ReturnType<typeof readFoundationFee>>;
-  };
+  /** The draft and the transaction already sent can have entirely different fees. */
+  foundationFee?: FoundationQuote;
+  sentFoundationFee?: FoundationQuote;
   /** The coin that the signer of this Entity has. Null when the network did not answer; `chainError` says why. */
   native: bigint | null;
   /** The most that the next transaction can cost: exact once it is signed, before that a cautious estimate. */
@@ -63,6 +66,7 @@ type CommittedGasFacts = Pick<JGasCheck, 'failure' | 'deadline' | 'failedReveals
   wires: PreparedJWires | null;
   gasUnits: bigint[];
   draft: ReturnType<typeof foundationDraft>;
+  sentDraft: ReturnType<typeof foundationDraft>;
   draftIdentity: { entityId: string; height: number } | null;
   signerPays: boolean;
 };
@@ -133,6 +137,7 @@ export const collectGasFacts = (env: RuntimeReplica, replica: EntityReplica): Co
     wires: adapter ? decodePreparedJWires(signed?.rawTransaction, signed?.competingTransactions, adapter.mode === 'tron') : null,
     gasUnits: gasOfEach(state),
     draft: foundationDraft(state),
+    sentDraft: sent ? foundationDraft(state, sent) : null,
     draftIdentity: draft && !isBatchEmpty(draft) ? { entityId: state.entityId, height: state.height } : null,
     signerPays: ((sent ?? draft)?.externalTokenToReserve.length ?? 0) > 0,
     failure: failure && !onlyWaits ? {
@@ -183,15 +188,15 @@ const withinAnswerTime = async <T>(read: Promise<T>): Promise<T | null> => {
 };
 
 export const readGasCheck = async (
-  { adapter, signerId, leads, wires, gasUnits, signerPays, draft, draftIdentity, ...known }: CommittedGasFacts,
+  { adapter, signerId, leads, wires, gasUnits, signerPays, draft, sentDraft, draftIdentity, ...known }: CommittedGasFacts,
 ): Promise<JGasCheck> => {
   const unknown = { ...known, native: null, needed: null, price: null, sponsored: false };
-  const readFee = async (): Promise<JGasCheck['foundationFee']> => {
-    if (!draft) return draftIdentity ? { ...draftIdentity, estimate: null } : undefined;
-    const { entityId, height } = draft;
+  const readFee = async (projection: CommittedGasFacts['draft']): Promise<FoundationQuote | undefined> => {
+    if (!projection) return undefined;
+    const { entityId, height } = projection;
     if (adapter) {
       // A zero charge is a valid answer. A late or failed RPC leaves the charge unknown.
-      const answer = await withinAnswerTime(readFoundationFee(adapter, draft).then(estimate => ({ estimate })))
+      const answer = await withinAnswerTime(readFoundationFee(adapter, projection).then(estimate => ({ estimate })))
         .catch(() => null);
       if (answer) return { entityId, height, estimate: answer.estimate };
     }
@@ -217,9 +222,14 @@ export const readGasCheck = async (
       chainError: needed === null ? 'J_GAS_NETWORK_PRICE_MISSING' : null,
     };
   };
-  const [result, foundationFee] = await Promise.all([
+  const [result, foundationFee, sentFoundationFee] = await Promise.all([
     gas().catch((error: unknown) => ({ ...unknown, chainError: error instanceof Error ? error.message : String(error) })),
-    readFee(),
+    draft ? readFee(draft) : draftIdentity ? { ...draftIdentity, estimate: null } : undefined,
+    readFee(sentDraft),
   ]);
-  return foundationFee ? { ...result, foundationFee } : result;
+  return {
+    ...result,
+    ...(foundationFee ? { foundationFee } : {}),
+    ...(sentFoundationFee ? { sentFoundationFee } : {}),
+  };
 };

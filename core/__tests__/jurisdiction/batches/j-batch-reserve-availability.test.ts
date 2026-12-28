@@ -159,28 +159,102 @@ describe('settlement debt forgiveness', () => {
     expect(debts).toEqual(ledger(row(0, 200n)));
   });
 
-  test('R2R only sweeps the first 32 FIFO slots, counting holes, and cannot spend the locked tail', () => {
+  test('R2R reverts before forgiveness when 32 FIFO slots including holes leave a debt', () => {
     const batch = createEmptyBatch();
     batch.reserveToReserve.push({ receivingEntity: other, tokenId: 1, amount: 10n });
     batch.settlements.push(settlement(32));
     const debts = ledger(row(32, 200n), row(0, 20n));
-    const result = simulate(batch, debts);
-    expect(result.issues).toEqual([]);
-    expect(result.reservesByToken.get(1)).toBe(420n);
-    expect(result.reserveToReserveCaps?.get(1)).toBe(0n);
-    expect(simulate(batch, debts, 225n).issues[0]).toMatchObject({
-      opType: 'reserveToReserve', availableAfterDebt: 5n, remainingDebtAfterSweep: 200n,
-    });
+    // Depository._reserveToReserve checks activeDebts (E3) immediately after its
+    // 32-slot sweep. The later settlement cannot forgive the remaining slot in time.
+    for (const [reserve, availableAfterDebt] of [[500n, 280n], [225n, 5n]] as const) {
+      const result = simulate(batch, debts, reserve);
+      expect(result.issues).toHaveLength(1);
+      expect(result.issues[0]).toMatchObject({
+        opType: 'reserveToReserve', opIndex: 0, tokenId: 1, failureMode: 'batchRevert',
+        blockedByActiveDebt: true, availableAfterDebt, requiredAmount: 10n,
+        debtClaimPaid: 20n, remainingDebtAfterSweep: 200n, unrepaidDeficit: 0n,
+      });
+      expect(result.reservesByToken.get(1)).toBe(reserve);
+      expect(result.outgoingDebtByToken.get(1)).toBe(220n);
+      expect(result.deficitByToken.size).toBe(0);
+    }
+    expect(debts).toEqual(ledger(row(32, 200n), row(0, 20n)));
   });
 
-  test('an early R2R can use only the unlocked reserve before C2R when forgiveness lies beyond its sweep', () => {
+  test('a later forgiveness beyond the sweep leaves no room for an earlier R2R', () => {
     const batch = createEmptyBatch();
     batch.settlements.push(settlement(32));
     batch.collateralToReserve.push({ tokenId: 1, counterparty: other, amount: 40n, sig: '0x1234', nonce: 1 });
     const result = simulate(batch, ledger(row(32, 200n), row(0, 20n)));
     expect(result.issues).toEqual([]);
-    expect(result.reserveToReserveCaps?.get(1)).toBe(280n);
+    expect(result.reserveToReserveCaps?.get(1)).toBe(0n);
     expect(result.reservesByToken.get(1)).toBe(470n);
+  });
+
+  const outflows = {
+    reserveToReserve(batch: ReturnType<typeof createEmptyBatch>) {
+      batch.reserveToReserve.push({ receivingEntity: other, tokenId: 1, amount: 50n });
+    },
+    reserveToCollateral(batch: ReturnType<typeof createEmptyBatch>) {
+      batch.reserveToCollateral.push({ receivingEntity: debtor, tokenId: 1, pairs: [{ entity: other, amount: 50n }] });
+    },
+    reserveToExternalToken(batch: ReturnType<typeof createEmptyBatch>) {
+      batch.reserveToExternalToken.push({ receivingEntity: '0x' + '00'.repeat(12) + '33'.repeat(20), tokenId: 1, amount: 50n });
+    },
+    settlement(batch: ReturnType<typeof createEmptyBatch>) {
+      batch.settlements.push({ ...settlement(), forgiveDebts: [] });
+    },
+  };
+  for (const [opType, addOutflow] of Object.entries(outflows)) {
+    test(`${opType} checks all tokens after sweeping up to 32 slots in the spent token`, () => {
+      const batch = createEmptyBatch();
+      addOutflow(batch);
+      const rows = Array.from({ length: 32 }, (_, index) => row(index, 1n));
+      const cleared = simulate(batch, ledger(...rows));
+      expect(cleared.issues).toEqual([]);
+      expect(cleared.reservesByToken.get(1)).toBe(418n);
+      expect(cleared.outgoingDebtByToken.size).toBe(0);
+
+      for (const count of [0, 32]) {
+        const debts = ledger(...rows.slice(0, count));
+        debts.set(2, new Map([['0', { ...row(0, 7n), tokenId: 2 }]]));
+        // Even fully funded token 2 has not been swept by an outflow in token 1.
+        const reserves = new Map([[1, 500n], [2, 7n]]);
+        const result = simulateDraftBatchReserveAvailability(
+          debtor, reserves, batch, getOpenOutgoingDebtTotals(debts), debts,
+        );
+        expect(result.issues).toHaveLength(1);
+        expect(result.issues[0]).toMatchObject({
+          opType, opIndex: 0, tokenId: 1, requiredAmount: 50n, failureMode: 'batchRevert',
+          blockedByActiveDebt: true, debtClaimPaid: BigInt(count), remainingDebtAfterSweep: 0n,
+          availableAfterDebt: 500n - BigInt(count), unrepaidDeficit: 0n,
+        });
+        expect(result.reservesByToken).toEqual(new Map([[1, 500n], [2, 7n]]));
+        expect(result.outgoingDebtByToken.get(1) ?? 0n).toBe(BigInt(count));
+        expect(result.outgoingDebtByToken.get(2)).toBe(7n);
+        expect(result.deficitByToken.size).toBe(0);
+      }
+    });
+  }
+
+  test('external deposits, collateral releases and positive settlement diffs accept unrelated debt', () => {
+    const debts = ledger();
+    debts.set(2, new Map([['0', { ...row(0, 7n), tokenId: 2 }]]));
+    const batch = createEmptyBatch();
+    batch.externalTokenToReserve.push({
+      entity: debtor, contractAddress: '0x' + 'bb'.repeat(20), externalTokenId: 0n,
+      tokenType: 0, internalTokenId: 1, amount: 10n,
+    });
+    batch.collateralToReserve.push({ tokenId: 1, counterparty: other, amount: 40n, sig: '0x1234', nonce: 1 });
+    batch.settlements.push({
+      ...settlement(), forgiveDebts: [],
+      diffs: [{ tokenId: 1, leftDiff: 50n, rightDiff: -50n, collateralDiff: 0n, ondeltaDiff: 0n }],
+    });
+    const result = simulate(batch, debts, 0n);
+    expect(result.issues).toEqual([]);
+    expect(result.reservesByToken.get(1)).toBe(100n);
+    expect(result.outgoingDebtByToken).toEqual(new Map([[2, 7n]]));
+    expect(result.deficitByToken.size).toBe(0);
   });
 });
 
@@ -452,7 +526,10 @@ describe('j-batch draft reserve availability', () => {
       opIndex: 1,
       failureMode: 'batchRevert',
       requiredAmount: 100n,
-      availableAfterDebt: 50n,
+      // Depository checks all negative diffs before applying any positive diff.
+      availableAfterDebt: 0n,
+      blockedByActiveDebt: true,
+      debtClaimPaid: 0n,
       remainingDebtAfterSweep: 50n,
     });
     expect(simulation.reservesByToken.get(1) ?? 0n).toBe(0n);

@@ -70,6 +70,7 @@ export function reservePreview(wallet: Pick<WalletView, 'entityId' | 'frame'>) {
 export function reserveWarning(preview: ReturnType<typeof reservePreview>): string | null {
 	if (!preview) return 'Waiting for account data.';
 	if (!preview.issue) return null;
+	if (preview.issue.blockedByActiveDebt) return 'An unpaid debt blocks this transfer. Check all tokens and settle the remaining debts before signing.';
 	return preview.issue.unresolvedDebtIndex !== undefined
 		? 'Cannot verify the debt release. Refresh the debt list before signing.'
 		: 'This J-batch takes more than your Reserve has. Remove something before you sign.';

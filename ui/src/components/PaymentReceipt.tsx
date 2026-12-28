@@ -22,17 +22,22 @@ export function PaymentReceiptSheet() {
 /** Anybody can choose any name, so the copy that is kept as proof also carries the whole ID. */
 export const receiptParty = (label: string, name: string, id: string): string[] => id ? [`${label} ${name}`, `Entity ID: ${id}`] : [`${label} —`];
 
-/**
- * The receipt for a terminal HTLC event. Shown from the durable frame log the
- * runtime committed, never from an optimistic local guess.
- */
+/** The committed Account frame and transaction index identify a direct credit, even among equal payments. */
+export function receiptReference({ name, data }: Pick<PaymentReceipt, 'name' | 'data'>) {
+	const hash = name === 'DirectPaymentReceived' ? '' : String(data['hashlock'] || data['lockId'] || '');
+	const id = data['paymentId'];
+	const proof = name === 'DirectPaymentReceived' && typeof id === 'string' && /^0x[0-9a-f]{64}:(0|[1-9]\d*)$/.test(id) ? id : hash;
+	return { hash, proof, copyLine: proof ? `Payment ID: ${proof}` : '' };
+}
+
+/** The same committed ID appears on screen, in the copied text and in the downloaded receipt. */
 export function PaymentReceiptView({ receipt }: { receipt: PaymentReceipt }) {
 	const dismiss = useReceipts(s => s.close);
 	const entityId = useApp(s => s.activeEntityId);
 	// Same name source as Home: the entity's own view frame.
 	const { names } = useWallet(entityId);
 
-	const hash = String(receipt.data['hashlock'] ?? receipt.data['lockId'] ?? '');
+	const { hash, proof, copyLine } = receiptReference(receipt);
 	const query = useMemo(() => ({ entityId: entityId ?? '', q: hash, types: ['payment'], limit: 100, scanLimit: 1000 }), [entityId, hash]);
 	const history = useAdapterRead<RuntimeAdapterActivityPage>(hash ? 'activity' : null, query);
 	const recipient = originatedRecipient(history.data?.events ?? [], entityId ?? '', hash);
@@ -51,7 +56,6 @@ export function PaymentReceiptView({ receipt }: { receipt: PaymentReceipt }) {
 	const written = String(data['description'] || '').trim();
 	const description = isRebalancePolicyMemo(written) ? '' : written;
 	const clock = settledAtMs === null ? '' : formatClock(settledAtMs);
-	const proof = String(data['hashlock'] || data['lockId'] || '');
 
 	return (
 		<ReceiptFrame
@@ -72,7 +76,7 @@ export function PaymentReceiptView({ receipt }: { receipt: PaymentReceipt }) {
 				sent ? `Fee: ${money(fee)}` : '',
 				clock ? `Settled: ${clock}` : '',
 				`Frame: #${receipt.height}`,
-				proof ? `Payment ID: ${proof}` : '',
+				copyLine,
 				'Payment receipt · xln',
 			]}
 			record={{ kind: sent ? 'paid' : 'received', amount: amount?.toString() ?? null, tokenId, counterparty, description: description || undefined, fee: fee?.toString() ?? null, settledAt: clock || undefined, frame: receipt.height, proof: proof || undefined, event: receipt.name, data }}

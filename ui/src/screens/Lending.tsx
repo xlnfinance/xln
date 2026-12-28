@@ -32,6 +32,7 @@ import { sendEntityTxs, waitFor } from '../runtime/tx';
 import { useWallet } from '../runtime/views';
 import {
 	LENDING_TERMS,
+	borrowRateCeiling,
 	loanInterestCover,
 	ownMoney,
 	previewLendingTerms,
@@ -43,8 +44,6 @@ import {
 } from '../runtime/financial/lending';
 import { Loading } from '../components/Loading';
 import { useI18n } from '../i18n/useI18n';
-
-const RATE_INPUT = /^(100|\d{0,2}(\.\d{0,2})?)$/;
 
 const BROWSER_LENDING_SUBMIT_DEPS: LendingSubmitDeps = {
 	getAdapter,
@@ -108,19 +107,20 @@ export function Lending() {
 	const formatPoolTotal = (value: bigint) => tokenMetadataVerified ? formatMoney(value, meta.decimals) : `${value.toString()} base units`;
 	const bankOffer = hub && state ? bankOfferFor(state.terms, hub.doc.state.domain, tokenId, termId, Date.now()) : { kind: 'none' as const };
 	const bankTerms = bankOffer.kind === 'active' ? bankOffer.terms : undefined;
-	const quotedRate = side === 'lend' ? (bankTerms ? String(bankTerms.savingsInterestBps) : '') : String(Math.round((Number(rateText) || 0) * 100));
+	const ceiling = side === 'borrow' ? borrowRateCeiling(rateText) : null;
+	const quotedRate = side === 'lend' ? (bankTerms ? String(bankTerms.savingsInterestBps) : '') : ceiling?.ok ? String(ceiling.bps) : '';
 	const bankOfferUnavailable = !bankTerms;
-	const borrowPreview = side === 'borrow' && tokenMetadataVerified ? previewLendingTerms(amountText, quotedRate, meta.decimals, { termMs: LENDING_TERM_MS[termId], lateMs: bankTerms?.loanLateMs ?? 0 }) : null;
+	const borrowPreview = ceiling?.ok && tokenMetadataVerified ? previewLendingTerms(amountText, quotedRate, meta.decimals, { termMs: LENDING_TERM_MS[termId], lateMs: bankTerms?.loanLateMs ?? 0 }) : null;
 	const bankQuote = borrowPreview?.ok && bankTerms ? previewLendingTerms(amountText, String(bankTerms.loanInterestBps), meta.decimals) : null;
 	const loanTerms = borrowPreview?.ok && bankQuote?.ok && bankTerms ? { ...bankQuote, maximum: borrowPreview.maximum, bank: bankTerms } : null;
-	const rateTooLow = side === 'borrow' && bankTerms !== undefined && bankTerms.loanInterestBps > Number(quotedRate);
+	const rateTooLow = ceiling?.ok === true && bankTerms !== undefined && bankTerms.loanInterestBps > ceiling.bps;
 	const hubToken = hub?.tokens.find(token => token.tokenId === tokenId);
 	const saveable = ownMoney(hubToken?.derived);
 	const savingsRisk = side === 'lend' && hub && bankTerms && tokenMetadataVerified ? previewSavingsRisk(hub, tokenId, amountText, quotedRate, meta.decimals, saveable) : null;
 	const interestCover = side === 'borrow' && hub && bankTerms && borrowPreview?.ok ? loanInterestCover(hub, bankTerms, borrowPreview.principal) : null;
 	const needsOwnMoney = interestCover !== null && interestCover.missing > 0n;
 	const needsRiskConsent = savingsRisk?.ok === true && savingsRisk.requiredLimit > savingsRisk.currentLimit;
-	const quoteError = borrowPreview?.ok === false || savingsRisk?.ok === false;
+	const quoteError = (side === 'borrow' && !ceiling?.ok) || borrowPreview?.ok === false || savingsRisk?.ok === false;
 	const receiveAvailable = hub && hubToken ? receiveLane(hubToken, hub.creditorPolicy).incoming : 0n;
 	const needsReceiveCapacity = borrowPreview?.ok === true && borrowPreview.principal > receiveAvailable;
 	const receiveLimitReason =
@@ -426,12 +426,15 @@ export function Lending() {
 								<div className="field-row">
 									<input className="input" inputMode="decimal" readOnly={side === 'lend'} placeholder={!state && !stateError ? '' : bankOffer.kind === 'not-lending' ? 'Not offered' : 'No offer'}
 										value={side === 'borrow' ? rateText ?? '' : quotedRate && String(Number(quotedRate) / 100)} data-testid="lend-rate"
+										aria-invalid={ceiling?.ok === false}
+										aria-describedby={ceiling?.ok === false ? 'lending-rate-error' : undefined}
 										onChange={event => {
 											const next = event.target.value.replace(',', '.');
-											if (RATE_INPUT.test(next)) setCeilings(previous => ({ ...previous, [rateKey]: next }));
+											setCeilings(previous => ({ ...previous, [rateKey]: next }));
 										}} />
 									<span className="muted">{termId === 'demand' ? '% per year' : '% for the term'}</span>
 								</div>
+								{ceiling?.ok === false && <p role="alert" id="lending-rate-error">{ceiling.error}</p>}
 							</div>
 							{bankOfferUnavailable && <p className="note" data-testid="lending-bank-terms">{!state
 								? stateError ? 'The hub does not answer right now, so its offer is not known.' : <Loading size="line" label="Reading the offer of the hub…" />

@@ -36,6 +36,7 @@ const ordinaryCalls = (batch: JBatch): JBatch[] => {
   const calls: JBatch[] = [];
   let queue: Parameters<typeof nextBroadcast>[0] = { batch };
   for (;;) {
+    // nowSec controls only dispute finalizations. They never share slots with ordinary rows.
     const next = nextBroadcast(queue, Number.MAX_SAFE_INTEGER, false);
     if (!next) return calls;
     if (next.batchClass === 'ordinary') calls.push(next.selected);
@@ -48,9 +49,9 @@ const chargeable = (batch: JBatch) => feeOperations(batch) >= MIN_BATCH_FEE_OPS;
 /** Copy the projections before releasing the read lease. A later credit cannot fund an earlier fee. */
 export const foundationDraft = (
   state: Pick<EntityState, 'entityId' | 'height' | 'jBatchState' | 'reserves' | 'outDebtsByToken'>,
+  batch = state.jBatchState?.batch,
 ): Draft | null => {
   const { entityId, height } = state;
-  const batch = state.jBatchState?.batch;
   if (!batch || entityId === FOUNDATION || feeOperations(batch) === 0) return null;
   const calls = feeOperations(batch) < MIN_BATCH_FEE_OPS ? [] : ordinaryCalls(batch);
   const charges = calls.filter(chargeable).length;
@@ -91,11 +92,16 @@ export const estimateFoundationFee = (draft: Draft, config: FeeSchedule, blockTi
   const tokenId = Number(pending ? config.pendingTokenId : config.feeTokenId);
   const unitFee = pending ? config.pendingAmount : config.feeAmount;
   const amount = BigInt(draft.charges) * unitFee;
-  if (!tokenId || !amount) return null;
+  const upcoming = config.effectiveAt > blockTime && draft.charges > 0 ? {
+    tokenId: Number(config.pendingTokenId),
+    amount: BigInt(draft.charges) * config.pendingAmount,
+    effectiveAtMs: Number(config.effectiveAt) * 1_000,
+  } : undefined;
+  if (!amount && !upcoming) return null;
   const changes = new Map(draft.reserveChanges);
-  changes.set(tokenId, (changes.get(tokenId) ?? 0n) - amount);
+  if (amount) changes.set(tokenId, (changes.get(tokenId) ?? 0n) - amount);
   const insufficient = (draft.maxFeeByToken.get(tokenId) ?? 0n) < unitFee;
-  return { tokenId, amount, insufficient, changes: Array.from(changes, ([id, delta]) => ({ tokenId: id, delta })) };
+  return { tokenId, amount, insufficient, ...(upcoming ? { upcoming } : {}), changes: Array.from(changes, ([id, delta]) => ({ tokenId: id, delta })) };
 };
 
 export const readFoundationFee = async (adapter: JAdapter, draft: Draft) => {

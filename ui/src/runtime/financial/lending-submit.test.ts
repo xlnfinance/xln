@@ -11,7 +11,7 @@ import {
   type LendingSubmitDeps,
   type LendingSubmitParams,
 } from './lending-submit';
-import { bpsFromPercent, loanInterestCover, ownMoney, previewSavingsRisk, type LendingLoan } from './lending';
+import { borrowRateCeiling, bpsFromPercent, loanInterestCover, ownMoney, previewSavingsRisk, type LendingLoan } from './lending';
 
 const SHARED_DEPOSITORY = '0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0';
 const ENTITY_ID = '0x0000000000000000000000000000000000000000000000000000000000000001';
@@ -182,6 +182,16 @@ test('the bank types percent as the borrower does, and an empty or doubtful rate
   expect(['1', '2.5', '2,5', '0', '0.01', '100'].map(bpsFromPercent)).toEqual([100, 250, 250, 0, 1, 10_000]);
   for (const text of ['', ' ', '.', 'invalid', '-1', '0.001', '100.01', '1e1']) {
     expect(() => bpsFromPercent(text)).toThrow('Enter the rate in percent');
+  }
+});
+
+test('a borrower ceiling distinguishes an untouched field, unfinished edits and an explicit zero', () => {
+  expect(borrowRateCeiling(undefined)).toBeNull();
+  for (const text of ['', ' ', '.', ',', '2.', '2,', '100.01', '101', '1e1', '-1', '0.001']) {
+    expect(borrowRateCeiling(text)).toMatchObject({ ok: false, error: expect.stringContaining('Enter the rate in percent') });
+  }
+  for (const [text, bps] of [['0', 0], ['0,00', 0], ['2.25', 225], ['100', 10_000], ['100.00', 10_000]] as const) {
+    expect(borrowRateCeiling(text)).toEqual({ ok: true, bps });
   }
 });
 

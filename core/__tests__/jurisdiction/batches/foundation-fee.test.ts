@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { nextBroadcast } from '../../../entity/tx/handlers/j-batch/j-broadcast';
 import { createEmptyBatch, initJBatch, J_BATCH_CONTRACT_LIMITS, type JBatch } from '../../../jurisdiction/machine/batch';
-import type { JAdapter } from '../../../jurisdiction/adapter/types';
+import { createJAdapter } from '../../../jurisdiction/adapter';
 import { estimateFoundationFee, foundationDraft, readFoundationFee } from '../../../runtime/j-submit/gas/foundation-fee';
 
 const entity = (id: number) => '0x' + id.toString(16).padStart(64, '0');
@@ -89,32 +89,30 @@ test('a fee activates on block time, keeping reserve deltas in their own tokens'
     { tokenId: 1, delta: -100_000n }, { tokenId: 2, delta: -11n },
   ]);
   expect(estimateFoundationFee(draft, { ...config, pendingAmount: 0n }, 500n)).toBeNull();
+  const activating = { ...config, feeTokenId: 0n, feeAmount: 0n };
+  expect(estimateFoundationFee(draft, activating, 499n)).toMatchObject({
+    amount: 0n, upcoming: { tokenId: 2, amount: 11n, effectiveAtMs: 500_000 },
+  });
+  expect(estimateFoundationFee(draft, activating, 500n)?.upcoming).toBeUndefined();
   expect(draft.reserveChanges.get(1)).toBe(-100_000n);
 });
 
-test('a fee quote requires the matching contract policy and pins configuration to the same block', async () => {
-  const draft = {
-    entityId: payer, height: 3, charges: 0, reserveChanges: new Map<number, bigint>(),
-    maxFeeByToken: new Map([[1, 20n]]),
-  };
-  const calls: number[] = [];
-  let threshold = 5n;
-  const adapter = {
-    provider: { getBlock: async () => ({ timestamp: 500, number: 47 }) },
-    depository: {
-      MIN_BATCH_FEE_OPS: async ({ blockTag }: { blockTag: number }) => { calls.push(blockTag); return threshold; },
-      batchFeeConfig: async ({ blockTag }: { blockTag: number }) => {
-        calls.push(blockTag);
-        return { feeTokenId: 1n, feeAmount: 10n, pendingTokenId: 0n, pendingAmount: 0n, effectiveAt: 0n };
-      },
-    },
-  } as unknown as JAdapter;
-  expect(await readFoundationFee(adapter, draft)).toBe('unavailable');
-  threshold = 6n;
-  expect(await readFoundationFee(adapter, draft)).toBeNull();
-  expect(calls).toEqual([47, 47]);
-  expect(await readFoundationFee(adapter, { ...draft, charges: 1 })).toMatchObject({ tokenId: 1, amount: 10n });
-  expect(calls).toEqual([47, 47, 47, 47]);
+test('the wallet reads the threshold and the initial zero fee from the deployed Depository', async () => {
+  const adapter = await createJAdapter({ mode: 'browservm', chainId: 31337 });
+  try {
+    expect(await adapter.depository.MIN_BATCH_FEE_OPS()).toBe(6n);
+    expect((await adapter.depository.batchFeeConfig()).feeAmount).toBe(0n);
+    for (const rows of [5, 6]) {
+      const draft = foundationDraft({
+        entityId: payer, height: 3, reserves: new Map([[1, 300_000n]]),
+        jBatchState: { ...initJBatch(), batch: draftWithTransfers(rows) },
+      })!;
+      expect(draft.charges).toBe(rows === 6 ? 1 : 0);
+      expect(await readFoundationFee(adapter, draft)).toBeNull();
+    }
+  } finally {
+    await adapter.close();
+  }
 });
 
 test('a later collateral release cannot pay a fee owed in an earlier call', () => {

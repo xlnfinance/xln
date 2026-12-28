@@ -108,6 +108,20 @@ test('term loan spends principal, repays partially then fully, and keeps saver m
     await borrower.getByTestId('receive-spectrum-confirm').click();
     await expect.poll(async () => (await readAccount(borrower, borrowerIds)).credit).toBe('102000000');
     await expect(borrower.getByTestId('lend-submit')).toBeEnabled();
+    await flowStep('Even when the bank charges zero, the borrower must enter a complete ceiling.');
+    await setBankPolicy(page, borrowerIds, { ...terms, loanInterestBps: 0 });
+    await expect(borrower.getByTestId('lending-bank-approval')).toContainText('0.00%', { timeout: 15_000 });
+    for (const text of ['', '.', '2.', '100.01']) {
+      await rate.fill(text);
+      await expect(rate).toHaveValue(text);
+      await expect(rate).toHaveAttribute('aria-invalid', 'true');
+      await expect(borrower.getByTestId('lend-submit')).toBeDisabled();
+    }
+    for (const text of ['0', '100', '100.00', '2']) {
+      await rate.fill(text);
+      await expect(rate).toHaveValue(text);
+      await expect(borrower.getByTestId('lend-submit')).toBeEnabled();
+    }
     await flowStep('A higher bank rate cannot raise the chosen ceiling.');
     await choose(switcher, otherId);
     await setBankPolicy(page, borrowerIds, { ...terms, loanInterestBps: 225 });

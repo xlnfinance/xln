@@ -82,6 +82,9 @@ export const describeReserveIssue = (issue: DraftBatchReserveIssue): string => {
   if (issue.lockedControlReserve) {
     return `❌ Locked own CONTROL reserve cannot leave Depository except to statutory treasury (token ${issue.tokenId}, ${issue.opType}[${issue.opIndex}])`;
   }
+  if (issue.blockedByActiveDebt) {
+    return `❌ Active debt remains after the reserve sweep for token ${issue.tokenId} (${issue.opType}[${issue.opIndex}])`;
+  }
   if (issue.unresolvedDebtIndex !== undefined) {
     return `❌ Settlement ${issue.opIndex} cannot forgive debt ${issue.unresolvedDebtIndex} for token ${issue.tokenId}`;
   }

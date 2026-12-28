@@ -115,7 +115,7 @@ const reserve: Say = (tx, { here, money, name, payee, prepared }) => {
 		case 'mintReserves':
 			return `Create ${money(tx.data.tokenId, tx.data.amount)} of test money in our reserve on ${here}.`;
 		case 'j_broadcast':
-			return `Send the prepared transactions to ${here}${prepared ? `: ${prepared}` : ''}.`;
+			return `Send the prepared transactions to ${here}${prepared ? `: ${prepared}` : ''}. A batch with at least six fee-bearing operations can also cost a Foundation fee from our reserve. Check the batch before approving.`;
 		case 'j_rebroadcast':
 			return `Send our last transaction to ${here} again${tx.data.gasBumpBps ? ` with a Jurisdiction fee that is ${percentOf(tx.data.gasBumpBps)} higher` : ''}.`;
 		case 'j_abort_sent_batch':

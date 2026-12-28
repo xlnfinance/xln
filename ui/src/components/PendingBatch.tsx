@@ -96,6 +96,23 @@ export const batchWords = (...batch: Parameters<typeof batchItems>): string =>
 export const currentFoundationFee = (quote: JGasCheck['foundationFee'], entity: string, height: number | undefined) =>
 	quote && quote.entityId === entity && quote.height === height ? quote.estimate : 'pending';
 
+/** A busy Entity can advance before every RPC completes. Stop waiting after one RPC budget.
+ * A stale result never authorizes a price. The signer sees an explicit unconfirmed-fee action. */
+function useFoundationQuote(
+	quote: JGasCheck['foundationFee'], entity: string, height: number | undefined, error: string | null,
+) {
+	const fee = error ? 'unavailable' : currentFoundationFee(quote, entity, height);
+	const pending = fee === 'pending';
+	const [expired, setExpired] = useState('');
+	useEffect(() => {
+		setExpired('');
+		if (!pending) return;
+		const timer = setTimeout(() => setExpired(entity), 5_000);
+		return () => clearTimeout(timer);
+	}, [pending, entity]);
+	return pending && expired === entity ? 'unavailable' as const : fee;
+}
+
 export function FoundationFee({ fee, catalog }: { fee: ReturnType<typeof currentFoundationFee>; catalog: readonly TokenCatalogEntry[] }) {
 	if (!fee) return null;
 	if (fee === 'pending') return <p role="status" className="note">Checking the Foundation fee for this draft…</p>;
@@ -106,7 +123,10 @@ export function FoundationFee({ fee, catalog }: { fee: ReturnType<typeof current
 	};
 	return (
 		<div className="note" data-testid="batch-foundation-fee">
-			<p>Estimated Foundation fee from your Reserve · {money(fee.tokenId, fee.amount)}</p>
+			<p>Estimated Foundation fee from your Reserve · {fee.amount ? money(fee.tokenId, fee.amount) : '0'}</p>
+			{fee.upcoming ? (
+				<p role="status">If confirmed from {formatMoment(fee.upcoming.effectiveAtMs)}, the fee will be {fee.upcoming.amount ? money(fee.upcoming.tokenId, fee.upcoming.amount) : '0'}.</p>
+			) : null}
 			{fee.changes.map(({ tokenId, delta }) => (
 				<p key={tokenId}>Net Reserve change including the fee · {delta > 0n ? '+' : ''}{money(tokenId, delta)}</p>
 			))}
@@ -262,7 +282,11 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 	// batch did the same work, and until then everything else waits.
 	const replaced = state?.sentBatch?.terminalFailure ? state.sentBatch : null;
 	const feeRead = useChainRead<JFeeQuote>('j-fee', sentCount > 0 && !replaced ? wallet.entityId : null);
-	const gasRead = useChainRead<JGasCheck>('j-gas', replaced ? null : wallet.entityId);
+	const gasRead = useChainRead<JGasCheck>('j-gas', wallet.entityId);
+	const height = wallet.frame?.activeEntity?.core?.height;
+	const foundation = useFoundationQuote(gasRead.data?.foundationFee, wallet.entityId, height, gasRead.error);
+	const sentQuote = useFoundationQuote(gasRead.data?.sentFoundationFee, wallet.entityId, height, gasRead.error);
+	const sentFee = gasRead.data && !gasRead.data.sentFoundationFee && !gasRead.error ? null : sentQuote;
 	// The network said no, for good or at every attempt, so only the person can go on: sign it again or take it away.
 	const failure = gasRead.data?.failure;
 	const refused = sentCount > 0 && Boolean(failure?.final || failure?.refused);
@@ -308,9 +332,7 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 	const feeCatalog = catalogForDepository(externalWallet, tokenCatalog, jurisdiction?.depositoryAddress, chainId);
 	const speedUpCost = feeRead.data ? formatFee(BigInt(feeRead.data.ceilingFeeWei), nativeGasAsset(chainId)) : '';
 	const gasNow = gasRead.data;
-	const foundation = gasRead.error ? 'unavailable' : currentFoundationFee(
-		gasNow?.foundationFee, wallet.entityId, wallet.frame?.activeEntity?.core?.height,
-	);
+	const sentShort = sentFee && typeof sentFee === 'object' && sentFee.insufficient;
 	const short = foundation && typeof foundation === 'object' && foundation.insufficient;
 	const warning = mode === 'draft'
 		? reserveWarning(reservePreview(wallet)) ?? (short ? 'Your available Reserve after these operations cannot cover the Foundation fee.' : null)
@@ -447,6 +469,8 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 							because signing it again would move that part twice. Otherwise sign it again.
 						</p>
 					) : gas}
+					<FoundationFee fee={sentFee} catalog={feeCatalog} />
+					{sentShort ? <p role="alert" className="note issue">Your available Reserve cannot cover this batch’s Foundation fee.</p> : null}
 					<BatchFeeWarning read={feeRead} />
 					{activeSpeedUp ? (
 						<div className="batch-speed-confirm" role="alertdialog" aria-label="Confirm higher fee" data-testid="batch-speedup-confirm">
@@ -461,8 +485,8 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 					) : null}
 					<div className="batch-actions">
 						{replaced || refused || isHeld ? (
-							<button type="button" className="btn sign" disabled={busy !== null || !commandReady} onClick={() => void run('sign-again')} data-testid="batch-sign-again">
-								{busy === 'sign-again' ? 'Signing…' : 'Sign again'}
+							<button type="button" className="btn sign" disabled={busy !== null || !commandReady || sentFee === 'pending' || Boolean(sentShort)} onClick={() => void run('sign-again')} data-testid="batch-sign-again">
+								{busy === 'sign-again' ? 'Signing…' : sentFee === 'unavailable' ? 'Sign again with unconfirmed fee' : 'Sign again'}
 							</button>
 						) : null}
 						{replaced || refused ? (

@@ -179,6 +179,11 @@ test('the Foundation quote shows exact net amounts only on its own draft', async
   const html = renderToStaticMarkup(<FoundationFee catalog={catalog} fee={currentFoundationFee(quote, 'payer', 9)} />);
   expect(html).toContain('0.010001 USDC');
   expect(html).toContain('1.00 USDT');
+  const changing = renderToStaticMarkup(<FoundationFee catalog={catalog} fee={{
+    ...estimate, tokenId: 0, amount: 0n, upcoming: { tokenId: 3, amount: 21_000n, effectiveAtMs: 1_900_000_000_000 },
+  }} />);
+  expect(changing).toContain('0.021 USDT');
+  expect(changing).not.toContain('token #0');
   const unknown = renderToStaticMarkup(<FoundationFee catalog={[]} fee={estimate} />);
   expect(unknown).toContain('10001 base units of token #1');
   expect(unknown).not.toContain('USDC');
