@@ -1,7 +1,7 @@
 import { halt } from '../../../../processing/failures';
-import { buildCrossMarketOfferFromBookOrder } from '../helpers';
-import { forkBookState, type BookState } from '../../../../../../books/swap';
+import { buildCrossMarketOfferFromBookOrder, parseNamespacedOrderId } from '../helpers';
 import {
+  buildCrossJurisdictionCancelInstruction,
   buildCrossJurisdictionMarketOffer,
   type CrossMarketOffer,
 } from '../../../../../../extensions/cross-j/orderbook';
@@ -16,10 +16,7 @@ export const createCrossOrderbookPass = (
 ): CrossOrderbookPass => ({
   ...input,
   crossLiveOfferMeta: new Map(),
-  aggregatedFills: new Map(),
-  suspendedOrderIds: new Set(),
-  workingBookCache: new Map(),
-  speculativeTradePairs: new Set(),
+  seenOrderIds: new Set(),
 });
 
 /** The book row is never refreshed from route data, so an admitted route that does not match it is a broken state. */
@@ -53,18 +50,6 @@ export const requireCrossMarketOffer = (pass: CrossOrderbookPass, orderId: strin
   return meta;
 };
 
-export const getWorkingCrossBook = (
-  pass: CrossOrderbookPass,
-  pairId: string,
-  committedBook: BookState,
-): BookState => {
-  const cached = pass.workingBookCache.get(pairId);
-  if (cached) return cached;
-  const working = forkBookState(committedBook);
-  pass.workingBookCache.set(pairId, working);
-  return working;
-};
-
 /**
  * A cross offer the venue cannot hold (an expected lifecycle reject, an
  * executable remainder of 0 lots, a full book) is cancelled through the pull
@@ -72,8 +57,7 @@ export const getWorkingCrossBook = (
  * live projection halt.
  */
 export const queueCrossOfferCancellation = (pass: CrossOrderbookPass, orderId: string): void => {
-  pass.suspendedOrderIds.add(orderId);
-  // Queued beside the fills, so a cancel keeps the position of its offer (RJEA positional-output invariant).
-  const filled = pass.aggregatedFills.get(orderId) ?? { filledLots: 0n, weightedCost: 0n };
-  pass.aggregatedFills.set(orderId, { ...filled, cancelRemainder: true });
+  const { accountId, offerId } = parseNamespacedOrderId(orderId, 'ORDERBOOK_CROSS_J_MALFORMED_FILL_ORDER');
+  const { route } = requireCrossMarketOffer(pass, orderId);
+  pass.crossJurisdictionFills.push(buildCrossJurisdictionCancelInstruction(accountId, offerId, orderId, route));
 };

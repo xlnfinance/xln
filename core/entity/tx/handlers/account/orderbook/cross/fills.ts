@@ -1,18 +1,23 @@
 import { halt } from '../../../../processing/failures';
-
-import { createStructuredLogger, shortOrder } from '../../../../../../support/logger';
-import { compareCanonicalText } from '../../../../../../books/swap/swap-execution';
 import {
-  buildCrossJurisdictionCancelInstruction,
+  commitBookOverlay,
+  getBookOrder,
+  materializeCommittedRemainder,
+  reduceBookOrderQuantity,
+} from '../../../../../../books/swap';
+import { compareCanonicalText } from '../../../../../../books/swap/swap-execution';
+import { applyCrossJurisdictionFillProgress } from '../../../../../../extensions/cross-j';
+import { buildCrossJurisdictionFillProgressData } from '../../../../../../extensions/cross-j/fill-notice';
+import {
   buildCrossJurisdictionFillInstruction,
-  crossJurisdictionExecutionAmounts,
-  type CrossJurisdictionFillInstruction,
+  buildCrossJurisdictionMarketOffer,
 } from '../../../../../../extensions/cross-j/orderbook';
 import { crossJurisdictionAssetKey } from '../../../../../../extensions/cross-j/market';
-import { parseNamespacedOrderId } from '../helpers';
-import { removeCrossBookOrderAfterFill } from './book';
+import { createStructuredLogger, shortOrder } from '../../../../../../support/logger';
+import { aggregateTradeFills, crossMarketOfferLots, parseNamespacedOrderId } from '../helpers';
+import { removeCrossBookOrder } from './book';
 import { requireCrossMarketOffer } from './pass';
-import type { CrossOrderbookPass } from './types';
+import type { CrossOrderbookPass, PreparedCrossOffer } from './types';
 
 const orderbookCrossLog = createStructuredLogger('orderbook.cross');
 
@@ -26,44 +31,59 @@ const assertCrossFillConservation = (netByAsset: ReadonlyMap<string, bigint>): v
 };
 
 /**
- * Fill progress is Hub-internal. The matcher records exact progress per order;
- * the Entity frame applies it to the route of the book owner and of the
- * source Hub, and the ladder reveal at close settles both
- * Account legs. Nothing here enters a bilateral Account frame.
+ * One command can hit several makers. Keep its first-trade order for notices,
+ * but release completed rows before appending the taker's one possible remainder.
+ * The next command sees the same exact progress and rounded lots as a new frame.
  */
-export const finalizeCrossOrderbookFills = (pass: CrossOrderbookPass): void => {
-  const planned: { pairId: string; instruction: CrossJurisdictionFillInstruction }[] = [];
-  // Conservation is over every executed amount, also below one uint16 step (Rust nets the same set).
+export const projectCrossTrades = (
+  pass: CrossOrderbookPass,
+  { committedBook: book, namespacedOrderId: takerId }: PreparedCrossOffer,
+  trades: Parameters<typeof aggregateTradeFills>[0],
+  cancelTakerRemainder: boolean,
+): void => {
   const netByAsset = new Map<string, bigint>();
-  // Preserve positional trade-execution insertion order rather than sorting by
-  // orderId (RJEA positional-output invariant).
-  for (const [orderId, fill] of pass.aggregatedFills) {
+  let remainder: Parameters<typeof materializeCommittedRemainder>[1] | undefined;
+  for (const [orderId, fill] of aggregateTradeFills(trades)) {
     const meta = requireCrossMarketOffer(pass, orderId);
-    const execution = crossJurisdictionExecutionAmounts(meta, fill);
-    if (execution) {
-      const sourceKey = crossJurisdictionAssetKey(meta.route.source.jurisdiction, meta.route.source.tokenId);
-      const targetKey = crossJurisdictionAssetKey(meta.route.target.jurisdiction, meta.route.target.tokenId);
-      netByAsset.set(sourceKey, (netByAsset.get(sourceKey) ?? 0n) - execution.executionSourceAmount);
-      netByAsset.set(targetKey, (netByAsset.get(targetKey) ?? 0n) + execution.executionTargetAmount);
-    }
-    const { accountId, offerId } = parseNamespacedOrderId(
-      orderId,
-      'ORDERBOOK_CROSS_J_MALFORMED_FILL_ORDER',
+    const { accountId, offerId } = parseNamespacedOrderId(orderId, 'ORDERBOOK_CROSS_J_MALFORMED_FILL_ORDER');
+    const instruction = buildCrossJurisdictionFillInstruction(accountId, offerId, orderId, meta, {
+      ...fill,
+      cancelRemainder: orderId === takerId && cancelTakerRemainder,
+    });
+    if (!instruction) throw halt('CROSS_J_FILL_PROGRESS_INVALID', offerId);
+    const { source, target } = meta.route;
+    const debit = crossJurisdictionAssetKey(source.jurisdiction, source.tokenId);
+    const credit = crossJurisdictionAssetKey(target.jurisdiction, target.tokenId);
+    netByAsset.set(debit, (netByAsset.get(debit) ?? 0n) - instruction.executionSourceAmount);
+    netByAsset.set(credit, (netByAsset.get(credit) ?? 0n) + instruction.executionTargetAmount);
+    const next = applyCrossJurisdictionFillProgress(
+      meta.route, buildCrossJurisdictionFillProgressData(instruction), pass.hubState.timestamp,
     );
-    // The taker's remainder is cancelled even when nothing of it traded.
-    const instruction = buildCrossJurisdictionFillInstruction(accountId, offerId, orderId, meta, fill)
-      ?? (fill.cancelRemainder ? buildCrossJurisdictionCancelInstruction(accountId, offerId, orderId, meta.route) : null);
-    if (instruction) planned.push({ pairId: meta.pairId, instruction });
+    if (!next) throw halt('CROSS_J_FILL_PROGRESS_INVALID', offerId);
+    pass.crossJurisdictionFills.push(instruction);
+    pass.seenOrderIds.add(orderId);
+    orderbookCrossLog.debug('fill', {
+      account: shortOrder(accountId, 12), offer: shortOrder(offerId, 12),
+      cancel: instruction.cancelRemainder, seq: instruction.fillSeq,
+    });
+    const row = getBookOrder(book, orderId);
+    if (instruction.cancelRemainder || next.status !== 'partially_filled') {
+      if (row) removeCrossBookOrder(book, row);
+      continue;
+    }
+    const market = buildCrossJurisdictionMarketOffer(
+      { ...meta.offer, crossJurisdiction: next }, pass.hubState.entityId,
+    );
+    if (!market) throw halt('CROSS_J_BOOK_PROGRESS_MARKET_INVALID', offerId);
+    pass.crossLiveOfferMeta.set(orderId, market);
+    const qtyLots = crossMarketOfferLots(market);
+    if (row) {
+      if (row.qtyLots !== qtyLots) commitBookOverlay(reduceBookOrderQuantity(book, orderId, qtyLots));
+    } else {
+      if (orderId !== takerId) throw halt('CROSS_J_BOOK_PROGRESS_ORDER_MISSING', offerId);
+      remainder = { orderId, ownerId: market.makerId, side: market.side, priceTicks: market.priceTicks, qtyLots };
+    }
   }
   assertCrossFillConservation(netByAsset);
-  for (const { pairId, instruction } of planned) {
-    orderbookCrossLog.debug('fill', {
-      account: shortOrder(instruction.accountId, 12),
-      offer: shortOrder(instruction.offerId, 12),
-      cancel: instruction.cancelRemainder,
-      seq: instruction.fillSeq,
-    });
-    if (instruction.cancelRemainder) removeCrossBookOrderAfterFill(pass, pairId, instruction.orderId, 'cross-fill-terminal');
-    pass.crossJurisdictionFills.push(instruction);
-  }
+  if (remainder) commitBookOverlay(materializeCommittedRemainder(book, remainder));
 };

@@ -1,6 +1,6 @@
 import { halt } from '../../../../processing/failures';
 
-import { getBookOrder } from '../../../../../../books/swap';
+import { forkBookState, getBookOrder } from '../../../../../../books/swap';
 import { getSwapPairPolicyByBaseQuote } from '../../../../../../account/utils';
 import { swapKey, type CrossJurisdictionWorkingOrderbookOffer } from '../../../../../../books/swap/swap-execution';
 import { createEmptyPairBook, crossMarketOfferLots, workingBook } from '../helpers';
@@ -38,8 +38,9 @@ export const prepareCrossOrderbookOffer = (
   rawOffer: CrossJurisdictionWorkingOrderbookOffer,
 ): PreparedCrossOffer | null => {
   const namespacedOrderId = swapKey(rawOffer.accountId, rawOffer.offerId);
-  // A second admission in the same frame: the order has already traded or left in this pass.
-  if (pass.suspendedOrderIds.has(namespacedOrderId)) return null;
+  // Duplicate admissions are inert. An open remainder can still trade as a maker.
+  if (pass.seenOrderIds.has(namespacedOrderId)) return null;
+  pass.seenOrderIds.add(namespacedOrderId);
   const marketOffer = getCrossMarketOffer(pass, rawOffer);
   if (!marketOffer) throw crossProjectionFailure(rawOffer, 'invalid-cross-j-route');
   const qtyLots = crossMarketOfferLots(marketOffer);
@@ -50,10 +51,9 @@ export const prepareCrossOrderbookOffer = (
     queueCrossOfferCancellation(pass, namespacedOrderId);
     return null;
   }
-  pass.crossLiveOfferMeta.set(namespacedOrderId, marketOffer);
-  const committedBook = workingBook(pass.bookCache, pass.ext, marketOffer.pairId) ?? createEmptyPairBook(
+  const committedBook = workingBook(pass.bookCache, pass.ext, marketOffer.pairId) ?? forkBookState(createEmptyPairBook(
     getSwapPairPolicyByBaseQuote(marketOffer.baseTokenId, marketOffer.quoteTokenId).bookBucketWidthTicks,
-  );
+  ));
   pass.bookCache.set(marketOffer.pairId, committedBook);
   const prepared = {
     rawOffer,

@@ -287,7 +287,7 @@ const currentFillSeq = (route: CrossJurisdictionSwapRoute): number =>
   Math.max(0, Math.floor(Number(route.fillSeq ?? 0) || 0));
 
 /** Executed book amounts of one aggregated fill in route (source/target) terms. */
-export const crossJurisdictionExecutionAmounts = (
+const crossJurisdictionExecutionAmounts = (
   meta: CrossMarketOffer,
   fill: CrossOrderbookFill,
 ): { executionSourceAmount: bigint; executionTargetAmount: bigint } | null => {

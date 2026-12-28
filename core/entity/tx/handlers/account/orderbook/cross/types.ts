@@ -15,18 +15,9 @@ export type CrossOrderbookProcessInput = {
   crossJurisdictionFills: CrossJurisdictionFillInstruction[];
 };
 
-type CrossAggregatedFill = {
-  filledLots: bigint;
-  weightedCost: bigint;
-  cancelRemainder: boolean;
-};
-
 export type CrossOrderbookPass = CrossOrderbookProcessInput & {
   crossLiveOfferMeta: Map<string, CrossMarketOffer>;
-  aggregatedFills: Map<string, CrossAggregatedFill>;
-  suspendedOrderIds: Set<string>;
-  workingBookCache: Map<string, BookState>;
-  speculativeTradePairs: Set<string>;
+  seenOrderIds: Set<string>;
 };
 
 export type PreparedCrossOffer = {

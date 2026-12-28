@@ -3,12 +3,11 @@ import { halt } from '../../../../processing/failures';
 import {
   applyCommand,
   commitBookOverlay,
-  getBookOrder,
   type BookOrderState,
   type BookState,
 } from '../../../../../../books/swap';
 import { createStructuredLogger, shortOrder } from '../../../../../../support/logger';
-import { crossMarketOfferLots, parseNamespacedOrderId, workingBook } from '../helpers';
+import { crossMarketOfferLots, parseNamespacedOrderId } from '../helpers';
 import { requireCrossMarketOffer } from './pass';
 import type { CrossOrderbookPass } from './types';
 
@@ -17,45 +16,22 @@ const orderbookCrossLog = createStructuredLogger('orderbook.cross');
 const isWorkingCrossRouteStatus = (status: string | undefined): boolean =>
   status === 'resting' || status === 'partially_filled';
 
-const removeCrossBookOrder = (
-  pass: CrossOrderbookPass,
-  pairId: string,
+export const removeCrossBookOrder = (
   book: BookState,
-  orderId: string,
-): BookState => {
-  const order = getBookOrder(book, orderId);
-  if (!order) return book;
-  const next = commitBookOverlay(applyCommand(book, {
+  { ownerId, orderId }: Readonly<BookOrderState>,
+): void => {
+  commitBookOverlay(applyCommand(book, {
     kind: 1,
-    ownerId: order.ownerId,
+    ownerId,
     orderId,
   }).state);
-  pass.bookCache.set(pairId, next);
-  pass.bookUpdates.push({ pairId, book: next });
-  return next;
-};
-
-export const removeCrossBookOrderAfterFill = (
-  pass: CrossOrderbookPass,
-  pairId: string,
-  orderId: string,
-  reason: string,
-): void => {
-  const book = workingBook(pass.bookCache, pass.ext, pairId);
-  if (!book || !getBookOrder(book, orderId)) return;
-  removeCrossBookOrder(pass, pairId, book, orderId);
-  orderbookCrossLog.debug('book.remove_resolving', {
-    pair: pairId,
-    order: shortOrder(orderId, 20),
-    reason,
-  });
 };
 
 export const classifyCrossBookMaker = (
   pass: CrossOrderbookPass,
   pairId: string,
   order: Readonly<BookOrderState>,
-): 'eligible' | 'suspended' | 'cancel' => {
+): 'eligible' | 'cancel' => {
   const orderId = order.orderId;
   const { accountId, offerId } = parseNamespacedOrderId(
     orderId,
@@ -82,10 +58,10 @@ export const classifyCrossBookMaker = (
     return 'cancel';
   }
   const meta = requireCrossMarketOffer(pass, orderId);
-  if (pass.suspendedOrderIds.has(orderId)) return 'suspended';
   const canonicalQty = crossMarketOfferLots(meta);
   if (
     meta.pairId !== pairId ||
+    order.side !== meta.side ||
     order.priceTicks !== meta.priceTicks ||
     order.ownerId !== meta.makerId ||
     order.qtyLots !== canonicalQty

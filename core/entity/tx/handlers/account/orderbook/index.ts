@@ -7,7 +7,6 @@ import { CATALOG_TOKENS } from '../../../../../jurisdiction/machine/config/defau
 import { type AccountTxTarget } from './queue';
 import type { MatchResult } from './offers';
 import { splitWorkingOrderbookOffers, type OrderbookProcessOptions } from './helpers';
-import { finalizeCrossOrderbookFills } from './cross/fills';
 import { processCrossOrderbookOffer } from './cross/offer';
 import { createCrossOrderbookPass } from './cross/pass';
 import type { CrossOrderbookProcessInput } from './cross/types';
@@ -33,7 +32,6 @@ const processCrossJurisdictionOrderbookOffers = (input: CrossOrderbookProcessInp
   for (const offer of input.crossJurisdictionSwapOffers) {
     processCrossOrderbookOffer(pass, offer);
   }
-  finalizeCrossOrderbookFills(pass);
 };
 
 const processSameAccountOrderbookOffers = (
