@@ -1,4 +1,5 @@
 import { requireSuccessor } from './mainnet-observer';
+import { observerExitCode } from '../full-node';
 import { isTransientJAdapterStartupError } from '../../../core/jurisdiction/adapter/kernel/retry';
 import { assertXlncCheckpoint, readNetworkRoot, requireXlncResponse, xlncEntry } from '../../../core/jurisdiction/adapter/kernel/xlnc-manifest';
 import { expect, test } from 'bun:test';
@@ -61,6 +62,24 @@ test('a service outage or clock difference keeps XLNC offline without ending wal
   expect(canRetry(() => readNetworkRoot(raw, now + 2 * day))).toBe(true);
   expect(canRetry(() => readNetworkRoot(raw.replace(header.stateRoot, id('other')), now))).toBe(false);
   expect(readNetworkRoot(raw, now).entries).toEqual([native]);
+});
+
+test('desktop retries a site outage and clock skew but stops on corrupted daily evidence', () => {
+  const raw = safeStringify(buildDailyManifest([native], now, null));
+  const exit = (read: () => unknown) => {
+    try {
+      read();
+    } catch (error) {
+      return observerExitCode(error);
+    }
+    throw new Error('Expected startup to reject this observation');
+  };
+  expect(exit(() => requireXlncResponse(new Response(null, { status: 503 }), 'ROOT'))).toBe(75);
+  expect(exit(() => readNetworkRoot(raw, now - 20 * 60_000))).toBe(75);
+  expect(exit(() => readNetworkRoot(raw, now + 2 * day))).toBe(75);
+  expect(exit(() => readVerifiedManifest(raw, now + 2 * day))).toBe(75);
+  expect(exit(() => readNetworkRoot(raw.replace(header.stateRoot, id('conflict')), now))).toBe(65);
+  expect(exit(() => readNetworkRoot('{', now))).toBe(65);
 });
 
 test('invalid evidence is refused even when its digest matches', () => {

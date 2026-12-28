@@ -108,16 +108,13 @@ export function TestMoney({
       ) : (
         <button
           type="button"
-          className={`btn primary sm${firstLoginPulse && !busy && !done && hub && commandReady && verified && !waiting ? ' faucet-pulse' : ''}`}
+          className={`btn sm test-money-action${firstLoginPulse && !busy && !done && hub && commandReady && verified && !waiting ? ' faucet-pulse' : ''}`}
           disabled={busy || !hub || !commandReady || !verified || Boolean(waiting)}
           onClick={() => void receive()}
           data-testid={buttonTestId}
         >
           {busy ? stage || 'Checking account…' : !verified ? 'Checking asset…' : waiting ? 'Connecting…' : 'Get $100 faucet'}
         </button>
-      )}
-      {hub && money !== null && (
-        <p className="note">From {hub.label}, over your credit line. No real value.</p>
       )}
       {done && (
         <span role="status" data-testid="test-money-status">

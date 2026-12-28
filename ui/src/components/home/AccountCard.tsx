@@ -1,4 +1,3 @@
-import type { MouseEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { formatUsd, formatUsdMinor } from '../../runtime/format';
 import { walletLendingBalance } from '../../runtime/financial/lending-balance';
@@ -72,16 +71,12 @@ function TokenRows({ wallet, account, rows, catalog, waits }: {
   });
 }
 
-/** The Entity whose Account it is: the active one, or the one of this wallet on another network. */
 type Owner = Pick<WalletView, 'entityId' | 'signerId' | 'jurisdiction'>;
 
-/** Another network brings its own tokens, and `enter` makes its Entity the active one before a link opens its page. */
-export function AccountCard({ wallet, core, account, sums, shows, elsewhere }: {
+export function AccountCard({ wallet, core, account, sums, shows }: {
   wallet: Owner; core: EntityCore | null | undefined; account: AccountView; sums: boolean; shows: (tokenId: number) => boolean;
-  elsewhere?: { catalog: readonly TokenCatalogEntry[]; enter: () => void };
 }) {
-  const active = useApp(s => s.tokenCatalog);
-  const catalog = elsewhere?.catalog ?? active;
+  const catalog = useApp(s => s.tokenCatalog);
   const waits = useAccountWaits(account, wallet.entityId, core, catalog);
   const claims = walletLendingBalance({ accounts: [account] });
   const saved = claimsUsd([...claims].filter(([, amount]) => amount > 0n), catalog);
@@ -93,15 +88,8 @@ export function AccountCard({ wallet, core, account, sums, shows, elsewhere }: {
   const own = accountPosition(account, catalog);
   const limit = account.creditorPolicy?.usdCreditLimitMinor ?? null;
   const rows = tokensOf(account, claims, shows);
-  const enter = elsewhere
-    ? (event: MouseEvent<HTMLAnchorElement>) => {
-        if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && !event.defaultPrevented) {
-          elsewhere.enter();
-        }
-      }
-    : undefined;
   return (
-    <article data-testid={elsewhere ? 'network-account-row' : 'account-row'} data-counterparty-id={account.counterpartyId}>
+    <article data-testid="account-row" data-counterparty-id={account.counterpartyId}>
       {sums ? (
         <VisualValue
           size="account" name={account.label} picture={picture} tag={tag} sub={sub}
@@ -120,9 +108,9 @@ export function AccountCard({ wallet, core, account, sums, shows, elsewhere }: {
           dispute={{ wallet, accounts: [account], catalog }}
           actions={
             <>
-              <Link className="btn" to={to} onClick={enter} data-testid="account-open">Open {account.label}</Link>
-              {account.dispute === 'none' ? <Link className="btn" to={manageHref(account.counterpartyId, 'extend')} onClick={enter} data-testid="account-credit-lines">{letOwe(account.label)}</Link> : null}
-              <Link className="btn" to={manageHref(account.counterpartyId, 'all')} onClick={enter} data-testid="account-manage-open">Manage</Link>
+              <Link className="btn" to={to} data-testid="account-open">Open {account.label}</Link>
+              {account.dispute === 'none' ? <Link className="btn" to={manageHref(account.counterpartyId, 'extend')} data-testid="account-credit-lines">{letOwe(account.label)}</Link> : null}
+              <Link className="btn" to={manageHref(account.counterpartyId, 'all')} data-testid="account-manage-open">Manage</Link>
             </>
           }
         >
@@ -130,7 +118,7 @@ export function AccountCard({ wallet, core, account, sums, shows, elsewhere }: {
         </VisualValue>
       ) : (
         // The person hid the balances of Accounts, so there is nothing to open here and the line leads to the Account.
-        <Link className="hold-link" to={to} onClick={enter} data-testid="account-open">
+        <Link className="hold-link" to={to} data-testid="account-open">
           {picture}<span className="vv-name"><span>{account.label}{tag}</span><span className="vv-sub">{sub}</span></span>
         </Link>
       )}

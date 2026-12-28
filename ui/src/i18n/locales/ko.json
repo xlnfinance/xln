@@ -316,6 +316,8 @@
     "title": "자산",
     "externalOnChain": "외부 온체인",
     "reserve": "리저브",
+    "reserveMeaning": "선택한 네트워크의 XLN Depository 컨트랙트가 이 Entity를 위해 보관하는 토큰입니다. 전송하거나 담보로 사용할 수 있습니다.",
+    "externalOnChainMeaning": "이 네트워크에서 XLN Depository 외부의 내 지갑 주소에 보유한 자금입니다. 네트워크 수수료를 내는 데 쓰는 코인도 포함됩니다.",
     "yourOwnAddress": "내 고유 주소",
     "xlnContract": "xln 컨트랙트",
     "forNetworkFees": "관할 수수료용",

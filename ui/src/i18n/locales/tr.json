@@ -316,6 +316,8 @@
     "title": "Varlıklar",
     "externalOnChain": "Dış zincir üstü",
     "reserve": "Rezerv",
+    "reserveMeaning": "Seçili ağdaki XLN Depository sözleşmesinin bu Entity için tuttuğu tokenlerdir. Bunları transfer edebilir veya teminat olarak kullanabilirsiniz.",
+    "externalOnChainMeaning": "Bu ağda XLN Depository dışında, cüzdan adresinizde bulunan varlıklardır. Ağ ücretlerini ödemek için kullanılan coin de dahildir.",
     "yourOwnAddress": "Kendi adresiniz",
     "xlnContract": "xln sözleşmesi",
     "forNetworkFees": "Yargı bölgesi ücretleri için",

@@ -71,11 +71,13 @@ function spawnObserver(root, plan, env, onError) {
 	}
 }
 
-// The foreground launcher waits for its own Besu process to exit before
-// returning an error. A signal or spawn failure gives no such guarantee.
+// Exit codes from tools/xlnc/full-node.ts after its own Besu process has closed.
+const INVALID_OBSERVER_DATA = 65;
+const OBSERVER_UNAVAILABLE = 75;
 class ObserverStartup {
 	#phase = 'idle';
 	#retries = 0;
+	#delay = 5_000;
 
 	get status() {
 		if (this.#phase === 'idle') return 'unconfigured';
@@ -103,13 +105,21 @@ class ObserverStartup {
 
 	closed(code) {
 		if (this.#phase !== 'starting' && this.#phase !== 'running') return null;
-		if (code === 0 || code === null || this.#phase === 'running' || this.#retries >= 8) {
+		if (code === 0 || code === null || code === INVALID_OBSERVER_DATA || this.#phase === 'running') {
 			this.stop(code === 0 ? 'stopped' : 'failed');
 			return null;
 		}
+		// Network and clock recovery have no deadline. Only Besu failures spend the retry budget.
+		if (code !== OBSERVER_UNAVAILABLE) {
+			if (this.#retries >= 8) {
+				this.stop('failed');
+				return null;
+			}
+			this.#retries++;
+		}
 		this.#phase = 'waiting';
-		const delay = Math.min(300_000, 5_000 * 2 ** this.#retries);
-		this.#retries++;
+		const delay = this.#delay;
+		this.#delay = Math.min(300_000, delay * 2);
 		return delay;
 	}
 }

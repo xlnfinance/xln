@@ -316,6 +316,8 @@
     "title": "资产",
     "externalOnChain": "外部链上",
     "reserve": "储备",
+    "reserveMeaning": "所选网络上的 XLN Depository 合约为该实体（Entity）保管的代币。您可以转出这些代币，也可以将其用作抵押品。",
+    "externalOnChainMeaning": "您在此网络的钱包地址中、XLN Depository 合约之外的资金，包括用于支付网络手续费的原生币。",
     "yourOwnAddress": "您的自有地址",
     "xlnContract": "xln 合约",
     "forNetworkFees": "用于管辖区手续费",

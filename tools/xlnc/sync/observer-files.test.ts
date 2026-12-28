@@ -1,10 +1,13 @@
 import { expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { createServer } from 'node:net';
+import { once } from 'node:events';
 import { join } from 'node:path';
 import { id } from 'ethers';
-import { observerArgs, observerDeadline, waitForNode } from '../full-node';
-import { nativeNetwork } from '../network';
+import { observerArgs, observerDeadline, observerExitCode, retryObserverRead, requireObserverBlock, waitForNode } from '../full-node';
+import { RpcTransportUnavailableError } from '../../../core/protocol/errors/j-adapter-failure';
+import { localRpc, nativeNetwork } from '../network';
 import { safeStringify } from '../../../core/protocol/serialization';
 import { deployedOrigin } from './checkpoint';
 import { MAINNET_OBSERVER } from './mainnet-observer';
@@ -57,6 +60,37 @@ test('the installed observer accepts configured DNS peers, keeping the rehearsal
   }
   expect(main).toContain('--snapsync-synchronizer-pre-checkpoint-headers-only-enabled=true');
   expect(observerArgs(nativeNetwork(), '/data', '/genesis')).not.toContain('--Xdns-enabled=true');
+});
+
+test('a refused local checkpoint read retries without restarting the observer', async () => {
+  const socket = createServer();
+  socket.listen(0, '127.0.0.1');
+  await once(socket, 'listening');
+  const address = socket.address();
+  const closed = once(socket, 'close');
+  socket.close();
+  await closed;
+  if (!address || typeof address === 'string') throw new Error('Expected a loopback port');
+  const failed = await localRpc(address.port, 'eth_getBlockByNumber', ['0x40', false]).catch((error: unknown) => error);
+  expect(retryObserverRead(failed)).toBe(true);
+  expect(retryObserverRead(new Error('XLNC_HTTP_19455_503'))).toBe(true);
+  expect(retryObserverRead(new Error('XLNC_RPC_eth_getBlockByNumber_19455'))).toBe(false);
+  expect(retryObserverRead(new SyntaxError('invalid response'))).toBe(false);
+  expect(retryObserverRead(new Error('XLNC_OBSERVER_ANCHOR'))).toBe(false);
+});
+
+test('a missing observer block may catch up but inconsistent checkpoint evidence stops startup', () => {
+  const pin = { number: 64, hash: id('block'), genesisHash: id('origin'), totalDifficulty: '0x41', stateRoot: id('root') };
+  const block = { number: '0x40', hash: pin.hash, stateRoot: pin.stateRoot };
+  expect(() => requireObserverBlock(pin, null)).toThrow(RpcTransportUnavailableError);
+  for (const raw of [{}, { ...block, hash: id('conflict') }, { ...block, number: '0x41' }, { ...block, stateRoot: id('other') }]) {
+    expect(() => requireObserverBlock(pin, raw)).toThrow();
+  }
+  requireObserverBlock(pin, block);
+  for (const reason of ['OBSERVER_ANCHOR', 'INSTALLATION_WRONG_GENESIS', 'OBSERVER_GENESIS_MISMATCH', 'ROOT_CONTINUITY', 'ROOT_ROLLBACK']) {
+    expect(observerExitCode(new Error('XLNC_' + reason))).toBe(65);
+  }
+  expect(observerExitCode(new Error('XLNC_OBSERVER_EXIT:1'))).toBe(1);
 });
 
 test('cancelling an unfinished sync does not report a timeout or a ready height', async () => {

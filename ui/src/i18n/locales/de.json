@@ -316,6 +316,8 @@
     "title": "Assets",
     "externalOnChain": "Extern on-chain",
     "reserve": "Reserve",
+    "reserveMeaning": "Der Vertrag XLN Depository verwahrt diese Token im ausgewählten Netzwerk für diese Entity. Du kannst sie übertragen oder als Sicherheit nutzen.",
+    "externalOnChainMeaning": "Guthaben an deiner Wallet-Adresse in diesem Netzwerk außerhalb von XLN Depository. Dazu gehört auch die Währung, mit der du Netzwerkgebühren bezahlst.",
     "yourOwnAddress": "Deine eigene Adresse",
     "xlnContract": "xln-Vertrag",
     "forNetworkFees": "Für Jurisdiktionsgebühren",

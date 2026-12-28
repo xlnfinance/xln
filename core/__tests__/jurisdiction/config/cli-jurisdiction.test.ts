@@ -44,6 +44,22 @@ describe('CLI jurisdiction selection', () => {
     }
   });
 
+  test('an announcement without an ID cannot match or block a different CLI network', () => {
+    const rpcUrl = 'https://xln.finance/rpc';
+    const options = { rpcUrl, jurisdictionKey: 'xlnc' };
+    for (const status of [' Pending ', 'disabled']) {
+      const xlnc = { status, rpc: rpcUrl };
+      const catalog = { jurisdictions: { xlnc, base: payload.jurisdictions.base } };
+      expect(selectCliJurisdiction(catalog, { rpcUrl }).chainId).toBe(8453);
+      expect(selectCliJurisdiction(catalog, { rpcUrl, jurisdictionKey: 'base' }).chainId).toBe(8453);
+      expect(() => selectCliJurisdiction(catalog, options)).toThrow('CLI_JURISDICTION_NOT_FOUND:xlnc');
+    }
+    for (const entry of [{}, { status: 'active' }, { status: 'disabled', chainId: 0 }]) {
+      const catalog = { jurisdictions: { xlnc: entry, base: payload.jurisdictions.base } };
+      expect(() => selectCliJurisdiction(catalog, { rpcUrl })).toThrow('CLI_JURISDICTION_CHAIN_ID_INVALID:xlnc');
+    }
+  });
+
   test('XLNC requires explicit activation even with a matching key and RPC', () => {
     const rpcUrl = 'https://xln.finance/rpc';
     const options = { rpcUrl, jurisdictionKey: 'xlnc' };

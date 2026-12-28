@@ -129,17 +129,64 @@ test('opened, an Account gives its bar to its tokens, and its limits are words',
   for (const html of [draw(false), draw(true)]) expect(html).not.toContain('vv-line');
 });
 
-test('Accounts on another network come from the Entity that the network menu opens there', async () => {
+test('Home reads only accounts of the selected Entity, even when zero balances are shown', async () => {
   await prepare();
-  const { otherNetworks } = await import('./NetworkAccounts');
-  const summary = (byte: string, network: string, extra: object = {}) => ({
-    entityId: `0x${byte.repeat(32)}`, signerId: `0x${byte.repeat(20)}`, label: byte, height: 1,
-    jurisdiction: { name: network, chainId: 5, depositoryAddress: `0x${'d0'.repeat(20)}` }, ...extra,
-  });
-  const summaries = [summary('01', 'Testnet'), summary('02', 'Second'), summary('03', 'Second', { isHub: true }), summary('04', 'Third', { signerId: '' })];
-  expect(otherNetworks({ ...wallet, summaries: summaries as never })).toEqual([
-    { name: 'Second', entityId: summary('02', '').entityId as never, signerId: summary('02', '').signerId, stack: `stack:5:0x${'d0'.repeat(20)}` },
-  ]);
+  const { Holdings } = await import('./Holdings');
+  const selected = {
+    ...wallet,
+    jurisdiction: 'Tron',
+    accounts: [accounts[0]!],
+    get summaries(): WalletView['summaries'] {
+      throw new Error('Holdings must not look up accounts of other Entities');
+    },
+  };
+  for (const showZero of [true, false]) {
+    const html = renderToStaticMarkup(<MemoryRouter><Holdings wallet={selected} showZero={showZero} onOpenAccount={() => {}} /></MemoryRouter>);
+    expect(html).toContain(HUBS[0]!);
+    expect(html).not.toContain(HUBS[1]!);
+    expect(html.match(/data-testid="account-row"/g)).toHaveLength(1);
+  }
+});
+
+test('the names of both on-chain balances open explanations, including when the lists are empty', async () => {
+  await prepare();
+  const { Holdings } = await import('./Holdings');
+  const empty = { ...wallet, reserves: [], onchain: [] };
+  const html = renderToStaticMarkup(<MemoryRouter><Holdings wallet={empty} showZero={false} onOpenAccount={() => {}} /></MemoryRouter>);
+  for (const label of ['Reserve', 'External on-chain']) {
+    expect(html).toContain('class="money-term">' + label + '</button>');
+  }
+});
+
+test('an incomplete external read never looks empty, and gas alone counts as a balance', async () => {
+  await prepare();
+  const { useApp } = await import('../../runtime/store');
+  const { Holdings } = await import('./Holdings');
+  const state = useApp.getInitialState();
+  const before = state.externalWallet;
+  const empty = { ...wallet, onchain: [], usd: { ...wallet.usd, onchain: 0 } };
+  const renderExternal = (externalWallet: unknown) => {
+    Object.assign(state, { externalWallet });
+    const html = renderToStaticMarkup(<MemoryRouter><Holdings wallet={empty} showZero={false} onOpenAccount={() => {}} /></MemoryRouter>);
+    return html.split('data-testid="holdings-onchain"')[1]!;
+  };
+  try {
+    for (const [snapshot, message] of [
+      [null, 'Loading balance'],
+      [{ native: null, rows: [] }, 'Balance unavailable'],
+      [{ native: 0n, rows: [{ error: 'RPC unavailable' }] }, 'Balance unavailable'],
+    ] as const) {
+      const html = renderExternal(snapshot);
+      expect(html).toContain(message);
+      expect(html).not.toContain('No tokens here yet.');
+      expect(html).not.toContain('$0.00');
+    }
+    expect(renderExternal(before)).toContain('home-gas');
+    expect(renderExternal(before)).not.toContain('No tokens here yet.');
+    expect(renderExternal({ native: 0n, rows: [] })).toContain('No tokens here yet.');
+  } finally {
+    state.externalWallet = before;
+  }
 });
 
 test('a row outside Accounts says dollars and the token with its unit, as the heading adds them', async () => {

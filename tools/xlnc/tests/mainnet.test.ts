@@ -8,8 +8,9 @@ import { encodeRlp, getCreateAddress, toBeHex, ZeroAddress, ZeroHash } from 'eth
 import { verifyMainnetGenesis, XLNC_MAINNET_PROFILE } from '../mainnet';
 import { generatorConfig } from '../network';
 
-const deployer = toBeHex(101, 20);
-const validator = toBeHex(102, 20);
+// The registry treats values below 2^64 as numbered Entities, not signing addresses.
+const deployer = '0xabcde0123456789abcde0123456789abcde01234';
+const validator = '0xbadcbe0123456789abcde0123456789abcde0123';
 const create = (nonce: number) => getCreateAddress({ from: deployer, nonce }).toLowerCase();
 
 function candidate() {
@@ -113,7 +114,7 @@ test('a full node starts only with a matching mainnet installation and pinned ge
 test('the offline deployment plan binds all nine creations and the one-time registry call to the new genesis', async () => {
   const text = safeStringify(candidate());
   const board = encodeSingleSignerFoundationBoardPayload(deployer);
-  const operator = toBeHex(103, 20);
+  const operator = '0xcdef0123456789abcde0123456789abcde012345';
   const result = await planMainnetDeployment(text, operator, board);
   expect(result.launchAuthorized).toBe(false);
   expect(result.chainId).toBe(2050);

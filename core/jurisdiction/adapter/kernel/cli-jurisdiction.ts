@@ -103,14 +103,17 @@ export const selectCliJurisdiction = (
   if (!jurisdictionsRaw || typeof jurisdictionsRaw !== 'object' || Array.isArray(jurisdictionsRaw)) {
     throw new Error('CLI_JURISDICTIONS_PAYLOAD_INVALID');
   }
-  // Validate once so the activation check and the selected network always use the same ID.
+  // A remote catalog can announce a network before assigning its ID.
+  // A present but malformed ID must still fail, even on a disabled deployment.
   const allEntries = Object.entries(jurisdictionsRaw)
-    .map(([key, raw]): [string, RawJurisdictionEntry] => {
+    .flatMap(([key, raw]): [string, RawJurisdictionEntry][] => {
       const entry = requireBoundaryRecord(raw, `CLI_JURISDICTION_ENTRY_INVALID:${key}`);
+      const status = catalogStatus(entry['chainId'], entry['status']);
+      if (!Object.hasOwn(entry, 'chainId') && (status === 'pending' || status === 'disabled')) return [];
       const chainId = requireBoundaryInteger(entry['chainId'], `CLI_JURISDICTION_CHAIN_ID_INVALID:${key}`, 1);
-      return [key, { ...entry, chainId }];
-    })
-    .filter(([, entry]) => entry.chainId !== XLNC_MAINNET_CHAIN_ID || isActive(entry));
+      if (chainId === XLNC_MAINNET_CHAIN_ID && status !== 'active') return [];
+      return [[key, { ...entry, chainId }]];
+    });
 
   const requestedKey = String(options.jurisdictionKey || '').trim().toLowerCase();
   if (requestedKey) {

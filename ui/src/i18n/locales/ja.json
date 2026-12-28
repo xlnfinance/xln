@@ -316,6 +316,8 @@
     "title": "資産",
     "externalOnChain": "外部オンチェーン",
     "reserve": "リザーブ",
+    "reserveMeaning": "選択したネットワークの XLN Depository コントラクトがこの Entity のために保管しているトークンです。送金したり、担保として使ったりできます。",
+    "externalOnChainMeaning": "このネットワーク上で、XLN Depository の外にあるご自身のウォレットアドレスの残高です。ネットワーク手数料の支払いに使う通貨も含まれます。",
     "yourOwnAddress": "自身のアドレス",
     "xlnContract": "xln コントラクト",
     "forNetworkFees": "管轄手数料用",

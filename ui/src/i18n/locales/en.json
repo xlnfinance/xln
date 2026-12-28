@@ -316,6 +316,8 @@
     "title": "Assets",
     "externalOnChain": "External on-chain",
     "reserve": "Reserve",
+    "reserveMeaning": "Tokens held for this Entity in the XLN Depository contract on the selected network. You can transfer them or use them as collateral.",
+    "externalOnChainMeaning": "Funds at your wallet address on this network, outside the XLN Depository. This includes the coin used to pay network fees.",
     "yourOwnAddress": "Your own address",
     "xlnContract": "xln contract",
     "forNetworkFees": "For Jurisdiction fees",

@@ -145,7 +145,8 @@ test('Lending, Home, Sovereignty, Desk, Shell, and Palette preserve Wave B requi
   const shell = readUi('src/components/Shell.tsx');
   const palette = readUi('src/components/Palette.tsx');
 
-  expect(home).toContain('useOtherNetworks(wallet)');
+  expect(home).toContain('useWallet(entityId)');
+  expect(home).not.toContain('home-jurisdiction-chips');
   expect(sovereignty).toContain('useBalancePosition(wallet, lending, undefined, EVERYWHERE)');
   expect(desk).toContain('useBalancePosition(wallet, lending, undefined, EVERYWHERE)');
   expect(desk).toContain('>Can send</div>');

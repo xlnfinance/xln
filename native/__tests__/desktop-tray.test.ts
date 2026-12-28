@@ -109,7 +109,53 @@ test('only a failed startup may schedule another observer, and only after close'
 	expect(node.status).toBe('failed');
 });
 
-test('the startup delay and number of retries are both bounded', () => {
+test('an outage or slow clock can clear after twenty minutes without a wallet restart', () => {
+	const node = new ObserverStartup();
+	let elapsed = 0;
+	for (const seconds of [5, 10, 20, 40, 80, 160, 300, 300, 300]) {
+		expect(node.begin('starting', observerEnv)).toBe(true);
+		const delay = node.closed(75);
+		expect(delay).toBe(seconds * 1000);
+		expect(node.status).toBe('starting');
+		elapsed += delay ?? 0;
+	}
+	expect(elapsed).toBeGreaterThan(20 * 60_000);
+	expect(node.begin('starting', observerEnv)).toBe(true);
+	node.read('XLNC_OBSERVER_READY:45');
+	expect(node.status).toBe('running');
+	expect(node.closed(75)).toBeNull();
+});
+
+test('a conflicting anchor stops on the first report, including after a network outage', () => {
+	for (const offline of [false, true]) {
+		const node = new ObserverStartup();
+		if (offline) {
+			expect(node.begin('starting', observerEnv)).toBe(true);
+			expect(node.closed(75)).toBe(5_000);
+		}
+		expect(node.begin('starting', observerEnv)).toBe(true);
+		expect(node.closed(65)).toBeNull();
+		expect(node.status).toBe('failed');
+		expect(node.begin('starting', observerEnv)).toBe(false);
+	}
+});
+
+test('waiting for connectivity neither consumes nor resets the Besu failure budget', () => {
+	const node = new ObserverStartup();
+	for (let attempt = 0; attempt < 8; attempt++) {
+		expect(node.begin('starting', observerEnv)).toBe(true);
+		expect(node.closed(75)).not.toBeNull();
+		expect(node.begin('starting', observerEnv)).toBe(true);
+		expect(node.closed(1)).not.toBeNull();
+	}
+	expect(node.begin('starting', observerEnv)).toBe(true);
+	expect(node.closed(75)).toBe(300_000);
+	expect(node.begin('starting', observerEnv)).toBe(true);
+	expect(node.closed(1)).toBeNull();
+	expect(node.status).toBe('failed');
+});
+
+test('the startup delay and number of ordinary Besu retries are both bounded', () => {
 	const node = new ObserverStartup();
 	for (const seconds of [5, 10, 20, 40, 80, 160, 300, 300]) {
 		expect(node.begin('starting', observerEnv)).toBe(true);

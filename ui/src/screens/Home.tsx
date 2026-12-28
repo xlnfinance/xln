@@ -25,8 +25,6 @@ import { claimsUsd } from '../runtime/financial/prices';
 import { offersTestMoney } from '../runtime/financial/test-money';
 import { walletLendingBalance } from '../runtime/financial/lending-balance';
 import { usePartialBalance, useWallet } from '../runtime/views';
-import { useOtherNetworks } from '../components/home/NetworkAccounts';
-import { useSwitchEntity } from '../runtime/open-forms';
 import { LedgerJournal } from '../Ledger';
 import { TermChangeNotice } from '../components/TermChangeNotice';
 import { BankRequestsNotice } from '../components/BankRequests';
@@ -43,8 +41,6 @@ export function Home() {
   const commandReady = useApp(s => s.commandReady);
   const skin = useWalletSkin();
   const wallet = useWallet(entityId);
-  const otherNetworks = useOtherNetworks(wallet);
-  const switchEntity = useSwitchEntity();
   const lending = walletLendingBalance(wallet);
   const testMoney = offersTestMoney(wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId);
   const money = walletMoney(wallet);
@@ -134,28 +130,13 @@ export function Home() {
         </WalletActions>
         {testMoney ? <TestMoney key={`funding-${wallet.entityId}`} wallet={wallet} firstLoginPulse={loaded && totalUsd === 0 && wallet.accounts.every(account => account.frameHeight <= 1)} /> : null}
       </div>
-      {otherNetworks.length > 0 ? (
-        <div className="chips" aria-label="Switch Jurisdiction" data-testid="home-jurisdiction-chips" style={{ marginBottom: 12 }}>
-          {otherNetworks.map(network => (
-            <button
-              key={network.entityId}
-              type="button"
-              className="chip"
-              onClick={() => switchEntity(network.entityId)}
-              data-testid={`home-switch-jurisdiction-${network.name}`}
-            >
-              {network.name}
-            </button>
-          ))}
-        </div>
-      ) : null}
       <BatchStrip wallet={wallet} />
       <CreditLimitNotice wallet={wallet} />
       <TermChangeNotice accounts={wallet.accounts} />
       <BankRequestsNotice wallet={wallet} />
       <UnansweredNotice accounts={wallet.accounts} />
       {loaded ? <BalanceCard wallet={wallet} token={token} totals={totals} lending={lending} /> : null}
-      {loaded ? <Holdings wallet={wallet} showZero={showZero} onOpenAccount={() => setOpening(true)} /> : null}
+      {loaded ? <Holdings key={wallet.entityId} wallet={wallet} showZero={showZero} onOpenAccount={() => setOpening(true)} /> : null}
       {emptyCount > 0 && (
         <button
           type="button"

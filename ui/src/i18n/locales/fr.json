@@ -316,6 +316,8 @@
     "title": "Actifs",
     "externalOnChain": "Externe on-chain",
     "reserve": "Réserve",
+    "reserveMeaning": "Jetons que le contrat XLN Depository conserve pour cette Entity sur le réseau sélectionné. Vous pouvez les transférer ou les utiliser comme garantie.",
+    "externalOnChainMeaning": "Fonds détenus à l’adresse de votre portefeuille sur ce réseau, en dehors du contrat XLN Depository. Ils incluent la monnaie utilisée pour payer les frais du réseau.",
     "yourOwnAddress": "Votre propre adresse",
     "xlnContract": "Contrat xln",
     "forNetworkFees": "Pour les frais de juridiction",

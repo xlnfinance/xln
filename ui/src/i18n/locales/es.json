@@ -316,6 +316,8 @@
     "title": "Activos",
     "externalOnChain": "Externo en cadena",
     "reserve": "Reserva",
+    "reserveMeaning": "Tokens que el contrato XLN Depository guarda para esta Entity en la red seleccionada. Puedes transferirlos o usarlos como garantía.",
+    "externalOnChainMeaning": "Fondos en la dirección de tu cartera en esta red, fuera de XLN Depository. Incluyen la moneda que se usa para pagar las comisiones de la red.",
     "yourOwnAddress": "Tu propia dirección",
     "xlnContract": "Contrato xln",
     "forNetworkFees": "Para comisiones de jurisdicción",

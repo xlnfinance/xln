@@ -5,6 +5,10 @@ import './money-term.css';
 
 /** The name of a part of a balance. The pointer, the focus or a tap on it shows what it means. */
 export function MoneyTerm({ word, other }: { word: MoneyWord; other?: OtherSide | undefined }) {
+  return <MoneyHint label={MONEY_WORDS[word]} text={moneyMeaning(word, other)} />;
+}
+
+export function MoneyHint({ label, text }: { label: string; text: string }) {
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -35,9 +39,9 @@ export function MoneyTerm({ word, other }: { word: MoneyWord; other?: OtherSide 
         onBlur={() => setOpen(false)}
         // A finger has no pointer over the word and no focus on some phones: the press itself opens it.
         onClick={() => setOpen(true)}>
-        {MONEY_WORDS[word]}
+        {label}
       </button>
-      {open ? createPortal(<Meaning id={id} at={button} text={moneyMeaning(word, other)} />, document.body) : null}
+      {open ? createPortal(<Meaning id={id} at={button} text={text} />, document.body) : null}
     </>
   );
 }

@@ -18,9 +18,18 @@
 /* The gap alone separates the shortcuts, with a skin as without one. */
 .ledger-app .home-actions > :is(.actions, .xln-flow-grid[data-layout]) { margin: 0; }
 .home-actions > .xln-flow-grid { flex: 1 1 100%; }
-/* It wraps under the first button when the line is full, so its button and its note share the left edge. */
+/* Keep waiting, success and error messages with their action when the row wraps. */
 .ledger-app .wallet-home .home-actions .test-money { display: grid; justify-items: start; gap: var(--gap-label); padding: 0; margin: 0; border: 0; max-width: 100%; }
 .ledger-app .home-actions .test-money .btn.primary { background: var(--surface-3); color: var(--ink); min-height: var(--press); font-size: 14px; }
+.ledger-app .test-money .btn.test-money-action {
+  color: color-mix(in srgb, var(--hold) 72%, var(--ink));
+  background: var(--hold-dim);
+  min-height: var(--press);
+  font-size: 14px;
+}
+.ledger-app .test-money .btn.test-money-action:enabled:hover {
+  background: color-mix(in srgb, var(--hold) 22%, var(--surface));
+}
 .home-actions .test-money :is(p, span[role]) { margin: 0; color: var(--ink-2); font-size: 12px; line-height: 16px; }
 
 .hold-card { display: block; width: 100%; margin: 0 0 var(--gap-block); padding: 0 var(--edge); border-radius: var(--radius-m); background: var(--surface); --vv-behind: var(--surface); overflow: hidden; }

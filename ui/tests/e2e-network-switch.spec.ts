@@ -1,10 +1,30 @@
 import { expect, flowStep, test, type Page } from './test';
-import { enterStack } from './stack';
+import { enterStack, readWalletCheckpoint } from './stack';
 import { fundThroughAssets, openMove, readRoutes } from './move-wallet';
 import { readWalletIdentity } from './wallet-ui';
 
 const banner = (page: Page) => page.getByTestId('jurisdiction-banner');
 const rows = (page: Page) => page.getByTestId('network-option');
+
+/** A second Entity can have a hub of its own. Compare the actual Accounts, even when both totals are zero. */
+async function expectLocalHome(page: Page, owner: string) {
+  await expect(page.getByTestId('home-open-account')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('home-entity-id')).toHaveText(owner);
+  await expect(async () => {
+    const { entityId, accounts } = await readWalletCheckpoint(page);
+    expect(entityId).toBe(owner);
+    const local = accounts.map(({ leftEntity, rightEntity }) => {
+      const pair = [leftEntity.toLowerCase(), rightEntity.toLowerCase()];
+      expect(pair).toContain(owner);
+      return pair.find(id => id !== owner);
+    });
+    const visible = await page.getByTestId('account-row').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-counterparty-id')));
+    expect(visible.sort()).toEqual(local.sort());
+  }).toPass({ timeout: 10_000 });
+  await expect(page.getByTestId('home-network-accounts')).toHaveCount(0);
+  await expect(page.getByTestId('network-account-row')).toHaveCount(0);
+  await expect(page.getByTestId('home-jurisdiction-chips')).toHaveCount(0);
+}
 
 async function chooseNetwork(page: Page, name: string): Promise<void> {
   await flowStep(`Choose ${name} in the list of networks.`);
@@ -18,6 +38,24 @@ test('choosing a network shows the wallet there and leaves money, a form and the
   // The other networks have no wallet yet: the first press in the list opens it.
   const home = await enterStack(page, undefined, { firstNetworkOnly: true });
   const first = (await banner(page).getAttribute('data-value'))!;
+  await expectLocalHome(page, home.entityId);
+  const faucet = page.getByTestId('home-faucet');
+  await expect(faucet).toBeEnabled({ timeout: 20_000 });
+  await expect(faucet).toHaveClass(/\btest-money-action\b/);
+  await expect(faucet).not.toHaveClass(/\bprimary\b/);
+  await expect(page.getByText(/over your credit line\. No real value/i)).toHaveCount(0);
+
+  await flowStep('Read the two balance explanations with the mouse and keyboard.');
+  const tip = page.getByRole('tooltip');
+  await page.getByTestId('holdings-reserve').locator('h2 button').hover();
+  await expect(tip).toContainText('XLN Depository contract');
+  await page.keyboard.press('Escape');
+  await expect(tip).toHaveCount(0);
+  await page.getByTestId('holdings-onchain').locator('h2 button').press('Enter');
+  await expect(tip).toContainText('at your wallet address');
+  await page.keyboard.press('Escape');
+  await expect(tip).toHaveCount(0);
+
   await fundThroughAssets(page, 'reserve', expect);
   await openMove(page, 'reserve', 'external');
   await page.getByTestId('move-amount').fill('10');
@@ -56,6 +94,9 @@ test('choosing a network shows the wallet there and leaves money, a form and the
   expect(there.entityId).not.toBe(home.entityId);
   await expect(page.getByTestId('home-total')).toHaveText('$0.00', { timeout: 20_000 });
   expect(await readRoutes(page)).toMatchObject({ reserve: '0', batch: { draftOperations: 0, sent: false } });
+  await expectLocalHome(page, there.entityId);
+  await expect(page.getByTestId('home-batch-open')).toHaveCount(0);
+  await expect(page.getByTestId('holdings-reserve').getByTestId('token-row-USDC')).toHaveCount(0);
   await page.screenshot({ path: info.outputPath('other-network.png'), animations: 'disabled' });
   await page.getByTestId('home-pay').click();
   await expect(page.getByTestId('pay-amount')).toHaveValue('');
@@ -72,7 +113,12 @@ test('choosing a network shows the wallet there and leaves money, a form and the
   await page.reload();
   await expect(banner(page)).toHaveAttribute('data-value', other, { timeout: 60_000 });
   expect((await readWalletIdentity(page)).entityId).toBe(there.entityId);
+  await page.getByTestId('nav-home').locator('visible=true').first().click();
+  await expectLocalHome(page, there.entityId);
+  await expect(page.getByTestId('home-total')).toHaveText('$0.00');
   await chooseNetwork(page, first);
+  await expectLocalHome(page, home.entityId);
+  await expect(page.getByTestId('holdings-reserve').getByTestId('token-row-USDC')).toContainText('100.00 USDC');
   expect(await readRoutes(page)).toMatchObject({ reserve: '100000000', batch: { draftOperations: 1, sent: false } });
 });
 

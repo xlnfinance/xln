@@ -7,6 +7,7 @@ import { createServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { toQuantity } from 'ethers';
 import { isRecord } from '../../core/support/boundary-guards';
+import { RpcTransportUnavailableError } from '../../core/protocol/errors/j-adapter-failure';
 import { safeParse, safeStringify } from '../../core/protocol/serialization';
 import {
   assertBesuVersion, assertContractBesu, assertNativeNetwork, fullNodeArgs, localRpc, nodeDir, OBSERVER, readNetwork, rpcPort,
@@ -90,33 +91,67 @@ export function observerDeadline(network: Network, startedAt: number) {
   return network.nativeDevnet ? startedAt + 600_000 : Infinity;
 }
 
+// The desktop retries temporary outages (75), limits Besu restarts (1) and stops on invalid data (65).
+export function observerExitCode(error: unknown): 1 | 65 | 75 {
+  if (error instanceof RpcTransportUnavailableError) return 75;
+  if (!(error instanceof Error)) return 65;
+  // The saved root and the final pre-publication check use the manifest reader directly.
+  if (error.message === 'XLNC_DAILY_FUTURE' || error.message === 'XLNC_DAILY_STALE') return 75;
+  if (error.message.startsWith('XLNC_OBSERVER_EXIT:') || error.message.startsWith('XLNC_BESU_COMMAND:') ||
+      error.message === 'XLNC_OBSERVER_SYNC_TIMEOUT' || ('code' in error && error.code === 'EADDRINUSE')) return 1;
+  return 65;
+}
+
+const socketErrors = new Set([
+  'ECONNREFUSED', 'ECONNRESET', 'ECONNABORTED', 'EPIPE', 'ETIMEDOUT', 'UND_ERR_SOCKET',
+  'ConnectionRefused', 'ConnectionClosed', 'FailedToOpenSocket',
+]);
+
+// localRpc reports HTTP failures separately from malformed JSON-RPC responses.
+export function retryObserverRead(error: unknown): boolean {
+  if (error instanceof RpcTransportUnavailableError) return true;
+  if (!(error instanceof Error)) return false;
+  if (error.name === 'TimeoutError' || error.name === 'AbortError' || error.message.startsWith('XLNC_HTTP_')) return true;
+  return [error, error.cause].some(value => isRecord(value) &&
+    typeof value['code'] === 'string' && socketErrors.has(value['code']));
+}
+
+export function requireObserverBlock(pin: Checkpoint, raw: unknown) {
+  if (raw === null) throw new RpcTransportUnavailableError('XLNC_CHECKPOINT_UNAVAILABLE');
+  const block = fields(raw);
+  requireFact(block['hash'] === pin.hash && block['stateRoot'] === pin.stateRoot &&
+    quantity(block['number']) === pin.number, 'OBSERVER_ANCHOR');
+}
+
 export async function waitForNode(network: Network, pin: Checkpoint, signal: AbortSignal) {
   const port = rpcPort(network, OBSERVER);
   const deadline = observerDeadline(network, Date.now());
   while (!signal.aborted && Date.now() < deadline) {
     await Bun.sleep(500);
     if (signal.aborted) return;
-    let head;
     try {
-      if (await localRpc(port, 'eth_syncing') !== false) continue;
-      head = fields(await localRpc(port, 'eth_getBlockByNumber', ['latest', false]));
-    } catch {
-      continue;
+      const syncing = await localRpc(port, 'eth_syncing');
+      if (isRecord(syncing)) continue;
+      requireFact(syncing === false, 'OBSERVER_SYNCING');
+      const latest = await localRpc(port, 'eth_getBlockByNumber', ['latest', false]);
+      if (latest === null) continue;
+      const head = fields(latest);
+      const height = quantity(head['number']);
+      const age = Date.now() - quantity(head['timestamp']) * 1000;
+      if (height <= pin.number || age < -5000 || age > 4_000 * network.blockPeriodSeconds) continue;
+      if (network.nativeDevnet) await verifyLocalCheckpoint(network, pin);
+      else {
+        // Reject a conflict before the next read can fail or return a missing block.
+        requireFact(await localRpc(port, 'eth_chainId') === toQuantity(network.chainId), 'OBSERVER_ANCHOR');
+        const genesis = fields(await localRpc(port, 'eth_getBlockByNumber', ['0x0', false]));
+        requireFact(genesis['number'] === '0x0' && genesis['hash'] === pin.genesisHash, 'OBSERVER_ANCHOR');
+        requireObserverBlock(pin, await localRpc(port, 'eth_getBlockByNumber', [toQuantity(pin.number), false]));
+      }
+      if (signal.aborted) return;
+      return height;
+    } catch (error) {
+      if (!retryObserverRead(error)) throw error;
     }
-    const height = quantity(head['number']);
-    const age = Date.now() - quantity(head['timestamp']) * 1000;
-    if (height <= pin.number || age < -5000 || age > 4_000 * network.blockPeriodSeconds) continue;
-    if (network.nativeDevnet) await verifyLocalCheckpoint(network, pin);
-    else {
-      // The contract-governed client checks the active committee. Compare the exact site anchor independently.
-      const genesis = fields(await localRpc(port, 'eth_getBlockByNumber', ['0x0', false]));
-      const block = fields(await localRpc(port, 'eth_getBlockByNumber', [toQuantity(pin.number), false]));
-      requireFact(await localRpc(port, 'eth_chainId') === toQuantity(network.chainId) &&
-        genesis['hash'] === pin.genesisHash && block['hash'] === pin.hash && block['stateRoot'] === pin.stateRoot &&
-        quantity(block['number']) === pin.number, 'OBSERVER_ANCHOR');
-    }
-    if (signal.aborted) return;
-    return height;
   }
   if (signal.aborted) return;
   throw new Error('XLNC_OBSERVER_SYNC_TIMEOUT');
@@ -203,7 +238,10 @@ if (import.meta.main) {
   try {
     await runObserver(root, controller.signal);
   } catch (error) {
-    if (!controller.signal.aborted) throw error;
+    if (!controller.signal.aborted) {
+      console.error(error);
+      process.exitCode = observerExitCode(error);
+    }
   } finally {
     process.stdin.pause();
   }
