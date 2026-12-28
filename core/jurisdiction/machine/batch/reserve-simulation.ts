@@ -61,7 +61,7 @@ type OutgoingDebt = Pick<DebtEntry,
 >;
 type OutgoingDebts = ReadonlyMap<number, ReadonlyMap<string, OutgoingDebt>>;
 type DebtQueue = { head: number; slots: Map<number, OutgoingDebt>; hasForgiveness: boolean };
-const DEBT_ENFORCEMENT_CHUNK = 32;
+export const DEBT_ENFORCEMENT_CHUNK = 32;
 
 type DebtSweep = {
   availableAfterDebt: bigint;

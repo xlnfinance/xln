@@ -39,22 +39,22 @@ const frameFor = (state: EntityState): RuntimeAdapterViewFrame => ({
 const reserveAvailable = (frame: RuntimeAdapterViewFrame, tokenId: number): bigint =>
   availableAt('reserve', { entityId: debtor, frame, accounts: [] }, tokenId, '', [], 'external');
 
-test('Move subtracts all debts before bounded details, including the twenty-first token and claim', () => {
+test.each([21, 33])('Move subtracts all %i debts, even beyond the token and claim limits', count => {
   const state = makeState(debtor, addr('33'), makeJurisdiction('Ethereum', 31_337, 'dd', 'ee'));
   for (let tokenId = 1; tokenId <= 21; tokenId++) {
-    state.reserves.set(tokenId, 1_500n);
-    for (let debtIndex = 0; debtIndex <= 20; debtIndex++) {
+    state.reserves.set(tokenId, BigInt(count) * 50n + 450n);
+    for (let debtIndex = 0; debtIndex < count; debtIndex++) {
       applyDebtCreated(state, {
         type: 'DebtCreated',
         blockNumber: 1,
         transactionHash: `0x${'44'.repeat(32)}`,
-        data: { creditor, debtor, tokenId, amount: '50', debtIndex, debtSeq: String((tokenId - 1) * 21 + debtIndex + 1) },
+        data: { creditor, debtor, tokenId, amount: '50', debtIndex, debtSeq: String((tokenId - 1) * count + debtIndex + 1) },
       });
     }
   }
   const frame = frameFor(state);
   expect(frame.activeEntity?.core.outDebtsByToken?.size).toBe(20);
-  expect(frame.activeEntity?.core.outDebtsByToken?.get(1)?.size).toBe(20);
+  expect(frame.activeEntity?.core.outDebtsByToken?.get(1)?.size).toBe(Math.min(32, count));
   expect(frame.activeEntity?.core.outDebtsByToken?.has(21)).toBe(false);
   expect(reserveAvailable(frame, 1)).toBe(450n);
   expect(reserveAvailable(frame, 21)).toBe(450n);

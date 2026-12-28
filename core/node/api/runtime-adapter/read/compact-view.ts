@@ -4,6 +4,8 @@ import { projectBookPricePageTree, type BookPricePage } from '../../../../books/
 import type { ExternalWalletState } from '../../../../entity/types';
 import type { JBatch, JBatchState, SentJBatch } from '../../../../jurisdiction/machine/batch';
 import { J_BATCH_CONTRACT_LIMITS } from '../../../../jurisdiction/machine/batch/limits';
+import { ORDINARY_FAMILIES } from '../../../../jurisdiction/machine/batch/partition';
+import { DEBT_ENFORCEMENT_CHUNK } from '../../../../jurisdiction/machine/batch/reserve-simulation';
 
 import type { StorageAccountDoc, StorageEntityCoreDoc } from '../../../storage/types';
 import { normalizeEntityRef } from '../../../../support/boundary-guards';
@@ -319,14 +321,16 @@ export const compactAccountDocForView = (
 
 const compactDebtLedgerForView = (
   value: StorageEntityCoreDoc['outDebtsByToken'] | StorageEntityCoreDoc['inDebtsByToken'],
-  outerLimit = 20,
-  innerLimit = 20,
+  rowsPerToken = 20,
 ): typeof value => {
   if (!(value instanceof Map)) return undefined;
-  return new Map(Array.from(value.entries()).slice(0, outerLimit).map(([tokenId, bucket]) => [
-    tokenId,
-    bucket instanceof Map ? new Map(Array.from(bucket.entries()).slice(0, innerLimit)) : bucket,
-  ]));
+  const tokens = compactMapHead(value);
+  if (!tokens) return undefined;
+  for (const [tokenId, bucket] of tokens) {
+    const rows = compactMapHead(bucket, rowsPerToken);
+    if (rows) tokens.set(tokenId, rows);
+  }
+  return tokens;
 };
 
 const compactExternalWalletMap = <V>(
@@ -371,14 +375,18 @@ const compactProofBodyForBatchView = (proofBody: unknown): unknown => {
 
 const compactJBatchForView = (batch: JBatch | undefined): JBatch | undefined => {
   if (!batch) return undefined;
+  // A priced batch can return to a full draft. Show both halves in order, even when
+  // already signed behind a dispute. Keep the usual one-call sample for oversized input.
+  const ordinaryCount = ORDINARY_FAMILIES.reduce((total, key) => total + (batch[key]?.length ?? 0), 0);
+  const ordinaryLimit = ordinaryCount <= 2 * BATCH_VIEW_OP_LIMIT ? 2 * BATCH_VIEW_OP_LIMIT : BATCH_VIEW_OP_LIMIT;
   return {
-    reserveToReserve: compactArrayTail(batch.reserveToReserve, BATCH_VIEW_OP_LIMIT) ?? [],
-    reserveToCollateral: (compactArrayTail(batch.reserveToCollateral, BATCH_VIEW_OP_LIMIT) ?? []).map((op) => ({
+    reserveToReserve: compactArrayTail(batch.reserveToReserve, ordinaryLimit) ?? [],
+    reserveToCollateral: (compactArrayTail(batch.reserveToCollateral, ordinaryLimit) ?? []).map((op) => ({
       ...op,
       pairs: compactArrayTail(op.pairs, J_BATCH_CONTRACT_LIMITS.maxReserveToCollateralPairs) ?? [],
     })),
-    collateralToReserve: compactArrayTail(batch.collateralToReserve, BATCH_VIEW_OP_LIMIT) ?? [],
-    settlements: (compactArrayTail(batch.settlements, BATCH_VIEW_OP_LIMIT) ?? []).map((op) => ({
+    collateralToReserve: compactArrayTail(batch.collateralToReserve, ordinaryLimit) ?? [],
+    settlements: (compactArrayTail(batch.settlements, ordinaryLimit) ?? []).map((op) => ({
       ...op,
       diffs: compactArrayTail(op.diffs, 100) ?? [],
       forgiveDebts: compactArrayTail(op.forgiveDebts, 100) ?? [],
@@ -404,8 +412,8 @@ const compactJBatchForView = (batch: JBatch | undefined): JBatch | undefined => 
       otherArguments: op.otherArguments ? '[redacted]' : '',
       sig: op.sig ? '[redacted]' : '',
     })),
-    externalTokenToReserve: compactArrayTail(batch.externalTokenToReserve, BATCH_VIEW_OP_LIMIT) ?? [],
-    reserveToExternalToken: compactArrayTail(batch.reserveToExternalToken, BATCH_VIEW_OP_LIMIT) ?? [],
+    externalTokenToReserve: compactArrayTail(batch.externalTokenToReserve, ordinaryLimit) ?? [],
+    reserveToExternalToken: compactArrayTail(batch.reserveToExternalToken, ordinaryLimit) ?? [],
     revealSecrets: (compactArrayTail(batch.revealSecrets, BATCH_VIEW_OP_LIMIT) ?? []).map((op) => ({
       ...op,
       secret: op.secret ? '[redacted]' : '',
@@ -506,7 +514,8 @@ export const compactEntityCoreForRemote = (core: RuntimeAdapterEntityCoreDoc): R
   if (deferredAccountProposals) compact.deferredAccountProposals = deferredAccountProposals;
   const jBatchState = compactJBatchStateForView(core.jBatchState);
   if (jBatchState) compact.jBatchState = jBatchState;
-  const outDebtsByToken = compactDebtLedgerForView(core.outDebtsByToken);
+  // The wallet can clear a whole outgoing debt sweep before spending. Totals still cover the full ledger.
+  const outDebtsByToken = compactDebtLedgerForView(core.outDebtsByToken, DEBT_ENFORCEMENT_CHUNK);
   if (outDebtsByToken) compact.outDebtsByToken = outDebtsByToken;
   const inDebtsByToken = compactDebtLedgerForView(core.inDebtsByToken);
   if (inDebtsByToken) compact.inDebtsByToken = inDebtsByToken;
