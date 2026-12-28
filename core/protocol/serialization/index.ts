@@ -42,6 +42,9 @@ const taggedJsonError = (detail: string): FailureDispositionError =>
 export const compareStableText = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0;
 
+// Keys here have already been normalized with the caller's exclusion list.
+const stableString = (value: TaggedJsonValue): string => JSON.stringify(value);
+
 // Reference identity is lost in JSON. Compare the exact normalized keys the
 // reader sees, including any fields omitted by the snapshot's exclusion list.
 const sortUniqueTagged = <T>(
@@ -49,7 +52,7 @@ const sortUniqueTagged = <T>(
   kind: 'Map' | 'Set',
   keyOf: (value: T) => TaggedJsonValue,
 ): T[] => {
-  const ordered = values.map(value => ({ value, key: JSON.stringify(keyOf(value)) }));
+  const ordered = values.map(value => ({ value, key: stableString(keyOf(value)) }));
   ordered.sort((left, right) => compareStableText(left.key, right.key));
   return ordered.map(({ value, key }, index) => {
     if (index > 0 && ordered[index - 1]?.key === key) throw taggedJsonError(`${kind}.duplicate`);
