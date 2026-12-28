@@ -30,7 +30,7 @@ const makeHubChild = (): HubChild => ({
   publicPort: 9082,
   dbPath: '/tmp/xln-h1',
   deployTokens: true,
-  proc: { exitCode: null } as unknown as NonNullable<HubChild['proc']>,
+  proc: { exitCode: null, signalCode: null } as unknown as NonNullable<HubChild['proc']>,
   startedAt: 1,
   exitedAt: null,
   exitCode: null,
