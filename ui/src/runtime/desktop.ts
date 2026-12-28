@@ -23,8 +23,17 @@ export const nodeMessages = {
 	starting: 'Starting the local XLNC observer…',
 	running: 'The local XLNC observer is running. Check sync progress in the network details.',
 	stopped: 'The local XLNC observer stopped. Quit and reopen the app to restart it.',
-	failed: 'The local XLNC observer failed. Check the profile, Java and Besu, then quit and reopen the app.',
+	failed: 'The local XLNC observer failed. Check your network connection, profile, Java and Besu, then quit and reopen the app.',
 } satisfies Record<FullNodeStatus | 'checking' | 'unknown', string>;
+
+/** A test observer can already run before mainnet opens. Omit setup prompts until launch. */
+export function fullNodeMessage(launched: boolean, status: keyof typeof nodeMessages | undefined): string | null {
+	if (status === undefined) return launched
+		? 'Browsers and extensions use RPC. Run a full node on your computer to verify XLNC blocks locally.'
+		: null;
+	if (!launched && (status === 'checking' || status === 'unconfigured')) return null;
+	return nodeMessages[status];
+}
 
 export type XlnDesktopApi = {
 	platform: 'desktop';

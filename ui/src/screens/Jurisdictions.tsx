@@ -4,7 +4,7 @@ import { formatUnits } from 'ethers';
 import { XLNC_MAINNET_CHAIN_ID } from '@xln/core/jurisdiction/adapter/chain-ids';
 import type { JReplica } from '@xln/core/types/jurisdiction-runtime';
 import { getJurisdictionIdentityRef } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
-import { getDesktopBridge, nodeMessages } from '../runtime/desktop';
+import { fullNodeMessage, getDesktopBridge, nodeMessages } from '../runtime/desktop';
 import { useI18n } from '../i18n/useI18n';
 import { getEmbeddedEnv } from '../runtime/adapter';
 import { useServedEntities } from '../runtime/entities';
@@ -294,16 +294,13 @@ function FullNode() {
     void refresh();
     return () => { active = false; clearTimeout(timer); };
   }, [desktop]);
+  const message = fullNodeMessage(launched, desktop ? status : undefined);
   return (
     <NetworkSection title="Become a full node">
       {!launched && (
         <p className="note">XLNC mainnet is in preparation. Only local test nodes are available here.</p>
       )}
-      {(launched || (desktop && (status === 'running' || status === 'starting'))) && (
-        <p role="status" className="note">
-          {desktop ? nodeMessages[status] : 'Browsers and extensions use RPC. Run a full node on your computer to verify XLNC blocks locally.'}
-        </p>
-      )}
+      {message && <p role="status" className="note">{message}</p>}
       <details className="jurisdiction-disclosure">
         <summary>{launched ? 'Set up a local XLNC node' : 'Requirements for a local test node'}</summary>
         <div className="network-section-body">

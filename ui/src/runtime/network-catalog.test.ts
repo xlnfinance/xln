@@ -2,9 +2,21 @@ import { expect, test } from 'bun:test';
 import published from '../../../jurisdictions/jurisdictions.json';
 import { decodeNetworkCatalog, publishedRpc } from './network-catalog';
 import { networkChoices } from './network-choice';
+import { fullNodeMessage, nodeMessages } from './desktop';
 
 const logo = { back: '#0b0b0d', shapes: [{ d: 'M9.4 11h13.2', stroke: '#ffffff', width: 2.7 }] };
 const entry = (index: number) => ({ name: `Network ${index}`, chainId: 1_000 + index, currency: 'COIN', logo });
+
+test('before mainnet launch a configured desktop still explains its local observer failures', () => {
+  for (const status of ['starting', 'running', 'failed', 'invalid-directory', 'missing-runtime', 'stopped', 'unknown'] as const) {
+    expect(fullNodeMessage(false, status)).toBe(nodeMessages[status]);
+  }
+  expect(fullNodeMessage(false, 'failed')).toContain('connection');
+  expect(fullNodeMessage(false, 'unconfigured')).toBeNull();
+  expect(fullNodeMessage(false, undefined)).toBeNull();
+  expect(fullNodeMessage(true, 'unconfigured')).toBe(nodeMessages.unconfigured);
+  expect(fullNodeMessage(true, undefined)).toContain('Browsers and extensions use RPC');
+});
 
 test('a pending XLNC or an unrelated endpoint stays closed in the menu', () => {
   for (const [chainId, rpc, status] of [

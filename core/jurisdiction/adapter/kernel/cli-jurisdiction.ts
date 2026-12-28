@@ -2,11 +2,11 @@ import { isUsableContractAddress } from '../../machine/contract-address';
 import { catalogStatus, XLNC_MAINNET_CHAIN_ID } from '../chain-ids';
 import { loadJurisdictions } from './jurisdiction-loader';
 import { normalizeLoopbackUrl } from '../../../support/net/loopback-url';
-import { requireBoundaryRecord } from '../../../protocol/boundary-validation';
+import { requireBoundaryInteger, requireBoundaryRecord } from '../../../protocol/boundary-validation';
 
 type RawJurisdictionEntry = Record<string, unknown> & {
   name?: unknown;
-  chainId?: unknown;
+  chainId: number;
   rpc?: unknown;
   primary?: unknown;
   status?: unknown;
@@ -77,14 +77,10 @@ const toCliJurisdiction = (
   if (!hasRequiredContracts(entry) || !depository || !entityRegistry) {
     throw new Error(`CLI_JURISDICTION_CONTRACTS_INCOMPLETE:${key}`);
   }
-  const chainId = Number(entry.chainId ?? 31337);
-  if (!Number.isFinite(chainId) || chainId <= 0) {
-    throw new Error(`CLI_JURISDICTION_CHAIN_ID_INVALID:${key}`);
-  }
   return {
     key,
     name: String(entry.name || key).trim() || key,
-    chainId: Math.floor(chainId),
+    chainId: entry.chainId,
     rpcUrl: resolveRpcUrl(entry.rpc, defaultRpcUrl),
     contracts: {
       account: optionalContractAddress(entry.contracts?.['account']),
@@ -107,13 +103,13 @@ export const selectCliJurisdiction = (
   if (!jurisdictionsRaw || typeof jurisdictionsRaw !== 'object' || Array.isArray(jurisdictionsRaw)) {
     throw new Error('CLI_JURISDICTIONS_PAYLOAD_INVALID');
   }
-  const jurisdictions: Record<string, RawJurisdictionEntry> = Object.fromEntries(
-    Object.entries(jurisdictionsRaw).map(([key, entry]) => [
-      key,
-      requireBoundaryRecord(entry, `CLI_JURISDICTION_ENTRY_INVALID:${key}`),
-    ]),
-  );
-  const allEntries = Object.entries(jurisdictions)
+  // Validate once so the activation check and the selected network always use the same ID.
+  const allEntries = Object.entries(jurisdictionsRaw)
+    .map(([key, raw]): [string, RawJurisdictionEntry] => {
+      const entry = requireBoundaryRecord(raw, `CLI_JURISDICTION_ENTRY_INVALID:${key}`);
+      const chainId = requireBoundaryInteger(entry['chainId'], `CLI_JURISDICTION_CHAIN_ID_INVALID:${key}`, 1);
+      return [key, { ...entry, chainId }];
+    })
     .filter(([, entry]) => entry.chainId !== XLNC_MAINNET_CHAIN_ID || isActive(entry));
 
   const requestedKey = String(options.jurisdictionKey || '').trim().toLowerCase();

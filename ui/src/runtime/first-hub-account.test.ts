@@ -53,9 +53,23 @@ const roles = await import('./financial/roles');
 const hubRole = spyOn(roles, 'knownHubRole').mockImplementation(() => true);
 afterAll(() => hubRole.mockRestore());
 
-const { accountOpenedOrPending, accountReady, assertNetworkGoesOn, openChosenHubAccounts } = await import('./hosted');
+const { accountOpenedOrPending, accountReady, assertNetworkGoesOn, openChosenHubAccounts, pickJurisdictions } = await import('./hosted');
 const { applyNodeSetup, deriveNodeOwner, onNodeNetwork } = await import('./node-owner');
 const { isChainCatchupCancelled } = await import('./chain-catchup');
+
+test('wallet discovery accepts a spaced active status and keeps unannounced XLNC mainnet closed', () => {
+  const row = {
+    chainId: 31337, currency: 'ETH', rpc: '/rpc', entityRegistryDeploymentBlock: 2,
+    contracts: { depository: '0x' + '11'.repeat(20), entityRegistry: '0x' + '22'.repeat(20) },
+  };
+  const read = (status: string) => pickJurisdictions({ jurisdictions: {
+    home: { ...row, status },
+    announced: { ...row, chainId: 2050, rpc: '/rpc3', status: 'pending' },
+    missing: { ...row, chainId: 2050, rpc: '/rpc3' },
+  } }, 'https://xln.finance');
+  expect(read(' Active ')).toEqual(read('active'));
+  expect(read(' Active ').map(chain => chain.key)).toEqual(['home']);
+});
 
 type Xln = Parameters<typeof openChosenHubAccounts>[0];
 type Env = Parameters<typeof openChosenHubAccounts>[1];

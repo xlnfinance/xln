@@ -29,13 +29,15 @@ export async function installObserver(dir: string, nodes: readonly string[], gen
     await stage(dir, async staging => {
       const save = (name: string, value: string) =>
         writeFile(join(staging, name), value, { mode: 0o600, flag: 'wx', flush: true });
-      const peers = safeStringify(nodes);
       await save('key', Wallet.createRandom().privateKey);
-      await save('static-nodes.json', peers);
-      await save('permissions_config.toml', 'nodes-allowlist=' + peers + '\n');
       await save('mainnet-genesis', genesisHash);
       await rename(staging, dir);
     });
   }
   requireFact(await readFile(join(dir, 'mainnet-genesis'), 'utf8') === genesisHash, 'OBSERVER_WRONG_DIRECTORY');
+  // An operator may rotate the peers in the installed profile. Reconcile both files before
+  // starting Besu, including on the first launch after an interrupted refresh.
+  const peers = safeStringify(nodes);
+  await publishObserverFile(join(dir, 'static-nodes.json'), peers);
+  await publishObserverFile(join(dir, 'permissions_config.toml'), 'nodes-allowlist=' + peers + '\n');
 }

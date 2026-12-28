@@ -32,6 +32,32 @@ const payload = {
 };
 
 describe('CLI jurisdiction selection', () => {
+  // Selection and activation must use the same positive, safe integer from the catalog.
+  test('rejects an invalid chain ID before matching by key or RPC', () => {
+    const rpcUrl = 'https://xln.finance/rpc';
+    for (const chainId of ['2050', 2050.5, Number.MAX_SAFE_INTEGER + 1, 0, -1, null, undefined, true]) {
+      const xlnc = { ...payload.jurisdictions.base, chainId, status: 'pending' };
+      const catalog = { jurisdictions: { xlnc } };
+      const error = 'CLI_JURISDICTION_CHAIN_ID_INVALID:xlnc';
+      expect(() => selectCliJurisdiction(catalog, { rpcUrl, jurisdictionKey: 'xlnc' })).toThrow(error);
+      expect(() => selectCliJurisdiction(catalog, { rpcUrl })).toThrow(error);
+    }
+  });
+
+  test('XLNC requires explicit activation even with a matching key and RPC', () => {
+    const rpcUrl = 'https://xln.finance/rpc';
+    const options = { rpcUrl, jurisdictionKey: 'xlnc' };
+    const row = { ...payload.jurisdictions.base, chainId: 2050 };
+    for (const status of [undefined, null, 'pending', 'disabled']) {
+      const catalog = { jurisdictions: { xlnc: { ...row, status } } };
+      expect(() => selectCliJurisdiction(catalog, options)).toThrow('CLI_JURISDICTION_NOT_FOUND:xlnc');
+      expect(() => selectCliJurisdiction(catalog, { rpcUrl })).toThrow('CLI_JURISDICTIONS_EMPTY');
+    }
+    const active = { jurisdictions: { xlnc: { ...row, status: ' Active ' } } };
+    expect(selectCliJurisdiction(active, options).chainId).toBe(2050);
+    expect(selectCliJurisdiction(active, { rpcUrl }).chainId).toBe(2050);
+  });
+
   test('resolves current contracts from jurisdiction config instead of embedded constants', () => {
     const selected = selectCliJurisdiction(payload, { rpcUrl: 'https://xln.finance/rpc' });
     expect(selected.key).toBe('base');

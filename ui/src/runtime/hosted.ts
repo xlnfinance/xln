@@ -159,23 +159,21 @@ export const relayUrlFor = (apiBase: string): string => {
   return url.toString();
 };
 
-function pickJurisdictions(payload: Record<string, unknown>, apiBase: string): StackJurisdiction[] {
+export function pickJurisdictions(payload: Record<string, unknown>, apiBase: string): StackJurisdiction[] {
   const entries = Object.entries(asRecord(payload['jurisdictions']));
   const usable = entries.flatMap(([key, raw]) => {
     const config = asRecord(raw);
     const contracts = asRecord(config['contracts']);
     const rpc = String(config['rpc'] || (Array.isArray(config['rpcs']) ? config['rpcs'][0] : '') || '');
-    const status = String(config['status'] || 'active').toLowerCase();
     const deploymentBlock = Number(config['entityRegistryDeploymentBlock']);
     const chainId = config['chainId'];
-    if (status !== 'active' || !contracts['depository'] || !contracts['entityRegistry'] || !rpc) return [];
+    if (!contracts['depository'] || !contracts['entityRegistry'] || !rpc) return [];
     if (typeof chainId !== 'number' || !Number.isSafeInteger(chainId) || chainId <= 0)
       throw new Error(`JURISDICTION_CHAIN_ID_INVALID:${key}`);
-    const currency = config['currency'];
-    if (!Number.isSafeInteger(deploymentBlock) || deploymentBlock < 1) return [];
-    if (typeof currency !== 'string' || !currency) throw new Error(`JURISDICTION_CURRENCY_MISSING:${key}`);
     const endpoint = publishedRpc(chainId, rpc, config['status']);
-    if (!endpoint) return [];
+    if (!endpoint || !Number.isSafeInteger(deploymentBlock) || deploymentBlock < 1) return [];
+    const currency = config['currency'];
+    if (typeof currency !== 'string' || !currency) throw new Error(`JURISDICTION_CURRENCY_MISSING:${key}`);
     return [
       {
         key,

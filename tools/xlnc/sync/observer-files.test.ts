@@ -78,3 +78,40 @@ test('a pruned rehearsal binds both deployment records without fetching the gene
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('a changed installation refreshes both peer files before restart and preserves the node and roots', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'xlnc-rotate-'));
+  const node = join(dir, 'observer');
+  const genesis = id('same deployment');
+  const original = ['enode://' + 'a'.repeat(128) + '@127.0.0.1:30301'];
+  const replacement = ['enode://' + 'b'.repeat(128) + '@127.0.0.1:30302'];
+  const read = (name: string) => readFile(join(node, name), 'utf8');
+  const peers = 'static-nodes.json';
+  const permissions = 'permissions_config.toml';
+  try {
+    await installObserver(node, original, genesis);
+    const identity = await read('key');
+    await mkdir(join(node, 'database'));
+    for (const name of ['daily-root.json', 'checkpoint-genesis.json', 'database/state']) {
+      await writeFile(join(node, name), 'preserved');
+    }
+    await installObserver(node, replacement, genesis);
+    const checkReplacement = async () => {
+      expect(await read(peers)).toBe(safeStringify(replacement));
+      expect(await read(permissions)).toBe('nodes-allowlist=' + safeStringify(replacement) + '\n');
+    };
+    await checkReplacement();
+    await expect(installObserver(node, original, id('different'))).rejects.toThrow('OBSERVER_WRONG_DIRECTORY');
+    await checkReplacement();
+    // Interrupt a refresh between the two files. The following launch repairs both.
+    await writeFile(join(node, permissions), 'interrupted');
+    await installObserver(node, replacement, genesis);
+    await checkReplacement();
+    expect(await read('key')).toBe(identity);
+    for (const name of ['daily-root.json', 'checkpoint-genesis.json', 'database/state']) {
+      expect(await read(name)).toBe('preserved');
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
