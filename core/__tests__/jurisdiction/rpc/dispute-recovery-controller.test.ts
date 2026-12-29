@@ -183,14 +183,15 @@ test('ten minutes without a newly read block are reported, also when the endpoin
 });
 
 const anchorSession = (env: RpcWatcherSession['env'], replicaKeys: string[]): RpcWatcherSession => ({
-  env, generation: 1, interval: null, manualPolling: true, confirmationDepth: 0, pollMs: 1,
+  env, generation: 1, interval: null, manualPolling: true, wakePending: false, advanced: false,
+  confirmationDepth: 0, pollMs: 1,
   lastSyncedBlock: 0, scanProgress: { scannedThroughHeight: 0 },
   pendingHistoryRange: null, pendingHistoryWaitKey: '',
   pendingAnchor: { height: 42, replicaKeys }, pendingRewindReplicaKeys: [],
   lastAuthorityAuditKey: '', boardAnchorAudits: new Map(), reserveAnchorAudits: new Map(),
   actionNonceAudits: new Map(), debtAnchorAudits: new Map(), debtProvenanceAudits: new Set(),
   provenValues: new Map(), lastObservedHead: -1, readHead: { height: 0, movedAtMs: 0 }, lastCanonicalAuditAtMs: 0,
-  transientFailures: 0, lastTransientLogAtMs: 0,
+  transientFailures: 0, unfitPolls: 0, lastTransientLogAtMs: 0,
   rpcCooldown: { backoffMs: 0, untilMs: 0, releaseWait: null }, maxBlocksPerPoll: 256,
   txCounter: { value: 0, _seenLogs: { set: new Set(), order: [] } }, readWatchedErc20Tokens: async () => [],
 });

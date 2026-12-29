@@ -139,7 +139,7 @@ test.each(cases.map(row => [row.name, row] as const))('one hour of a hub with %s
   expect(collectDueScheduledWakeJobs(state, dueAt, true)).toEqual([{ kind: 'task', id: 'hubRebalance', dueAt }]);
   state.timestamp = dueAt;
   expect(await tick(state), 'the first wake does the work').toBe(true);
-});
+}, 30_000); // 3,600 looks at a hub: 1.5 s alone, and over the usual 5 s beside the other test processes.
 
 test('the Entity height of a hub stands still until its reserve is back', async () => {
   const seed = 'hub-rebalance-wake-height';

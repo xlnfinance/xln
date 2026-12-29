@@ -40,7 +40,7 @@ function Money({ display, figures, names, short = false }: {
 							</span>
 						))}
 						{brief && own(part).length > MOST_ROWS && <button type="button" className="nv-more" onClick={() => setWhole(true)}>{own(part).length - MOST_ROWS} more</button>}
-						{part === 'unused' && endless > 0 && <span className="nv-note">{`${endless} more, unlimited`}</span>}
+						{part === 'unused' && endless > 0 && <span className="nv-note">{`${endless} unlimited ${endless === 1 ? 'credit' : 'credits'}`}</span>}
 					</dd>
 				</div>
 			))}

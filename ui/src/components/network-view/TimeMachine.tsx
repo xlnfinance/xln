@@ -12,21 +12,22 @@ export const playbackKey = (event: Shortcut): string =>
 
 /** Marks closer than this many pixels would run into one another: a denser stretch of time becomes one mark. */
 const MARK_EVERY = 16;
-/** More steps than this are a rhythm: only what reaches the chain or a dispute has a mark. */
-export const MOST_DOTS = 60;
+/** More steps than this are a rhythm: a signed step is a tick, and only what reaches the chain or a dispute is a dot. */
+const MOST_DOTS = 60;
+export const isDense = (steps: readonly Step[]): boolean => steps.length > MOST_DOTS;
 const RANK: Record<NewsKind, number> = { none: 0, money: 1, chain: 2, dispute: 3 };
 
 type Mark = { at: number; kind: NewsKind };
 
 /** What happened when: a mark per event. */
-const marksOf = (steps: readonly Step[], most: number, dense: boolean): Mark[] => {
+const marksOf = (steps: readonly Step[], most: number): Mark[] => {
 	const count = Math.min(most, steps.length);
 	return Array.from({ length: count }, (_, index): Mark => {
 		const from = Math.floor((index * steps.length) / count);
 		const inside = steps.slice(from, Math.floor(((index + 1) * steps.length) / count));
 		const strongest = inside.reduce((top, { news }, at) => (RANK[news] > RANK[must(inside[top], 'step').news] ? at : top), 0);
 		return { at: from + strongest, kind: must(inside[strongest], 'step').news };
-	}).filter(({ kind }) => kind !== 'none' && !(dense && kind === 'money'));
+	});
 };
 
 /** Two marks that touch would read as one: the graver of them stays. */
@@ -48,8 +49,8 @@ export function TimeMachine(props: {
 	onAt(at: number): void; onPlaying(playing: boolean): void; onSpeed(speed: number): void;
 }) {
 	const { steps, at, playing, speed, width, titleOf, onAt, onPlaying, onSpeed } = props;
-	const dense = steps.length > MOST_DOTS;
-	const marks = useMemo(() => apart(marksOf(steps, Math.max(12, Math.floor(width / (dense ? 6 : MARK_EVERY))), dense), ((dense ? 8 : 12) * (steps.length - 1)) / width), [steps, width, dense]);
+	const dense = isDense(steps);
+	const marks = useMemo(() => apart(marksOf(steps, Math.max(12, Math.floor(width / (dense ? 6 : MARK_EVERY)))), ((dense ? 8 : 12) * (steps.length - 1)) / width), [steps, width, dense]);
 	const track = useRef<HTMLDivElement>(null);
 	const [pointed, setPointed] = useState<number | null>(null);
 	const last = steps.length - 1;
@@ -86,7 +87,7 @@ export function TimeMachine(props: {
 			>
 				<i className="nv-line" /><i className="nv-line is-past" style={{ width: share(at) }} />
 				{marks.filter(mark => mark.at === at || (Math.abs(mark.at - at) / Math.max(1, last)) * width > 13).map(mark => <i key={mark.at} className={`nv-mark is-${mark.kind}${mark.at <= at ? ' is-past' : ''}`} style={{ left: share(mark.at) }} />)}
-				<b className="nv-head" style={{ left: share(at) }} />
+				<b className={`nv-head is-${must(steps[at], 'step').news}`} style={{ left: share(at) }} />
 				{pointed !== null && pointed <= last && <span className="nv-tip" style={{ left: `clamp(110px, ${share(pointed)}, calc(100% - 110px))` }}><strong>{pointed + 1}</strong>{titleOf(pointed)}</span>}
 			</div>
 			<div className="nv-transport">

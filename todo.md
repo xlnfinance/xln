@@ -8,8 +8,14 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
 - [ ] Mirror Wave 4B-3a stale-grace counter-finalize retirement, initial-body exit hold-back, `finalizeQueued` reset, and `+1ms` wake in `rscore/crates/entity-kernel/src/local_control.rs` (`next_broadcast`, Cycle 6/7 Rust parity).
 - [ ] A proposal whose author alone has the quorum is evicted when its payment cannot be prepared. Prepare it like a proposal that waits for votes (`core/books/pay/materialize-context.ts`).
 - [ ] After one leader rotation, replace a dead leader whose only work is a pending peer frame without waiting for other work or a deadline (`core/entity/consensus/leader/index.ts`).
+- [ ] In-process chain: a scan can see the head of a block whose receipt or receipts root is not stored yet. Publish the head after both (`browservm-provider.ts`, `createBlock`, `recordTransactionReceipt`).
+- [ ] In-process watcher: a scan refused while persistence quiesces is not asked for again if the watcher was never stopped, and a start that joins the failing scan of an ended session rejects unhandled (`browservm-history.ts`). No production path found.
 - [ ] Before upgrading a store in place, replay its WAL with the new build: frames recorded before `4adc691fd` can read differently.
 - [ ] Check in a React test that a second tab takes the wallet over after the first one closes.
+- [ ] Bring Rust to parity in local admission before its runtimes go online again, each with a shared vector:
+  `plan_local_admission` lacks the `crossPullLockConflict` check. `new_candidate` in `entity-kernel/src/resident.rs` clears `unadmitted_writes`
+  for protocol transactions that the proposer adds itself. J-event, scheduled and inbound merges bypass `stage_local_work`.
+  `apply_outbound_work` marks an Account changed when nothing was admitted.
 - [ ] Verify multi-signer reconnect redelivery when a peer comes back online after a half-open round without manual round reset (noted in `scripts/qa/swarm-test.ts`).
 
 - [ ] Verify a successful GitHub `build-and-test` push run on `main` for the exact candidate SHA before rollout.

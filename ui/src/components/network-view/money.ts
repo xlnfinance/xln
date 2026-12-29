@@ -25,19 +25,19 @@ export function amountsFor(catalog: RecordingCatalog | undefined) {
 			const rest = String(hundredths % 100n).padStart(2, '0').replace(/0+$/, '');
 			return `${amount < 0n ? '−' : ''}${hundredths / 100n}${rest ? `.${rest}` : ''}${step[1]} ${symbol}`;
 		}
-		return spokenAmount(amount, tokenId);
+		return spokenAmount(amount, tokenId, 2);
 	};
 
 	/** A limit nobody can reach is no limit: scenarios write a hundred billion for "as much as you like". */
 	const unlimited = (amount: bigint, tokenId: number): boolean => hasUnit(tokenId) && amount >= 100_000_000_000n * 10n ** BigInt(tokenOf(tokenId).decimals);
 
 	/** In a sentence: the whole number and what is behind the point, cut to hundredths when it is long; less than one is written to the sixth place. */
-	const spokenAmount = (amount: bigint, tokenId: number): string => {
+	const spokenAmount = (amount: bigint, tokenId: number, exactTo = 3): string => {
 		const { symbol, decimals } = tokenOf(tokenId);
 		const [digits = '', fraction = ''] = formatLedgerAmount(amount, { symbol, decimals }).split('.');
 		const exact = fraction.replace(/0+$/, '');
 		// Thousandths are written where they are all there is, so that two parts add up to their sum.
-		const rounded = /[1-9]/.test(digits) && exact.length > 3 ? exact.slice(0, 2).replace(/0+$/, '') : exact.slice(0, 6);
+		const rounded = /[1-9]/.test(digits) && exact.length > exactTo ? exact.slice(0, 2).replace(/0+$/, '') : exact.slice(0, 6);
 		const cut = /[1-9]/.test(rounded) ? rounded : exact;
 		return `${digits}${cut ? `.${cut.padEnd(2, '0')}` : ''} ${symbol}`;
 	};
@@ -52,11 +52,23 @@ export function amountsFor(catalog: RecordingCatalog | undefined) {
 
 export type Amounts = ReturnType<typeof amountsFor>;
 
+/** At most so many bars are the largest reserve. */
+const MOST_BARS = 12;
+/** What one bar is worth: a round amount, the same for everybody, so that bars can be counted. */
+export const barWorth = (full: bigint): bigint => {
+	for (let power = 1n; ; power *= 10n) for (const step of [1n, 2n, 5n]) if (step * power * BigInt(MOST_BARS) >= full) return step * power;
+};
+
 /** The usual account fills so much of the room between its two balls: a slider from one end to the other. */
 const USUAL_SHARE = 0.66;
 
+/** A currency whose largest account would be shorter than this has a scale of its own, on which that account is so long. */
+const [TOO_SHORT, OWN_SHARE] = [0.05, 0.45];
+
 export type Scale = {
 	lengthPerMinor: Map<number, number>;
+	/** Currencies of which there is so little that they have a scale of their own. */
+	ownScale: ReadonlySet<number>;
 	/** The largest reserve anybody ever holds: it fills a ball. */
 	fullReserve: bigint;
 };
@@ -80,7 +92,7 @@ export const scaleFor = ({ tokenOf }: Amounts, moments: readonly Replicas[], mov
 	}
 	const natural = moneyScale([...tokens].map(tokenId => ({ tokenId, ...tokenOf(tokenId) })), 1, false);
 	const shares: number[] = [];
-	let longest = 0;
+	const longest = new Map<number, number>();
 	for (const replicas of moments) {
 		for (const [key, { entityId, state }] of replicas) {
 			const holder = String(entityId || key.split(':')[0]).toLowerCase();
@@ -90,7 +102,7 @@ export const scaleFor = ({ tokenOf }: Amounts, moments: readonly Replicas[], mov
 					const { left, right } = accountParts(deriveShown(delta, true), delta);
 					const parts = [...left, ...right];
 					const money = parts.filter(({ kind, held }) => held || kind !== 'credit').reduce((sum, { amount }) => sum + Number(amount), 0) * must(natural.get(token), 'scale');
-					longest = Math.max(longest, money / room(id));
+					longest.set(token, Math.max(longest.get(token) ?? 0, money / room(id)));
 					if (money > 0 && (moving.size === 0 || moving.has(id))) shares.push(money / room(id));
 				}
 			}
@@ -98,5 +110,7 @@ export const scaleFor = ({ tokenOf }: Amounts, moments: readonly Replicas[], mov
 	}
 	shares.sort((a, b) => a - b);
 	const usual = shares[Math.floor(shares.length * 0.85)] ?? 1;
-	return { lengthPerMinor: new Map([...natural].map(([token, length]) => [token, (length * USUAL_SHARE) / usual])), fullReserve };
+	// A hundred of one currency beside a hundred thousand of another could not be seen on the same scale.
+	const own = new Map([...longest].filter(([, share]) => share > 0 && (share * USUAL_SHARE) / usual < TOO_SHORT).map(([token, share]) => [token, OWN_SHARE / share]));
+	return { lengthPerMinor: new Map([...natural].map(([token, length]) => [token, length * (own.get(token) ?? USUAL_SHARE / usual)])), ownScale: new Set(own.keys()), fullReserve };
 };

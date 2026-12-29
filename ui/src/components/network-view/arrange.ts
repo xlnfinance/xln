@@ -4,7 +4,7 @@ import type { Crowd } from './crowd';
 import { must } from './must';
 
 export type Spot = { x: number; y: number };
-type Standing = { id: string; name: string; peers: readonly string[]; hub: boolean; network: string };
+type Standing = { id: string; name: string; peers: readonly string[]; hub: boolean; network: string; /** Many people drawn as one. */ many?: boolean };
 
 const PIECE = 13;
 const BETWEEN_NETWORKS = 110;
@@ -38,7 +38,10 @@ const arrangeNetwork = (standing: readonly Standing[], reach: number): Map<strin
 	spots.set(middle.member.id, { x: 0, y: 0 });
 	const open = others.length > 0 ? { from: 0.49, to: 1.01 } : { from: 0, to: 1 };
 	const leaves = around(middle.leaves.length, reach, open.from, open.to);
-	middle.leaves.forEach(({ id }, index) => spots.set(id, must(leaves[index], 'place')));
+	// The rest of the people hang in the middle of the fan, where there is room for their words.
+	const people = middle.leaves.filter(({ many }) => !many);
+	const row = [...people.slice(0, Math.floor(people.length / 2)), ...middle.leaves.filter(({ many }) => many), ...people.slice(Math.floor(people.length / 2))];
+	row.forEach(({ id }, index) => spots.set(id, must(leaves[index], 'place')));
 	const behind = middle.leaves.length > 0 ? onArc(others.length, ringFor(middle.leaves.length, open.to - open.from, reach), 0.07, 0.42).reverse() : around(others.length, reach, 0, 1);
 	others.forEach(({ member, leaves: own }, index) => {
 		const spot = must(behind[index], 'place');
@@ -251,9 +254,9 @@ const inRow = (networks: ReadonlyArray<ReadonlyMap<string, Spot>>, tall: boolean
 		// Growing away from the first network: to the right, or down with the Depository of the next one between.
 		const along = [...spots.values()].map(({ x, y }) => (tall ? -y : x));
 		const across = [...spots.values()].map(({ x, y }) => (tall ? x : y));
-		// Side by side they hang from one line, one under the other they share a middle.
-		const middle = networks.length === 1 ? 0 : tall ? (Math.min(...across) + Math.max(...across)) / 2 : Math.max(...across);
-		const shift = placed.size === 0 ? 0 : edge + BETWEEN_NETWORKS * (tall ? 1.24 : 1) - Math.min(...along);
+		// They share a middle, whichever way they follow each other.
+		const middle = networks.length === 1 ? 0 : (Math.min(...across) + Math.max(...across)) / 2;
+		const shift = placed.size === 0 ? 0 : edge + BETWEEN_NETWORKS * (!tall ? 1 : spots.size > 8 || placed.size > 8 ? 1.5 : 1.24) - Math.min(...along);
 		for (const [id, { x, y }] of spots) placed.set(id, tall ? { x: x - middle, y: y - shift } : { x: x + shift, y: y - middle });
 		edge = Math.max(...along) + shift;
 	}
@@ -262,7 +265,7 @@ const inRow = (networks: ReadonlyArray<ReadonlyMap<string, Spot>>, tall: boolean
 
 /** `reach`: room between the middles of two neighbours, for the longest account between them. `tall`: networks one under the other. */
 export const arrange = ({ alone, piles }: Crowd, reach: number, tall: boolean, nameOf: (name: string) => string): Map<string, Spot> => {
-	const standing: Standing[] = [...alone.map(member => ({ ...member, name: nameOf(member.name) })), ...piles.map(pile => ({ ...pile, name: pile.id, hub: false }))];
+	const standing: Standing[] = [...alone.map(member => ({ ...member, name: nameOf(member.name) })), ...piles.map(pile => ({ ...pile, name: pile.id, hub: false, many: true }))];
 	const networks = [...new Set(standing.map(({ network }) => network))]
 		.map((network, _, all) => arrangeBest(standing.filter(member => member.network === network), reach, tall ? 0.7 * all.length : 1.8 / all.length, tall))
 		.sort((a, b) => b.size - a.size);

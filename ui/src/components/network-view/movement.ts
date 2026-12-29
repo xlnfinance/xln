@@ -190,8 +190,14 @@ export const sayMovement = (step: Step, before: Moment | null, now: Moment, name
 		const [to1] = to;
 		if (drawn.size !== 1 || to1 === undefined) return null;
 		const from1 = ends.find(end => end !== to1) ?? '';
-		const [lender, borrower] = [onSame(name(from1), name(to1)), name(to1)];
-		return to.size === 2 ? `${lender} and ${borrower} open credit to each other` : `${lender} opens credit to ${borrower}`;
+		/** "3 of 10 market makers", where not everybody of a group is meant. */
+		const partOf = (id: string, said: string): { text: string; many: boolean } => {
+			const [, kind = '', size = ''] = /^(.+) ×(\d+)/.exec(name(id)) ?? [];
+			const acting = new Set(some.map(({ left, right }) => (seen(left, right) === id ? left : right))).size;
+			return size && acting < Number(size) ? { text: `${acting} of ${size} ${kind.toLowerCase()}s${said.slice(`${kind} ×${size}`.length)}`, many: acting > 1 } : { text: said, many: size !== '' };
+		};
+		const [lender, borrower] = [partOf(from1, onSame(name(from1), name(to1))), partOf(to1, name(to1))];
+		return to.size === 2 ? `${lender.text} and ${borrower.text} open credit to each other` : `${lender.text} ${lender.many ? 'open' : 'opens'} credit to ${borrower.text}`;
 	};
 	if (held.length > 0) return { who: [], title: `An amount is put on hold ${between(held)}`, subtitle: `${totals(now.amounts, held.map(({ token, hold }) => ({ token, amount: hold })))} more is on hold` };
 	if (changes.some(({ hold }) => hold < 0n)) return { who: [], title: `A hold is released ${between(changes.filter(({ hold }) => hold < 0n))}`, subtitle: `${totals(now.amounts, changes.filter(({ hold }) => hold < 0n).map(({ token, hold }) => ({ token, amount: hold })))} can be used again` };

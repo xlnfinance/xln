@@ -11,7 +11,7 @@ import { growRecording } from './live';
 import { notesOf, sayMovement } from './movement';
 import { createPlayback, cursorAt, locateCursor } from './playback';
 import { parseRecordingList, readRecording } from './recordings';
-import { BALL_RADIUS, CLEARANCE, HUB_RING, drawScene, FAN, fitRow } from './scene';
+import { BALL_RADIUS, CLEARANCE, HUB_RING, drawScene, FAN, fitRow, lengthOf } from './scene';
 import { DEFAULT_SETTINGS } from './settings';
 import { amountsFor } from './money';
 import { reservesOf, sumAccounts, sumNetwork } from './sums';
@@ -220,7 +220,19 @@ test('one common length cuts only the parts that are too long, and the row keeps
 	// Unused credit has the scale of money; more than the room holds is shared out, each side by its share.
 	expect(fitRow([part(30n, 'credit'), part(20n), part(10n, 'credit')], 1, 100).map(({ length, cut }) => [length, cut])).toEqual([[30, false], [20, false], [10, false]]);
 	expect(fitRow([part(300n, 'credit'), part(20n), part(100n, 'credit')], 1, 100).map(({ length, cut }) => [length, cut])).toEqual([[60, false], [20, false], [20, false]]);
-	expect(fitRow([part(500n), part(1n, 'credit')], 1, 100, 5).map(({ length, cut }) => [length, cut])).toEqual([[95, true], [5, false]]);
+	const [money, glass] = fitRow([part(500n), part(1n, 'credit')], 1, 100, 5);
+	expect([money!.cut, glass!.cut]).toEqual([true, false]);
+	expect(money!.length + glass!.length).toBeCloseTo(100, 6);
+});
+
+test('an amount is as long wherever it stands, more is never shorter than less, and little is still seen', () => {
+	const lengths = [0.0001, 0.5, 1, 2, 5, 7.9, 8, 9, 40].map(real => lengthOf(real, 5));
+	expect([...lengths].sort((a, b) => a - b)).toEqual(lengths);
+	expect(lengthOf(0, 5)).toBe(0);
+	expect(lengthOf(40, 5)).toBe(40);
+	expect(lengthOf(0.5, 5)).toBeGreaterThan(1.9);
+	const part = (amount: bigint) => ({ kind: 'owed', side: 'left', held: false, amount }) as const;
+	expect(fitRow([part(2n)], 1, 100, 5)[0]!.length).toBe(fitRow([part(2n), part(60n)], 1, 100, 5)[0]!.length);
 });
 
 test('everything of an account stands between its two balls, and reaches from one to the other', async () => {

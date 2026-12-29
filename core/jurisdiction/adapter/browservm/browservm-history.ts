@@ -216,144 +216,196 @@ const readScanWindow = (options: BrowserVmHistoryOptions, env: RuntimeReplica) =
   return { watcherReplica, targetBlock, committedCursor, minimumLocalScan, firstUnreadBlock };
 };
 
-/** Scan on events, imports and restarts. Scenarios use events and explicit polls without timers. */
-export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) => {
-  let watcherUnsubscribe: (() => void) | null = null;
-  let watcherEnv: RuntimeReplica | null = null;
-  let pollInFlight: Promise<void> | null = null;
-  let wakePending = false;
-  let retry: ReturnType<typeof setTimeout> | null = null;
-  let progress: BrowserVmWatcherProgress = {
-    scannedThroughHeight: 0,
-  };
-  const txCounter: EventBatchCounter = { value: 0 };
+/** Each start owns its Runtime, scan, progress and deduplication cache. */
+type Session = {
+  env: RuntimeReplica;
+  txCounter: EventBatchCounter;
+  progress: BrowserVmWatcherProgress;
+  /** Something may have changed since the scan under way looked, or no scan has looked yet. */
+  wakePending: boolean;
+  reading: Promise<void> | null;
+  retry: ReturnType<typeof setTimeout> | null;
+};
 
-  const poll = async (): Promise<void> => {
-    const env = watcherEnv;
-    const subscription = watcherUnsubscribe;
-    if (!env || !subscription) return;
-    const stopped = () =>
-      watcherUnsubscribe !== subscription || (env.infrastructure?.persistenceQuiescing && !env.scenarioMode);
-    if (stopped()) return;
-    const { watcherReplica, targetBlock, committedCursor, minimumLocalScan, firstUnreadBlock } =
-      readScanWindow(options, env);
-    const fromBlock = firstUnreadBlock(minimumLocalScan);
-    if (fromBlock > targetBlock) {
-      // No outstanding range. Only report a tip already covered by this exact stack and every local seat.
-      if (targetBlock > 0 && committedCursor === targetBlock && minimumLocalScan === targetBlock) {
-        assertRestoredTip(options, env, watcherReplica, targetBlock);
-        progress = { scannedThroughHeight: targetBlock };
-      }
-      return;
+/** Restart immediately if a new seat needs earlier blocks. A full queue needs time to drain. */
+const readChain = async (
+  options: BrowserVmHistoryOptions,
+  current: Session,
+  isCurrent: () => boolean,
+): Promise<'done' | 'restart' | 'retry'> => {
+  const { env, txCounter } = current;
+  // Check again after each asynchronous read because the Runtime can stop or start saving.
+  const stopped = (): boolean => !isCurrent() || (!env.scenarioMode && env.infrastructure?.persistenceQuiescing === true);
+  if (stopped()) return 'done';
+  const { watcherReplica, targetBlock, committedCursor, minimumLocalScan, firstUnreadBlock } =
+    readScanWindow(options, env);
+  const fromBlock = firstUnreadBlock(minimumLocalScan);
+  if (fromBlock > targetBlock) {
+    // No outstanding range. Only report a tip already covered by this exact stack and every local seat.
+    if (targetBlock > 0 && committedCursor === targetBlock && minimumLocalScan === targetBlock) {
+      assertRestoredTip(options, env, watcherReplica, targetBlock);
+      current.progress = { scannedThroughHeight: targetBlock };
     }
-    const tipBlockHash = options.browserVM.getBlockHashAt(targetBlock);
-    const logs = await options.browserVM.getAuthenticatedLogsForRange(fromBlock, targetBlock, [
-      options.depositoryAddress,
-      options.entityRegistryAddress,
-    ]);
-    if (stopped()) return;
-    const { byBlock, authorityTxsByBlock } = await collectHistoricalEvents(
+    return 'done';
+  }
+  const tipBlockHash = options.browserVM.getBlockHashAt(targetBlock);
+  const logs = await options.browserVM.getAuthenticatedLogsForRange(fromBlock, targetBlock, [
+    options.depositoryAddress,
+    options.entityRegistryAddress,
+  ]);
+  if (stopped()) return 'done';
+  const { byBlock, authorityTxsByBlock } = await collectHistoricalEvents(
+    options,
+    env,
+    logs,
+    fromBlock,
+    targetBlock,
+    tipBlockHash,
+  );
+  if (stopped()) return 'done';
+  // An Entity imported during the read may need an earlier block. Restart before staging any logs.
+  if (firstUnreadBlock(getMinimumScannedSignerJHeight(env, watcherReplica)) < fromBlock) {
+    return 'restart';
+  }
+  // A poll that throws before its enqueue is re-read from the same block;
+  // its dedup keys must not outlive it or those J events are dropped.
+  stageSeenLogs(txCounter);
+  let enqueued = false;
+  try {
+    const observedInputs = buildObservedInputs(
       options,
       env,
-      logs,
-      fromBlock,
+      byBlock,
+      authorityTxsByBlock,
+      txCounter,
+      fromBlock <= committedCursor,
+    );
+    enqueueJHistoryRange(
+      env,
+      observedInputs,
       targetBlock,
       tipBlockHash,
+      options.depositoryAddress,
+      buildHistoryHeaders(options.browserVM, fromBlock, targetBlock),
+      options.chainId,
+      undefined,
+      'withRange',
     );
-    if (stopped()) return;
-    // An Entity imported during the read may need an earlier block. Restart before staging any logs.
-    if (firstUnreadBlock(getMinimumScannedSignerJHeight(env, watcherReplica)) < fromBlock) {
-      wakePending = true;
-      return;
-    }
-    // A poll that throws before its enqueue is re-read from the same block;
-    // its dedup keys must not outlive it or those J events are dropped.
-    stageSeenLogs(txCounter);
-    let enqueued = false;
-    try {
-      const observedInputs = buildObservedInputs(
-        options,
-        env,
-        byBlock,
-        authorityTxsByBlock,
-        txCounter,
-        fromBlock <= committedCursor,
-      );
-      enqueueJHistoryRange(
-        env,
-        observedInputs,
-        targetBlock,
-        tipBlockHash,
-        options.depositoryAddress,
-        buildHistoryHeaders(options.browserVM, fromBlock, targetBlock),
-        options.chainId,
-        undefined,
-        'withRange',
-      );
-      enqueued = true;
-    } catch (error) {
-      if (env.scenarioMode || !isRuntimeMempoolCapacityError(error)) throw error;
-      // This transaction already mined. Retry from the same cursor after giving the Runtime time to drain.
-      wakePending = false;
-      retry = setTimeout(wake, RETRY_WHEN_FULL_MS);
-      return;
-    } finally {
-      settleSeenLogs(txCounter, enqueued);
-    }
-    progress = { scannedThroughHeight: Math.max(progress.scannedThroughHeight, targetBlock) };
+    enqueued = true;
+  } catch (error) {
+    if (env.scenarioMode || !isRuntimeMempoolCapacityError(error)) throw error;
+    // Check before yielding. A frame can drain the queue before the caller sees the rejection.
+    const queue = env.runtimeMempool;
+    if (!queue?.runtimeTxs.length && !queue?.entityInputs.length && !queue?.jInputs?.length) throw error;
+    return 'retry';
+  } finally {
+    settleSeenLogs(txCounter, enqueued);
+  }
+  current.progress = { scannedThroughHeight: Math.max(current.progress.scannedThroughHeight, targetBlock) };
+  return 'done';
+};
+
+/**
+ * Scan on events, imports and restarts. A wake during a scan requests another pass.
+ * A full queue delays delivery of an already mined block. Scenarios use only events
+ * and explicit polls, so they receive the error directly.
+ */
+export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) => {
+  let watcherUnsubscribe: (() => void) | null = null;
+  let session: Session | null = null;
+  let lastProgress: BrowserVmWatcherProgress = { scannedThroughHeight: 0 };
+  // Closing the chain waits for reads from stopped sessions too.
+  const underWay = new Set<Promise<void>>();
+
+  const wakeSoon = (current: Session): void => {
+    if (current.retry) clearTimeout(current.retry);
+    current.retry = setTimeout(() => scan(current), RETRY_WHEN_FULL_MS);
   };
 
-  const drainPolls = async (): Promise<void> => {
+  const readAll = async (current: Session): Promise<void> => {
+    const isCurrent = (): boolean => session === current;
     try {
       do {
-        if (retry) clearTimeout(retry);
-        retry = null;
-        wakePending = false;
-        await poll();
-      } while (wakePending);
+        current.wakePending = false;
+        if (current.retry) clearTimeout(current.retry);
+        current.retry = null;
+        const result = await readChain(options, current, isCurrent);
+        if (result === 'retry') {
+          if (isCurrent()) wakeSoon(current);
+          break;
+        }
+        if (result === 'restart') current.wakePending = true;
+      } while (current.wakePending && isCurrent());
+    } catch (error) {
+      if (isCurrent() && !current.env.scenarioMode && current.wakePending) wakeSoon(current);
+      throw error;
     } finally {
-      pollInFlight = null;
+      // Clear the slot in the same turn as the last check so the next wake starts a new scan.
+      current.reading = null;
     }
   };
 
-  // Share the startup poll with immediate callers before even a synchronous restored-tip check runs.
-  const pollSerialized = (): Promise<void> => pollInFlight ??= Promise.resolve().then(drainPolls);
+  const poll = (current: Session, startup = false): Promise<void> => {
+    if (current.reading) return current.reading;
+    // Share startup with immediate callers before even a synchronous restored-tip check can publish progress.
+    const pending = startup ? Promise.resolve().then(() => readAll(current)) : readAll(current);
+    const reading = pending.finally(() => { underWay.delete(reading); });
+    underWay.add(reading);
+    current.reading = reading;
+    return reading;
+  };
 
-  // An event and an import can both arrive after the active scan chose its last block.
-  const requestScan = (): Promise<void> => {
-    wakePending = true;
-    return pollSerialized();
+  const scan = (current: Session): void => {
+    if (session !== current || current.env.scenarioMode) return;
+    current.wakePending = true;
+    // A scan under way sees the flag. Its fault belongs to its own caller.
+    if (!current.reading) void poll(current);
   };
 
   const wake = (): void => {
-    if (!watcherEnv || watcherEnv.scenarioMode) return;
-    void requestScan();
+    if (!session) return;
+    // A late import can need events already read for other seats, including in a scenario.
+    delete session.txCounter._seenLogs;
+    scan(session);
+  };
+
+  /** Reads to the head as it is now: a scan under way may have looked before the caller's last change. */
+  const pollNow = async (): Promise<void> => {
+    if (!session) return;
+    session.wakePending = true;
+    await poll(session);
   };
 
   const stopWatching = (): void => {
     watcherUnsubscribe?.();
     watcherUnsubscribe = null;
-    watcherEnv = null;
-    wakePending = false;
-    if (retry) clearTimeout(retry);
-    retry = null;
+    if (!session) return;
+    lastProgress = session.progress;
+    if (session.retry) clearTimeout(session.retry);
+    session = null;
   };
 
   return {
     startWatching(env: RuntimeReplica): void {
       if (watcherUnsubscribe) return;
-      watcherEnv = env;
-      watcherUnsubscribe = options.browserVM.onAny(requestScan);
-      wake();
+      session = {
+        env, txCounter: { value: 0 }, progress: { scannedThroughHeight: 0 },
+        wakePending: false, reading: null, retry: null,
+      };
+      watcherUnsubscribe = options.browserVM.onAny(pollNow);
+      if (!env.scenarioMode) void poll(session, true);
     },
     wakeWatcher: wake,
     isWatching: (): boolean => watcherUnsubscribe !== null,
     stopWatching,
     async stopWatchingAndWait(): Promise<void> {
       stopWatching();
-      if (pollInFlight) await pollInFlight;
+      const results = await Promise.allSettled(underWay);
+      for (const result of results) {
+        if (result.status === 'rejected') throw result.reason;
+      }
     },
-    pollNow: pollSerialized,
-    getProgress: (): BrowserVmWatcherProgress => progress,
+    pollNow,
+    getProgress: (): BrowserVmWatcherProgress => session?.progress ?? lastProgress,
   };
 };
