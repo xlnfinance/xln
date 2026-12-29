@@ -10,8 +10,9 @@ import { safeStringify } from '../../../../protocol/serialization';
 import { deriveSignerAddressSync, getSignerPrivateKey } from '../../../../account/crypto';
 import { encodeSingleSignerBoard, generateLazyEntityId, hashBoard } from '../../../../entity/factory';
 import { createJAdapter, createXlnJsonRpcProvider, type JAdapter } from '../../../../jurisdiction/adapter';
+import { getJWatcherDrainStatus } from '../../../../jurisdiction/adapter/operations/backlog-drain-status';
 import { getWatcherStartBlock } from '../../../../jurisdiction/adapter/watcher';
-import { createJReplica, createJurisdictionConfig } from '../../../../scenarios/harness/boot';
+import { bindScenarioJReplica, createJReplica, createJurisdictionConfig } from '../../../../scenarios/harness/boot';
 import {
   getCertifiedBoardNodeStore,
   resolveObserverCertifiedBoardHash,
@@ -903,3 +904,91 @@ describe('RPC J-watcher backlog drain', () => {
     );
   });
 });
+
+test('a late Entity regains the RPC page width after one 429 at a stationary head', async () => {
+  managedAnvil = await startAnvil();
+  const proxy = rpcProxy = startRpcGateProxy(managedAnvil.rpcUrl);
+  const live = adapter = await createJAdapter({
+    mode: 'rpc', chainId: CHAIN_ID, rpcUrl: proxy.rpcUrl, confirmationDepth: 0,
+  });
+  await live.deployStack();
+  const provider = live.provider as ethers.JsonRpcProvider;
+  const width = JURISDICTION.J_WATCHER_EVERY_BLOCK_MAX_BLOCKS_PER_POLL;
+  const reduced = Math.floor(width / 2);
+  // 1,000 ms * 0.75, rounded down each time, reaches zero after 22 successes.
+  // The next step grows the window for the one after it. Keep the head further away.
+  const pages = 24;
+  await provider.send('anvil_mine', [ethers.toQuantity((pages + 4) * reduced)]);
+  const targetBlock = Number(await provider.send('eth_blockNumber', []));
+  const env = createEmptyEnv(RUNTIME_SEED);
+  env.scenarioMode = true;
+  env.state.timestamp = 1;
+  setScenarioStorageEnabled(env, false);
+  ensureSignerKeysFromSeed(env, ['2', '3'], RUNTIME_SEED);
+  const { depository, entityRegistry } = live.addresses;
+  const watcher = createJReplica(env, 'Late import', depository);
+  watcher.watcherReads = 'every-block';
+  watcher.rpcs = [proxy.rpcUrl];
+  await bindScenarioJReplica(env, watcher, live);
+  const jurisdiction = createJurisdictionConfig(watcher.name, depository, entityRegistry, proxy.rpcUrl, CHAIN_ID);
+  const importSeat = async (signerId: string) => {
+    const entityId = generateLazyEntityId([signerId], 1n).toLowerCase();
+    const config = {
+      mode: 'proposer-based' as const, threshold: 1n, validators: [signerId], shares: { [signerId]: 1n }, jurisdiction,
+    };
+    await commitRuntimeInput(env, {
+      runtimeTxs: [createTestEntityImportRuntimeTx(env, { entityId, signerId, data: { isProposer: true, config } })],
+      entityInputs: [],
+    });
+    return `${entityId}:${signerId}`;
+  };
+  const poll = live.pollNow?.bind(live);
+  if (!poll) throw new Error('J_WATCHER_BACKLOG_POLL_API_MISSING');
+  const status = () => getJWatcherDrainStatus(env, { adapter: live, targetBlock });
+  live.startWatching(env);
+  try {
+    await importSeat(SIGNER_ID);
+    await processJEvents(env);
+    expect(status().authenticatedThrough).toBe(targetBlock);
+    const key = await importSeat(LATE_SIGNER_ID);
+    const scanned = () => status().replicas.find(seat => seat.key === key)!.localScannedThrough;
+    // The import can certify a deployment prefix. The failed page must leave it untouched.
+    const initial = scanned();
+    expect(initial).toBeLessThan(targetBlock - pages * reduced);
+
+    // Reject one real range request. Leave sparse canonical audits and all other calls on Anvil.
+    proxy.setAuthorityAuditHeights([targetBlock]);
+    proxy.takeHeaderBlocks();
+    const gate = proxy.armHeaderBatchGate(429);
+    const failed = poll();
+    try {
+      expect(await Promise.race([gate.entered.then(() => true), failed.then(() => false)])).toBe(true);
+    } finally {
+      gate.release();
+      await failed;
+    }
+    expect(live.isWatching()).toBe(true);
+    expect(scanned()).toBe(initial);
+    proxy.takeHeaderBlocks();
+
+    const widths: number[] = [];
+    for (let page = 0; page < pages; page++) {
+      const before = scanned();
+      await poll();
+      await processRuntime(env);
+      const after = scanned();
+      expect(after).toBeGreaterThan(before);
+      expect(after).toBeLessThan(targetBlock);
+      expect(status().authenticatedThrough).toBe(targetBlock);
+      const read = proxy.takeHeaderBlocks();
+      expect(read).toContain(before + 1);
+      expect(read).toContain(after);
+      widths.push(after - before);
+      if (after - before > reduced) break;
+    }
+    expect(widths.slice(0, 2)).toEqual([reduced, reduced]);
+    expect(widths.at(-1)).toBeGreaterThan(reduced);
+  } finally {
+    await live.stopWatchingAndWait();
+  }
+}, 60_000);

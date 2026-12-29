@@ -248,8 +248,9 @@ const pollOnce = (state: RpcWatcherControllerState, services: RpcWatcherServices
       const before = session.lastSyncedBlock;
       const scannedBefore = scannedThrough(session.env, services, 'before-poll');
       const watchStartedUs = nowMicros();
+      let admittedThrough: number | undefined;
       try {
-        await runWatcherPoll({
+        admittedThrough = await runWatcherPoll({
           session,
           services,
           trace,
@@ -265,7 +266,9 @@ const pollOnce = (state: RpcWatcherControllerState, services: RpcWatcherServices
       // Of an Entity imported late only its own scan moves: the cursor stays at the head.
       session.advanced = session.lastSyncedBlock > before
         || (scannedThrough(session.env, services, 'after-poll') ?? 0) > (scannedBefore ?? Infinity);
-      if (session.lastSyncedBlock > before) {
+      // A late Entity can admit a page without moving the shared cursor. Count that
+      // success once, even if the Runtime commits between polls. An idle poll earns no credit.
+      if (admittedThrough !== undefined || session.lastSyncedBlock > before) {
         session.rpcCooldown.backoffMs = nextWatcherRpcBackoffMs(session.rpcCooldown.backoffMs, true);
       }
     })

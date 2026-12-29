@@ -156,9 +156,10 @@ const resolveExpectedParent = (
 };
 
 /**
- * Execute a poll. Both point refills and range ingress fence cancellation before enqueue.
+ * Return the last block of a newly admitted range, including a page behind the shared cursor.
+ * Both point refills and range ingress fence cancellation before enqueue.
  */
-export const runWatcherPoll = async (request: PollRequest): Promise<void> => {
+export const runWatcherPoll = async (request: PollRequest): Promise<number | undefined> => {
   const { session, services } = request;
   const cancelled = () => request.isCancelled() || isIngressPaused(session.env);
   if (isIngressPaused(session.env)) {
@@ -270,4 +271,5 @@ export const runWatcherPoll = async (request: PollRequest): Promise<void> => {
   const grown = nextWatcherPollWindow(through < toBlock ? through - fromBlock + 1 : session.maxBlocksPerPoll, true);
   // Retained RPC pressure must suppress both retry bursts and window regrowth.
   session.maxBlocksPerPoll = session.rpcCooldown.backoffMs === 0 ? grown : Math.min(session.maxBlocksPerPoll, grown);
+  return through;
 };
