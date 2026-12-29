@@ -411,6 +411,7 @@ const applyRegularEntityTx = async (
     refusedFrames: context.refusedFrames,
     bookIntentSlot: context.bookIntents.openSlot(),
     acknowledgedBookFrames: context.acknowledgedBookFrames,
+    authorizedRuntimeOutput: Boolean(context.authorizedRuntimeOutput),
     ...(context.atomicCommand ? { atomicCommand: true } : {}),
     ...(context.activatedBoard ? { activatedBoard: context.activatedBoard } : {}),
   });
@@ -631,6 +632,7 @@ const materializeSettlementContinuation = async (
         manualBroadcastInInput,
         accountConsensusContext: stagedContext.accountConsensusContext,
         entityFrameStartAccounts: stagedContext.entityFrameStartAccounts,
+        authorizedRuntimeOutput: Boolean(stagedContext.authorizedRuntimeOutput),
         bookIntentSlot: stagedContext.bookIntents.openSlot(),
       });
       if (result.skippedError) {
@@ -916,7 +918,7 @@ const proposeAccountFrameCandidate = async (
     terminatePayment(state, hashlock);
   }
   for (const { orderId, reason } of ('endedOpenings' in proposal ? proposal.endedOpenings : undefined) ?? []) {
-    context.allOutputs.push(...endCrossJurisdictionOpening(state, orderId, reason, accountKey));
+    context.allOutputs.push(...endCrossJurisdictionOpening(state, orderId, reason, accountKey, storageChanges));
   }
   return proposal;
 };

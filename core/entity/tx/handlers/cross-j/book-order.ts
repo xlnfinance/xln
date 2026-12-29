@@ -111,7 +111,8 @@ export const handleAdmitCrossJurisdictionBookOrderEntityTx = (
   const targetActive = !targetAccount || (targetAccount.status ?? 'active') === 'active';
   // An order enters the book once: a repeat finds its row, its fills or its end.
   const enters = targetActive && isCrossJurisdictionOpeningRoute(route) && !hasCrossJurisdictionBookOrder(newState, route);
-  addMessage(newState, `🌉 Cross-j book admit ${orderId}${enters ? '' : ': already seen'}`);
+  const skipReason = !targetActive ? ': target account disputed' : ': already seen';
+  addMessage(newState, `🌉 Cross-j book admit ${orderId}${enters ? '' : skipReason}`);
   return { newState, outputs: [], swapOffersCreated: enters ? [crossJurisdictionRouteOffer(route)] : [] };
 };
 

@@ -13,7 +13,6 @@ import {
   cooperativeCrossJurisdictionSourceSpend,
 } from '../../../../extensions/cross-j/index';
 import { crossJurisdictionRouteEdge } from '../../../../extensions/cross-j/boundary';
-import { crossJurisdictionBookOwnerRef } from '../../../../extensions/cross-j/market';
 import { decodeHashLadderBinary, verifyHashLadderBinary } from '../../../../protocol/htlc/hash-ladder';
 import { removeBookOrderById, removeCrossJurisdictionBookOrder } from '../../../../books/swap/cross-j';
 import { prepareEntityTxState } from '../../../state-clone';
@@ -38,7 +37,6 @@ import {
   awaitsCrossJurisdictionBookRemoval,
   buildCrossJurisdictionBookRemovalOutput,
   buildCrossJurisdictionEntityOutput,
-  buildCrossJurisdictionFillNoticeOutput,
 } from '../../j-events-htlc/cross-j-outputs';
 import { isSourceRevealUnderway, queueSourceReveal } from '../../j-events-htlc';
 import { queueLocalJBatchBroadcast } from '../../j-events-batch';
@@ -101,8 +99,11 @@ const requestClearThroughSourceAccount = (
     addMessage(newState, `🌉 Cross-j clear ${orderId} ignored: no pending fill`);
     return { newState, outputs, accountTxs };
   }
-  const alreadyQueued = [...(sourceAccount.pendingFrame?.accountTxs ?? []), ...sourceAccount.mempool]
-    .some(tx => tx.type === 'swap_cancel_request' && tx.data.offerId === orderId);
+  const alreadyQueued = [
+    ...(sourceAccount.pendingFrame?.accountTxs ?? []),
+    ...sourceAccount.mempool,
+    ...(env.accountAuthorityEntityStage?.stagedAccountTxs(sourceAccountId) ?? []),
+  ].some(tx => tx.type === 'swap_cancel_request' && tx.data.offerId === orderId);
   if (alreadyQueued) {
     addMessage(newState, `🌉 Cross-j clear ${orderId} ignored: cancel already queued`);
     return { newState, outputs, accountTxs };
@@ -199,7 +200,7 @@ const endOpeningOfSibling = (
   reason: CrossJurisdictionOpeningRefusal,
   storageChanges: RuntimeOverlayRecord[],
 ): CrossJurisdictionClearResult => {
-  endCrossJurisdictionOpening(state, orderId, reason);
+  endCrossJurisdictionOpening(state, orderId, reason, undefined, storageChanges);
   const existing = state.crossJurisdictionSwaps?.get(orderId);
   const outputs: EntityInput[] = [];
   const accountTxs: AccountTxTarget[] = [];
@@ -216,13 +217,25 @@ const endOpeningOfSibling = (
             ? 'source'
             : 'target';
         const hasFill = (writable.fillSeq ?? 0) > 0 || getCrossJurisdictionCommittedFillAmounts(writable).fillRatio > 0;
-        if (leg === 'source' && hasFill) {
-          if (writable.status === 'resting' || writable.status === 'partially_filled') {
-            transitionCrossJurisdictionRouteStatus(writable, 'clear_requested', state.timestamp);
-            const firstValidator = state.config.validators[0];
-            if (firstValidator) outputs.push({ entityId: state.entityId, signerId: firstValidator, entityTxs: [] });
+        if (hasFill || writable.status === 'clear_requested' || writable.status === 'clearing') {
+          // Never cancel or zero-close a filled or already-clearing route on either leg.
+          // If the Source Account is already disputed inside its reveal window, wake the proposer
+          // so on-chain queueSourceReveal runs without queuing a deadlocked off-chain paired close.
+          if (leg === 'source' && hasFill && (writable.status === 'resting' || writable.status === 'partially_filled')) {
+            const sourceAccountId = findAccountKey(state, edge.partner);
+            const sourceAccount = sourceAccountId ? state.accounts.get(sourceAccountId) : undefined;
+            const canRevealOnChain =
+              sourceAccount?.status === 'disputed'
+              && Boolean(sourceAccount.activeDispute)
+              && !isSourceRevealUnderway(state, writable)
+              && !isCrossJSourceRevealLate(sourceAccount, Math.floor(Number(state.timestamp) / 1000));
+            if (canRevealOnChain) {
+              transitionCrossJurisdictionRouteStatus(writable, 'clear_requested', state.timestamp);
+              const firstValidator = state.config.validators[0];
+              if (firstValidator) outputs.push({ entityId: state.entityId, signerId: firstValidator, entityTxs: [] });
+            }
           }
-          addMessage(state, `🌉 Cross-j opening refusal ${orderId}: preserved live fills and requested clear`);
+          addMessage(state, `🌉 Cross-j opening refusal ${orderId}: preserved ${leg} leg state (${writable.status})`);
         } else {
           transitionCrossJurisdictionRouteStatus(writable, 'cancelled', state.timestamp);
           writable.openingRefusal = reason;
@@ -249,9 +262,6 @@ const endOpeningOfSibling = (
               },
             });
           }
-          if (leg === 'target' && crossJurisdictionBookOwnerRef(writable) === normalizeEntityRef(state.entityId)) {
-            outputs.push(buildCrossJurisdictionFillNoticeOutput(writable, true));
-          }
           addMessage(state, `🌉 Cross-j opening refusal ${orderId}: cancelled committed ${leg} leg (${reason})`);
         }
       }
@@ -273,10 +283,19 @@ export const handleRequestCrossJurisdictionClearEntityTx = (
   entityTx: CrossJurisdictionClearTx,
   storageChanges: RuntimeOverlayRecord[] = [],
   mutableFrameState = false,
+  authorizedRuntimeOutput?: boolean,
 ): CrossJurisdictionClearResult => {
   const { orderId, cancelRemainder = false, openingRefusal } = entityTx.data;
   const newState = prepareEntityTxState(entityState, mutableFrameState);
-  if (openingRefusal !== undefined) return endOpeningOfSibling(newState, orderId, openingRefusal, storageChanges);
+  if (openingRefusal !== undefined) {
+    if (authorizedRuntimeOutput === false) {
+      throw rejectFailure(
+        'CROSS_J_OPENING_REFUSAL_RUNTIME_OUTPUT_REQUIRED',
+        `CROSS_J_OPENING_REFUSAL_RUNTIME_OUTPUT_REQUIRED:${orderId}`,
+      );
+    }
+    return endOpeningOfSibling(newState, orderId, openingRefusal, storageChanges);
+  }
   const outputs: EntityInput[] = [];
   const accountTxs: AccountTxTarget[] = [];
   const routes = newState.crossJurisdictionSwaps;

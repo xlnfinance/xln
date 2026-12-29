@@ -7,10 +7,10 @@ import {
 import { crossJurisdictionRouteEdge, crossJurisdictionRouteSigner } from '../../../../extensions/cross-j/boundary';
 import { crossJurisdictionBookOwnerRef } from '../../../../extensions/cross-j/market';
 import { CROSS_J_ROUTE_RECHECK_MS, crossJOpeningEnd } from '../../../../extensions/cross-j/deadlines';
-import { hasCrossJurisdictionBookOrder } from '../../../../books/swap/cross-j';
+import { hasCrossJurisdictionBookOrder, removeCrossJurisdictionBookOrder } from '../../../../books/swap/cross-j';
 import { openAccountProposal } from '../../../../account/consensus/dispute/policy';
 import { cloneIsolatedAccountInput } from '../../../../protocol/state/account-input-clone';
-import type { AccountInput, AccountReplica, AccountTx } from '../../../../types/account';
+import type { AccountInput, AccountReplica, AccountTx, RuntimeOverlayRecord } from '../../../../types/account';
 import type {
   CrossJurisdictionOpeningRefusal,
   CrossJurisdictionSwapRoute,
@@ -135,6 +135,7 @@ export const endCrossJurisdictionOpening = (
   orderId: string,
   reason: CrossJurisdictionOpeningRefusal,
   accountId?: string,
+  storageChanges: RuntimeOverlayRecord[] = [],
 ): EntityInput[] => {
   const permission = state.crossJurisdictionAuthorizations?.get(orderId);
   const known = permission ?? state.crossJurisdictionSwaps?.get(orderId);
@@ -142,6 +143,7 @@ export const endCrossJurisdictionOpening = (
   if (!edge || (!permission && !isUnansweredHubOpening(state, known))) return [];
   if (accountId !== undefined && normalizeEntityRef(accountId) !== edge.partner) return [];
   const route = cloneCrossJurisdictionRoute(known);
+  if (edge.isHub) removeCrossJurisdictionBookOrder(state, route, storageChanges);
   transitionCrossJurisdictionRouteStatus(route, 'cancelled', state.timestamp);
   route.openingRefusal = reason;
   storeCrossJurisdictionRoute(state, route);

@@ -715,13 +715,25 @@ const travelsAlone = (env: RuntimeReplica, { state }: EntityReplica, accountInpu
   if (openingLocks(accountInput).length > 0) return true;
   return (accountInputProposal(accountInput)?.frame.accountTxs ?? []).every(tx => {
     if (tx.type !== 'cross_pull_close') return true;
+    if (tx.data.binary !== '0x') return false;
     const route = state.crossJurisdictionSwaps?.get(tx.data.crossJurisdiction.orderId);
-    if (tx.data.binary !== '0x' || tx.data.crossJurisdiction.leg !== 'source' || !route?.targetPull) return false;
-    const sibling = env.state.eReplicas.get(
-      `${normalizeEntityKey(route.target.counterpartyEntityId)}:${normalizeEntityKey(route.targetSignerId ?? '')}`,
-    );
-    const target = sibling?.state.accounts.get(normalizeEntityKey(route.target.entityId));
-    return target !== undefined && !target.state.pulls?.has(route.targetPull.pullId);
+    if (tx.data.crossJurisdiction.leg === 'source') {
+      if (!route?.targetPull) return false;
+      const sibling = env.state.eReplicas.get(
+        `${normalizeEntityKey(route.target.counterpartyEntityId)}:${normalizeEntityKey(route.targetSignerId ?? '')}`,
+      );
+      const target = sibling?.state.accounts.get(normalizeEntityKey(route.target.entityId));
+      return target !== undefined && !target.state.pulls?.has(route.targetPull.pullId);
+    }
+    if (tx.data.crossJurisdiction.leg === 'target') {
+      if (!route?.sourcePull) return false;
+      const sibling = env.state.eReplicas.get(
+        `${normalizeEntityKey(route.source.entityId)}:${normalizeEntityKey(route.sourceSignerId ?? '')}`,
+      );
+      const source = sibling?.state.accounts.get(normalizeEntityKey(route.source.counterpartyEntityId));
+      return source !== undefined && !source.state.pulls?.has(route.sourcePull.pullId);
+    }
+    return false;
   });
 };
 

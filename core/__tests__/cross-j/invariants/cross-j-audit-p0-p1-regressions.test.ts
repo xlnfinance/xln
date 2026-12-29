@@ -1,9 +1,14 @@
 import { describe, expect, test } from 'bun:test';
+import { cloneCrossJurisdictionRoute, buildCrossJurisdictionPullBinding, buildCrossJurisdictionPullReveal, buildPreparedCrossJurisdictionRoute, deriveCrossJurisdictionPrivateSeed, withCanonicalCrossJurisdictionRouteHash } from '../../../extensions/cross-j';
+import { RESPONSE_SECONDS } from '../../../account/config/dispute-config';
 import {
-  buildCrossJurisdictionPullReveal,
-  buildPreparedCrossJurisdictionRoute,
-  withCanonicalCrossJurisdictionRouteHash,
-} from '../../../extensions/cross-j';
+  assertRuntimeOutputAuthorization,
+  buildEntityTransactionProposalAction,
+  isCollectiveEntityActionTx,
+} from '../../../entity/auth/authorization';
+import { assertCrossJurisdictionRouteTokensKnown } from '../../../entity/tx/handlers/cross-j/peer-route';
+import { selectMatchedCrossJAccountInputPairs } from '../../../runtime/delivery/topology/entity-routing';
+import type { RoutedEntityInput } from '../../../runtime/types';
 import { crossJOpeningEnd } from '../../../extensions/cross-j/deadlines';
 import { crossJurisdictionBookOwnerRef } from '../../../extensions/cross-j/market';
 import { buildCrossMarketOfferFromBookOrder } from '../../../entity/tx/handlers/account/orderbook/helpers';
@@ -29,6 +34,7 @@ import {
   applyCrossJurisdictionOrderbookFills,
 } from '../../../entity/tx/handlers/cross-j/fill';
 import {
+  endCrossJurisdictionOpening,
   isUnansweredHubOpening,
   storeCrossJurisdictionRoute,
 } from '../../../entity/tx/handlers/cross-j/route-lifetime';
@@ -41,7 +47,7 @@ import { validateCrossJurisdictionDisputeRoute } from '../../../entity/tx/handle
 import { cancelHook, initCrontab } from '../../../entity/scheduler';
 import { createEmptyEnv } from '../../../runtime';
 import { FailureDispositionError } from '../../../protocol/errors/failure-taxonomy';
-import { PersistentEntityCollectionMap } from '../../../entity/state/persistent-collection-map';
+import { EntityCollectionCandidateMap, PersistentEntityCollectionMap } from '../../../entity/state/persistent-collection-map';
 import type { CrossJurisdictionSwapRoute } from '../../../types/cross-jurisdiction';
 import type { EntityInput, EntityOutput, EntityState } from '../../../entity/types';
 import type { AccountTxTarget, SwapOfferEvent } from '../../../entity/tx/handlers/account';
@@ -161,13 +167,15 @@ const installCrossJBook = (state: EntityState, route: CrossJurisdictionSwapRoute
   }, []);
 };
 
-const expectReject = (fn: () => unknown): FailureDispositionError => {
+const expectReject = (fn: () => unknown, expectedCode: string): FailureDispositionError => {
   try {
     fn();
   } catch (err) {
     expect(err).toBeInstanceOf(FailureDispositionError);
-    expect((err as FailureDispositionError).disposition).toBe('reject');
-    return err as FailureDispositionError;
+    const typed = err as FailureDispositionError;
+    expect(typed.disposition).toBe('reject');
+    expect(typed.code).toBe(expectedCode);
+    return typed;
   }
   throw new Error('EXPECTED_REJECT_FAILURE');
 };
@@ -205,18 +213,28 @@ describe('Cross-J audit P0/P1/P2 regressions', () => {
 
     // A normal cancelled route (no openingRefusal) or settled route must still be rejected as inactive.
     storeCrossJurisdictionRoute(f.targetHub, { ...route, status: 'cancelled' });
-    expectReject(() => validateCrossJurisdictionDisputeRoute(f.targetHub, f.targetUserId, 't-late'));
+    expectReject(() => validateCrossJurisdictionDisputeRoute(f.targetHub, f.targetUserId, 't-late'), 'DISPUTE_START_CROSS_J_ROUTE_INACTIVE');
     storeCrossJurisdictionRoute(f.targetHub, { ...route, status: 'settled' });
-    expectReject(() => validateCrossJurisdictionDisputeRoute(f.targetHub, f.targetUserId, 't-late'));
+    expectReject(() => validateCrossJurisdictionDisputeRoute(f.targetHub, f.targetUserId, 't-late'), 'DISPUTE_START_CROSS_J_ROUTE_INACTIVE');
   });
 
-  test('P0-1B: User late lock commit after openingRefusal deletes permission does not halt Runtime', () => {
+  test('P0-1B: User late lock commit after openingRefusal persists Pulls so zero-close, dispute, and sweep stay safe', () => {
     const f = buildFixture('p0-1b');
-    const route = f.resting('u-late');
-    // Permission was deleted when endCrossJurisdictionOpening stored cancelled + openingRefusal.
-    f.targetUser.crossJurisdictionAuthorizations = PersistentEntityCollectionMap.empty();
-    storeCrossJurisdictionRoute(f.targetUser, { ...route, status: 'cancelled', openingRefusal: 'too-late' });
+    // Real authorization intent has NO sourcePull / targetPull when endCrossJurisdictionOpening runs.
+    const rawIntent = f.intent('u-late');
+    f.targetUser.crossJurisdictionAuthorizations = new EntityCollectionCandidateMap(
+      PersistentEntityCollectionMap.from([['u-late', rawIntent]]),
+      cloneCrossJurisdictionRoute,
+    );
+    endCrossJurisdictionOpening(f.targetUser, 'u-late', 'too-late');
+    const refused = f.targetUser.crossJurisdictionSwaps?.get('u-late');
+    expect(refused?.status).toBe('cancelled');
+    expect(refused?.openingRefusal).toBe('too-late');
+    expect(refused?.sourcePull).toBeUndefined();
+    expect(refused?.targetPull).toBeUndefined();
 
+    // Now the late cross_pull_lock commits with full Pull descriptors.
+    const route = f.resting('u-late');
     const outputs: EntityInput[] = [];
     const offers: SwapOfferEvent[] = [];
     const accountTxs: AccountTxTarget[] = [];
@@ -229,8 +247,43 @@ describe('Cross-J audit P0/P1/P2 regressions', () => {
       offers,
       accountTxs,
     )).not.toThrow();
-    expect(f.targetUser.crossJurisdictionSwaps?.get('u-late')?.status).toBe('cancelled');
-    expect(f.targetUser.crossJurisdictionSwaps?.get('u-late')?.openingRefusal).toBe('too-late');
+
+    const updated = f.targetUser.crossJurisdictionSwaps?.get('u-late');
+    expect(updated?.status).toBe('cancelled');
+    expect(updated?.openingRefusal).toBe('too-late');
+    expect(updated?.sourcePull?.pullId).toBe(route.sourcePull!.pullId);
+    expect(updated?.targetPull?.pullId).toBe(route.targetPull!.pullId);
+    expect(updated?.routeHash).toBe(route.routeHash);
+
+    // Put the live Pull in the bilateral Account; cooperative zero-close, dispute, and 48h sweep must all work.
+    putTestCrossPull(getTestAccountForWrite(f.targetUser, f.targetHubId), route, 'target');
+    expect(() => validateCrossJurisdictionDisputeRoute(f.targetUser, f.targetHubId, 'u-late')).not.toThrow();
+
+    const after = CREATED_AT + 2 * DAY;
+    f.targetUser.timestamp = after;
+    cancelHook(f.targetUser.crontabState!, 'cross-j-route:u-late');
+    handleOrderbookSweepCrossJurisdictionEntityTx(f.env, f.targetUser, {
+      type: 'orderbookSweepCrossJurisdiction',
+      data: { orderId: 'u-late' },
+    }, true);
+    expect(f.targetUser.crossJurisdictionSwaps?.has('u-late')).toBe(true);
+
+    expect(() => applyCommittedCrossJurisdictionAccountTxFollowup(
+      f.targetUser,
+      f.targetHubId,
+      {
+        type: 'cross_pull_close',
+        data: {
+          pullId: route.targetPull!.pullId,
+          crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'target'),
+          binary: '0x',
+        },
+      },
+      outputs,
+      after + 100,
+      offers,
+      accountTxs,
+    )).not.toThrow();
   });
 
   test('P0-1C: Pair-breaking early Pull commit before sibling openingRefusal removes book order and closes leg', () => {
@@ -256,7 +309,7 @@ describe('Cross-J audit P0/P1/P2 regressions', () => {
       data: { pullId: r1.sourcePull!.pullId, binary: '0x' },
     });
 
-    // Case 2: Source Hub already recorded a partial fill before openingRefusal arrived -> clear_requested, fills preserved.
+    // Case 2a: Source Hub with partial fill + active Account removes book order and stays partially_filled (no deadlocked close).
     const f2 = buildFixture('p0-1c-source-filled');
     const r2 = {
       ...f2.resting('early-src-fill'),
@@ -272,10 +325,37 @@ describe('Cross-J audit P0/P1/P2 regressions', () => {
     const res2 = handleRequestCrossJurisdictionClearEntityTx(f2.env, f2.sourceHub, {
       type: 'requestCrossJurisdictionClear',
       data: { orderId: 'early-src-fill', openingRefusal: 'above-limit' },
-    }, [], true);
+    }, [], true, true);
     expect(hasCrossJurisdictionBookOrder(res2.newState, r2)).toBe(false);
-    expect(res2.newState.crossJurisdictionSwaps?.get('early-src-fill')?.status).toBe('clear_requested');
+    expect(res2.newState.crossJurisdictionSwaps?.get('early-src-fill')?.status).toBe('partially_filled');
     expect(res2.newState.crossJurisdictionSwaps?.get('early-src-fill')?.cumulativeFillRatio).toBe(16_384);
+    expect(res2.outputs).toEqual([]);
+    expect(res2.accountTxs).toBeUndefined();
+
+    // Case 2b: Source Hub with partial fill + disputed Account inside reveal window moves to clear_requested and wakes proposer.
+    const f2d = buildFixture('p0-1c-source-filled-disputed');
+    const r2d = {
+      ...f2d.resting('early-src-fill-d'),
+      status: 'partially_filled' as const,
+      fillSeq: 1,
+      cumulativeFillRatio: 16_384,
+      executionSourceAmount: 250_000_000n,
+      executionTargetAmount: 225_000_000n,
+    };
+    storeCrossJurisdictionRoute(f2d.sourceHub, r2d);
+    const srcAccD = getTestAccountForWrite(f2d.sourceHub, f2d.sourceUserId);
+    putTestCrossPull(srcAccD, r2d, 'source');
+    srcAccD.status = 'disputed';
+    srcAccD.activeDispute = { disputeStartTimestamp: Math.floor(CREATED_AT / SEC) } as never;
+    installCrossJBook(f2d.sourceHub, r2d);
+    const res2d = handleRequestCrossJurisdictionClearEntityTx(f2d.env, f2d.sourceHub, {
+      type: 'requestCrossJurisdictionClear',
+      data: { orderId: 'early-src-fill-d', openingRefusal: 'above-limit' },
+    }, [], true, true);
+    expect(hasCrossJurisdictionBookOrder(res2d.newState, r2d)).toBe(false);
+    expect(res2d.newState.crossJurisdictionSwaps?.get('early-src-fill-d')?.status).toBe('clear_requested');
+    expect(res2d.outputs).toHaveLength(1);
+    expect(res2d.accountTxs).toBeUndefined();
 
     // Case 3: Target Hub committed Target Pull early, then receives openingRefusal -> cancelled + zero-close.
     const f3 = buildFixture('p0-1c-target');
@@ -285,14 +365,116 @@ describe('Cross-J audit P0/P1/P2 regressions', () => {
     const res3 = handleRequestCrossJurisdictionClearEntityTx(f3.env, f3.targetHub, {
       type: 'requestCrossJurisdictionClear',
       data: { orderId: 'early-tgt', openingRefusal: 'too-late' },
-    }, [], true);
+    }, [], true, true);
     expect(res3.newState.crossJurisdictionSwaps?.get('early-tgt')?.status).toBe('cancelled');
     expect(res3.newState.crossJurisdictionSwaps?.get('early-tgt')?.openingRefusal).toBe('too-late');
+    expect(res3.outputs).toEqual([]);
     expect(res3.accountTxs).toHaveLength(1);
     expect(res3.accountTxs![0]!.tx).toMatchObject({
       type: 'cross_pull_close',
       data: { pullId: r3.targetPull!.pullId, binary: '0x' },
     });
+
+    // Case 4 (Grok P0): Target Hub with partial fill receiving openingRefusal MUST NOT cancel or zero-close.
+    const f4 = buildFixture('p0-1c-target-filled');
+    const r4 = {
+      ...f4.resting('early-tgt-fill'),
+      status: 'partially_filled' as const,
+      fillSeq: 1,
+      cumulativeFillRatio: 16_384,
+      executionSourceAmount: 250_000_000n,
+      executionTargetAmount: 225_000_000n,
+    };
+    storeCrossJurisdictionRoute(f4.targetHub, r4);
+    putTestCrossPull(getTestAccountForWrite(f4.targetHub, f4.targetUserId), r4, 'target');
+    const res4 = handleRequestCrossJurisdictionClearEntityTx(f4.env, f4.targetHub, {
+      type: 'requestCrossJurisdictionClear',
+      data: { orderId: 'early-tgt-fill', openingRefusal: 'too-late' },
+    }, [], true, true);
+    expect(res4.newState.crossJurisdictionSwaps?.get('early-tgt-fill')?.status).toBe('partially_filled');
+    expect(res4.newState.crossJurisdictionSwaps?.get('early-tgt-fill')?.openingRefusal).toBeUndefined();
+    expect(res4.newState.crossJurisdictionSwaps?.get('early-tgt-fill')?.cumulativeFillRatio).toBe(16_384);
+    expect(res4.accountTxs).toBeUndefined();
+    expect(res4.outputs).toEqual([]);
+  });
+
+  test('Grok P0/P1 & Neon P1-2/P2-2: openingRefusal authority, Target zero-close routing, and book-owner sweep cleanup', () => {
+    const f = buildFixture('auth-and-routing');
+    const route = f.resting('ord-auth');
+    storeCrossJurisdictionRoute(f.targetHub, route);
+    storeCrossJurisdictionRoute(f.targetUser, { ...route, status: 'cancelled', openingRefusal: 'too-late' });
+
+    const forgedClear = {
+      type: 'requestCrossJurisdictionClear' as const,
+      data: { orderId: 'ord-auth', openingRefusal: 'too-late' as const },
+    };
+    expect(isCollectiveEntityActionTx(forgedClear)).toBe(false);
+    expect(() => buildEntityTransactionProposalAction([forgedClear])).toThrow('ENTITY_COLLECTIVE_ACTION_TX_FORBIDDEN:requestCrossJurisdictionClear');
+    expect(() => assertRuntimeOutputAuthorization(
+      f.targetHubId, f.targetHubSigner, f.targetHubId, [forgedClear], f.targetHub,
+    )).toThrow('RUNTIME_OUTPUT_SELF_FORBIDDEN:');
+    expectReject(() => handleRequestCrossJurisdictionClearEntityTx(
+      f.env, f.targetHub, forgedClear, [], true, false,
+    ), 'CROSS_J_OPENING_REFUSAL_RUNTIME_OUTPUT_REQUIRED');
+
+    // Neon XHigh P1-2: lone Target zero-close travels alone iff Source User does not hold sourcePull.
+    const targetCloseInput: RoutedEntityInput = {
+      entityId: f.targetUserId,
+      signerId: f.targetSigner,
+      entityTxs: [{
+        type: 'accountInput',
+        data: {
+          fromEntityId: f.targetHubId,
+          toEntityId: f.targetUserId,
+          kind: 'ack_frame',
+          openingRefusal: 'too-late',
+          proposal: {
+            frame: {
+              height: 1,
+              timestamp: CREATED_AT,
+              jHeight: 0,
+              accountTxs: [{
+                type: 'cross_pull_close',
+                data: {
+                  pullId: route.targetPull!.pullId,
+                  crossJurisdiction: buildCrossJurisdictionPullBinding(route, 'target'),
+                  binary: '0x',
+                },
+              }],
+              prevFrameHash: `0x${'00'.repeat(32)}`,
+              accountStateRoot: `0x${'00'.repeat(32)}`,
+              stateHash: `0x${'11'.repeat(32)}`,
+            },
+            hanko: '0x',
+          },
+        } as never,
+      }],
+    };
+    const safe = selectMatchedCrossJAccountInputPairs(f.env, [targetCloseInput]);
+    expect(safe.rejectedLegs).toEqual([]);
+    expect(safe.inputs).toHaveLength(1);
+
+    putTestCrossPull(getTestAccountForWrite(f.sourceUser, f.sourceHubId), route, 'source');
+    const blocked = selectMatchedCrossJAccountInputPairs(f.env, [targetCloseInput]);
+    expect(blocked.rejectedLegs).toHaveLength(1);
+
+    // Neon XHigh P2-2: book-owning Target Hub with admitted book order (!holdsPullOf) removes book row AND forgets route on sweep.
+    const fBook = buildFixture('p2-2-book', { sourceChainId: 8453, targetChainId: 1 });
+    const bookRoute = fBook.resting('book-unanswered');
+    expect(crossJurisdictionBookOwnerRef(bookRoute)).toBe(fBook.targetHubId);
+    storeCrossJurisdictionRoute(fBook.targetHub, bookRoute);
+    installCrossJBook(fBook.targetHub, bookRoute);
+    expect(hasCrossJurisdictionBookOrder(fBook.targetHub, bookRoute)).toBe(true);
+    const after = crossJOpeningEnd(bookRoute) + DAY;
+    fBook.targetHub.timestamp = after;
+    fBook.env.state.timestamp = after;
+    cancelHook(fBook.targetHub.crontabState!, 'cross-j-route:book-unanswered');
+    handleOrderbookSweepCrossJurisdictionEntityTx(fBook.env, fBook.targetHub, {
+      type: 'orderbookSweepCrossJurisdiction',
+      data: { orderId: 'book-unanswered' },
+    }, true);
+    expect(hasCrossJurisdictionBookOrder(fBook.targetHub, bookRoute)).toBe(false);
+    expect(fBook.targetHub.crossJurisdictionSwaps?.has('book-unanswered')).toBe(false);
   });
 
   test('P0-2: book-owner Target Hub keeps partially_filled route during sweep so removal ack still resolves', () => {
@@ -334,13 +516,19 @@ describe('Cross-J audit P0/P1/P2 regressions', () => {
     expectReject(() => handleRequestCrossJurisdictionClearEntityTx(f.env, f.targetUser, {
       type: 'requestCrossJurisdictionClear',
       data: { orderId: 'clr-role', cancelRemainder: true },
-    }, [], true));
+    }, [], true), 'CROSS_J_CLEAR_SOURCE_PARTICIPANT_REQUIRED');
     expectReject(() => handleRequestCrossJurisdictionClearEntityTx(f.env, f.targetHub, {
       type: 'requestCrossJurisdictionClear',
       data: { orderId: 'clr-role', cancelRemainder: true },
-    }, [], true));
+    }, [], true), 'CROSS_J_CLEAR_SOURCE_PARTICIPANT_REQUIRED');
 
-    // Source User: clearing is a no-op; repeated clear while swap_cancel_request is in mempool does not duplicate.
+    // Source User: intent is unmaterialized and rejected; clearing is a no-op; staged/mempool swap_cancel_request dedupes.
+    storeCrossJurisdictionRoute(f.sourceUser, f.intent('clr-intent'));
+    expectReject(() => handleRequestCrossJurisdictionClearEntityTx(f.env, f.sourceUser, {
+      type: 'requestCrossJurisdictionClear',
+      data: { orderId: 'clr-intent', cancelRemainder: true },
+    }, [], true), 'CROSS_J_CLEAR_INTENT_UNMATERIALIZED');
+
     storeCrossJurisdictionRoute(f.sourceUser, { ...route, status: 'clearing' });
     putTestCrossPull(getTestAccountForWrite(f.sourceUser, f.sourceHubId), route, 'source');
     const clr = handleRequestCrossJurisdictionClearEntityTx(f.env, f.sourceUser, {
@@ -358,6 +546,30 @@ describe('Cross-J audit P0/P1/P2 regressions', () => {
       data: { orderId: 'clr-role', cancelRemainder: true },
     }, [], true);
     expect(dup.accountTxs).toEqual([]);
+
+    // Same-frame staged swap_cancel_request dedupe (workers > 0 path).
+    getTestAccountForWrite(f.sourceUser, f.sourceHubId).mempool = [];
+    const prevStage = f.env.accountAuthorityEntityStage;
+    f.env.accountAuthorityEntityStage = {
+      stagedAccountTxs: (accountId: string) =>
+        accountId === f.sourceHubId ? [{ type: 'swap_cancel_request', data: { offerId: 'clr-role' } }] : [],
+    } as never;
+    try {
+      const stagedDup = handleRequestCrossJurisdictionClearEntityTx(f.env, f.sourceUser, {
+        type: 'requestCrossJurisdictionClear',
+        data: { orderId: 'clr-role', cancelRemainder: true },
+      }, [], true);
+      expect(stagedDup.accountTxs).toEqual([]);
+    } finally {
+      f.env.accountAuthorityEntityStage = prevStage;
+    }
+
+    // P3: non-integer tokenId rejected cleanly by peer-route.
+    const badTokenRoute = {
+      ...route,
+      source: { ...route.source, tokenId: '1' as unknown as number },
+    };
+    expectReject(() => assertCrossJurisdictionRouteTokensKnown(badTokenRoute), 'CROSS_J_TOKEN_METADATA_UNAVAILABLE');
   });
 
   test('P1-4 & P1-5: USD-cap leaves intent unmaterialized, proposer skips over-cap without spinning/blocking, and register validates before mutating state', () => {
@@ -429,7 +641,7 @@ describe('Cross-J audit P0/P1/P2 regressions', () => {
     expectReject(() => handleMaterializeCrossJurisdictionSwapEntityTx(f.sourceHub, {
       type: 'materializeCrossJurisdictionSwap',
       data: { proposerSignerId: f.sourceHubSigner, route: badCapPrepared },
-    }, { mutableFrameState: true }));
+    }, { mutableFrameState: true }), 'CROSS_J_BOOK_USD_CAP_ERROR');
 
     // P1-5: Source Hub register rejects invalid prepared route BEFORE mutating swaps or crontabState.
     const fReg = buildFixture('p1-5');
@@ -440,9 +652,20 @@ describe('Cross-J audit P0/P1/P2 regressions', () => {
     expectReject(() => handleRegisterCrossJurisdictionSwapEntityTx(fReg.env, fReg.sourceHub, {
       type: 'registerCrossJurisdictionSwap',
       data: { route: badPrepared },
-    }, { mutableFrameState: true }));
+    }, { mutableFrameState: true }), 'CROSS_J_REGISTER_ROUTE_INVALID');
     expect(fReg.sourceHub.crossJurisdictionSwaps?.has('bad-reg')).toBe(false);
     expect(fReg.sourceHub.crontabState?.hooks.has('cross-j-route:bad-reg')).toBe(false);
+
+    // Dual-leg self-swap rejected by register.
+    const { routeHash: _dropHash, ...dualBase } = fReg.resting('dual-leg');
+    const dualLeg = withCanonicalCrossJurisdictionRouteHash({
+      ...dualBase,
+      target: { ...dualBase.target, entityId: fReg.sourceHubId },
+    });
+    expectReject(() => handleRegisterCrossJurisdictionSwapEntityTx(fReg.env, fReg.sourceHub, {
+      type: 'registerCrossJurisdictionSwap',
+      data: { route: dualLeg },
+    }, { mutableFrameState: true }), 'CROSS_J_REGISTER_DUAL_LEG_INVALID');
   });
 
   test('P1-6: admitCrossJurisdictionBookOrder refuses disputed or dispute_preparing Target Account', () => {
@@ -464,7 +687,11 @@ describe('Cross-J audit P0/P1/P2 regressions', () => {
     const f = buildFixture('p1-7');
     const base = f.resting('rev-freeze');
     const ratio = 16_384;
-    const binary = buildCrossJurisdictionPullReveal(base, ratio, f.env.runtimeSeed!).binary;
+    const binary = buildCrossJurisdictionPullReveal(
+      base,
+      ratio,
+      deriveCrossJurisdictionPrivateSeed(f.env.runtimeSeed!, base),
+    ).binary;
     const clearingRoute: CrossJurisdictionSwapRoute = {
       ...base,
       status: 'clear_requested',
@@ -480,20 +707,20 @@ describe('Cross-J audit P0/P1/P2 regressions', () => {
     expectReject(() => handleMaterializeCrossJurisdictionClearEntityTx(f.env, f.sourceHub, {
       type: 'materializeCrossJurisdictionClear',
       data: { orderId: 'rev-freeze', proposerSignerId: f.sourceHubSigner, binary },
-    }, true));
+    }, true), 'CROSS_J_CLEAR_MATERIALIZE_ACCOUNT_NOT_REVEALABLE');
 
     const acc = getTestAccountForWrite(f.sourceHub, f.sourceUserId);
     acc.status = 'disputed';
     acc.activeDispute = {
-      startTimestamp: Math.floor(CREATED_AT / SEC),
+      disputeStartTimestamp: Math.floor(CREATED_AT / SEC),
       proofNonce: 1n,
       proposerIsLeft: false,
     } as never;
-    f.sourceHub.timestamp = CREATED_AT + 2 * DAY;
+    f.sourceHub.timestamp = CREATED_AT + (RESPONSE_SECONDS + 1) * SEC;
     expectReject(() => handleMaterializeCrossJurisdictionClearEntityTx(f.env, f.sourceHub, {
       type: 'materializeCrossJurisdictionClear',
       data: { orderId: 'rev-freeze', proposerSignerId: f.sourceHubSigner, binary },
-    }, true));
+    }, true), 'CROSS_J_CLEAR_MATERIALIZE_ACCOUNT_NOT_REVEALABLE');
   });
 
   test('P2-8: duplicate orderId instructions in applyCrossJurisdictionOrderbookFills do not crash or double-emit', () => {

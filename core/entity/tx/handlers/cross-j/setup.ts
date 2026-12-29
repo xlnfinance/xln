@@ -517,7 +517,7 @@ export const handleRegisterCrossJurisdictionSwapEntityTx = (
       }
       addMessage(newState, `❌ Cross-j register ${route.orderId} rejected before Account queue: ${capResult.capExceeded}`);
       storeCrossJurisdictionRoute(newState, mergeCrossJurisdictionRoute(existing, route));
-      return { newState, outputs: endCrossJurisdictionOpening(newState, route.orderId, 'above-limit') };
+      return { newState, outputs: endCrossJurisdictionOpening(newState, route.orderId, 'above-limit', undefined, options?.storageChanges) };
     }
   }
   if (opening && account && pull) {
@@ -533,7 +533,7 @@ export const handleRegisterCrossJurisdictionSwapEntityTx = (
       addMessage(newState, `❌ Cross-j register ${route.orderId} rejected before Account queue: ${admissionError}`);
       // The other Hub Entity may queue its half already, so both must know that the order is over.
       storeCrossJurisdictionRoute(newState, mergeCrossJurisdictionRoute(existing, route));
-      return { newState, outputs: endCrossJurisdictionOpening(newState, route.orderId, openingWithoutRoom(opening.tx.data.leg)) };
+      return { newState, outputs: endCrossJurisdictionOpening(newState, route.orderId, openingWithoutRoom(opening.tx.data.leg), undefined, options?.storageChanges) };
     }
   }
   storeCrossJurisdictionRoute(newState, mergeCrossJurisdictionRoute(existing, route));

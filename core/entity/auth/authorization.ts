@@ -119,6 +119,10 @@ export const hashSelfContinuationTx = (tx: EntityTx): string =>
     tx,
   }));
 
+const isAllowedSelfRuntimeContinuationTx = (tx: EntityTx): boolean =>
+  selfRuntimeContinuationTxTypes.has(tx.type)
+  && !(tx.type === 'requestCrossJurisdictionClear' && tx.data.openingRefusal !== undefined);
+
 /** True when an Entity output is a self-addressed control continuation bound by Entity state root. */
 export const isSelfRuntimeContinuationOutput = (
   sourceEntityId: string,
@@ -132,7 +136,7 @@ export const isSelfRuntimeContinuationOutput = (
     source === target &&
     txs &&
     txs.length > 0 &&
-    txs.every(tx => selfRuntimeContinuationTxTypes.has(tx.type)),
+    txs.every(isAllowedSelfRuntimeContinuationTx),
   );
 };
 
@@ -142,7 +146,9 @@ export const isEntityProtocolTx = (tx: EntityTx): boolean => protocolTxTypes.has
 export const isIndividualEntityCommandTx = (tx: EntityTx): boolean => individualTxTypes.has(tx.type);
 
 export const isCollectiveEntityActionTx = (tx: EntityTx): boolean =>
-  !isEntityProtocolTx(tx) && !isIndividualEntityCommandTx(tx);
+  !isEntityProtocolTx(tx)
+  && !isIndividualEntityCommandTx(tx)
+  && !(tx.type === 'requestCrossJurisdictionClear' && tx.data.openingRefusal !== undefined);
 
 const assertTxBatchStructure: (txs: unknown, code: string) => asserts txs is EntityTx[] = (txs, code) => {
   if (!Array.isArray(txs) || txs.length === 0 || txs.length > LIMITS.MEMPOOL_SIZE) {
@@ -390,6 +396,9 @@ const assertRuntimeCrossJRecoveryAuthority = (
     }
     case 'requestCrossJurisdictionClear': {
       // The two Entities of one side end an order that did not open together. No other Entity may end it.
+      if (tx.data.openingRefusal === undefined) {
+        throw new RuntimeOutputAuthorityError(`RUNTIME_OUTPUT_OPENING_REFUSAL_REQUIRED:${tx.data.orderId}`);
+      }
       const edge = requireSiblingEdge(crossJurisdictionOpeningRoute(currentState, tx.data.orderId), source);
       assertSemanticTarget(tx.type, target, edge.sibling);
       return true;
@@ -451,7 +460,7 @@ const assertSelfRuntimeContinuations = (
   txs: EntityTx[],
   currentState: EntityState,
 ): boolean => {
-  if (source !== target || !txs.every(tx => selfRuntimeContinuationTxTypes.has(tx.type))) {
+  if (source !== target || !txs.every(isAllowedSelfRuntimeContinuationTx)) {
     return false;
   }
   const board = resolveCanonicalEntityBoardShares(currentState.config);

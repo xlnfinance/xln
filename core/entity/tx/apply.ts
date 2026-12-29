@@ -150,6 +150,8 @@ export interface ApplyEntityTxOptions {
   activatedBoard?: ActivatedBoard;
   /** True when executing inside a multi-leg atomic command or approved proposal batch. */
   atomicCommand?: boolean;
+  /** True when executing an authenticated runtimeOutput continuation (false forbids sibling-only signals). */
+  authorizedRuntimeOutput?: boolean;
 }
 
 type EntityTxExecutionOptions = ApplyEntityTxOptions & {
@@ -408,7 +410,14 @@ const entityTxDispatchers: EntityTxDispatcherMap = {
   materializeCrossJurisdictionClear: (env, state, tx, options) =>
     handleMaterializeCrossJurisdictionClearEntityTx(env, state, tx, options?.mutableFrameState),
   requestCrossJurisdictionClear: (env, state, tx, options) =>
-    handleRequestCrossJurisdictionClearEntityTx(env, state, tx, options?.storageChanges, options?.mutableFrameState),
+    handleRequestCrossJurisdictionClearEntityTx(
+      env,
+      state,
+      tx,
+      options?.storageChanges,
+      options?.mutableFrameState,
+      options?.authorizedRuntimeOutput,
+    ),
   crossJurisdictionForceSiblingDispute: (env, state, tx, options) =>
     handleCrossJurisdictionForceSiblingDisputeEntityTx(
       env,
@@ -419,7 +428,7 @@ const entityTxDispatchers: EntityTxDispatcherMap = {
       options?.bookIntentSlot,
     ),
   orderbookSweepCrossJurisdiction: (env, state, tx, options) =>
-    handleOrderbookSweepCrossJurisdictionEntityTx(env, state, tx, options?.mutableFrameState),
+    handleOrderbookSweepCrossJurisdictionEntityTx(env, state, tx, options?.mutableFrameState, options?.storageChanges),
   admitCrossJurisdictionBookOrder: (_env, state, tx, options) =>
     handleAdmitCrossJurisdictionBookOrderEntityTx(state, tx, options),
   removeCrossJurisdictionBookOrder: (_env, state, tx, options) =>

@@ -469,6 +469,7 @@ const applyRefusedAccountIntentFollowups = (
   counterpartyId: string,
   result: Omit<HandleAccountInputApplied, 'ok'>,
   effects: CommittedAccountEffects,
+  storageChanges?: import('../../../../types/account').RuntimeOverlayRecord[],
 ): void => {
   effects.candidateEffects.push(...refusedAccountIntentEvents(state.entityId, counterpartyId, result));
   for (const failure of result.failedHtlcLocks ?? []) {
@@ -483,7 +484,7 @@ const applyRefusedAccountIntentFollowups = (
     terminatePayment(state, failure.hashlock);
   }
   for (const { orderId, reason } of result.endedOpenings ?? []) {
-    effects.outputs.push(...endCrossJurisdictionOpening(state, orderId, reason, counterpartyId));
+    effects.outputs.push(...endCrossJurisdictionOpening(state, orderId, reason, counterpartyId, storageChanges));
   }
 };
 
@@ -535,7 +536,7 @@ export const applyCommittedAccountInput = async (
   });
   queueInitialHubPolicies(context, committedInboundGenesis);
   applyCommittedHtlcFollowups(context, accountOutputs.directPaymentForwards);
-  applyRefusedAccountIntentFollowups(state, counterpartyId, result, effects);
+  applyRefusedAccountIntentFollowups(state, counterpartyId, result, effects, context.options?.storageChanges);
   scheduleCommittedAccountWork(state, counterpartyId);
   context.checkpointProfile('committedFollowups');
   logCommittedSwapEffects(effects);

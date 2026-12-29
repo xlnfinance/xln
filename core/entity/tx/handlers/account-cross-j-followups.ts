@@ -115,22 +115,51 @@ const queueBookAdmissionOnCommittedPull = (
     storeCrossJurisdictionRoute(newState, route);
     return false;
   }
+  const mergeMissingPullDescriptors = (base: CrossJurisdictionSwapRoute): CrossJurisdictionSwapRoute => {
+    const updated = cloneCrossJurisdictionRoute(base);
+    let changed = false;
+    if (!updated.sourcePull && carried.sourcePull) {
+      const clonedSource = cloneCrossJurisdictionRoute(carried).sourcePull;
+      if (clonedSource) {
+        updated.sourcePull = clonedSource;
+        changed = true;
+      }
+    }
+    if (!updated.targetPull && carried.targetPull) {
+      const clonedTarget = cloneCrossJurisdictionRoute(carried).targetPull;
+      if (clonedTarget) {
+        updated.targetPull = clonedTarget;
+        changed = true;
+      }
+    }
+    if (!updated.routeHash && carried.routeHash) {
+      updated.routeHash = carried.routeHash;
+      changed = true;
+    }
+    if (changed) storeCrossJurisdictionRoute(newState, updated);
+    return updated;
+  };
   if (role.localIsHub && existing?.openingRefusal !== undefined) {
     // Only a wallet that broke the pair signs one half of an order that did not open. The order stays over: it trades in
     // no book and its secret is never revealed, so either Hub frees its locked leg by a zero close.
+    const bindingRoute = mergeMissingPullDescriptors(existing);
     accountTxs.push({
       accountId: counterpartyId,
       tx: {
         type: 'cross_pull_close',
-        data: { pullId, crossJurisdiction: buildCrossJurisdictionPullBinding(existing, role.leg), binary: '0x' },
+        data: { pullId, crossJurisdiction: buildCrossJurisdictionPullBinding(bindingRoute, role.leg), binary: '0x' },
       },
     });
     return true;
   }
   if (!role.localIsHub) {
-    // If the opening was already refused here, the permission was intentionally deleted; keep the refusal
-    // and let the Hub's zero-close or dispute release the Pull instead of halting the Runtime.
-    if (existing?.openingRefusal !== undefined) return true;
+    // If the opening was already refused here, the permission was intentionally deleted; persist any
+    // missing Pull descriptors from the committed lock while keeping cancelled + openingRefusal so
+    // cooperative zero-close, disputes, and sweep continue to recognize the live Pull.
+    if (existing?.openingRefusal !== undefined) {
+      mergeMissingPullDescriptors(existing);
+      return true;
+    }
     const authorizations = newState.crossJurisdictionAuthorizations;
     const authorization = authorizations?.get(route.orderId);
     if (!authorizations || !authorization ||

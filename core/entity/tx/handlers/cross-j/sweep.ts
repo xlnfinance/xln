@@ -5,6 +5,7 @@ import type { EntityAccountInputWork } from '../../../consensus/account/canonica
 import type { EntityInput, EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
 import type { EntityTx } from '../../../../types/entity-tx';
+import type { RuntimeOverlayRecord } from '../../../../types/account';
 import {
   armCrossJurisdictionRoute,
   deleteCrossJurisdictionRoute,
@@ -29,13 +30,14 @@ export const handleOrderbookSweepCrossJurisdictionEntityTx = (
   entityState: EntityState,
   entityTx: CrossJurisdictionSweepTx,
   mutableFrameState = false,
+  storageChanges: RuntimeOverlayRecord[] = [],
 ): { newState: EntityState; outputs: EntityInput[]; accountInputWorks?: readonly EntityAccountInputWork[] } => {
   const { orderId } = entityTx.data;
   const newState = prepareEntityTxState(entityState, mutableFrameState);
   const permission = newState.crossJurisdictionAuthorizations?.get(orderId);
   if (permission) {
     if (isCrossJOpeningLate(permission, newState.timestamp)) {
-      return { newState, outputs: endCrossJurisdictionOpening(newState, orderId, 'too-late') };
+      return { newState, outputs: endCrossJurisdictionOpening(newState, orderId, 'too-late', undefined, storageChanges) };
     }
     armCrossJurisdictionRoute(newState, permission);
     return { newState, outputs: [] };
@@ -46,7 +48,7 @@ export const handleOrderbookSweepCrossJurisdictionEntityTx = (
   const late = isCrossJOpeningLate(route, newState.timestamp);
   const unanswered = late && isUnansweredHubOpening(newState, route);
   const work = unanswered ? openingAccountWork(newState, route) : undefined;
-  const outputs = unanswered && !work ? endCrossJurisdictionOpening(newState, orderId, 'too-late') : [];
+  const outputs = unanswered && !work ? endCrossJurisdictionOpening(newState, orderId, 'too-late', undefined, storageChanges) : [];
   const current = newState.crossJurisdictionSwaps?.get(orderId) ?? route;
   if (late && !isOpeningRefusalUnread(newState, current) && !isCrossJurisdictionRouteNeeded(env, newState, current)) {
     deleteCrossJurisdictionRoute(newState, current);
