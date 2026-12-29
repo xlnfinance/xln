@@ -114,7 +114,8 @@ export class GraphCanvas {
 	private targetCam: Camera3D | null = null;
 	private pan = { x: 0, y: 0 };
 	private vel = { yaw: 0, pitch: 0 };
-	private drag: { x: number; y: number; moved: boolean; panMode: boolean } | null = null;
+	private activePreset: CameraPresetName = 'fit';
+	private drag: { startX: number; startY: number; x: number; y: number; button: number; moved: boolean; panMode: boolean } | null = null;
 	private pinchDist: number | null = null;
 	private lastKey = '';
 	private lastEntityCount = 0;
@@ -182,39 +183,65 @@ export class GraphCanvas {
 		this.lastKey = state.key;
 		this.lastEntityCount = state.entities.length;
 		this.targetState = state;
-		this.bounds = computeBounds(state);
-		if (isNewKey || !this.drawnState || glideMs <= 0 || isReducedMotion()) {
+		const nextBounds = computeBounds(state);
+		if (isNewKey || !this.drawnState || grew) {
+			this.bounds = nextBounds;
+		} else {
+			this.bounds = {
+				center: this.bounds.center,
+				radius: Math.max(this.bounds.radius, nextBounds.radius),
+				points: nextBounds.points,
+			};
+		}
+		if (isNewKey || !this.drawnState || isReducedMotion()) {
 			this.fromState = state;
 			this.drawnState = state;
 			this.glideMs = 0;
 			if (isNewKey) {
 				this.byHand = false;
 				this.pan = { x: 0, y: 0 };
-				const angles = presetAngles('fit');
+				const angles = presetAngles(this.activePreset);
 				this.cam = {
 					...angles,
 					distance: fitCameraDistance(this.bounds, angles, this.width, this.height, this.opts.free),
 				};
 				this.targetCam = null;
 				this.vel = { yaw: 0, pitch: 0 };
-			} else if (grew && !this.byHand && !this.targetCam) {
-				this.cam = {
-					...this.cam,
-					distance: fitCameraDistance(this.bounds, this.cam, this.width, this.height, this.opts.free),
-				};
+			} else if (grew && !this.byHand) {
+				this.refitCamera();
+			}
+		} else if (glideMs <= 0) {
+			// Keep an in-flight step glide running if only hover/selection changed.
+			if (this.glideMs <= 0) {
+				this.fromState = state;
+				this.drawnState = state;
+			}
+			if (grew && !this.byHand) {
+				this.refitCamera();
 			}
 		} else {
 			this.fromState = this.drawnState;
 			this.glideStart = performance.now();
 			this.glideMs = glideMs;
-			if (grew && !this.byHand && !this.targetCam) {
-				this.cam = {
-					...this.cam,
-					distance: fitCameraDistance(this.bounds, this.cam, this.width, this.height, this.opts.free),
-				};
+			if (grew && !this.byHand) {
+				this.refitCamera();
 			}
 		}
 		this.wake();
+	}
+
+	private refitCamera(): void {
+		if (this.targetCam) {
+			this.targetCam = {
+				...this.targetCam,
+				distance: fitCameraDistance(this.bounds, this.targetCam, this.width, this.height, this.opts.free),
+			};
+		} else {
+			this.cam = {
+				...this.cam,
+				distance: fitCameraDistance(this.bounds, this.cam, this.width, this.height, this.opts.free),
+			};
+		}
 	}
 
 	view(next: Partial<ViewOptions>): void {
@@ -222,17 +249,15 @@ export class GraphCanvas {
 		const prevFree = this.opts.free;
 		this.opts = { ...this.opts, ...next };
 		const freeChanged = prevFree.left !== this.opts.free.left || prevFree.top !== this.opts.free.top || prevFree.right !== this.opts.free.right || prevFree.bottom !== this.opts.free.bottom;
-		if (freeChanged && this.targetState && !this.targetCam && !this.byHand) {
-			this.cam = {
-				...this.cam,
-				distance: fitCameraDistance(this.bounds, this.cam, this.width, this.height, this.opts.free),
-			};
+		if (freeChanged && this.targetState && !this.byHand) {
+			this.refitCamera();
 		}
 		this.wake();
 	}
 
 	look(preset: CameraPresetName, immediate = false): void {
 		if (this.disposed) return;
+		this.activePreset = preset;
 		this.byHand = false;
 		this.pan = { x: 0, y: 0 };
 		this.vel = { yaw: 0, pitch: 0 };
@@ -276,16 +301,14 @@ export class GraphCanvas {
 		this.canvas.width = Math.round(w * dpr);
 		this.canvas.height = Math.round(h * dpr);
 		if (this.targetState && !this.byHand) {
-			this.cam = {
-				...this.cam,
-				distance: fitCameraDistance(this.bounds, this.cam, this.width, this.height, this.opts.free),
-			};
+			this.refitCamera();
 		}
 		this.wake();
 	}
 
 	private wake(): void {
 		this.dirty = true;
+		this.canvas.dataset['still'] = 'false';
 		if (!this.rafId && !this.disposed) {
 			this.lastTick = performance.now();
 			this.rafId = requestAnimationFrame(now => this.tick(now));
@@ -348,7 +371,7 @@ export class GraphCanvas {
 			this.render();
 		}
 
-		this.canvas.dataset['still'] = moving || this.drag ? 'false' : 'true';
+		this.canvas.dataset['still'] = moving || this.drag || this.drawnState === null ? 'false' : 'true';
 		if (moving) {
 			this.rafId = requestAnimationFrame(t => this.tick(t));
 		}
@@ -620,8 +643,8 @@ export class GraphCanvas {
 				if (totalLen <= 0.005) return;
 				const available = Math.max(0.25, dist - left.radius - right.radius - 0.16);
 				const maxGap = Math.max(0, available - totalLen);
-				// In `spread` mode clamp the central gap so rows never run under entity discs; scale slightly if needed.
-				const desiredGap = state.split ? Math.min(0.6, maxGap > 0.18 ? maxGap : Math.min(0.32, available * 0.2)) : 0;
+				// In `spread` mode use the full available gap so rows stay clear of entity discs.
+				const desiredGap = state.split ? (maxGap > 0.18 ? maxGap : Math.min(0.32, available * 0.2)) : 0;
 				const lenScale = state.split && totalLen + desiredGap > available ? Math.max(0.1, (available - desiredGap) / totalLen) : 1;
 				const scaledLeft = leftSum * lenScale;
 				const scaledRight = rightSum * lenScale;
@@ -629,7 +652,7 @@ export class GraphCanvas {
 				maxRowSpan = Math.max(maxRowSpan, rowSpan);
 
 				let cursor = (dist - rowSpan) * 0.5;
-				// Anchor pure debt bars at the debtor's end in `close` mode instead of centering them.
+				// Anchor pure debt bars at the creditor's end in `close` mode instead of centering them.
 				if (row.debt && !state.split) {
 					const hasLeft = leftSum > 0.005 && rightSum <= 0.005;
 					const hasRight = rightSum > 0.005 && leftSum <= 0.005;
@@ -714,8 +737,8 @@ export class GraphCanvas {
 					}
 					// Subtle break mark on shortened segments so scaled lengths are never mistaken for exact scale.
 					if (row.cut[slot]) {
-						const m1 = proj(vAdd(center, vAdd(vScale(ux, -0.02), vScale(uy, barSide * 0.55))));
-						const m2 = proj(vAdd(center, vAdd(vScale(ux, 0.02), vScale(uy, -barSide * 0.55))));
+						const m1 = proj(vAdd(center, vAdd(vScale(ux, -0.02), vAdd(vScale(uy, barSide * 0.55), vScale(uz, barSide * 0.45)))));
+						const m2 = proj(vAdd(center, vAdd(vScale(ux, 0.02), vAdd(vScale(uy, -barSide * 0.55), vScale(uz, -barSide * 0.45)))));
 						items.push({
 							depth: Math.min(m1.depth, m2.depth) - 0.02,
 							draw: c => {
@@ -751,7 +774,7 @@ export class GraphCanvas {
 			if (account.state === 'dispute' || account.disagrees) {
 				const cageCenter = vAdd(fromPos, vScale(ux, dist * 0.5));
 				const cageHalfX = Math.max(0.32, (maxRowSpan > 0 ? maxRowSpan : dist * 0.4) * 0.5 + 0.08);
-				const cageHalfZ = barSide * (rowPitch * Math.max(1, account.rows.length) * 0.55 + 0.65);
+				const cageHalfZ = rowPitch * Math.max(1, account.rows.length) * 0.55 + barSide * 0.65;
 				pushPrism(cageCenter, ux, uy, uz, cageHalfX, barSide * 1.15, cageHalfZ, {
 					stroke: pal.debt,
 					lineWidth: 1.6,
@@ -1059,7 +1082,7 @@ export class GraphCanvas {
 			this.drag = null;
 			return;
 		}
-		this.drag = { x: event.clientX, y: event.clientY, moved: false, panMode: event.shiftKey || event.button === 1 || event.button === 2 };
+		this.drag = { startX: event.clientX, startY: event.clientY, x: event.clientX, y: event.clientY, button: event.button, moved: false, panMode: event.shiftKey || event.button === 1 || event.button === 2 };
 	}
 
 	private handlePointerMove(event: PointerEvent): void {
@@ -1082,7 +1105,7 @@ export class GraphCanvas {
 		if (this.drag) {
 			const dx = event.clientX - this.drag.x;
 			const dy = event.clientY - this.drag.y;
-			if (Math.abs(dx) + Math.abs(dy) > 2) {
+			if (!this.drag.moved && Math.hypot(event.clientX - this.drag.startX, event.clientY - this.drag.startY) > 3) {
 				this.drag.moved = true;
 				this.byHand = true;
 				this.events.hand();
@@ -1123,7 +1146,7 @@ export class GraphCanvas {
 		if (performance.now() - this.lastMoveAt > 80) {
 			this.vel = { yaw: 0, pitch: 0 };
 		}
-		if (drag && !drag.moved) {
+		if (drag && !drag.moved && drag.button === 0) {
 			this.vel = { yaw: 0, pitch: 0 };
 			this.events.pick(this.hitTest(event.clientX, event.clientY));
 		}

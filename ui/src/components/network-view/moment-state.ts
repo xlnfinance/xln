@@ -31,20 +31,24 @@ export type Hud = {
 	primaryToken: number;
 	extraCurrencies: number;
 	reserve: bigint | null;
-	collateral: bigint;
-	unsecured: bigint;
-	held: bigint;
+	collateral: bigint | null;
+	unsecured: bigint | null;
+	held: bigint | null;
 	debt: bigint | null;
 	disputes: number;
 };
+
+const ZERO_SUMS = { reserves: 0n, collateral: 0n, owed: 0n, held: 0n, debts: 0n };
 
 /** Exact bigint HUD totals in the primary token, never merging different currencies or fabricating 0 for unknown state. */
 export const hudOf = (moment: Moment, preferredToken = 1): Hud => {
 	const figures = sumNetwork(moment.replicas, moment.amounts);
 	const tokens = [...new Set(figures.map(f => f.token))].sort((a, b) => a - b);
 	const primaryToken = tokens.includes(preferredToken) ? preferredToken : (tokens[0] ?? preferredToken);
+	const hasUnit = moment.amounts.hasUnit(primaryToken);
 	const primary = figures.find(f => f.token === primaryToken && f.source === '')?.sums ?? null;
-	const confirmed = primary !== null && moment.amounts.hasUnit(primaryToken);
+	const hasNonEmptySource = figures.some(f => f.token === primaryToken && f.source !== '');
+	const sums = hasUnit ? (primary ?? (hasNonEmptySource ? null : ZERO_SUMS)) : null;
 
 	const nodes = moment.graph.nodes;
 	const allReservesKnown = nodes.length > 0 && nodes.every(n => {
@@ -60,11 +64,11 @@ export const hudOf = (moment: Moment, preferredToken = 1): Hud => {
 	return {
 		primaryToken,
 		extraCurrencies: Math.max(0, tokens.length - 1),
-		reserve: confirmed && allReservesKnown ? primary.reserves : null,
-		collateral: confirmed ? primary.collateral : 0n,
-		unsecured: confirmed ? primary.owed : 0n,
-		held: confirmed ? primary.held : 0n,
-		debt: confirmed && allDebtsKnown ? primary.debts : null,
+		reserve: sums !== null && allReservesKnown ? sums.reserves : null,
+		collateral: sums !== null ? sums.collateral : null,
+		unsecured: sums !== null ? sums.owed : null,
+		held: sums !== null ? sums.held : null,
+		debt: sums !== null && allDebtsKnown ? sums.debts : null,
 		disputes,
 	};
 };
@@ -135,7 +139,11 @@ export const momentToGraphState = (input: {
 		closed: boolean;
 		disagrees: boolean;
 	}>();
-	const disagreeMap = new Map(moment.graph.accounts.map(a => [shownAccount(composition, a.accountId), disagreement(a)]));
+	const disagreeMap = new Map<string, boolean>();
+	for (const a of moment.graph.accounts) {
+		const key = shownAccount(composition, a.accountId);
+		disagreeMap.set(key, (disagreeMap.get(key) ?? false) || disagreement(a));
+	}
 
 	for (const [key, replica] of replicas) {
 		const holderId = String(replica.entityId || key.split(':')[0]).toLowerCase();
@@ -392,6 +400,9 @@ export const momentToGraphState = (input: {
 			if (held > 0n && lines.length < 2) {
 				lines.push({ text: `${moment.amounts.shortAmount(held, tokenId)} on hold`, tone: 'muted' });
 			}
+			if (composition.scale.ownScale.has(tokenId) && lines.length < 2) {
+				lines.push({ text: `${moment.amounts.tokenOf(tokenId).symbol} on own scale`, tone: 'muted' });
+			}
 			candidateRows.push({
 				hasMoney,
 				lines,
@@ -451,7 +462,7 @@ export const momentToGraphState = (input: {
 		}
 
 		const active = moved.size === 0 || moved.has(entry.id) || entry.disputed || entry.disagrees || selected === entry.id || hovered === entry.id;
-		const speak = selected === entry.id || hovered === entry.id || (talkative && labelLines.length > 0) || (moved.has(entry.id) && moved.size <= 3 && labelLines.length > 0);
+		const speak = selected === entry.id || hovered === entry.id || entry.disputed || (talkative && labelLines.length > 0) || (moved.has(entry.id) && moved.size <= 3 && labelLines.length > 0);
 		accounts.push({
 			id: entry.id,
 			leftId: entry.leftId,

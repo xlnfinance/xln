@@ -3,7 +3,7 @@ import { GraphCanvas } from './canvas';
 import type { CameraPresetName } from './camera';
 import type { Polarity } from './palette';
 import { scenarioToGraphState } from './state';
-import { accountBarRowsUsd, evaluateScenario, getGraphScenario, type Camera3D, type EvaluatedGraphState, type GraphScenarioId } from './scenarios';
+import { accountBarRowsUsd, evaluateScenario, GRAPH_SCENARIOS, type Camera3D, type EvaluatedGraphState } from './scenarios';
 
 export type Graph3DPolarity = Polarity;
 
@@ -47,24 +47,21 @@ export function MonochromeGraph3D({
 
 	const maxima = useMemo(() => {
 		if (!fitKey || fitKey === 'live') return { maxEntityMoney: 0, maxBarMoney: 0 };
-		try {
-			const sc = getGraphScenario(fitKey as GraphScenarioId);
-			let maxEntityMoney = 0;
-			let maxBarMoney = 0;
-			for (const kf of sc.keyframes) {
-				const ev = evaluateScenario(sc, kf.t);
-				for (const e of ev.entities) maxEntityMoney = Math.max(maxEntityMoney, e.reserveUsd, e.debtUsd);
-				for (const a of ev.accounts) {
-					for (const r of accountBarRowsUsd(a)) {
-						const money = [...r.left, ...r.right].filter(p => p.held || p.kind !== 'credit').reduce((s, p) => s + p.amountUsd, 0);
-						maxBarMoney = Math.max(maxBarMoney, money);
-					}
+		const sc = GRAPH_SCENARIOS.find(s => s.id === fitKey);
+		if (!sc) return { maxEntityMoney: 0, maxBarMoney: 0 };
+		let maxEntityMoney = 0;
+		let maxBarMoney = 0;
+		for (const kf of sc.keyframes) {
+			const ev = evaluateScenario(sc, kf.t);
+			for (const e of ev.entities) maxEntityMoney = Math.max(maxEntityMoney, e.reserveUsd, e.debtUsd);
+			for (const a of ev.accounts) {
+				for (const r of accountBarRowsUsd(a)) {
+					const money = [...r.left, ...r.right].filter(p => p.held || p.kind !== 'credit').reduce((s, p) => s + p.amountUsd, 0);
+					maxBarMoney = Math.max(maxBarMoney, money);
 				}
 			}
-			return { maxEntityMoney, maxBarMoney };
-		} catch {
-			return { maxEntityMoney: 0, maxBarMoney: 0 };
 		}
+		return { maxEntityMoney, maxBarMoney };
 	}, [fitKey]);
 
 	const graphState = useMemo(
