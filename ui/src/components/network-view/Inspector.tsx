@@ -2,10 +2,10 @@ import { useState, type ReactNode } from 'react';
 import type { NetworkCaption } from '@xln/frontend/lib/network3d/timeline/networkCaption';
 import type { Composition } from './composition';
 import { disagreement, shownAccount } from './composition';
-import { fullAmount, shortAmount } from './money';
+import type { Amounts } from './money';
 import { CROWDED } from './crowd';
 import type { Moment, Playback, Step } from './playback';
-import { debtsOf, reservesOf, sumDeltas, sumNetwork, type Sums } from './sums';
+import { debtsOf, reservesOf, sumAccounts, sumNetwork, type Figure, type Sums } from './sums';
 import { must } from './must';
 
 const ROWS = [
@@ -17,19 +17,28 @@ const ROWS = [
 const MOST_ROWS = 3;
 
 /** `short`: sums of a whole network, where the last digit says nothing; the full number is in the tooltip. */
-function Money({ sums, short = false }: { sums: ReadonlyMap<number, Sums>; short?: boolean }) {
+function Money({ display, figures, names, short = false }: {
+	display: Amounts; figures: readonly Figure[]; names: ReadonlyMap<string, string>; short?: boolean;
+}) {
+	const { fullAmount, shortAmount } = display;
 	const [whole, setWhole] = useState(false);
 	const brief = short && !whole;
-	const endless = [...sums.values()].reduce((sum, amounts) => sum + amounts.endless, 0);
-	const own = (part: (typeof ROWS)[number][0]) => [...sums].filter(([, amounts]) => amounts[part] > 0n);
-	const rows = ROWS.filter(([part]) => [...sums.values()].some(amounts => amounts[part] > 0n) || (part === 'unused' && endless > 0));
+	const endless = figures.reduce((sum, { sums }) => sum + sums.endless, 0);
+	const label = (source: string) => source.split(':').map(id => names.get(id) ?? id.slice(0, 8)).join(' – ');
+	const own = (part: (typeof ROWS)[number][0]) => figures.filter(({ sums }) => sums[part] > 0n);
+	const rows = ROWS.filter(([part]) => figures.some(({ sums }) => sums[part] > 0n) || (part === 'unused' && endless > 0));
 	return (
 		<dl className="nv-money">
 			{rows.map(([part, name, look]) => (
 				<div key={part}>
 					<dt><i className={look} />{name}</dt>
 					<dd>
-						{own(part).slice(0, brief ? MOST_ROWS : undefined).map(([token, amounts]) => <span key={token} title={fullAmount(amounts[part], token)}>{short ? shortAmount(amounts[part], token) : fullAmount(amounts[part], token)}</span>)}
+						{own(part).slice(0, brief ? MOST_ROWS : undefined).map(({ token, source, sums }) => (
+							<span key={`${token}:${source}`} title={fullAmount(sums[part], token)}>
+								{source && <small>{label(source)}<br /></small>}
+								{short && !source ? shortAmount(sums[part], token) : fullAmount(sums[part], token)}
+							</span>
+						))}
 						{brief && own(part).length > MOST_ROWS && <button type="button" className="nv-more" onClick={() => setWhole(true)}>{own(part).length - MOST_ROWS} more</button>}
 						{part === 'unused' && endless > 0 && <span className="nv-note">{`${endless} more, unlimited`}</span>}
 					</dd>
@@ -51,7 +60,7 @@ type Props = {
 /** What the table cannot say: every digit, who holds which record, and which frame this is. */
 export function Inspector(props: Props) {
 	const { selected, onSelect } = props;
-	const body = selected === null ? <Whole {...props} /> : selected.includes(':') ? <Account {...props} account={selected} /> : <Participant {...props} id={selected} />;
+	const body = selected === null ? <Whole {...props} /> : selected.includes(':') ? <Account {...props} account={selected} /> : <Participant key={selected} {...props} id={selected} />;
 	return (
 		<>
 			{selected !== null && <button type="button" className="nv-back-link" onClick={() => onSelect(null)}>Whole network</button>}
@@ -69,7 +78,7 @@ function Whole({ moment, step, composition, onOpenPile }: Props) {
 	return (
 		<>
 			<Head kind="Network" name={`${composition.names.size - composition.crowd.piles.length - later} participants`} />
-			<Money sums={sumNetwork(moment.replicas)} short={composition.names.size > CROWDED} />
+			<Money display={moment.amounts} names={composition.names} figures={sumNetwork(moment.replicas, moment.amounts)} short={composition.names.size > CROWDED} />
 			<Facts rows={[
 				['Hubs', String(composition.standees.filter(({ look }) => look === 'hub').length)], ['Accounts', String(accounts.length)],
 				...(disputes > 0 ? [['In dispute', String(disputes)] as const] : []), ...(differ > 0 ? [['Records that differ', String(differ)] as const] : []),
@@ -83,13 +92,23 @@ function Whole({ moment, step, composition, onOpenPile }: Props) {
 	);
 }
 
+const ACCOUNTS_PER_PAGE = 60;
+
+export function participantAccounts(graph: Moment['graph'], own: ReadonlySet<string>, pages: number) {
+	const accounts = graph.accounts.filter(({ accountId }) => accountId.split(':').some(end => own.has(end)));
+	const shown = accounts.slice(0, pages * ACCOUNTS_PER_PAGE);
+	return { shown, total: accounts.length, next: Math.min(ACCOUNTS_PER_PAGE, accounts.length - shown.length) };
+}
+
 function Participant({ id, moment, composition, onSelect, onOpenPile, runtimeName }: Props & { id: string }) {
 	const pile = composition.crowd.piles.find(candidate => candidate.id === id);
 	const own = new Set(pile?.members ?? [id]);
-	const accounts = moment.graph.accounts.filter(({ accountId }) => accountId.split(':').some(end => own.has(end)));
+	const [pages, setPages] = useState(1);
+	const { shown, total, next } = participantAccounts(moment.graph, own, pages);
 	const node = moment.graph.nodes.find(({ entityId }) => entityId === id);
 	const state = [...moment.replicas.values()].find(({ entityId }) => entityId === id)?.state;
 	const debts = debtsOf(state);
+	const { fullAmount } = moment.amounts;
 	return (
 		<>
 			<Head kind={pile ? 'Group' : composition.standees.find(standee => standee.id === id)?.look === 'hub' ? 'Hub' : 'Participant'} name={pile ? `${pile.members.length} participants` : composition.names.get(id) ?? id} />
@@ -100,12 +119,13 @@ function Participant({ id, moment, composition, onSelect, onOpenPile, runtimeNam
 				...(node?.selected.jurisdiction ? [['Network', node.selected.jurisdiction] as const] : []),
 				...(node ? [['Read from', node.provenance.map(runtimeName).join(', ')] as const] : pile ? [] : [['Read from', 'its partner’s record'] as const]),
 			]} />
-			<Rows title={`${accounts.length} account${accounts.length === 1 ? '' : 's'}`}>
-				{accounts.slice(0, 60).map(({ accountId, selected, desynchronized }) => {
+			<Rows title={`${total} account${total === 1 ? '' : 's'}`}>
+				{shown.map(({ accountId, selected, desynchronized }) => {
 					const other = accountId.split(':').find(end => !own.has(end)) ?? must(accountId.split(':')[1], 'other side');
 					const holder = pile ? must(accountId.split(':').find(end => own.has(end)), 'member') : other;
 					return <Row key={accountId} name={composition.names.get(holder) ?? holder.slice(0, 8)} note={selected.account.activeDispute ? 'in dispute' : desynchronized ? 'signing' : `frame ${selected.height}`} onClick={() => onSelect(shownAccount(composition, accountId))} />;
 				})}
+				{next > 0 && <button type="button" className="nv-row" onClick={() => setPages(count => count + 1)}>Show {next} more {next === 1 ? 'account' : 'accounts'}</button>}
 			</Rows>
 		</>
 	);
@@ -114,14 +134,11 @@ function Participant({ id, moment, composition, onSelect, onOpenPile, runtimeNam
 function Account({ account, moment, composition, runtimeName }: Props & { account: string }) {
 	const found = moment.graph.accounts.filter(({ accountId }) => shownAccount(composition, accountId) === account);
 	const [first] = found;
-	const sums = new Map<number, Sums>();
-	for (const { selected } of found) sumDeltas(selected.account.state.deltas, sums);
-	const shown = new Map([...sums].filter(([, amounts]) => Object.values(amounts).some(amount => amount > 0n)));
 	const names = account.split(':').map(id => composition.names.get(id) ?? id.slice(0, 8));
 	return (
 		<>
 			<Head kind={found.length > 1 ? `${found.length} accounts` : 'Account'} name={names.join(' – ')} />
-			{!first ? <p>Not open yet at this moment.</p> : <Money sums={shown} />}
+			{!first ? <p>Not open yet at this moment.</p> : <Money display={moment.amounts} names={composition.names} figures={sumAccounts(found, moment.amounts)} />}
 			{first && found.length === 1 && (
 				<Facts rows={[
 					['Signed frame', String(first.selected.height)],

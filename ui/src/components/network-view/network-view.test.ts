@@ -6,13 +6,15 @@ import { deriveDelta } from '@xln/core/account/utils';
 import { arrange, besideFrom, spreadOut } from './arrange';
 import { captionAt, compose, disagreement, sceneAt } from './composition';
 import { CROWDED, deriveShown, gatherCrowd, membersOf, pileUp } from './crowd';
+import { participantAccounts } from './Inspector';
 import { growRecording } from './live';
 import { notesOf } from './movement';
 import { createPlayback, cursorAt, locateCursor } from './playback';
 import { parseRecordingList, readRecording } from './recordings';
 import { BALL_RADIUS, CLEARANCE, HUB_RING, drawScene, FAN, fitRow } from './scene';
 import { DEFAULT_SETTINGS } from './settings';
-import { sumNetwork } from './sums';
+import { amountsFor } from './money';
+import { reservesOf, sumAccounts, sumNetwork } from './sums';
 import { playbackKey } from './TimeMachine';
 
 const FOLDER = join(import.meta.dir, '../../../../frontend/static/recordings');
@@ -39,6 +41,49 @@ test('every public recording opens, says something at every beat and never disag
 	}
 }, 30_000);
 
+test('a reserve uses the recording’s own units even when another recording reuses its token number', async () => {
+	const registration = await open('live-registration');
+	const playback = createPlayback(registration);
+	const deposit = playback.steps.find(step => {
+		const moment = playback.momentAt(step.position);
+		return [...moment.replicas.values()].some(({ state }) =>
+			reservesOf(state?.reserves).some(([token, amount]) => token === 4 && amount === 2_500_000_001n));
+	});
+	if (!deposit) throw new Error('Registration deposit missing from recording');
+	const { amounts } = playback.momentAt(deposit.position);
+	const other = createPlayback(await open('ahb'));
+	expect(other.momentAt(other.steps[0]!.position).amounts.fullAmount(1_000_000n, 1)).toBe('1 USDC');
+	expect(amounts.fullAmount(1_000_000n, 1)).toBe('1 USDT');
+	expect(amounts.fullAmount(2_500_000_001n, 4)).toBe('25.00000001 LRB');
+	expect(amounts.shortAmount(2_500_000_001n, 4)).toBe('25.00000001 LRB');
+	expect(amounts.spokenAmount(1n, 4)).toBe('0.00000001 LRB');
+
+	const { catalog, ...unlabelled } = registration;
+	expect(catalog?.has(4)).toBe(true);
+	const raw = createPlayback(unlabelled).momentAt(deposit.position).amounts;
+	expect(raw.fullAmount(2_500_000_001n, 4)).toBe('2,500,000,001 base units (#4)');
+	expect(raw.unlimited(100_000_000_000n, 4)).toBe(false);
+});
+
+test('Figures keeps unknown token numbers separate across participants and accounts', async () => {
+	const playback = createPlayback(await open('swap-between-networks'));
+	const { replicas, graph, amounts } = playback.momentAt(playback.steps.at(-1)!.position);
+	const raw = amountsFor(undefined);
+	const reserves = sumNetwork(replicas, raw).filter(({ token, sums }) => token === 1 && sums.reserves > 0n);
+	expect(reserves.map(row => row.sums.reserves)).toEqual(Array(6).fill(2_000_000_000_000n));
+	expect(new Set(reserves.map(row => row.source)).size).toBe(6);
+	const known = sumNetwork(replicas, amounts).filter(row => row.token === 1);
+	expect(known.map(row => row.sums.reserves)).toEqual([12_000_000_000_000n]);
+
+	const individual = sumAccounts(graph.accounts, raw).filter(row => row.token === 1);
+	expect(individual.length).toBeGreaterThan(1);
+	expect(individual.map(row => row.source)).toEqual(graph.accounts.flatMap(account =>
+		sumAccounts([account], raw).filter(row => row.token === 1).map(() => account.accountId)));
+	const shared = sumAccounts(graph.accounts, amounts).filter(row => row.token === 1);
+	expect(shared).toHaveLength(1);
+	expect(shared[0]!.sums.unused).toBe(individual.reduce((sum, row) => sum + row.sums.unused, 0n));
+});
+
 test('a written recording reads back as the same frames', async () => {
 	const recording = await open('ahb');
 	const again = await readRecording(await encodeRecording(recording as never));
@@ -62,13 +107,32 @@ test('a recording without a usable frame is refused before the table mounts', as
 
 test('piles hold exactly the money of their members', async () => {
 	const playback = createPlayback(await open('payments-20'));
-	const { graph, replicas } = playback.momentAt(playback.steps.at(-1)!.position);
+	const { graph, replicas, amounts } = playback.momentAt(playback.steps.at(-1)!.position);
 	const crowd = gatherCrowd(membersOf(graph), new Map(), new Set());
 	expect(crowd.piles.length).toBeGreaterThan(0);
 	expect(crowd.alone.length + crowd.piles.reduce((sum, { members }) => sum + members.length, 0)).toBe(membersOf(graph).length);
-	const money = (sums: ReturnType<typeof sumNetwork>) => [...sums].map(([token, { collateral, owed, unused, held }]) => [token, collateral, owed, unused, held]);
-	expect(money(sumNetwork(pileUp(replicas, crowd.piles)))).toEqual(money(sumNetwork(replicas)));
+	const money = (sums: ReturnType<typeof sumNetwork>) => sums.map(({ token, sums: { collateral, owed, unused, held } }) => [token, collateral, owed, unused, held]);
+	expect(money(sumNetwork(pileUp(replicas, crowd.piles), amounts))).toEqual(money(sumNetwork(replicas, amounts)));
 });
+
+test('the inspector can show every account of a large group in recording order', async () => {
+	const playback = createPlayback(await open('payments-100'));
+	const { graph } = playback.momentAt(playback.steps.at(-1)!.position);
+	const group = new Set(graph.accounts.flatMap(({ accountId }) => accountId.split(':')));
+	const ids = graph.accounts.map(({ accountId }) => accountId);
+	expect(ids.length).toBeGreaterThan(60);
+	const pages = Math.ceil(ids.length / 60);
+	for (let page = 1; page <= pages; page++) {
+		const { shown, total, next } = participantAccounts(graph, group, page);
+		expect(total).toBe(ids.length);
+		expect(shown.map(({ accountId }) => accountId)).toEqual(ids.slice(0, page * 60));
+		expect(next).toBe(ids.slice(page * 60, (page + 1) * 60).length);
+	}
+	const member = graph.accounts[0]!.selected.leftEntityId;
+	const single = participantAccounts(graph, new Set([member]), pages);
+	expect(single.shown.map(({ accountId }) => accountId)).toEqual(ids.filter(id => id.split(':').includes(member)));
+	expect(single.next).toBe(0);
+}, 30_000);
 
 test('a debt of one member is not set off against a claim of another', () => {
 	const delta = (offdelta: bigint) => ({
@@ -201,6 +265,15 @@ test('a paused live frame stays put when the window slides or the story is regro
 	expect(expired.steps[expired.at]?.event.height).toBe(2);
 	const following = locateCursor(next, next, cursorAt(before, before.length - 1, true));
 	expect(following.steps[following.at]?.event.height).toBe(301);
+
+	// The story shows only even heights. The latest frame must still be reachable in both directions.
+	const even = next.filter(step => step.event.height % 2 === 0);
+	const latest = locateCursor(next, even, 'latest');
+	expect(latest.steps[latest.at]?.event.height).toBe(301);
+	const previous = locateCursor(next, even, cursorAt(latest.steps, latest.at - 1, true));
+	expect(previous.steps[previous.at]?.event.height).toBe(300);
+	expect(cursorAt(previous.steps, previous.at + 1, true)).toBe('latest');
+	expect(locateCursor(next, even, 0).steps).toBe(even);
 	expect(locateCursor(next, next, cursorAt(before, 99, false)).at).toBe(99);
 });
 

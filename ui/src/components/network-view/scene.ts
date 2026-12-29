@@ -7,13 +7,14 @@ import { collectGraphDebtEdges } from '@xln/frontend/lib/view/panels/graph3d/pre
 import { deriveShown, type Replicas } from './crowd';
 import type { Spot } from './arrange';
 import type { Theme } from './look';
-import { shortAmount, tokenOf, unlimited } from './money';
+import type { Amounts } from './money';
 import { must } from './must';
 
 export type ReserveShape = 'ingots' | 'sphere' | 'stick';
 export type Standee = { id: string; name: string; look: 'person' | 'hub' | 'crowd'; spot: Spot; network: string };
 
 export type Scene = {
+	amounts: Amounts;
 	/** Another recording or another arrangement is another table: nothing glides between them. */
 	key: string;
 	theme: Theme;
@@ -195,7 +196,7 @@ const accountsOf = (scene: Scene, replicas: Replicas): Account[] => {
 const sumOf = (parts: readonly AccountPart[], wanted: (part: AccountPart) => boolean): bigint => parts.filter(wanted).reduce((sum, { amount }) => sum + amount, 0n);
 
 /** Everything an account has to say, on one card: nothing about it stands anywhere else. */
-const accountLines = (left: Standee, right: Standee, token: number, parts: readonly AccountPart[], whole: boolean, narrow: boolean): Line[] => {
+const accountLines = ({ shortAmount, unlimited }: Amounts, left: Standee, right: Standee, token: number, parts: readonly AccountPart[], whole: boolean, narrow: boolean): Line[] => {
 	const amount = (minor: bigint): string => shortAmount(minor, token);
 	const money = (['left', 'right'] as const).flatMap((side): Line[] => {
 		const [own, other] = side === 'left' ? [left, right] : [right, left];
@@ -220,7 +221,7 @@ const accountLines = (left: Standee, right: Standee, token: number, parts: reado
 };
 
 /** Only how much and whose, in the colour of what it is: for the accounts beside the one in question. */
-const amountLines = (left: Standee, right: Standee, token: number, parts: readonly AccountPart[]): Line[] => ([
+const amountLines = ({ shortAmount }: Amounts, left: Standee, right: Standee, token: number, parts: readonly AccountPart[]): Line[] => ([
 	['secured', part => part.kind === 'collateral' && !part.held], ['owed', part => part.kind === 'owed' && !part.held], ['hold', part => part.held],
 ] as const satisfies ReadonlyArray<readonly [Tone, (part: AccountPart) => boolean]>).flatMap(([tone, wanted]): Line[] => {
 	if (tone === 'hold') { const sum = sumOf(parts, wanted); return sum > 0n ? [{ text: `${shortAmount(sum, token)} on hold`, tone }] : []; }
@@ -236,6 +237,7 @@ const between = (from: Spot, to: Spot, share: number): Spot => ({ x: from.x + (t
 const bodyOf = ({ look }: Standee): number => BALL_RADIUS[look] * (look === 'hub' ? HUB_RING : 1);
 
 const drawAccounts = (scene: Scene, replicas: Replicas, isAbout: (id: string) => boolean): Pick<Picture, 'tubes' | 'rails' | 'words'> & { owes: ReadonlyMap<string, bigint>; collars: ReadonlyMap<string, number> } => {
+	const { shortAmount, tokenOf } = scene.amounts;
 	const tubes: Tube[] = [];
 	const rails: Rail[] = [];
 	const words: Word[] = [];
@@ -316,7 +318,7 @@ const drawAccounts = (scene: Scene, replicas: Replicas, isAbout: (id: string) =>
 		if (short && rows.length < 2 && !coin && (!scene.tagged.has(id) || owed.length > 0)) continue;
 		// What is said of a tube stands on its side of the account, so nobody reads one currency for another or a debt for money.
 		const said: Array<{ aside: number; lines: Line[] }> = [
-			...rows.map(({ token, parts }, index) => ({ aside: asideOf(index), lines: short ? amountLines(left, right, token, parts) : accountLines(left, right, token, parts, scene.asked.has(id), scene.narrow) })),
+			...rows.map(({ token, parts }, index) => ({ aside: asideOf(index), lines: short ? amountLines(scene.amounts, left, right, token, parts) : accountLines(scene.amounts, left, right, token, parts, scene.asked.has(id), scene.narrow) })),
 			...owed.map((debt, index) => {
 				const aside = asideOf(rows.length + index);
 				const [debtor, creditor] = debt.debtorId === left.id ? [left, right] : [right, left];
@@ -341,13 +343,13 @@ const drawAccounts = (scene: Scene, replicas: Replicas, isAbout: (id: string) =>
 			const owners = (['left', 'right'] as const).map(side => {
 				if (side === 'right' && scene.bars === 'spread') edge += open;
 				const own = measured.filter(({ part }) => part.side === side).map(({ part, length }) => ({ part, from: edge, to: (edge += length) })).filter(({ part }) => part.held || part.kind !== 'credit');
-				return { side, lines: accountLines(left, right, token, parts.filter(part => part.side === side), scene.asked.has(id), false), at: own.length === 0 ? null : middle + (must(own[0], 'part').from + must(own.at(-1), 'part').to) / 2 };
+				return { side, lines: accountLines(scene.amounts, left, right, token, parts.filter(part => part.side === side), scene.asked.has(id), false), at: own.length === 0 ? null : middle + (must(own[0], 'part').from + must(own.at(-1), 'part').to) / 2 };
 			});
 			const both = owners.every(({ at }) => at !== null);
 			const having = owners.filter(({ at }) => at !== null);
 			if (having.length > 0) {
 				for (const { side, lines, at } of having) words.push({
-					id: both ? `account:${id}:${side}` : `account:${id}`, lines: both ? lines : accountLines(left, right, token, parts, scene.asked.has(id), false), ...(both ? { side: side === 'left' ? 1 as const : -1 as const } : {}), ...(isAbout(id) ? {} : { aside: true }), at: between(from, to, (at ?? middle) / distance), reach: radius * 1.3, span: distance, along: { x: (to.x - from.x) / distance, y: (to.y - from.y) / distance }, rank: scene.marks.has(id) ? 0 : 2,
+					id: both ? `account:${id}:${side}` : `account:${id}`, lines: both ? lines : accountLines(scene.amounts, left, right, token, parts, scene.asked.has(id), false), ...(both ? { side: side === 'left' ? 1 as const : -1 as const } : {}), ...(isAbout(id) ? {} : { aside: true }), at: between(from, to, (at ?? middle) / distance), reach: radius * 1.3, span: distance, along: { x: (to.x - from.x) / distance, y: (to.y - from.y) / distance }, rank: scene.marks.has(id) ? 0 : 2,
 				});
 				continue;
 			}
@@ -423,6 +425,7 @@ export const drawnIn = ({ balls, tubes, rails }: Picture, bars: Scene['bars'] = 
 ]);
 
 export const drawScene = (scene: Scene, replicas: Replicas): Picture => {
+	const { shortAmount } = scene.amounts;
 	const isAbout = (id: string): boolean => scene.about.size === 0 || scene.about.has(id);
 	const reserves = new Map<string, bigint>();
 	for (const { entityId, state } of replicas.values()) reserves.set(String(entityId).toLowerCase(), graphReserveValue(state?.reserves, String(scene.reserveToken)));

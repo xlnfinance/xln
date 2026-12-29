@@ -1,26 +1,50 @@
 /** The money of accounts by what it is: the numbers beside the table. Every one is a sum of the core's own figures. */
 
 import type { Delta } from '@xln/core/node/api/public/runtime-module';
+import type { MergedRuntimeGraphAccount } from '@xln/frontend/lib/network3d/runtimeGraphProjection';
 import { accountParts } from '@xln/frontend/lib/network3d/model/accountParts';
 import { deriveShown, type Replicas } from './crowd';
-import { unlimited } from './money';
+import type { Amounts } from './money';
 
 export type Sums = { reserves: bigint; collateral: bigint; owed: bigint; unused: bigint; held: bigint; debts: bigint; /** Limits nobody can reach, counted instead of added: a sum of them says nothing. */ endless: number };
 const NOTHING: Sums = { reserves: 0n, collateral: 0n, owed: 0n, unused: 0n, held: 0n, debts: 0n, endless: 0 };
 
-export const sumDeltas = (deltas: Iterable<readonly [number, Delta]>, into: Map<number, Sums> = new Map(), whole = false): Map<number, Sums> => {
-	for (const [token, delta] of deltas) {
-		const sums = { ...(into.get(token) ?? NOTHING) };
-		const { left, right } = accountParts(deriveShown(delta, true), delta);
-		for (const { kind, held, amount } of [...left, ...right]) {
-			if (whole && kind === 'credit' && !held && unlimited(amount, token)) { sums.endless += 1; continue; }
-			sums[kind === 'credit' ? 'unused' : kind] += amount;
-			if (held) sums.held += amount;
+export type Figure = { token: number; source: string; sums: Sums };
+
+/** Only a confirmed unit can be shared. Keep other values with their participant or account. */
+function figures(amounts: Amounts) {
+	const rows = new Map<string, Figure>();
+	const balance = (id: string, token: number): Sums => {
+		const source = amounts.hasUnit(token) ? '' : id;
+		const key = `${token}:${source}`;
+		const existing = rows.get(key);
+		if (existing) return existing.sums;
+		const sums = { ...NOTHING };
+		rows.set(key, { token, source, sums });
+		return sums;
+	};
+	const addDeltas = (id: string, deltas: Iterable<readonly [number, Delta]>, network: boolean): void => {
+		for (const [token, delta] of deltas) {
+			const sums = balance(id, token);
+			const { left, right } = accountParts(deriveShown(delta, true), delta);
+			for (const { kind, held, amount } of [...left, ...right]) {
+				if (network && kind === 'credit' && !held && amounts.unlimited(amount, token)) { sums.endless += 1; continue; }
+				sums[kind === 'credit' ? 'unused' : kind] += amount;
+				if (held) sums.held += amount;
+			}
 		}
-		into.set(token, sums);
-	}
-	return into;
-};
+	};
+	const list = (): Figure[] => [...rows.values()]
+		.filter(({ sums }) => Object.values(sums).some(amount => amount > 0))
+		.sort((a, b) => a.token - b.token);
+	return { balance, addDeltas, list };
+}
+
+export function sumAccounts(accounts: readonly MergedRuntimeGraphAccount[], amounts: Amounts): Figure[] {
+	const rows = figures(amounts);
+	for (const { accountId, selected } of accounts) rows.addDeltas(accountId, selected.account.state.deltas, false);
+	return rows.list();
+}
 
 export const reservesOf = (reserves: unknown): Array<[number, bigint]> =>
 	(reserves instanceof Map ? [...reserves] : Object.entries((reserves ?? {}) as Record<string, unknown>))
@@ -30,17 +54,13 @@ export type Debt = { creditor: string; tokenId: number; remaining: bigint };
 export const debtsOf = (state: unknown): Debt[] => ((state as { debts?: Debt[] } | null | undefined)?.debts ?? []).filter(({ remaining }) => remaining > 0n);
 
 /** Every currency of the whole network. */
-export const sumNetwork = (replicas: Replicas): Map<number, Sums> => {
-	const sums = new Map<number, Sums>();
-	const add = (token: number, part: 'reserves' | 'debts', amount: bigint): void => {
-		const now = { ...(sums.get(token) ?? NOTHING) };
-		now[part] += amount;
-		sums.set(token, now);
-	};
-	for (const { state } of replicas.values()) {
-		for (const [token, amount] of reservesOf(state?.reserves)) add(token, 'reserves', amount);
-		for (const { tokenId, remaining } of debtsOf(state)) add(tokenId, 'debts', remaining);
-		for (const account of state?.accounts?.values() ?? []) sumDeltas(account.state.deltas, sums, true);
+export function sumNetwork(replicas: Replicas, amounts: Amounts): Figure[] {
+	const rows = figures(amounts);
+	for (const [key, { entityId, state }] of replicas) {
+		const id = entityId || key;
+		for (const [token, amount] of reservesOf(state?.reserves)) rows.balance(id, token).reserves += amount;
+		for (const { tokenId, remaining } of debtsOf(state)) rows.balance(id, tokenId).debts += remaining;
+		for (const account of state?.accounts?.values() ?? []) rows.addDeltas(id, account.state.deltas, true);
 	}
-	return new Map([...sums].filter(([, parts]) => Object.values(parts).some(amount => amount > 0)).sort(([a], [b]) => a - b));
-};
+	return rows.list();
+}

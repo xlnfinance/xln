@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { arrange, spreadOut, tangles, widened, type Spot } from './arrange';
 import { CROWDED, gatherCrowd, membersOf, pileUp, oneRowEach, type Crowd } from './crowd';
 import { sayMovement, type Focus } from './movement';
-import { spokenAmount, scaleFor, type Scale } from './money';
+import { scaleFor, type Scale } from './money';
 import { moneyOf, type Moment, type Playback, type Step } from './playback';
 import { BALL_RADIUS, CLEARANCE, HUB_RING, type Scene, type Standee } from './scene';
 import { LOOKS } from './look';
@@ -104,7 +104,7 @@ export const compose = (playback: Playback, open: ReadonlySet<string>, tall: boo
 	// On the table a hub stands on its network; a sentence has to say which of two it means.
 	for (const { id, name, look, network } of standees) if (look === 'hub' && standees.some(other => other.name === name && other.network !== network)) names.set(id, `${name} on ${network}`);
 	return {
-		crowded: members.length > CROWDED, tight: tall && members.length > CROWDED, narrow: tall, crowd, pileOf: shown, spots, names, arrivals: arrivalsOf(playback, crowd.alone.map(({ id }) => id)), talkers: new Set(members.filter(({ peers }) => peers.length > 1).map(({ id }) => id)), reserveToken: 1, scale: scaleFor([...samples, end.replicas], usual.length > 0 ? new Set(usual) : moving, 1, room),
+		crowded: members.length > CROWDED, tight: tall && members.length > CROWDED, narrow: tall, crowd, pileOf: shown, spots, names, arrivals: arrivalsOf(playback, crowd.alone.map(({ id }) => id)), talkers: new Set(members.filter(({ peers }) => peers.length > 1).map(({ id }) => id)), reserveToken: 1, scale: scaleFor(end.amounts, [...samples, end.replicas], usual.length > 0 ? new Set(usual) : moving, 1, room),
 		standees,
 	};
 };
@@ -165,7 +165,7 @@ export const sceneAt = (options: {
 	const inFocus = new Set([selected, hovered, ...(moved.size <= 3 ? [...moved] : [])].flatMap(id => id?.split(':') ?? []));
 	return {
 		key: `${recording}|${composition.standees.map(({ id }) => id).join()}`,
-		theme: settings.theme, reserves: settings.reserves, bars: settings.bars,
+		amounts: moment.amounts, theme: settings.theme, reserves: settings.reserves, bars: settings.bars,
 		standees: here, replicas: crowded ? oneRowEach(piled, composition.reserveToken, new Set([selected, hovered, ...[...moved].filter(id => id.split(':').some(end => peopleShown.has(end)))].filter(id => id !== null))) : piled, lengthPerMinor: composition.scale.lengthPerMinor, fullReserve: composition.scale.fullReserve, reserveToken: composition.reserveToken,
 		about: new Set([...moved, ...[...moved].flatMap(account => account.split(':')), ...step.entities.map(id => shownAs(composition, id)), ...(step.news === 'chain' ? ['chain'] : [])]),
 		marks, crowded, tight: composition.tight, narrow: composition.narrow, speaks: accounts.size <= TALKATIVE ? accounts : new Set(inQuestion), // Beside what the step is about nobody else speaks; whoever is pointed at does.
@@ -183,13 +183,14 @@ const sentence = (words: string): string => (/[a-z]{2}.* .*[a-z]{2}/.test(words)
 export const captionAt = (playback: Playback, composition: Composition, step: Step, before: Step | undefined): NetworkCaption => {
 	const activity = step.events.flatMap(playback.activityOf);
 	const { names } = composition;
+	const moment = playback.momentAt(step.position);
 	const caption = captionForStep(
 		{ runtimeId: step.event.runtimeId, height: step.event.height, cues: step.cues },
 		activity,
-		{ labelFor: id => names.get(id.toLowerCase()) ?? '', formatAmount: (token, minor) => spokenAmount(BigInt(minor), token) },
+		{ labelFor: id => names.get(id.toLowerCase()) ?? '', formatAmount: (token, minor) => moment.amounts.spokenAmount(BigInt(minor), token) },
 	);
 	if (caption.source === 'cue') return caption;
-	const said = sayMovement(step, before ? playback.momentAt(before.position) : null, playback.momentAt(step.position), names, playback.people, activity, account => shownAccount(composition, account));
+	const said = sayMovement(step, before ? playback.momentAt(before.position) : null, moment, names, playback.people, activity, account => shownAccount(composition, account));
 	if (said) {
 		const piled = said.who.filter(id => composition.pileOf.has(id)).length;
 		const groups = [...new Set(said.who.flatMap(id => composition.pileOf.get(id) ?? []))].map(id => names.get(id)).join(' and ');

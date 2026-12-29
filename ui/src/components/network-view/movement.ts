@@ -3,7 +3,7 @@
 import { deriveDelta } from '@xln/core/account/utils';
 import { accountParts } from '@xln/frontend/lib/network3d/model/accountParts';
 import type { RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
-import { shortAmount, spokenAmount, tokenOf, unlimited } from './money';
+import type { Amounts } from './money';
 import type { Moment, Step } from './playback';
 import { reservesOf } from './sums';
 
@@ -39,7 +39,7 @@ const changesOf = (accounts: readonly string[], before: Moment | null, now: Mome
 };
 
 /** Every currency on its own: amounts of different money have no sum. */
-const totals = (parts: ReadonlyArray<{ token: number; amount: bigint }>): string => {
+const totals = ({ spokenAmount }: Amounts, parts: ReadonlyArray<{ token: number; amount: bigint }>): string => {
 	const sums = new Map<number, bigint>();
 	for (const { token, amount } of parts) sums.set(token, (sums.get(token) ?? 0n) + size(amount));
 	return [...sums].filter(([, sum]) => sum > 0n).sort(([a], [b]) => a - b).map(([token, sum]) => spokenAmount(sum, token)).join(', ');
@@ -47,7 +47,8 @@ const totals = (parts: ReadonlyArray<{ token: number; amount: bigint }>): string
 const accountsIn = (changes: readonly Change[]): number => new Set(changes.map(({ left, right }) => `${left}:${right}`)).size;
 
 /** One person or two, and everything they gained and paid in this step. */
-const sayPeople = (gains: readonly Gain[], name: (id: string) => string, network: (id: string) => string): SaidOf | null => {
+const sayPeople = (amounts: Amounts, gains: readonly Gain[], name: (id: string) => string, network: (id: string) => string): SaidOf | null => {
+	const { spokenAmount } = amounts;
 	const [paid, got] = [gains.filter(({ amount }) => amount < 0n), gains.filter(({ amount }) => amount > 0n)];
 	const [from, to] = [paid[0], got[0]];
 	const who = [...new Set((got.length > 0 && paid.length > 1 ? got : got.length > 1 ? got : gains).map(({ id }) => id))];
@@ -63,8 +64,8 @@ const sayPeople = (gains: readonly Gain[], name: (id: string) => string, network
 		const [{ id, other, token, amount }] = gains as [Gain];
 		return { who, title: amount > 0n ? `${name(id)} receives ${spokenAmount(amount, token)}` : `${name(id)} pays ${spokenAmount(size(amount), token)}`, subtitle: `In the account with ${name(other)}` };
 	}
-	if (got.length > 0) return { who, title: `${count(new Set(got.map(({ id }) => id)).size, 'person receives', 'people receive')} money`, subtitle: `${totals(got)} in all; nothing goes on-chain` };
-	if (paid.length > 0) return { who, title: `${count(new Set(paid.map(({ id }) => id)).size, 'person pays', 'people pay')}`, subtitle: `${totals(paid)} on the way${new Set(paid.map(({ other }) => other)).size === 1 && from ? ` through ${name(from.other)}` : ''}` };
+	if (got.length > 0) return { who, title: `${count(new Set(got.map(({ id }) => id)).size, 'person receives', 'people receive')} money`, subtitle: `${totals(amounts, got)} in all; nothing goes on-chain` };
+	if (paid.length > 0) return { who, title: `${count(new Set(paid.map(({ id }) => id)).size, 'person pays', 'people pay')}`, subtitle: `${totals(amounts, paid)} on the way${new Set(paid.map(({ other }) => other)).size === 1 && from ? ` through ${name(from.other)}` : ''}` };
 	return null;
 };
 
@@ -83,6 +84,7 @@ const reserveChanges = (step: Step, before: Moment | null, now: Moment): Array<{
 
 /** What to write under a name: "gets 125,000 USDC". Only for money that went from one to another; a deposit is one's own money moved. */
 export const notesOf = (step: Step, before: Moment | null, now: Moment, people: ReadonlySet<string>): Map<string, string> => {
+	const { spokenAmount } = now.amounts;
 	const notes = new Map<string, string>();
 	if (!before) return notes;
 	// On-chain it is done; in an account it may still be on its way.
@@ -97,13 +99,14 @@ export const notesOf = (step: Step, before: Moment | null, now: Moment, people: 
 export type Focus = { accounts: ReadonlySet<string>; /** What it did to each of them, where the money in it does not show it. */ news: ReadonlyMap<string, string> };
 /** The accounts a caption is about: those with the change that it names, not those that only signed along. */
 export const focusOf = (step: Step, before: Moment | null, now: Moment): Focus => {
+	const { tokenOf, unlimited, shortAmount } = now.amounts;
 	const changes = step.news === 'dispute' ? [] : changesOf(step.accounts, before, now);
 	const about = [
 		({ toLeft }: Change) => toLeft !== 0n, ({ hold }: Change) => hold > 0n, ({ hold }: Change) => hold < 0n, ({ opened }: Change) => opened, ({ limit }: Change) => limit, ({ added }: Change) => added,
 	].map(is => changes.filter(is)).find(some => some.length > 0) ?? [];
 	const newsOf = (changed: readonly Change[]): string => {
 		if (changed.some(({ toLeft, hold }) => toLeft !== 0n || hold > 0n)) return '';
-		if (changed.some(({ hold }) => hold < 0n)) return `${totals(changed.map(({ token, hold }) => ({ token, amount: hold })))} free again`;
+		if (changed.some(({ hold }) => hold < 0n)) return `${totals(now.amounts, changed.map(({ token, hold }) => ({ token, amount: hold })))} free again`;
 		if (changed.some(({ opened }) => opened)) return 'New account';
 		const limits = changed.filter(({ limit }) => limit);
 		if (limits.length === 0) return `Can hold ${changed.map(({ token }) => tokenOf(token).symbol).join(', ')}`;
@@ -120,7 +123,7 @@ const LENDING: Record<string, (who: string, amount: string) => Said> = {
 	lending_repay: (who, amount) => ({ title: `${who} pays back ${amount}`, subtitle: 'Principal and interest, taken from its account' }),
 	lending_close_payout: (who, amount) => ({ title: `${amount} is credited to ${who}`, subtitle: 'The loan it gave is repaid with interest, and the money is added to its balance at the bank' }),
 };
-const sayLending = (gains: readonly Gain[], activity: readonly RuntimeActivityEvent[], name: (id: string) => string): Said | null => {
+const sayLending = ({ spokenAmount }: Amounts, gains: readonly Gain[], activity: readonly RuntimeActivityEvent[], name: (id: string) => string): Said | null => {
 	const kind = activity.map(({ rawType }) => LENDING[rawType ?? '']).find(Boolean);
 	const [only] = gains;
 	return kind && only && gains.length === 1 ? kind(name(only.id), spokenAmount(size(only.amount), only.token)) : null;
@@ -128,18 +131,21 @@ const sayLending = (gains: readonly Gain[], activity: readonly RuntimeActivityEv
 
 /** Money that went from one reserve to another, came into one or left it: all of it on-chain. */
 const sayReserves = (step: Step, before: Moment | null, now: Moment, name: (id: string) => string): Said | null => {
+	const { amounts } = now;
+	const { spokenAmount } = amounts;
 	const changes = reserveChanges(step, before, now);
 	const [paid, got] = [changes.filter(({ amount }) => amount < 0n), changes.filter(({ amount }) => amount > 0n)];
 	const [from, to] = [paid[0], got[0]];
 	if (paid.length === 1 && got.length === 1 && from && to && from.token === to.token && size(from.amount) === to.amount) return { title: `${name(from.id)} pays ${name(to.id)} ${spokenAmount(to.amount, to.token)}`, subtitle: 'On-chain, from reserve to reserve' };
 	const [only] = changes;
 	if (only && changes.length === 1) return { title: `${name(only.id)} ${only.amount > 0n ? 'receives' : 'pays'} ${spokenAmount(size(only.amount), only.token)}`, subtitle: only.amount > 0n ? 'On-chain, into its reserve; it comes from outside this picture' : 'On-chain, out of its reserve' };
-	if (got.length > 0 && paid.length === 0) return { title: `${count(new Set(got.map(({ id }) => id)).size, 'reserve grows', 'reserves grow')}`, subtitle: `On-chain: ${totals(got)}` };
+	if (got.length > 0 && paid.length === 0) return { title: `${count(new Set(got.map(({ id }) => id)).size, 'reserve grows', 'reserves grow')}`, subtitle: `On-chain: ${totals(amounts, got)}` };
 	return changes.length > 0 ? { title: `${count(new Set(changes.map(({ id }) => id)).size, 'reserve changes', 'reserves change')}`, subtitle: 'On-chain' } : null;
 };
 
 export const sayMovement = (step: Step, before: Moment | null, now: Moment, names: ReadonlyMap<string, string>, people: ReadonlySet<string>, activity: readonly RuntimeActivityEvent[], shown: (account: string) => string): SaidOf | null => {
 	if (step.news === 'dispute') return null;
+	const { spokenAmount, tokenOf, unlimited } = now.amounts;
 	/** What is in brackets explains the name in the picture; a sentence does without. */
 	const name = (id: string): string => names.get(id)?.replace(/ \([^)]*\)$/, '') ?? id.slice(0, 8);
 	if (step.accounts.length === 0) { const reserves = sayReserves(step, before, now, name); return reserves && { ...reserves, who: [] }; }
@@ -147,11 +153,11 @@ export const sayMovement = (step: Step, before: Moment | null, now: Moment, name
 	const network = (id: string): string => now.graph.nodes.find(({ entityId }) => entityId === id)?.selected.jurisdiction ?? '';
 	const changes = changesOf(step.accounts, before, now);
 	const moved = changes.filter(({ toLeft }) => toLeft !== 0n);
-	const lent = sayLending(gainsOf(changes, people), activity, name);
+	const lent = sayLending(now.amounts, gainsOf(changes, people), activity, name);
 	if (lent) return { ...lent, who: [] };
-	const said = sayPeople(gainsOf(changes, people), name, network);
+	const said = sayPeople(now.amounts, gainsOf(changes, people), name, network);
 	if (said) return said;
-	if (moved.length > 0) return { who: [], title: `${count(accountsIn(moved), 'balance changes', 'balances change')}`, subtitle: totals(moved.map(({ token, toLeft }) => ({ token, amount: toLeft }))) };
+	if (moved.length > 0) return { who: [], title: `${count(accountsIn(moved), 'balance changes', 'balances change')}`, subtitle: totals(now.amounts, moved.map(({ token, toLeft }) => ({ token, amount: toLeft }))) };
 	const [first] = changes;
 	const held = changes.filter(({ hold }) => hold > 0n);
 	/** Two on one network: it is said once, after the second. */
@@ -175,8 +181,8 @@ export const sayMovement = (step: Step, before: Moment | null, now: Moment, name
 		const [lender, borrower] = [onSame(name(from1), name(to1)), name(to1)];
 		return to.size === 2 ? `${lender} and ${borrower} open credit to each other` : `${lender} opens credit to ${borrower}`;
 	};
-	if (held.length > 0) return { who: [], title: `An amount is put on hold ${between(held)}`, subtitle: `${totals(held.map(({ token, hold }) => ({ token, amount: hold })))} more is on hold` };
-	if (changes.some(({ hold }) => hold < 0n)) return { who: [], title: `A hold is released ${between(changes.filter(({ hold }) => hold < 0n))}`, subtitle: `${totals(changes.filter(({ hold }) => hold < 0n).map(({ token, hold }) => ({ token, amount: hold })))} can be used again` };
+	if (held.length > 0) return { who: [], title: `An amount is put on hold ${between(held)}`, subtitle: `${totals(now.amounts, held.map(({ token, hold }) => ({ token, amount: hold })))} more is on hold` };
+	if (changes.some(({ hold }) => hold < 0n)) return { who: [], title: `A hold is released ${between(changes.filter(({ hold }) => hold < 0n))}`, subtitle: `${totals(now.amounts, changes.filter(({ hold }) => hold < 0n).map(({ token, hold }) => ({ token, amount: hold })))} can be used again` };
 	const opened = changes.filter(({ opened: isNew }) => isNew);
 	if (opened.length > 0) return { who: [], title: accountsIn(opened) === 1 ? `An account opens ${between(opened)}` : `${accountsIn(opened)} accounts open`, subtitle: 'Both sides signed; no money in it yet' };
 	const limits = changes.filter(({ limit }) => limit);

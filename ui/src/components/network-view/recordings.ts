@@ -5,8 +5,13 @@ import { decodeRecording, isRecordingKind, RECORDING_EXTENSION } from '@xln/core
 import { decodeNetworkTrail, type NetworkTrail } from '@xln/frontend/lib/network3d/timeline/networkTimelineSource';
 import { siteOrigin } from '@xln/core/support/site-origin';
 import { isUnknownRecord } from '@xln/frontend/lib/utils/boundary/index';
+import { publishedCatalog } from './recording-catalog';
 
-export type OpenRecording = RecordingCard & { runtimes: Array<{ name: string; trail: NetworkTrail }> };
+export type RecordingCatalog = ReadonlyMap<number, { symbol: string; decimals: number }>;
+export type OpenRecording = RecordingCard & {
+	runtimes: Array<{ name: string; trail: NetworkTrail }>;
+	readonly catalog?: RecordingCatalog;
+};
 export type { RecordingEntry };
 
 /** Served from the root of the site, beside the wallet and not inside it; an installed wallet reads the same public files from the site. */
@@ -32,7 +37,13 @@ export const parseRecordingList = (list: unknown): RecordingEntry[] => {
 
 export const listRecordings = async (): Promise<RecordingEntry[]> => parseRecordingList(await (await fetched('index.json')).json());
 
-export const readRecording = (bytes: Uint8Array): Promise<OpenRecording> => decodeRecording(bytes, decodeNetworkTrail);
+export const readRecording = async (bytes: Uint8Array): Promise<OpenRecording> => {
+	const recording = await decodeRecording(bytes, decodeNetworkTrail);
+	const catalog = publishedCatalog(bytes);
+	// The encoder copies enumerable card fields. Keep viewer metadata outside the file.
+	if (catalog) Object.defineProperty(recording, 'catalog', { value: catalog });
+	return recording;
+};
 
 export const fetchRecording = async (id: string): Promise<OpenRecording> => {
 	if (!ID.test(id)) throw new Error(`RECORDING_ID_INVALID:${id}`);

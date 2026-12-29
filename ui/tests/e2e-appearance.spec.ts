@@ -101,3 +101,41 @@ test('Monochrome unifies a saved skin and keeps its shortcuts', { tag: '@functio
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
   }
 });
+
+test('Network View keeps saved display choices when the defaults change', { tag: '@functional' }, async ({ page }) => {
+  await flowStep('Open a public recording with saved viewing preferences.');
+  await page.goto('./graph3d?recording=ahb');
+  const view = page.getByTestId('network-view');
+  await expect(view).toHaveClass(/is-dark/);
+  const saved = { theme: 'light', reserves: 'stick', bars: 'spread', detail: 'frames', owners: true, turning: false };
+  await page.evaluate(settings => localStorage.setItem('xln-network-view-v1', JSON.stringify(settings)), saved);
+  await page.reload();
+  await expect(view).toHaveClass(/is-light/);
+  await page.getByTestId('network-settings').click();
+  const choices = page.getByTestId('network-choices');
+  for (const name of ['Column', 'At each side', /^Frames,/]) {
+    await expect(choices.getByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'true');
+  }
+  await flowStep('Choose a different reserve shape and reopen the same recording.');
+  await choices.getByRole('button', { name: 'Ingots' }).click();
+  await page.reload();
+  await expect(view).toHaveClass(/is-light/);
+  await page.getByTestId('network-settings').click();
+  await expect(choices.getByRole('button', { name: 'Ingots' })).toHaveAttribute('aria-pressed', 'true');
+  const stored = await page.evaluate(() => localStorage.getItem('xln-network-view-v1'));
+  expect(JSON.parse(stored ?? 'null')).toEqual({ ...saved, reserves: 'ingots' });
+});
+
+test('Network View settings scroll to the last control on a landscape phone', { tag: '@functional' }, async ({ page }) => {
+  await flowStep('Open viewing preferences on a short screen.');
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.goto('./graph3d?recording=ahb');
+  await page.getByTestId('network-settings').click();
+  const choices = page.getByTestId('network-choices');
+  await expect(choices).toBeInViewport({ ratio: 0.99 });
+  await flowStep('Scroll to Slow turn and start rotating the view.');
+  const turn = choices.getByRole('group', { name: 'Slow turn' }).getByRole('button', { name: 'On', exact: true });
+  await turn.click();
+  await expect(turn).toBeInViewport({ ratio: 0.99 });
+  await expect(turn).toHaveAttribute('aria-pressed', 'true');
+});

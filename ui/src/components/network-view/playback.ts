@@ -18,6 +18,7 @@ import type { GraphReplicaLike } from '@xln/frontend/lib/view/panels/graph3d/gra
 import { CROWDED } from './crowd';
 import type { OpenRecording } from './recordings';
 import { must } from './must';
+import { amountsFor, type Amounts } from './money';
 
 export type NewsKind = 'money' | 'chain' | 'dispute' | 'none';
 
@@ -38,7 +39,7 @@ export type Step = {
 };
 
 /** What the table shows at one moment. */
-export type Moment = { graph: MergedRuntimeGraph; replicas: Map<string, GraphReplicaLike> };
+export type Moment = { amounts: Amounts; graph: MergedRuntimeGraph; replicas: Map<string, GraphReplicaLike> };
 
 /** A file has fixed steps. A live window has one Runtime and its indices move as old frames drop out. */
 export type Cursor = number | 'latest' | { height: number };
@@ -48,9 +49,13 @@ export function cursorAt(steps: readonly Step[], at: number, live: boolean): Cur
 	return at === steps.length - 1 ? 'latest' : { height: must(steps[at], 'step').event.height };
 }
 
-export function locateCursor(frames: readonly Step[], steps: readonly Step[], cursor: Cursor) {
+export function locateCursor(frames: readonly Step[], stops: readonly Step[], cursor: Cursor) {
+	if (typeof cursor === 'number') return { steps: stops, at: Math.min(cursor, stops.length - 1), expired: false };
+
+	// Story may omit a hub-only change of terms. Live must still reach the newest frame.
+	const latest = must(frames.at(-1), 'latest frame');
+	const steps = stops.at(-1)?.position === latest.position ? stops : [...stops, latest];
 	if (cursor === 'latest') return { steps, at: steps.length - 1, expired: false };
-	if (typeof cursor === 'number') return { steps, at: Math.min(cursor, steps.length - 1), expired: false };
 
 	const held = frames.find(step => step.event.height === cursor.height);
 	const selected = held ?? must(frames[0], 'first frame');
@@ -186,6 +191,7 @@ export const createPlayback = (recording: OpenRecording): Playback => {
 		return frame;
 	};
 
+	const amounts = amountsFor(recording.catalog);
 	const readNews = createNewsReader();
 	const steps = events.flatMap((event, index): Step[] => {
 		const news = readNews(frameOf(event));
@@ -215,7 +221,7 @@ export const createPlayback = (recording: OpenRecording): Playback => {
 			if (!newest.has(event.runtimeId)) newest.set(event.runtimeId, event);
 		}
 		const graph = mergeRuntimeGraphProjections([...newest.values()].map(project), 'height');
-		const moment = { graph, replicas: materializeRuntimeGraphReplicas(graph) };
+		const moment = { amounts, graph, replicas: materializeRuntimeGraphReplicas(graph) };
 		recent.set(position, moment);
 		if (recent.size > 4) recent.delete(must([...recent.keys()][0], 'moment'));
 		return moment;

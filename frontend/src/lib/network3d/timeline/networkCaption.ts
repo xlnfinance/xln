@@ -78,7 +78,7 @@ const TRADFI_BY_TYPE: Record<string, string> = {
   j_event: 'The Depository has recorded it in a final block.',
   j_batch: 'One on-chain transaction carrying several instructions; each is applied in full.',
   dispute: 'The Depository applies the latest co-signed state mechanically; legal finality depends on governing law.',
-  r2r: "A gross transfer between two reserve balances. Settled in the Depository's settlement asset (here a USDC test token; in a central bank deployment, tokenised reserves).",
+  r2r: "A gross transfer between two reserve balances in the same asset, settled by the Depository.",
   r2c: "Reserve moved into collateral for one counterparty: collateral locked per counterparty plays the nostro's role, but in a neutral contract.",
   mintReserves: 'Test balances credited on the Depository.',
   extendCredit: 'A credit limit set by the receiving bank: how much its counterparty may owe it, unsecured.',

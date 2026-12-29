@@ -61,7 +61,7 @@
 /* A list is read, not looked through. */
 .nv button.nv-open { background: var(--nv-hover); }
 
-.nv-choices { position: absolute; top: 58px; right: 0; display: grid; gap: 16px; width: min(330px, calc(100vw - 32px)); padding: 16px; border-radius: 24px; background: var(--nv-card); }
+.nv-choices { position: absolute; top: 58px; right: 0; max-height: calc(100dvh - 80px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain; display: grid; gap: 16px; width: min(330px, calc(100vw - 32px)); padding: 16px; border-radius: 24px; background: var(--nv-card); }
 .nv-choice { margin: 0; padding: 0; border: 0; }
 .nv-choice legend { padding: 0 0 6px 2px; font-size: 13px; color: var(--nv-quiet); }
 .nv-choice div { display: flex; gap: 2px; padding: 4px; border-radius: 16px; background: var(--nv-hover); }
