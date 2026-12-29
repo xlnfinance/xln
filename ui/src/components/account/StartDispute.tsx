@@ -36,7 +36,8 @@ function AccountRow({ account, wallet, gas, now, onOpen, onCover }: {
   const running = disputeProgress(account, wallet.frame?.activeEntity?.core, now, awaitedEnd(gas, account));
   // Only a hub names a fee and locks money when it is asked.
   const coverable = account.isHub && running === null && safety.riskUsd > 0;
-  const coin = nativeGasAsset(wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId);
+  const jurisdiction = wallet.frame?.activeEntity?.core?.config.jurisdiction;
+  const coin = nativeGasAsset(jurisdiction?.chainId, jurisdiction?.depositoryAddress);
   const missing = gas ? missingGas(gas, 'batch') : null;
   // The button stays in every case: its panel shows the whole way, and a person sees that the way exists.
   const hurdle: ReactNode = running !== null ? null

@@ -43,7 +43,7 @@ export function DisputeControls({ account, wallet, onClose }: { account: Account
 	return (
 				<div className={dispute.phase === 'active' ? 'fade-in dispute-steps' : 'fade-in'}>
 					{dispute.phase !== 'closed' ? (
-						<GasNotice entityId={wallet.entityId} chainId={wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId} network={wallet.jurisdiction}
+						<GasNotice entityId={wallet.entityId} chainId={core?.config.jurisdiction?.chainId} depository={core?.config.jurisdiction?.depositoryAddress} network={wallet.jurisdiction}
 							paidBy="batch" why="Without it a dispute cannot start, be answered or end." onLeave={onClose} />
 					) : null}
 					{progress && dispute.phase !== 'closed' ? <p className="note st-dispute" data-testid="dispute-progress">{progress}</p> : null}

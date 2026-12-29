@@ -15,12 +15,10 @@ import {
 	completeBoardReplacement,
 	isNumbered,
 	proposeBoard,
-	readCorporatePassport,
+	readOwnership,
 	readTakeoverStatus,
 	releaseShares,
 	releaseState,
-	shareTokens,
-	companiesHeld,
 	takeoverTargets,
 	type CorporatePassport,
 	type EntityShareTokenProjection,
@@ -136,9 +134,10 @@ export function Ownership() {
 	// A numbered Entity cannot authorize commands until its registration is certified locally.
 	const boardReady = Number(core?.height ?? 0) > 0;
 	const canActOnBoard = !numbered || boardReady;
-	const [shares, setShares] = useState<readonly EntityShareTokenProjection[]>([]);
-	const [lastPassport, setPassport] = useState<CorporatePassport | null>(null);
-	const passport = numbered && lastPassport?.entityNumber === BigInt(wallet.entityId) ? lastPassport : null;
+	const [lastIssuer, setIssuer] = useState<{ passport: CorporatePassport; shares: readonly EntityShareTokenProjection[] } | null>(null);
+	const currentIssuer = numbered && lastIssuer?.passport.entityNumber === BigInt(wallet.entityId) ? lastIssuer : null;
+	const passport = currentIssuer?.passport ?? null;
+	const shares = currentIssuer?.shares ?? [];
 	const releaseIssue = passport ? shareReleaseIssue(passport.controlCapTable, passport.dividendCapTable) : 'Reading the treasury…';
 	const [sharesError, setSharesError] = useState('');
 	const [busy, setBusy] = useState<string | null>(null);
@@ -150,7 +149,7 @@ export function Ownership() {
 	const sharesRequestId = useRef(0);
 	const status = takeoverStatus?.targetEntityId === targetId ? takeoverStatus : null;
 	const [held, setHeld] = useState<{ owner: string; companies: readonly string[]; error: string }>({ owner: '', companies: [], error: '' });
-	const ownHeld = held.owner === wallet.entityId ? held : null;
+	const ownHeld = core?.reserves?.size && held.owner === wallet.entityId ? held : null;
 	const targets = takeoverTargets(wallet.entityId, wallet.signerId, wallet.names, ownHeld?.companies ?? []);
 	const targetIsDirector = targets.some(company => company.director && company.entityId === targetId);
 	// The registry elects anybody. A person who may lack the full state gets a warning here, never a refusal.
@@ -165,42 +164,41 @@ export function Ownership() {
 
 	const refreshShares = useCallback(async () => {
 		const reqId = ++sharesRequestId.current;
-		if (!numbered || !wallet.entityId || !wallet.signerId) {
-			setPassport(null);
-			setShares([]);
+		const owner = wallet.entityId;
+		const reserves = core?.reserves;
+		if (!owner || !wallet.signerId || (!numbered && !reserves?.size)) {
+			setIssuer(null);
+			setSharesError('');
+			setHeld({ owner, companies: [], error: '' });
+			return;
+		}
+		const { companies, issuer } = readOwnership(owner, wallet.signerId, reserves ?? new Map(), numbered);
+		void companies.then(
+			rows => { if (reqId === sharesRequestId.current) setHeld({ owner, companies: rows, error: '' }); },
+			error => { if (reqId === sharesRequestId.current) setHeld({ owner, companies: [], error: error instanceof Error ? error.message : String(error) }); },
+		);
+		if (!issuer) {
+			setIssuer(null);
+			setSharesError('');
 			return;
 		}
 		try {
-			const [tokens, nextPassport] = await Promise.all([
-				shareTokens(wallet.entityId, wallet.signerId, core?.reserves ?? new Map()),
-				readCorporatePassport(wallet.entityId, wallet.signerId),
-			]);
+			const result = await issuer;
 			if (reqId !== sharesRequestId.current) return;
-      setShares(tokens);
-      setPassport(nextPassport);
+			setIssuer(result);
 			setSharesError('');
 		} catch (error) {
 			if (reqId !== sharesRequestId.current) return;
-			setShares([]);
-			setPassport(null);
+			setIssuer(null);
 			setSharesError(error instanceof Error ? error.message : String(error));
 		}
 	}, [numbered, wallet.entityId, wallet.signerId, core?.reserves]);
 
+	const passportHeight = numbered ? height : null;
 	useEffect(() => {
 		void refreshShares();
-	}, [refreshShares, height]);
-	const reserves = core?.reserves;
-	useEffect(() => {
-		if (!reserves?.size || !wallet.entityId || !wallet.signerId) return;
-		let current = true;
-		const owner = wallet.entityId;
-		void companiesHeld(owner, wallet.signerId, reserves).then(
-			companies => { if (current) setHeld({ owner, companies, error: '' }); },
-			error => { if (current) setHeld({ owner, companies: [], error: error instanceof Error ? error.message : String(error) }); },
-		);
-		return () => { current = false; };
-	}, [reserves, wallet.entityId, wallet.signerId]);
+		return () => { sharesRequestId.current++; };
+	}, [refreshShares, passportHeight]);
 	const waitingForBoard = Boolean(passport?.pendingBoard && passport.pendingBoard.now < passport.pendingBoard.readyAt);
 	useEffect(() => {
 		if (!waitingForBoard) return;
@@ -255,7 +253,7 @@ export function Ownership() {
 				</details>}
 			</section>}
 			{core?.isProposer && (numbered || targets.length > 0) ? (
-				<GasNote signerId={wallet.signerId} balance={gasBalance} chainId={core.config?.jurisdiction?.chainId} />
+				<GasNote signerId={wallet.signerId} balance={gasBalance} chainId={core.config?.jurisdiction?.chainId} depository={core.config?.jurisdiction?.depositoryAddress} />
 			) : null}
 			<Formation key={wallet.entityId} />
 			<div className="two-col">

@@ -53,8 +53,9 @@ export function Assets() {
   const [faucetHubId, setFaucetHubId] = useState('');
   const faucetHub = hubs.find(account => account.counterpartyId === faucetHubId) ?? hubs[0];
   const faucetMeta = getTokenMeta(faucetTokenId);
-  const chainId = wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId;
-  const gasAsset = nativeGasAsset(chainId);
+  const jurisdiction = wallet.frame?.activeEntity?.core?.config.jurisdiction;
+  const chainId = jurisdiction?.chainId;
+  const gasAsset = nativeGasAsset(chainId, jurisdiction?.depositoryAddress);
   let faucetRequired = 0n;
   try {
     faucetRequired = parseAmount(faucetAmount, faucetMeta.decimals);

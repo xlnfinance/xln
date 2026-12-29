@@ -5,8 +5,8 @@ import { GasChoice, gasFee, gasOfAll, gasPickIssue, type GasPick, type GasPrice 
 const GWEI = 10n ** 9n;
 const price: GasPrice = { units: 1_000_000n, later: [], perUnit: 21n * GWEI, tip: GWEI, highest: 200n * GWEI };
 const pick = (speed: GasPick['speed'], perUnit = '', tip = ''): GasPick => ({ speed, perUnit, tip });
-const render = (value: GasPrice, choice: GasPick, chainId: number, native: bigint | null) => renderToStaticMarkup(
-  <GasChoice price={value} pick={choice} onPick={() => {}} chainId={chainId} network="Here" native={native} sponsored={false} />,
+const render = (value: GasPrice, choice: GasPick, chainId: number, native: bigint | null, depository?: string) => renderToStaticMarkup(
+  <GasChoice price={value} pick={choice} onPick={() => {}} chainId={chainId} depository={depository} network="Here" native={native} sponsored={false} />,
 );
 
 test('three speeds stay around the price of the network and below what the wallet signs', () => {
@@ -48,4 +48,33 @@ test('an unlisted EVM network shows its own units without a borrowed dollar quot
   const html = render(price, pick('normal'), 31339, 10n ** 18n);
   expect(html).toContain('0.021 native coin');
   expect(html).not.toMatch(/ETH|\$[0-9]/);
+});
+
+test('before balances load the selected deployment alone determines the gas label and rate', async () => {
+  const { useApp } = await import('../runtime/store');
+  const { getJurisdictionStackId } = await import('@xln/core/jurisdiction/machine/jurisdiction-stack');
+  const { activeVaultId, vaults, externalWallet, networks } = useApp.getState();
+  const chainId = 31337;
+  const manual = `0x${'ab'.repeat(20)}`;
+  const sameTicker = `0x${'cd'.repeat(20)}`;
+  const listed = `0x${'ef'.repeat(20)}`;
+  const networkTickers = {
+    [getJurisdictionStackId({ chainId, depositoryAddress: manual })]: 'XYZ',
+    [getJurisdictionStackId({ chainId, depositoryAddress: sameTicker })]: 'ETH',
+  };
+  const saved = { id: 'local', name: 'Wallet', kind: 'test' as const, createdAt: 1, networkTickers };
+  try {
+    useApp.setState({
+      activeVaultId: saved.id, vaults: [saved], externalWallet: null,
+      networks: new Map([['Ethereum', { name: 'Ethereum', chainId, currency: 'ETH', open: true }]]),
+    });
+    const quote = (depository: string) => render(price, pick('normal'), chainId, null, depository);
+    expect(quote(manual)).toContain('0.021 XYZ');
+    expect(quote(manual)).not.toMatch(/ETH|\$[0-9]/);
+    expect(quote(sameTicker)).toContain('0.021 ETH');
+    expect(quote(sameTicker)).not.toMatch(/\$[0-9]/);
+    expect(quote(listed)).toContain('0.021 ETH, $');
+  } finally {
+    useApp.setState({ activeVaultId, vaults, externalWallet, networks });
+  }
 });

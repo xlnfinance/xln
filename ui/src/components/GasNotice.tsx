@@ -10,6 +10,7 @@ import { ErrorText } from './ErrorText';
 type Props = {
   entityId: string;
   chainId: number | undefined;
+  depository: string | undefined;
   network: string;
   /** On a shared board its leader pays for batches, on a local test network a test key. A direct transfer and a copied swap proof have no other payer. */
   paidBy: 'batch' | 'signer';
@@ -28,12 +29,12 @@ export const missingGas = ({ native, needed, sponsored }: Pick<JGasCheck, 'nativ
   (paidBy === 'batch' && sponsored) || native === null || needed === null || native >= needed ? null : needed - native;
 
 /** The coin is compared with the cost before a person signs, and what holds signed work back is named. It never blocks a signature. */
-export function GasNoticeView({ read, entityId, chainId, network, paidBy, why, compact, onLeave }: Props & {
+export function GasNoticeView({ read, entityId, chainId, depository, network, paidBy, why, compact, onLeave }: Props & {
   read: Pick<ReadState<JGasCheck>, 'data' | 'error'>;
 }) {
   const { data, error } = read;
   if (!data && !error) return null;
-  const gas = nativeGasAsset(chainId);
+  const gas = nativeGasAsset(chainId, depository);
   const place = network || 'this network';
   const native = data?.native ?? null;
   const needed = data?.needed ?? null;
@@ -107,6 +108,7 @@ export function CrossSwapGas({ wallet, entityIds }: { wallet: WalletView; entity
             key={entityId}
             entityId={entityId}
             chainId={Number(jurisdiction?.chainId ?? 0)}
+            depository={jurisdiction?.depositoryAddress}
             network={jurisdiction?.name ?? ''}
             paidBy="signer"
             compact

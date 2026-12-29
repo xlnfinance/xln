@@ -184,10 +184,10 @@ export function localNetworkTicker(chainId: number | undefined, depositoryAddres
 
 type GasAsset = { symbol: string; decimals: TokenDecimals; unpriced?: true };
 
-export function nativeGasAsset(chainId: number | undefined, depository?: string | null): GasAsset {
-	const { externalWallet, networks } = useApp.getState();
-	const current = externalWallet?.chainId === chainId ? externalWallet?.depository : undefined;
-	const manual = localNetworkTicker(chainId, depository === undefined ? current : depository ?? undefined);
+/** Fee quotes may precede balance reads or refer to another Entity in a cross-network swap. */
+export function nativeGasAsset(chainId: number | undefined, depository: string | null | undefined): GasAsset {
+	const { networks } = useApp.getState();
+	const manual = localNetworkTicker(chainId, depository ?? undefined);
 	const tron = isTronChainId(Number(chainId ?? 0));
 	const decimals = asTokenDecimals(tron ? 6 : 18);
 	if (manual) return { symbol: manual, decimals, unpriced: true };

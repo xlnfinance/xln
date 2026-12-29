@@ -394,8 +394,10 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 	const { batch: draft, sentBatch } = state;
 	const jurisdiction = wallet.frame?.activeEntity?.core?.config?.jurisdiction;
 	const chainId = jurisdiction?.chainId;
-	const feeCatalog = catalogForDepository(externalWallet, tokenCatalog, jurisdiction?.depositoryAddress, chainId);
-	const speedUpCost = feeRead.data ? formatFee(BigInt(feeRead.data.ceilingFeeWei), nativeGasAsset(chainId)) : '';
+	const depository = jurisdiction?.depositoryAddress;
+	const feeCatalog = catalogForDepository(externalWallet, tokenCatalog, depository, chainId);
+	const coin = nativeGasAsset(chainId, depository);
+	const speedUpCost = feeRead.data ? formatFee(BigInt(feeRead.data.ceilingFeeWei), coin) : '';
 	// A previous send can have a different payer. Its cached estimate must not appear on a new signed call.
 	const gasNow = mode === 'signed' && !matchingQuote(gasRead.data?.foundationFee, wallet.entityId, height) ? null : gasRead.data;
 	const returnsToDraft = Boolean(sentBatch?.feeOverrides && !hasDisputeSteps(sentBatch.batch));
@@ -523,7 +525,7 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 		});
 	};
 
-	const gas = replaced ? null : <GasNoticeView read={{ ...gasRead, data: gasNow && price && fee ? { ...gasNow, needed: gasOfAll(price) * fee.perUnit } : gasNow }} entityId={wallet.entityId} chainId={chainId} network={wallet.jurisdiction} paidBy="batch"
+	const gas = replaced ? null : <GasNoticeView read={{ ...gasRead, data: gasNow && price && fee ? { ...gasNow, needed: gasOfAll(price) * fee.perUnit } : gasNow }} entityId={wallet.entityId} chainId={chainId} depository={depository} network={wallet.jurisdiction} paidBy="batch"
 		{...(price && price.later.length > 0 ? { why: `That is for all ${1 + price.later.length} transactions, if the price stays.` } : {})} />;
 	return (
 		<div className="batches" data-testid="pending-batch" data-mode={mode}>
@@ -591,7 +593,7 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 							<p className="note">Estimates cover the next transaction only.</p>
 							{gasNow?.needed != null ? (
 								<>
-									<p className="note">Jurisdiction fee up to {formatFee(gasNow.needed, nativeGasAsset(chainId))} · {gasNow.sponsored ? 'paid by another key' : 'paid by your signer'}</p>
+									<p className="note">Jurisdiction fee up to {formatFee(gasNow.needed, coin)} · {gasNow.sponsored ? 'paid by another key' : 'paid by your signer'}</p>
 									{gas}
 								</>
 							) : gasNow?.chainError || gasRead.error ? <p className="note issue" role="status">The network fee is unavailable. Check your balance in <Link to="/assets">Assets</Link>.</p> : null}
@@ -624,7 +626,7 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 						</p>
 					) : null}
 					<FoundationFee fee={foundation} catalog={feeCatalog} />
-					{price ? <GasChoice price={price} pick={pick} onPick={setPick} chainId={chainId} network={wallet.jurisdiction} native={gasNow?.native ?? null} sponsored={gasNow?.sponsored === true} /> : null}
+					{price ? <GasChoice price={price} pick={pick} onPick={setPick} chainId={chainId} depository={depository} network={wallet.jurisdiction} native={gasNow?.native ?? null} sponsored={gasNow?.sponsored === true} /> : null}
 					{price?.tip != null && draft.counterDisputes.length + draft.revealSecrets.length + draft.hashLadderRegistrations.length > 0
 						? <p className="note">The step with a deadline may raise its own price by itself, so that it arrives in time.</p> : null}
 					{warning ? <p role="alert" className="note issue">{warning}</p> : null}

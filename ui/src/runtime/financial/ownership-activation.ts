@@ -1,6 +1,13 @@
 import { encodeBoard, hashBoard } from '@xln/core/entity/factory';
 import type { JTokenInfo } from '@xln/core/jurisdiction/adapter/types';
-import { ENTITY_DIVIDEND_TOKEN_FLAG, type BoardSeats, type EntityShareClass, type PendingBoard } from '@xln/frontend/lib/components/Entity/ownership/ownership-flow';
+import {
+	ENTITY_DIVIDEND_TOKEN_FLAG,
+	getEntityShareExternalTokenIds,
+	projectEntityShareTokens,
+	type BoardSeats,
+	type EntityShareClass,
+	type PendingBoard,
+} from '@xln/frontend/lib/components/Entity/ownership/ownership-flow';
 import type { MoveIntent } from './move';
 
 /** The registry cancels a proposal only for a stronger vote than the one that made it, so a board cannot cancel its own. */
@@ -14,9 +21,27 @@ export function assertBoardChanges(board: BoardSeats, currentBoardHash: string):
 	}
 }
 
+type ShareCatalog = readonly Pick<JTokenInfo, 'tokenId' | 'tokenType' | 'address' | 'externalTokenId'>[];
+
+/** Use the same issuer token IDs for the displayed local reserve and the on-chain cap table. */
+export function issuerShares(
+	issuer: Parameters<typeof projectEntityShareTokens>[0],
+	tokens: ShareCatalog,
+	entityRegistry: string,
+	reserves: ReadonlyMap<number, bigint>,
+) {
+	const registry = entityRegistry.toLowerCase();
+	const ids = getEntityShareExternalTokenIds(issuer);
+	const catalog = tokens
+		.filter(token => token.tokenType === 2 && (token.externalTokenId === ids.control || token.externalTokenId === ids.dividend)
+			&& token.address.toLowerCase() === registry)
+		.map(({ tokenId, tokenType, externalTokenId }) => ({ tokenId, tokenType, externalTokenId: externalTokenId.toString() }));
+	return projectEntityShareTokens(issuer, catalog, reserves);
+}
+
 /** Shares are tokens of the registry itself, and the number of a CONTROL token is the number of its organization. */
 export function companiesOfControlShares(
-	tokens: readonly Pick<JTokenInfo, 'tokenId' | 'tokenType' | 'address' | 'externalTokenId'>[],
+	tokens: ShareCatalog,
 	entityRegistry: string,
 	reserves: ReadonlyMap<number, bigint>,
 ): string[] {

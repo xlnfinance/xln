@@ -51,10 +51,10 @@ export function gasPickIssue(price: GasPrice, pick: GasPick): string | null {
 export const gasOfAll = ({ units, later }: GasPrice): bigint => later.reduce((sum, gas) => sum + gas, units);
 
 /** The price of the signature, chosen before it: how much gas, for how much, and the most that leaves the address. */
-export function GasChoice({ price, pick, onPick, chainId, network, native, sponsored }: {
-  price: GasPrice; pick: GasPick; onPick: (pick: GasPick) => void; chainId: number | undefined; network: string; native: bigint | null; sponsored: boolean;
+export function GasChoice({ price, pick, onPick, chainId, depository, network, native, sponsored }: {
+  price: GasPrice; pick: GasPick; onPick: (pick: GasPick) => void; chainId: number | undefined; depository: string | undefined; network: string; native: bigint | null; sponsored: boolean;
 }) {
-  const coin = nativeGasAsset(chainId);
+  const coin = nativeGasAsset(chainId, depository);
   const fee = gasFee(price, pick);
   const issue = gasPickIssue(price, pick);
   const perUnit = fee?.perUnit ?? price.perUnit;

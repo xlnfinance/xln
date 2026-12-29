@@ -47,8 +47,9 @@ export function WithdrawSheet({ wallet, intent, busy, onConfirm, onClose }: {
 	const [reviewed] = useState(intent);
 	const native = useApp(s => s.externalWallet?.native ?? null);
 	const meta = getTokenMeta(reviewed.tokenId);
-	const chainId = wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId;
-	const gas = nativeGasAsset(chainId);
+	const jurisdiction = wallet.frame?.activeEntity?.core?.config.jurisdiction;
+	const chainId = jurisdiction?.chainId;
+	const gas = nativeGasAsset(chainId, jurisdiction?.depositoryAddress);
 	const entity = foreignRecipient(wallet.entityId, reviewed);
 	const direct = reviewed.from === 'external' && reviewed.to === 'external';
 	if (sent) return (
@@ -75,7 +76,7 @@ export function WithdrawSheet({ wallet, intent, busy, onConfirm, onClose }: {
 						<span className="k">Jurisdiction fee</span>
 						<span className="v">Paid in {gas.symbol}; exact cost known after sending{native === null ? '' : ` · you have ${formatAmount(native, gas.decimals, 6)} ${gas.symbol}`}</span>
 					</div>
-					<GasNotice entityId={wallet.entityId} chainId={chainId} network={wallet.jurisdiction} paidBy="signer" onLeave={() => onClose(false)} />
+					<GasNotice entityId={wallet.entityId} chainId={chainId} depository={jurisdiction?.depositoryAddress} network={wallet.jurisdiction} paidBy="signer" onLeave={() => onClose(false)} />
 				</>
 			) : null}
 			{entity && isUnknownEntity(wallet, entity) ? <UnknownEntityNote /> : null}

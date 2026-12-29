@@ -62,8 +62,8 @@ test('remote TRON wallets resolve tron mode and 6-decimal TRX native gas without
 	const mode = resolveMoveJurisdictionMode(null, null, self, hex, 728126428);
 	expect(mode).toBe('tron');
 	expect(check(normalizeMoveRecipient(tron, mode))).toBeNull();
-	expect(nativeGasAsset(728126428)).toEqual({ symbol: 'TRX', decimals: 6 as never });
-	expect(nativeGasAsset(11155111)).toEqual({ symbol: 'ETH', decimals: 18 as never });
+	expect(nativeGasAsset(728126428, undefined)).toEqual({ symbol: 'TRX', decimals: 6 as never });
+	expect(nativeGasAsset(11155111, undefined)).toEqual({ symbol: 'ETH', decimals: 18 as never });
 });
 
 test('reserve->account funding is rejected until the counterparty signs the account', () => {
@@ -215,5 +215,5 @@ test('a transfer to another entity is recognised, and an ID the wallet never saw
 });
 
 test('a manual EVM deployment without a known currency never prices its gas as Ether', () => {
-	expect(nativeGasAsset(31339).symbol).not.toBe('ETH');
+	expect(nativeGasAsset(31339, undefined).symbol).not.toBe('ETH');
 });

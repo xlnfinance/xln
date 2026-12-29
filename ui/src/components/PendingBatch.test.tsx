@@ -161,7 +161,7 @@ test('a missing fee names the coin of the network, the amount, the reason and th
   const render = (chainId: number, paidBy: 'batch' | 'signer', change: Partial<JGasCheck>) => {
     const data: JGasCheck = { native: 0n, needed: 0n, price: null, sponsored: false, chainError: null, failure: null, deadline: null, failedReveals: [], awaitedEnds: [], ...change };
     return renderToStaticMarkup(
-      <MemoryRouter><GasNoticeView read={{ data, error: null }} entityId="0x11" chainId={chainId} network="Here" paidBy={paidBy} /></MemoryRouter>,
+      <MemoryRouter><GasNoticeView read={{ data, error: null }} entityId="0x11" chainId={chainId} depository={undefined} network="Here" paidBy={paidBy} /></MemoryRouter>,
     );
   };
   const failure = { message: 'insufficient funds for gas', failedAt: 1, final: false, refused: false, signed: true };

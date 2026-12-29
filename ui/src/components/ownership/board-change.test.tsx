@@ -50,7 +50,7 @@ test('a board change is called final before it can be sent, and a waiting one of
 test('the signer that pays the fee reads that it has no gas and that the step goes on after a top-up', async () => {
 	const { GasNote } = await import('./GasNote');
 	const note = (balance: bigint | null) =>
-		renderToStaticMarkup(<MemoryRouter><GasNote signerId={SEAT} balance={balance} chainId={1} /></MemoryRouter>);
+		renderToStaticMarkup(<MemoryRouter><GasNote signerId={SEAT} balance={balance} chainId={1} depository={undefined} /></MemoryRouter>);
 	expect(note(0n)).toContain('has no ETH for the Jurisdiction fee');
 	expect(note(0n)).toContain('sent by itself within a minute');
 	expect(note(1n)).toBe('');

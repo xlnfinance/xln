@@ -197,7 +197,8 @@ export function Move() {
 	// Local runtimes expose J-adapter mode directly; remote wallets fall back to jurisdiction chainId.
 	const env = getEmbeddedEnv();
 	const xln = peekXLN();
-	const chainId = wallet.frame?.activeEntity?.core?.config.jurisdiction?.chainId;
+	const jurisdiction = wallet.frame?.activeEntity?.core?.config.jurisdiction;
+	const chainId = jurisdiction?.chainId;
 	const jurisdictionMode = resolveMoveJurisdictionMode(env, xln, wallet.entityId, wallet.signerId, chainId);
 	const intent: MoveIntent = {
 		from,
@@ -554,7 +555,7 @@ export function Move() {
 					) : null}
 					{awaiting ? <p className="note"><Link to={`/accounts/${sourceAccountId}`} data-testid="move-open-settlement">Open the settlement</Link></p> : null}
 
-					{directTransfer ? <GasNotice entityId={wallet.entityId} chainId={chainId} network={wallet.jurisdiction} paidBy="signer" /> : null}
+					{directTransfer ? <GasNotice entityId={wallet.entityId} chainId={chainId} depository={jurisdiction?.depositoryAddress} network={wallet.jurisdiction} paidBy="signer" /> : null}
 				</div>
 
 				<div className="aside">

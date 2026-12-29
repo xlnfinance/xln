@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { toEntityId } from '@xln/core/node/api/public/runtime-module';
 import { encodeBoard, hashBoard } from '@xln/core/entity/factory';
 import {
 	assertBoardChanges,
@@ -10,6 +11,7 @@ import {
 	formatBps,
 	formatDelaySeconds,
 	formatVotingShare,
+	issuerShares,
 	ownShareStays,
 	shareReleaseIssue,
 	SCHEDULE_13D_ACTIVIST_BPS,
@@ -159,6 +161,26 @@ describe('DGCL §160(c) / Irish CA s.109 Cap Table & circulating majority', () =
 		expect(formatDelaySeconds(86_400n)).toBe('1d');
 		expect(formatDelaySeconds(864_000n)).toBe('10d');
 		expect(formatDelaySeconds(90_000n)).toBe('1d 1h');
+	});
+
+	test('one catalog supplies both issuer classes and other CONTROL holdings, including changes on the next read', () => {
+		const owner = toEntityId(`0x${'7'.padStart(64, '0')}`);
+		const registry = `0x${'ab'.repeat(20)}`;
+		const dividend = (1n << 255n) | 7n;
+		const token = (tokenId: number, externalTokenId: bigint, address = registry) =>
+			({ tokenId, externalTokenId, address, tokenType: 2 as const });
+		const catalog = [token(1, 7n, `0x${'cd'.repeat(20)}`), token(2, 8n), token(3, 7n)];
+		const reserves = new Map([[1, 300n], [2, 50n], [3, 10n], [4, 20n]]);
+		const first = issuerShares(owner, catalog, registry.toUpperCase(), reserves);
+		expect(first.map(row => [row.shareClass, row.internalTokenId, row.reserve])).toEqual([
+			['control', 3, 10n], ['dividend', null, 0n],
+		]);
+		const next = [...catalog, token(4, dividend)];
+		expect(issuerShares(owner, next, registry, reserves)[1]).toMatchObject({
+			shareClass: 'dividend', internalTokenId: 4, reserve: 20n,
+		});
+		expect(companiesOfControlShares(next, registry, reserves).filter(id => id !== owner)).toEqual([`0x${'8'.padStart(64, '0')}`]);
+		expect(companiesOfControlShares(next, registry, new Map())).toEqual([]);
 	});
 
 	test('a holder of CONTROL shares finds the organization without a seat on its board', () => {

@@ -12,7 +12,6 @@ import {
 	buildBoardProposalInput,
 	buildEntityShareReleaseInput,
 	getEntityShareExternalTokenIds,
-	projectEntityShareTokens,
 	readPendingBoard,
 	type BoardSeats,
 	type EntityShareTokenProjection,
@@ -25,6 +24,7 @@ import {
 	companiesOfControlShares,
 	computeCapTable,
 	computeCirculatingMajority,
+	issuerShares,
 	shareReleaseIssue,
 	type CorporatePassport,
 	type OwnShareLock,
@@ -65,16 +65,15 @@ export function releaseState(frame: RuntimeAdapterViewFrame | null): ReleaseStat
 	};
 }
 
-/** Control and dividend share reserves for a numbered entity, read from the token registry. */
-export async function shareTokens(entityId: string, signerId: string, reserves: ReadonlyMap<number, bigint>): Promise<readonly EntityShareTokenProjection[]> {
-	const xln = await getXLN();
-	const jadapter = await hostedJAdapter(entityId, signerId);
-	const registry = await jadapter.getTokenRegistry();
-	return projectEntityShareTokens(
-		xln.toEntityId(entityId),
-		registry.filter(token => normalize(token.address) === normalize(jadapter.addresses.entityRegistry)).map(token => ({ tokenId: token.tokenId, tokenType: token.tokenType, externalTokenId: token.externalTokenId.toString() })),
-		reserves,
+/** One registry read per refresh. A passport error must not hide the companies this wallet holds. */
+export function readOwnership(entityId: string, signerId: string, reserves: ReadonlyMap<number, bigint>, numbered: boolean) {
+	const adapter = hostedJAdapter(entityId, signerId);
+	const registry = adapter.then(j => j.getTokenRegistry());
+	const companies = Promise.all([adapter, registry]).then(([j, tokens]) =>
+		companiesOfControlShares(tokens, j.addresses.entityRegistry, reserves).filter(company => company !== normalize(entityId)),
 	);
+	const issuer = numbered ? adapter.then(j => readIssuer(j, entityId, registry, reserves)) : null;
+	return { companies, issuer };
 }
 
 /** Read the same class-specific lock as Depository, including other depositories and the prior second. */
@@ -130,13 +129,6 @@ export async function releaseShares(entityId: string, signerId: string, deposito
 	await sendRuntimeInput({ runtimeTxs: [], entityInputs: [input] } as RuntimeInput);
 }
 
-/** The organizations whose CONTROL shares stand in the reserve of this Entity. Only a reserve votes. */
-export async function companiesHeld(entityId: string, signerId: string, reserves: ReadonlyMap<number, bigint>): Promise<string[]> {
-	const jadapter = await hostedJAdapter(entityId, signerId);
-	const own = normalize(entityId);
-	return companiesOfControlShares(await jadapter.getTokenRegistry(), jadapter.addresses.entityRegistry, reserves).filter(company => company !== own);
-}
-
 export type TakeoverTarget = { entityId: string; name: string; director: boolean };
 
 export { ENTITY_SHARE_SUPPLY };
@@ -169,32 +161,34 @@ export function takeoverTargets(entityId: string, signerId: string, names: Map<s
 }
 
 /** Read full on-chain Corporate Passport + DGCL §160(c) Cap Table for a numbered entity. */
-export async function readCorporatePassport(entityId: string, signerId: string): Promise<CorporatePassport> {
+async function readIssuer(
+	jadapter: JAdapter,
+	entityId: string,
+	catalog: ReturnType<JAdapter['getTokenRegistry']>,
+	reserves: ReadonlyMap<number, bigint>,
+) {
 	const xln = await getXLN();
 	const canonicalId = xln.toEntityId(entityId);
 	const entityNumber = BigInt(canonicalId);
 	const treasury = entityTreasuryAddress(entityNumber);
-	const jadapter = await hostedJAdapter(entityId, signerId);
 	const [entity, boardEpoch, pendingBoard, latestBlock, registry] = await Promise.all([
 		jadapter.entityRegistry.entities(canonicalId),
 		jadapter.entityRegistry.boardEpochs(canonicalId),
 		readPendingBoard(jadapter, canonicalId),
 		jadapter.provider.getBlock('latest'),
-		jadapter.getTokenRegistry(),
+		catalog,
 	]);
 	if (!latestBlock) throw new Error('CORPORATE_PASSPORT_LATEST_BLOCK_MISSING');
-	const ids = getEntityShareExternalTokenIds(canonicalId);
-	const registryAddress = normalize(jadapter.addresses.entityRegistry);
-	const shareToken = (externalId: bigint): number | null =>
-		registry.find(t => t.tokenType === 2 && normalize(t.address) === registryAddress && t.externalTokenId === externalId)?.tokenId ?? null;
-	const controlTokenId = shareToken(ids.control);
+	const shares = issuerShares(canonicalId, registry, jadapter.addresses.entityRegistry, reserves);
+	const controlTokenId = shares.find(share => share.shareClass === 'control')?.internalTokenId ?? null;
+	const dividendTokenId = shares.find(share => share.shareClass === 'dividend')?.internalTokenId ?? null;
 	const reserveOf = (tokenId: number | null) => tokenId === null ? 0n : jadapter.getReserves(canonicalId, tokenId);
 	const [{ control, dividend }, ownCtrlReserve, ownDivReserve] = await Promise.all([
 		readTreasury(jadapter, canonicalId, latestBlock.number),
 		reserveOf(controlTokenId),
-		reserveOf(shareToken(ids.dividend)),
+		reserveOf(dividendTokenId),
 	]);
-	return {
+	const passport: CorporatePassport = {
 		entityNumber,
 		isFoundation: entityNumber === 1n,
 		boardEpoch: BigInt(boardEpoch),
@@ -211,6 +205,7 @@ export async function readCorporatePassport(entityId: string, signerId: string):
 		controlCapTable: { ...computeCapTable(ENTITY_SHARE_SUPPLY, control.inTreasury, ownCtrlReserve), ...control },
 		dividendCapTable: { ...computeCapTable(ENTITY_SHARE_SUPPLY, dividend.inTreasury, ownDivReserve), ...dividend },
 	};
+	return { passport, shares };
 }
 
 export async function readTakeoverStatus(entityId: string, signerId: string, targetEntityId: string): Promise<TakeoverStatus> {
