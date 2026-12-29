@@ -109,6 +109,16 @@ export function requireObserverBlock(pin: Checkpoint, raw: unknown) {
     quantity(block['number']) === pin.number, 'OBSERVER_ANCHOR');
 }
 
+// A real SNAP sync may take hours. A malformed progress reply must not wait forever.
+export function observerSyncing(raw: unknown): boolean {
+  if (raw === false) return false;
+  requireFact(isRecord(raw), 'OBSERVER_SYNCING');
+  quantity(raw['startingBlock']);
+  quantity(raw['currentBlock']);
+  quantity(raw['highestBlock']);
+  return true;
+}
+
 export async function waitForNode(network: Network, pin: Checkpoint, signal: AbortSignal) {
   const port = rpcPort(network, OBSERVER);
   const deadline = observerDeadline(network, Date.now());
@@ -116,9 +126,8 @@ export async function waitForNode(network: Network, pin: Checkpoint, signal: Abo
     await Bun.sleep(500);
     if (signal.aborted) return;
     try {
-      const syncing = await localRpc(port, 'eth_syncing');
-      if (isRecord(syncing)) continue;
-      requireFact(syncing === false, 'OBSERVER_SYNCING');
+      requireFact(await localRpc(port, 'eth_chainId') === toQuantity(network.chainId), 'OBSERVER_ANCHOR');
+      if (observerSyncing(await localRpc(port, 'eth_syncing'))) continue;
       const latest = await localRpc(port, 'eth_getBlockByNumber', ['latest', false]);
       if (latest === null) continue;
       const head = fields(latest);
@@ -128,7 +137,6 @@ export async function waitForNode(network: Network, pin: Checkpoint, signal: Abo
       if (network.nativeDevnet) await verifyLocalCheckpoint(network, pin);
       else {
         // Reject a conflict before the next read can fail or return a missing block.
-        requireFact(await localRpc(port, 'eth_chainId') === toQuantity(network.chainId), 'OBSERVER_ANCHOR');
         const genesis = fields(await localRpc(port, 'eth_getBlockByNumber', ['0x0', false]));
         requireFact(genesis['number'] === '0x0' && genesis['hash'] === pin.genesisHash, 'OBSERVER_ANCHOR');
         requireObserverBlock(pin, await localRpc(port, 'eth_getBlockByNumber', [toQuantity(pin.number), false]));
