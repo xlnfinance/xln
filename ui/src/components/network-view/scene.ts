@@ -265,7 +265,7 @@ const between = (from: Spot, to: Spot, share: number): Spot => ({ x: from.x + (t
 const bodyOf = ({ look }: Standee): number => BALL_RADIUS[look] * (look === 'hub' ? HUB_RING : 1);
 
 const drawAccounts = (scene: Scene, replicas: Replicas, isAbout: (id: string) => boolean): Pick<Picture, 'tubes' | 'rails' | 'words'> & { owes: ReadonlyMap<string, bigint>; claims: ReadonlyMap<string, bigint>; collars: ReadonlyMap<string, number> } => {
-	const { shortAmount, tokenOf } = scene.amounts;
+	const { shortAmount } = scene.amounts;
 	const tubes: Tube[] = [];
 	const rails: Rail[] = [];
 	const words: Word[] = [];
