@@ -1,7 +1,10 @@
 import { ethers } from 'ethers';
 import { getLocalSignerPrivateKey } from '../../account/crypto';
 import { assertBrowserVMJurisdiction } from '../../jurisdiction/adapter/browservm/browservm-registry';
-import { findWatcherJurisdictionReplica } from '../../jurisdiction/adapter/watcher/observe/watcher-replica';
+import {
+  findWatcherJurisdictionReplica,
+  isEntityReplicaRelevantToWatcher,
+} from '../../jurisdiction/adapter/watcher/observe/watcher-replica';
 import { requireDurableJurisdictionStack } from '../../jurisdiction/machine/contract-address';
 import { getJurisdictionIdentityRef } from '../../jurisdiction/machine/jurisdiction-runtime';
 import type { EntityReplica } from '../../entity/types';
@@ -9,7 +12,7 @@ import type { RuntimeReplica, RuntimeTx } from '../types';
 import type { JReplica } from '../../types/jurisdiction-runtime';
 import { createStructuredLogger } from '../../support/logger';
 import { assertJAdapterMatchesReplica, ensureLiveJAdapterForReplica } from './j-adapter-restore';
-import { attachLiveJAdapter, getLiveJAdapter } from '../j-submit/live-jadapters';
+import { attachLiveJAdapter, getLiveJAdapter, getLiveJAdapterEntries } from '../j-submit/live-jadapters';
 
 const runtimeLog = createStructuredLogger('runtime');
 
@@ -122,6 +125,20 @@ export const registerCommittedSingleSignerWallets = (
   }
 };
 
+/**
+ * A watcher starts with its Jurisdiction, so it may have read the chain to its head and gone to sleep before this
+ * Entity existed. The Entity stays gated until a scan covers it, and that scan must not wait for the next interval.
+ */
+const wakeWatchersOfImportedEntities = (env: RuntimeReplica, entityIds: ReadonlySet<string>): void => {
+  const imported = [...env.state.eReplicas.values()]
+    .filter(replica => entityIds.has(replica.entityId.toLowerCase()));
+  for (const { name, adapter } of getLiveJAdapterEntries(env)) {
+    const watcher = env.state.jReplicas.get(name);
+    if (!adapter.isWatching() || !watcher) continue;
+    if (imported.some(replica => isEntityReplicaRelevantToWatcher(env, replica, watcher))) adapter.wakeWatcher();
+  }
+};
+
 export const reconcileRecoveryInfraEffects = async (
   env: RuntimeReplica,
   runtimeTxs: readonly RuntimeTx[],
@@ -220,4 +237,5 @@ export const reconcileRecoveryInfraEffects = async (
   } else if (importedEntityIds.size > 0) {
     registerCommittedSingleSignerWallets(env, importedEntityIds);
   }
+  if (importedEntityIds.size > 0) wakeWatchersOfImportedEntities(env, importedEntityIds);
 };

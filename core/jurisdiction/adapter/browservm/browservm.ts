@@ -137,6 +137,10 @@ export async function createBrowserVMAdapter(
       historyWatcher.startWatching(env);
     },
 
+    wakeWatcher(): void {
+      historyWatcher.wakeWatcher();
+    },
+
     isWatching(): boolean {
       return historyWatcher.isWatching();
     },

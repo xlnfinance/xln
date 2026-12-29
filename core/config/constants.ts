@@ -270,8 +270,9 @@ export const JURISDICTION = {
   /** J-watcher polling interval (milliseconds) */
   // Idle RPC runtimes share the same chain, so a 1s poll per runtime amplifies
   // into dozens of identical eth_blockNumber calls. Local submissions invoke
-  // pollNow() at the durability boundary; the interval is only the external
-  // chain failover and therefore may stay deliberately cold.
+  // pollNow() at the durability boundary and an imported Entity wakes its
+  // watcher; the interval is only the external chain failover and therefore
+  // may stay deliberately cold.
   J_WATCHER_POLL_INTERVAL_MS: 5_000,
 
   /** A step asks for the whole gap up to the safe head: quiet blocks cost nothing, so its price is the pages of

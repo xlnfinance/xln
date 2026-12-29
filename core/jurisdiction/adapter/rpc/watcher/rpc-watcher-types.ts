@@ -56,6 +56,8 @@ export type RpcWatcherSession = {
   generation: number;
   interval: ReturnType<typeof setTimeout> | null;
   manualPolling: boolean;
+  /** A wake that no poll has answered yet: only a poll that starts after it can see what it announced. */
+  wakePending: boolean;
   confirmationDepth: number;
   pollMs: number;
   lastSyncedBlock: number;
@@ -109,6 +111,7 @@ export type RpcWatcherControllerState = {
 export type RpcWatcherMethods = {
   startWatching(env: RuntimeReplica): void;
   pollNow(): Promise<void>;
+  wakeWatcher(): void;
   isWatching(): boolean;
   stopWatching(): void;
   stopWatchingAndWait(): Promise<void>;
