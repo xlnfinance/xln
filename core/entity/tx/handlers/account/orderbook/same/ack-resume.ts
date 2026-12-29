@@ -7,6 +7,7 @@ import { swapKey } from '../../../../../../books/swap/swap-execution';
 import { haltRuntimeFailure } from '../../../../../../protocol/errors/failure-taxonomy';
 import { resolveStoredOfferEntityRefs, type SwapOfferEvent } from '../offers';
 import { outboundDebit } from './pass';
+import { hasPendingSettlementTransition } from '../../../../../../account/tx/handlers/settlement/transition';
 
 const pendingDebits = (account: AccountReplica): Set<number | 'all'> => {
   const debits = new Set<number | 'all'>();
@@ -87,10 +88,14 @@ export const releasedSamePairs = (
     const staged = stagedAccountTxs(id);
     const effectiveHeadroom = accountMempoolHeadroom(current) - staged.length;
     if (effectiveHeadroom <= 0) continue;
-    const ackClearedPending = Boolean(previous?.pendingFrame && previous.pendingFrame.stateHash === hash);
+    const ackClearedPending = Boolean(
+      previous?.pendingFrame
+      && (previous.pendingFrame.stateHash === hash || (hash === '' && !current.pendingFrame)),
+    );
     const headroomFreed = Boolean(previous && accountMempoolHeadroom(previous) <= 0 && effectiveHeadroom > 0);
     if (!ackClearedPending && !headroomFreed) continue;
     if (current.status !== undefined && current.status !== 'active') continue;
+    if (hasPendingSettlementTransition(current) || staged.some(tx => tx.type === 'settle_transition')) continue;
     const blocked = current.pendingFrame ? pendingDebits(current) : undefined;
     const resolving = collectResolvingOfferIds(current, staged);
     for (const [offerId, offer] of current.state.swapOffers) {
@@ -125,10 +130,13 @@ export const releasedDeferredSameOffers = (
     const effectiveHeadroom = accountMempoolHeadroom(current) - staged.length;
     if (effectiveHeadroom <= 0) continue;
     if (current.status !== undefined && current.status !== 'active') continue;
+    if (hasPendingSettlementTransition(current) || staged.some(tx => tx.type === 'settle_transition')) continue;
+    const blocked = current.pendingFrame ? pendingDebits(current) : undefined;
     const resolving = collectResolvingOfferIds(current, staged);
     const refs = resolveStoredOfferEntityRefs(current.state);
     for (const [offerId, offer] of current.state.swapOffers) {
       if (!previous.state.swapOffers.has(offerId) || resolving.has(offerId)) continue;
+      if (blocked?.has('all') || blocked?.has(offer.wantTokenId)) continue;
       const makerEntityId = offer.makerIsLeft ? refs.fromEntity : refs.toEntity;
       if (normalizeEntityRef(makerEntityId) === hubEntity) continue;
       if (ext.orderPairs.has(swapKey(id, offerId))) continue;

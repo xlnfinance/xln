@@ -367,6 +367,15 @@ const applyCommittedFrameTransactions = async (
   }
   const unconsumed = swapCursor.outputs.length - swapCursor.index;
   if (unconsumed !== 0) throw new Error(`ACCOUNT_SWAP_OUTPUT_UNCONSUMED:${unconsumed}`);
+  if (
+    result.pendingFrameWithdrawn
+    && !account.pendingFrame
+    && state.orderbookExt
+    && account.state.swapOffers.size > 0
+    && !options?.acknowledgedBookFrames?.has(counterpartyId)
+  ) {
+    options?.acknowledgedBookFrames?.set(counterpartyId, '');
+  }
 };
 
 export const buildInitialHubPolicyTargets = (

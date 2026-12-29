@@ -100,6 +100,7 @@ export function processOrderbookCancels(
 
   for (const { offerId, accountId } of cancels) {
     const account = hubState.accounts.get(accountId);
+    const accountActive = !account || (account.status ?? 'active') === 'active';
     const offer = account?.state.swapOffers.get(offerId);
     const route = offer ? undefined : liveSourceOrderRoute(hubState, accountId, offerId);
     if (!offer && !route) continue;
@@ -120,13 +121,14 @@ export function processOrderbookCancels(
     if (matchingBooks.length > 1) {
       throw haltRuntimeFailure("ORDERBOOK_DUPLICATE_BOOK_ORDER", `ORDERBOOK_DUPLICATE_BOOK_ORDER: order=${namespacedOrderId} matches=${matchingBooks.length}`);
     }
-    if (!route && hasQueuedSwapResolveForEntityState(hubState, queuedSwapResolutions, accountId, offerId)) {
+    if (!route && accountActive && hasQueuedSwapResolveForEntityState(hubState, queuedSwapResolutions, accountId, offerId)) {
       orderbookLog.debug('cancel.deferred_pending_resolve', { offer: shortOrder(offerId, 8), account: shortId(accountId, 8) });
       continue;
     }
     if (
       !route
       && account
+      && accountActive
       && accountMempoolHeadroom(account) - stagedAccountTxs(accountId).length - (queuedCountByAccount.get(accountId) ?? 0) <= 0
     ) {
       // Order stays resting until headroom frees and the user retries cancel;
@@ -162,6 +164,7 @@ export function processOrderbookCancels(
       orderbookLog.debug('crossj.cancel_queued', { offer: shortOrder(offerId, 8), account: shortId(accountId, 8) });
       continue;
     }
+    if (!accountActive) continue;
 
     if (offer && queueUniqueSwapResolveForEntityState(accountTxs, hubState, queuedSwapResolutions, accountId, buildSwapCancellation(offer, 'cancel_request'))) {
       queuedCountByAccount.set(accountId, (queuedCountByAccount.get(accountId) ?? 0) + 1);

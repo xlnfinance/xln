@@ -20,6 +20,8 @@ import {
   type SameOrderbookPass,
 } from './pass';
 import { getAccountPerspective } from '../../../../../../account/state/perspective';
+import { lendingCovenantHash } from '../../../../../../protocol/dispute/lending-covenant';
+import { swapKey } from '../../../../../../books/swap/swap-execution';
 
 type LegCheck = {
   accountId: string;
@@ -51,8 +53,33 @@ const initSubcontractObligations = (
     offersTotal += offer.wantAmount;
   }
   const { iAmLeft } = getAccountPerspective(account.state, account.proofHeader.fromEntity);
+  const seenRateExtra = new Map<string, bigint>();
   let nonOfferQueued = 0n;
   for (const tx of queuedTxs) {
+    if (tx.type === 'lending_rate') {
+      if (tx.data.tokenId === tokenId && iAmLeft === payerIsLeft) {
+        const claim = account.state.subcontracts?.get(tx.data.positionId);
+        if (
+          claim
+          && 'kind' in claim
+          && claim.kind === 'demand'
+          && claim.tokenId === tokenId
+          && claim.creditorIsLeft !== payerIsLeft
+          && tx.data.claimHash === lendingCovenantHash(claim)
+        ) {
+          const extra = tx.data.interestBps <= 0
+            ? 0n
+            : (claim.principal * BigInt(tx.data.interestBps)) / 10_000n + 1n;
+          const rateKey = `${tx.data.positionId}:${tx.data.claimHash}`;
+          const prev = seenRateExtra.get(rateKey) ?? 0n;
+          if (extra > prev) {
+            nonOfferQueued += extra - prev;
+            seenRateExtra.set(rateKey, extra);
+          }
+        }
+      }
+      continue;
+    }
     if (tx.type === 'swap_resolve') {
       if (tx.data.wantAmount <= 0n) continue;
       const resting = account.state.swapOffers?.get(tx.data.offerId);
@@ -103,7 +130,8 @@ const syncPassQueuedDebits = (
     const { accountId, tx } = entry;
     if (tx.type !== 'swap_resolve' || tx.data.wantAmount === 0n) continue;
     const account = pass.hubState.accounts.get(accountId);
-    const queuedOffer = account?.state.swapOffers.get(tx.data.offerId);
+    const queuedOffer = account?.state.swapOffers.get(tx.data.offerId)
+      ?? pass.orderbookOfferMeta.get(swapKey(accountId, tx.data.offerId));
     if (!account || !queuedOffer) continue;
     const payerIsLeft = !queuedOffer.makerIsLeft;
     const key = `${accountId}:${queuedOffer.wantTokenId}:${payerIsLeft ? 'L' : 'R'}`;

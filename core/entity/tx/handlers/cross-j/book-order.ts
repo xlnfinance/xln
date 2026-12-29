@@ -7,7 +7,12 @@ import type { EntityInput, EntityState } from '../../../types';
 import type { EntityTx } from '../../../../types/entity-tx';
 import type { RuntimeOverlayRecord } from '../../../../types/account';
 import { getEntityCollectionValueForWrite } from '../../../state/persistent-collection-map';
-import { crossJurisdictionExecutableQtyLotsForDimensions, getSwapPairDimensions } from '../../../../books/swap';
+import {
+  crossJurisdictionExecutableQtyLotsForDimensions,
+  getSwapPairDimensions,
+  OrderbookCapacityError,
+} from '../../../../books/swap';
+import { BookPageSequenceExhaustedError } from '../../../../books/swap/pages/page';
 import {
   hasCrossJurisdictionBookOrder,
   materializeCrossJurisdictionBookRemainder,
@@ -73,13 +78,22 @@ export const materializePendingBookOrderRemainder = (
     market.priceTicks,
   );
   if (qtyLots <= 0n) return;
-  const materialized = materializeCrossJurisdictionBookRemainder(state, route, {
-    pairId: market.pairId,
-    ownerId: market.makerId,
-    side: market.side,
-    priceTicks: market.priceTicks,
-    qtyLots,
-  }, storageChanges);
+  let materialized: boolean;
+  try {
+    materialized = materializeCrossJurisdictionBookRemainder(state, route, {
+      pairId: market.pairId,
+      ownerId: market.makerId,
+      side: market.side,
+      priceTicks: market.priceTicks,
+      qtyLots,
+    }, storageChanges);
+  } catch (error) {
+    if (error instanceof BookPageSequenceExhaustedError || error instanceof OrderbookCapacityError) {
+      addMessage(state, `⚠️ Cross-j remainder skipped (${error.name}) for ${route.orderId}`);
+      return;
+    }
+    throw error;
+  }
   if (!materialized) throw haltRuntimeFailure("CROSS_J_BOOK_PROGRESS_ORDER_MISSING", `CROSS_J_BOOK_PROGRESS_ORDER_MISSING: order=${route.orderId}`);
 };
 

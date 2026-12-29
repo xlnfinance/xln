@@ -119,7 +119,7 @@ const rejectNegativeHubAmount = (value: bigint | number | undefined, code: strin
 
 const resolveSwapTakerFeeBps = (value: number | undefined): number => {
   if (value === undefined) return 0;
-  if (!Number.isSafeInteger(value) || value < 0 || value > 10_000) {
+  if (!Number.isSafeInteger(value) || value < 0 || value >= 10_000) {
     throw rejectFailure('HUB_CONFIG_SWAP_TAKER_FEE_BPS_INVALID', `HUB_CONFIG_SWAP_TAKER_FEE_BPS_INVALID:${value}`);
   }
   return value;

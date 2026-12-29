@@ -5,6 +5,7 @@ import { type OrderbookExtState } from '..';
 import { removeBookOrderByIdWithPair } from '.';
 import { createStructuredLogger, shortOrder } from '../../../support/logger';
 import { normalizeEntityRef } from '../../../support/boundary-guards';
+import { swapKey } from '../swap-execution';
 
 type CommittedSwapCancel = Readonly<{ offerId: string; accountId: string }>;
 
@@ -26,7 +27,7 @@ export const applyCommittedSwapCancelsToOrderbook = (
   const touchedPairs = new Set<string>();
   crossJBookLog.debug('committed_cancel.apply', { count: cancels.length });
   for (const { accountId, offerId } of cancels) {
-    const namespacedOrderId = `${accountId}:${offerId}`;
+    const namespacedOrderId = swapKey(accountId, offerId);
     const pairId = removeBookOrderByIdWithPair(state, namespacedOrderId, storageChanges);
     if (pairId) {
       touchedPairs.add(pairId);

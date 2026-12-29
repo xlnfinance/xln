@@ -242,6 +242,13 @@ export const deriveSameOrderbookMaterialization = (
 
   const priceTicks = offer.priceTicks;
   const qtyLots = baseAmount / lotScale;
+  if (qtyLots === 0n || qtyLots > MAX_ORDERBOOK_QTY_LOTS || priceTicks <= 0n) {
+    return {
+      kind: 'reject',
+      reason: `invalid-order:${qtyLots.toString()}:${priceTicks.toString()}`,
+      message: `ORDERBOOK_REJECT: invalid order offer=${offer.offerId} qty=${qtyLots} price=${priceTicks}`,
+    };
+  }
   const exactQuoteLots = getSwapExactQuoteLotMultipleAtPriceForDimensions(
     baseTokenDecimals,
     quoteTokenDecimals,
@@ -252,13 +259,6 @@ export const deriveSameOrderbookMaterialization = (
       kind: 'reject',
       reason: `quote-lot-misaligned:${qtyLots.toString()}:${exactQuoteLots.toString()}`,
       message: `ORDERBOOK_REJECT: quote amount is not integral offer=${offer.offerId} qty=${qtyLots} multiple=${exactQuoteLots}`,
-    };
-  }
-  if (qtyLots === 0n || qtyLots > MAX_ORDERBOOK_QTY_LOTS || priceTicks <= 0n) {
-    return {
-      kind: 'reject',
-      reason: `invalid-order:${qtyLots.toString()}:${priceTicks.toString()}`,
-      message: `ORDERBOOK_REJECT: invalid order offer=${offer.offerId} qty=${qtyLots} price=${priceTicks}`,
     };
   }
 
@@ -499,10 +499,11 @@ export const buildSameFillResolvePlan = (input: SameFillResolveInput): SameFillR
   }
   assertSwapNetAuthorization(offer, giveAmount, wantAmount, resolveEnqueueData.feeAmount, cancelRemainder);
 
+  const tenths = (giveAmount * 1_000n) / offer.giveAmount;
   return {
     accountId: input.accountId,
     offerId: input.offerId,
-    fillPct: (Number((giveAmount * 1_000n) / offer.giveAmount) / 10).toFixed(1),
+    fillPct: `${(tenths / 10n).toString()}.${(tenths % 10n).toString()}`,
     cancelRemainder,
     resolveEnqueueData,
   };
