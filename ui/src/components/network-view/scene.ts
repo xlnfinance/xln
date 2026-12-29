@@ -486,6 +486,9 @@ export const drawScene = (scene: Scene, replicas: Replicas): Picture => {
 	const { tubes, rails, words, owes, claims, collars } = drawAccounts(scene, replicas, isAbout);
 	const ringOf = (id: string, look: Standee['look']): number => collars.get(id) ?? BALL_RADIUS[look] * (look === 'hub' ? HUB_RING : 1);
 	const grounds = platesOf(scene.standees, scene.narrow, scene.turned === true);
+	/** People in one row have their names on one line, with a ring around them or without. */
+	const inOneRow = scene.standees.length > 1 && new Set(scene.standees.map(({ spot }) => Math.round(spot.y))).size === 1;
+	const widestRing = Math.max(...scene.standees.map(({ id, look }) => ringOf(id, look)));
 	/** On a crowded table the balls show who holds how much; the sum is written once, by the name of the network. */
 	const reservesOn = (name: string): bigint => scene.standees.filter(({ network }) => network === name).reduce((sum, { id }) => sum + reserveOf(id), 0n);
 	/** How many other currencies lie in the reserves of a network. */
@@ -513,7 +516,7 @@ export const drawScene = (scene: Scene, replicas: Replicas): Picture => {
 		})),
 		words: [
 			...scene.standees.filter(({ id }) => scene.named.has(id)).map(({ id, name, look, spot }): Word => ({
-				id: `name:${id}`, at: spot, reach: ringOf(id, look) * (look !== 'hub' && scene.reserves === 'stick' ? 1.05 : 1), rank: look === 'hub' ? 0 : 1,
+				id: `name:${id}`, at: spot, reach: (inOneRow ? widestRing : ringOf(id, look)) * (look !== 'hub' && scene.reserves === 'stick' ? 1.05 : 1), rank: look === 'hub' ? 0 : 1,
 				lines: [
 					...namedIn(name),
 					...((scene.tight || grounds.length > 1) && !scene.asked.has(id) ? [] : reserveOf(id) > 0n ? [{ text: `${scene.crowded ? '' : 'Reserve '}${shortAmount(reserveOf(id), scene.reserveToken)}`, tone: 'secured' as const }] : !scene.crowded && scene.fullReserve > 0n && look !== 'crowd' ? [{ text: `Reserve ${shortAmount(0n, scene.reserveToken)}`, tone: 'quiet' as const }] : []),

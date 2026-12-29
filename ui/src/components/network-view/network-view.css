@@ -144,6 +144,8 @@
 .nv-failure p { font-weight: 600; } .nv-failure code { display: block; margin: 8px 0 12px; font-size: 13px; color: var(--nv-quiet); overflow-wrap: anywhere; }
 .nv .nv-failure button { height: 38px; padding: 0 16px; border-radius: 16px; background: var(--nv-press); font-weight: 600; }
 
+/* What is on the table and what is in time have a line each, so the panel keeps its height from step to step. */
+@media (min-width: 861px) { .nv-legends { flex-direction: column; } .nv-count { align-self: end; } }
 @media (max-width: 860px) {
 	.nv-top { left: 8px; right: 8px; }
 	.nv-inspector { top: auto; left: 8px; right: 8px; width: auto; }

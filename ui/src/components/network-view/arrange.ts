@@ -306,7 +306,15 @@ export const arrange = ({ alone, piles }: Crowd, reach: number, tall: boolean, n
 export const besideFrom = (turns: number, standees: ReadonlyArray<{ network: string; spot: Spot }>, tall: boolean): Map<string, Spot> => {
 	const names = [...new Set(standees.map(({ network }) => network))];
 	const still = new Map(names.map((name): [string, Spot] => [name, { x: 0, y: 0 }]));
-	if (turns % 4 === 0 || names.length < 2) return still;
+	if (names.length < 2) return still;
+	if (turns % 4 === 0) {
+		if (tall) return still;
+		// Whoever has come so far stands in the middle of its ground; it moves over when others come.
+		return new Map(names.map((name): [string, Spot] => {
+			const ys = standees.filter(({ network }) => network === name).map(({ spot }) => spot.y);
+			return [name, { x: 0, y: -(Math.min(...ys) + Math.max(...ys)) / 2 }];
+		}));
+	}
 	const [cos, sin] = [Math.cos((turns * Math.PI) / 2), Math.sin((turns * Math.PI) / 2)];
 	/** From a corner a ground shows its own corners, so they need the room. */
 	const cornersOf = (spots: readonly Spot[]): Spot[] => {
