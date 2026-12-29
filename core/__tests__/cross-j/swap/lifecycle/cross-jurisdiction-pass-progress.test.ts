@@ -112,3 +112,32 @@ test('a full book cancels a bid atomically when only its canonical remainder req
   expect(getBookSideLevels(readBook(), 1)).toMatchObject([{ qtyLots: 30_000n }]);
   expect(getBookSideLevels(readBook(), 0)).toEqual([]);
 });
+
+// The signed base target caps the buyer even if a better ask leaves enough quote to buy another lot.
+test('a resting bid leaves no bid after receiving all five lots at a better price', () => {
+  const { readBook, submit } = venue(order('bid', entity('11'), false, 1_000n, 5n), 4);
+  const fills = submit([order('ask', entity('22'), true, 6n, 900n)]);
+  expect(fills).toMatchObject([{
+    type: 'crossJurisdictionFillNotice',
+    data: { orderId: 'bid', cumulativeExecutionSourceAmount: 750n, cumulativeExecutionTargetAmount: 5n },
+  }]);
+  expect(getBookSideLevels(readBook(), 0)).toEqual([]);
+  expect(getBookSideLevels(readBook(), 1)).toMatchObject([{ qtyLots: 1n }]);
+});
+
+test('a better price for a five-lot bid leaves the second ask untouched', () => {
+  const { readBook, submit } = venue(order('first', entity('11'), true, 5n, 750n), 4);
+  expect(submit([order('second', entity('22'), true, 2n, 300n)])).toEqual([]);
+  const fills = submit([order('bid', entity('33'), false, 1_000n, 5n)]);
+  expect(fills).toMatchObject([
+    { type: 'requestCrossJurisdictionClear', data: { orderId: 'first', cancelRemainder: false } },
+    {
+      type: 'crossJurisdictionFillNotice',
+      data: { orderId: 'bid', cumulativeExecutionSourceAmount: 750n, cumulativeExecutionTargetAmount: 5n },
+    },
+  ]);
+  expect(getBookSideLevels(readBook(), 0)).toEqual([]);
+  expect(getBookSideLevels(readBook(), 1)).toMatchObject([{
+    orderIds: [swapKey(entity('22'), 'second')], qtyLots: 2n,
+  }]);
+});
