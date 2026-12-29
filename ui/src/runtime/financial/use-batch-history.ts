@@ -40,7 +40,7 @@ export function useBatchHistory(
 	const tracksBatches = Boolean(entityId && (types.includes('j_batch') || types.includes('settlement')));
 	const split = !!page && page.events.length >= page.limit && events?.length === page.events.length;
 	const needsExternalMarks = tracksBatches && (isFiltered || split);
-	const allowOwnFallback = !hasSearchOrTimeCut && allTypes && !split;
+	const pageHasAllMarkTypes = !hasSearchOrTimeCut && allTypes && !split;
 	// The unfiltered first page already starts at the head. A filtered, split or older page needs a separate marks query.
 	const marksQuery = useMemo<RuntimeAdapterReadQuery>(() => buildMarksQuery(entityId), [entityId]);
 	const marksHead = useAdapterRead<ActivityPage>(needsExternalMarks ? 'activity' : null, marksQuery);
@@ -58,8 +58,8 @@ export function useBatchHistory(
 	const liveSlice = useMemo(() => head && !waiting ? safeMarksSlice(head) : null, [head, waiting]);
 	const target = historicalBatchCursor(liveSlice?.nextBeforeHeight ?? null, page?.toHeight ?? 0, minMoveHeight);
 	const source = target === null && liveSlice?.valid ? liveSlice : null;
-	const ownSlice = useMemo(() => needsExternalMarks && allowOwnFallback && page && !pageRefreshing ? safeMarksSlice(page) : null,
-		[needsExternalMarks, allowOwnFallback, page, pageRefreshing]);
+	const ownSlice = useMemo(() => needsExternalMarks && pageHasAllMarkTypes && page && !pageRefreshing ? safeMarksSlice(page) : null,
+		[needsExternalMarks, pageHasAllMarkTypes, page, pageRefreshing]);
 	const marksOf = useCallback((rows: readonly RuntimeActivityEvent[]) => {
 		const self = entityId?.toLowerCase();
 		return batchMarks(rows.filter(event => !self || event.entityId?.toLowerCase() === self));
@@ -108,7 +108,6 @@ export function useBatchHistory(
 			marks: history?.marks ?? [],
 			fromHeight: history?.fromHeight ?? Number.POSITIVE_INFINITY,
 			toHeight: history?.toHeight ?? 0,
-			allowOwnFallback: !!ownSlice?.valid,
 			...(ownSlice?.valid ? { ownFromHeight: ownSlice.fromHeight } : {}),
 			newest: !!history && target === null && history.toHeight >= tip,
 		};

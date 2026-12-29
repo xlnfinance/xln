@@ -5,8 +5,7 @@ export type ExternalBatchMarks = Readonly<{
 	marks: BatchMarks;
 	fromHeight: number;
 	toHeight: number;
-	/** True only when the page itself has no search/time filter and includes all mark types. */
-	allowOwnFallback?: boolean;
+	/** Lower bound of an unfiltered, unsplit page containing every batch event type. */
 	ownFromHeight?: number;
 	newest?: boolean;
 }>;
@@ -388,7 +387,7 @@ export function walletMovements(
 			!needsEarlierBatchMark(external, externalMarks.fromHeight, single.height)) {
 			return reserveMove(single, external, externalMarks.newest === false ? 'older' : 'all');
 		}
-		const ownCovered = externalMarks?.allowOwnFallback && externalMarks.ownFromHeight !== undefined &&
+		const ownCovered = externalMarks?.ownFromHeight !== undefined &&
 			!needsEarlierBatchMark(ownMarks, externalMarks.ownFromHeight, single.height);
 		return reserveMove(single, ownMarks, ownCovered ? 'older' : 'none');
 	};

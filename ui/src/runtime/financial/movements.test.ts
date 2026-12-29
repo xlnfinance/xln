@@ -523,7 +523,7 @@ test('filtered or older activity pages resolve withdrawal fate from external bat
   const covered = walletMovements([r2e], 'self', [], { marks: [queued, processed], fromHeight: 1, toHeight: 20 });
   expect(covered[0]).toMatchObject({ tone: 'settled', state: 'done', txHash: '0xabc' });
   // When withdrawal falls outside the external marks window, never attach a later batch txHash or say "not sent yet".
-  const uncovered = walletMovements([r2e], 'self', [], { marks: [queued, processed], fromHeight: 50, toHeight: 100, allowOwnFallback: false });
+  const uncovered = walletMovements([r2e], 'self', [], { marks: [queued, processed], fromHeight: 50, toHeight: 100 });
   expect(uncovered[0]).toMatchObject({ tone: 'neutral', state: UNKNOWN_MOVE_STATE, txHash: null });
   // Search-filtered page with settle_propose + SettlementRefused (dropped JBatchQueued/HankoBatchProcessed)
   // MUST NOT blame an earlier settled withdrawal as "not moved" when external marks do not cover it.
@@ -534,7 +534,7 @@ test('filtered or older activity pages resolve withdrawal fate from external bat
     ...r2e, id: 'sr-12', height: 12, type: 'settlement', rawType: 'SettlementRefused', status: 'rejected', subtitle: 'acct-1',
   };
   const searchFiltered = walletMovements([settle, refused], 'self', [], {
-    marks: [], fromHeight: 50, toHeight: 100, allowOwnFallback: false,
+    marks: [], fromHeight: 50, toHeight: 100,
   });
   expect(searchFiltered.find(row => row.id === 'sp-7')).toMatchObject({ tone: 'neutral', state: UNKNOWN_MOVE_STATE, txHash: null });
   // Search hits outside the scanned range cannot establish whether the first send was a fee bump.
@@ -542,12 +542,12 @@ test('filtered or older activity pages resolve withdrawal fate from external bat
     ...r2e, id: 'q-4', height: 4, rawType: 'JBatchQueued', status: 'sent', title: 'Batch queued',
   };
   const isolatedWindow = walletMovements([staleQueuedBelow, r2e], 'self', [], {
-    marks: [queued, processed], fromHeight: 6, toHeight: 20, allowOwnFallback: false,
+    marks: [queued, processed], fromHeight: 6, toHeight: 20,
   });
   expect(isolatedWindow.find(row => row.id === 'r2e-7')).toMatchObject({ tone: 'neutral', state: UNKNOWN_MOVE_STATE, txHash: null });
   const previousEnd = { ...processed, id: 'previous-end', height: 6, txHash: '0x001' };
   const anchored = walletMovements([staleQueuedBelow, r2e], 'self', [], {
-    marks: [previousEnd, queued, processed], fromHeight: 6, toHeight: 20, allowOwnFallback: false,
+    marks: [previousEnd, queued, processed], fromHeight: 6, toHeight: 20,
   });
   expect(anchored.find(row => row.id === 'r2e-7')).toMatchObject({ tone: 'settled', state: 'done', txHash: '0xabc' });
   // The end of a restored page is not proof that an earlier send never happened.
@@ -558,17 +558,17 @@ test('filtered or older activity pages resolve withdrawal fate from external bat
   expect(walletMovements([r2e], 'self', [], { ...restored, marks: restored.events })[0])
     .toMatchObject({ tone: 'neutral', txHash: null });
   const withoutOwnBoundary = walletMovements([r2e, queued, processed], 'self', [], {
-    marks: [], fromHeight: 50, toHeight: 100, allowOwnFallback: true,
+    marks: [], fromHeight: 50, toHeight: 100,
   });
   expect(withoutOwnBoundary.find(row => row.id === 'r2e-7')).toMatchObject({ tone: 'neutral', txHash: null });
   const ownResolved = walletMovements([previousEnd, r2e, queued, processed], 'self', [], {
-    marks: [], fromHeight: 50, toHeight: 100, allowOwnFallback: true, ownFromHeight: 6,
+    marks: [], fromHeight: 50, toHeight: 100, ownFromHeight: 6,
   });
   expect(ownResolved.find(row => row.id === 'r2e-7')).toMatchObject({ tone: 'settled', state: 'done', txHash: '0xabc' });
   expect(needsEarlierBatchMark([previousEnd], 7, 7)).toBe(true);
   // A missing marks head still permits a complete unfiltered page to prove a terminal state.
   const ownDuringRead = (ownFromHeight: number) => walletMovements([r2e, queued, processed], 'self', [], {
-    marks: [], fromHeight: Number.POSITIVE_INFINITY, toHeight: 0, allowOwnFallback: true, ownFromHeight,
+    marks: [], fromHeight: Number.POSITIVE_INFINITY, toHeight: 0, ownFromHeight,
   }).find(row => row.id === 'r2e-7');
   expect(ownDuringRead(1)).toMatchObject({ tone: 'settled', txHash: '0xabc' });
   expect(ownDuringRead(6)).toMatchObject({ tone: 'neutral', state: UNKNOWN_MOVE_STATE });
