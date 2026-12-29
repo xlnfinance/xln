@@ -55,6 +55,10 @@ describe('Entity-frame j_broadcast continuation ownership', () => {
     jBatchState.batch.revealSecrets.push({ transformer: `0x${'45'.repeat(20)}`, secret: secret('46') });
     expect(filterEntityFrameBroadcastContinuations([], [broadcast()], { entityId: self, jBatchState }, false)).toEqual([]);
     expect(jBatchState.autoBroadcastDraft).toBe(true);
+    // A shared board owns the broadcast in this frame, but the previous batch is still in flight.
+    delete jBatchState.autoBroadcastDraft;
+    expect(filterEntityFrameBroadcastContinuations([], [broadcast()], { entityId: self, jBatchState }, true)).toEqual([]);
+    expect(jBatchState.autoBroadcastDraft).toBe(true);
   });
 
   test('an earlier handler owns the only continuation for the frame', () => {

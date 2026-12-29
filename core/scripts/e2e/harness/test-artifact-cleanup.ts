@@ -608,7 +608,17 @@ export const keepLastPassedRuns = (
   const kept = new Set([release]);
   for (const { path, release: from } of older) {
     if (kept.size < keep && !kept.has(from)) kept.add(from);
-    else if (!isNamedByReport(path)) rmSync(path, { recursive: true, force: true });
+    else if (!isNamedByReport(path)) {
+      // Only the runner that claims the marker may walk and remove this tree.
+      // Concurrent recursive removals can fail with EPERM on macOS.
+      try {
+        unlinkSync(join(path, PASSED_RUN_MARKER));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+        throw error;
+      }
+      rmSync(path, { recursive: true, force: true });
+    }
   }
 };
 
