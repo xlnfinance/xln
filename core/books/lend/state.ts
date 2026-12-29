@@ -184,7 +184,7 @@ export const summarizeLendingState = (
   const loans = Array.from(lending.loans.values())
     .filter(ofToken)
     .filter(loan => !userEntityId || loan.borrowerEntityId.toLowerCase() === userEntityId)
-    .sort((left, right) => right.updatedAt - left.updatedAt || compareStableText(left.loanId, right.loanId))
+    .toSorted((left, right) => right.updatedAt - left.updatedAt || compareStableText(left.loanId, right.loanId))
     .map(loan => {
       if (loan.status !== 'active' && loan.status !== 'defaulted') return loan;
       const now = quoteTime(state.accounts.get(loan.borrowerEntityId));
