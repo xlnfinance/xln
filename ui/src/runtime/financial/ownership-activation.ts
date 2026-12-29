@@ -27,12 +27,16 @@ export function companiesOfControlShares(
 		.map(token => `0x${token.externalTokenId.toString(16).padStart(64, '0')}`);
 }
 
-export type TakeoverStatus = {
+type VotingShare = {
+	controlMajority: boolean;
+	votingShareBps: number;
+};
+
+export type TakeoverStatus = VotingShare & {
 	targetEntityId: string;
 	currentBoardHash: string;
 	pendingBoard: PendingBoard | null;
 	externalCirculating: bigint;
-	votingShareBps: number;
 };
 
 export type CapTableBreakdown = {
@@ -118,13 +122,13 @@ export function ownShareStays(
 export function computeCirculatingMajority(
 	support: bigint,
 	externalCirculating: bigint,
-): { hasMajority: boolean; votingShareBps: number } {
+): VotingShare {
 	if (externalCirculating <= 0n || support <= 0n) {
-		return { hasMajority: false, votingShareBps: 0 };
+		return { controlMajority: false, votingShareBps: 0 };
 	}
 	const capped = support > externalCirculating ? externalCirculating : support;
 	return {
-		hasMajority: support > externalCirculating / 2n,
+		controlMajority: support > externalCirculating / 2n,
 		votingShareBps: toBps(capped, externalCirculating),
 	};
 }
@@ -134,8 +138,8 @@ export const SCHEDULE_13D_ACTIVIST_BPS = 500;
 export type ShareholderSeatRole = 'majority' | 'activist' | 'director' | 'minority' | 'observer';
 
 /** Delaware/SEC Schedule 13D role: >50% majority, >=5% activist filer, board director, <5% minority co-signer, or observer. */
-export function classifyShareholderRole(votingShareBps: number, isDirector: boolean): ShareholderSeatRole {
-	if (votingShareBps > 5_000) return 'majority';
+export function classifyShareholderRole({ controlMajority, votingShareBps }: VotingShare, isDirector: boolean): ShareholderSeatRole {
+	if (controlMajority) return 'majority';
 	if (votingShareBps >= SCHEDULE_13D_ACTIVIST_BPS) return 'activist';
 	if (isDirector) return 'director';
 	if (votingShareBps > 0) return 'minority';
@@ -145,6 +149,11 @@ export function classifyShareholderRole(votingShareBps: number, isDirector: bool
 /** Initiating a §228 control campaign requires at least 5.00% circulating CONTROL (Schedule 13D) or an active director seat. */
 export function canInitiateControlCampaign(votingShareBps: number, isDirector: boolean): boolean {
 	return votingShareBps >= SCHEDULE_13D_ACTIVIST_BPS || isDirector;
+}
+
+/** One vote over half can still round down to 5,000 basis points. */
+export function formatVotingShare({ controlMajority, votingShareBps }: VotingShare): string {
+	return controlMajority && votingShareBps === 5_000 ? 'Over 50%' : formatBps(votingShareBps);
 }
 
 export function formatBps(bps: number): string {

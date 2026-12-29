@@ -39,6 +39,7 @@ import {
 	canInitiateControlCampaign,
 	classifyShareholderRole,
 	formatBps,
+	formatVotingShare,
 	SCHEDULE_13D_ACTIVIST_BPS,
 } from '../runtime/financial/ownership-activation';
 
@@ -59,38 +60,44 @@ function CorporatePassportCard({ passport, canDiscuss }: { passport: CorporatePa
 			</div>
 
 			<div className="kv" style={{ marginTop: 12 }}>
-				<span className="k">Who holds CONTROL</span>
+				<span className="k">CONTROL shares</span>
 			</div>
 			<div
-				aria-label="Who holds CONTROL"
+				aria-label="CONTROL shares"
 				style={{ display: 'flex', height: 8, borderRadius: 4, overflow: 'hidden', background: 'rgba(255,255,255,0.08)', margin: '6px 0 8px' }}
 			>
-				<div style={{ width: `${ctrl.circulatingBps / 100}%`, background: 'var(--accent)' }} title="Held by others, can vote" />
+				<div style={{ width: `${ctrl.circulatingBps / 100}%`, background: 'var(--accent)' }} title="In circulation" />
 				<div style={{ width: `${ctrl.ownReserveBps / 100}%`, background: 'var(--secondary, #1c3557)' }} title="In the reserve of the organization, no vote" />
 				<div style={{ width: `${ctrl.treasuryBps / 100}%`, background: 'var(--line-2)' }} title="In the treasury, no vote" />
 			</div>
 			<div className="kv">
-				<span className="k">Held by others, can vote</span>
+				<span className="k">In circulation</span>
 				<span className="v num" data-testid="control-circulating">{formatMoney(ctrl.externalCirculating, SHARE_DECIMALS, 0)} ({formatBps(ctrl.circulatingBps)})</span>
 			</div>
 			<div className="kv">
-				<span className="k">In the reserve of the organization, no vote</span>
+				<span className="k">Own reserve, no vote</span>
 				<span className="v num">{formatMoney(ctrl.ownReserve, SHARE_DECIMALS, 0)} ({formatBps(ctrl.ownReserveBps)})</span>
 			</div>
 			<div className="kv">
-				<span className="k">In the treasury, no vote</span>
+				<span className="k">Treasury, no vote</span>
 				<span className="v num">{formatMoney(ctrl.inTreasury, SHARE_DECIMALS, 0)} ({formatBps(ctrl.treasuryBps)})</span>
 			</div>
-			<div className="kv">
-				<span className="k">Giving out more CONTROL</span>
-				<span className="v" style={{ fontWeight: 400 }}>
-					{ctrl.antiDilutionLocked ? 'Only if holders of most of the CONTROL shares agree' : 'Free: nobody else holds CONTROL yet'}
+			<div className="kv stack">
+				<span className="k">Releasing more CONTROL</span>
+				<span className="v">
+					{ctrl.antiDilutionLocked ? 'Holders of more than half the CONTROL shares in circulation must agree.' : 'No CONTROL shares in circulation yet.'}
 				</span>
 			</div>
 			<div className="kv">
-				<span className="k">DIVIDEND held by others</span>
+				<span className="k">DIVIDEND in circulation</span>
 				<span className="v num" data-testid="dividend-circulating">{formatMoney(div.externalCirculating, SHARE_DECIMALS, 0)} ({formatBps(div.circulatingBps)})</span>
 			</div>
+			{ctrl.externalCirculating > 0n && (
+				<p className="note">
+					Unsold CONTROL shares held as Account collateral count toward the total in circulation.
+					Neither the organization nor the hub can vote with those shares.
+				</p>
+			)}
 			<Charter terms={passport} />
 			{canDiscuss && <>
 				<button type="button" className="btn ghost" data-testid="charter-discuss" onClick={() => document.getElementById('board-resolution')?.focus()}>
@@ -207,7 +214,8 @@ export function Ownership() {
 	}, [wallet.entityId, wallet.signerId]);
 
 	const statusVotingBps = status?.votingShareBps ?? 0;
-	const seatRole = status ? classifyShareholderRole(statusVotingBps, targetIsDirector) : null;
+	const seatRole = status ? classifyShareholderRole(status, targetIsDirector) : null;
+	const votingShare = status ? formatVotingShare(status) : '';
 	const canInitiateCampaign = status ? canInitiateControlCampaign(statusVotingBps, targetIsDirector) : true;
 
   const refreshTakeover = async (): Promise<void> => {
@@ -409,13 +417,13 @@ export function Ownership() {
 													width: `${Math.min(100, statusVotingBps / 100)}%`,
 													background: statusVotingBps >= SCHEDULE_13D_ACTIVIST_BPS ? 'var(--accent)' : 'var(--line-2)',
 												}}
-												title={formatBps(statusVotingBps)}
+												title={votingShare}
 											/>
 										</div>
-										<div className="kv">
+										<div className="kv stack">
 											<span className="k">Your voting share</span>
 											<span className="v num">
-												{formatBps(status.votingShareBps)} of {formatMoney(status.externalCirculating, SHARE_DECIMALS, 0)} that can vote
+												{votingShare} of {formatMoney(status.externalCirculating, SHARE_DECIMALS, 0)} CONTROL shares in circulation
 											</span>
 										</div>
 										{status.pendingBoard ? (
@@ -471,8 +479,8 @@ export function Ownership() {
 								) : null}
 								<p className="note" style={{ marginTop: 8 }}>
 									{status && !canInitiateCampaign
-										? 'To propose a new board you need 5% of the CONTROL shares that can vote, or a seat on the board. With less you can co-sign a proposal.'
-										: 'A proposal needs 5% of the CONTROL shares that can vote, or a seat on the board. The new board takes over after the waiting period if more than half of those shares agree.'}
+										? 'To propose a new board you need 5% of the CONTROL shares in circulation, or a seat on the board. With less you can co-sign a proposal.'
+										: 'A proposal needs 5% of the CONTROL shares in circulation, or a seat on the board. The new board takes over after the waiting period if holders of more than half of those shares agree.'}
 								</p>
 							</>
 						)}

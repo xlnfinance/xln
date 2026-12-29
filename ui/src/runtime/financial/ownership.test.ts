@@ -9,6 +9,7 @@ import {
 	computeCirculatingMajority,
 	formatBps,
 	formatDelaySeconds,
+	formatVotingShare,
 	ownShareStays,
 	SCHEDULE_13D_ACTIVIST_BPS,
 } from './ownership-activation';
@@ -26,24 +27,26 @@ describe('DGCL §160(c) / Irish CA s.109 Cap Table & circulating majority', () =
 
 		// 16% of total = 53.33% of 30% circulating -> strict majority!
 		const winner = computeCirculatingMajority(16_000_000_000n, cap.externalCirculating);
-		expect(winner.hasMajority).toBe(true);
-		expect(formatBps(winner.votingShareBps)).toBe('53.33%');
+		expect(winner.controlMajority).toBe(true);
+		expect(formatVotingShare(winner)).toBe('53.33%');
 
 		// 15% of total = exactly 50.00% of 30% circulating -> NOT a strict majority!
 		const tie = computeCirculatingMajority(15_000_000_000n, cap.externalCirculating);
-		expect(tie.hasMajority).toBe(false);
+		expect(tie.controlMajority).toBe(false);
 		expect(formatBps(tie.votingShareBps)).toBe('50.00%');
 	});
 
-	test('one vote over half gives a majority even when both percentages display as 50.00%', () => {
+	test('one vote over half gives a majority even when both shares round down to 5,000 basis points', () => {
 		const tie = computeCirculatingMajority(50_000n, 100_000n);
 		const winner = computeCirculatingMajority(50_001n, 100_000n);
 		expect(tie.votingShareBps).toBe(5_000);
 		expect(winner.votingShareBps).toBe(tie.votingShareBps);
-		expect(tie.hasMajority).toBe(false);
-		expect(winner.hasMajority).toBe(true);
-		expect(classifyShareholderRole(tie.votingShareBps, false)).toBe('activist');
-		expect(classifyShareholderRole(winner.votingShareBps, false)).toBe('majority');
+		expect(tie.controlMajority).toBe(false);
+		expect(winner.controlMajority).toBe(true);
+		expect(classifyShareholderRole(tie, false)).toBe('activist');
+		expect(classifyShareholderRole(winner, false)).toBe('majority');
+		expect(formatVotingShare(tie)).toBe('50.00%');
+		expect(formatVotingShare(winner)).toBe('Over 50%');
 	});
 
 	test('unsold IPO collateral stays in circulation until the issuer returns it to the reserve', () => {
@@ -52,8 +55,8 @@ describe('DGCL §160(c) / Irish CA s.109 Cap Table & circulating majority', () =
 		const after = computeCapTable(TOTAL, treasury, 500n + 600n);
 		expect(before.externalCirculating).toBe(1_000n);
 		expect(after.externalCirculating).toBe(400n);
-		expect(computeCirculatingMajority(400n, before.externalCirculating)).toEqual({ hasMajority: false, votingShareBps: 4_000 });
-		expect(computeCirculatingMajority(400n, after.externalCirculating)).toEqual({ hasMajority: true, votingShareBps: 10_000 });
+		expect(computeCirculatingMajority(400n, before.externalCirculating)).toEqual({ controlMajority: false, votingShareBps: 4_000 });
+		expect(computeCirculatingMajority(400n, after.externalCirculating)).toEqual({ controlMajority: true, votingShareBps: 10_000 });
 	});
 
 	test('keeps anti-dilution open and rejects voting when zero shares circulate externally', () => {
@@ -61,7 +64,7 @@ describe('DGCL §160(c) / Irish CA s.109 Cap Table & circulating majority', () =
 		expect(cap.externalCirculating).toBe(0n);
 		expect(cap.antiDilutionLocked).toBe(false);
 		expect(computeCirculatingMajority(50_000_000_000n, cap.externalCirculating)).toEqual({
-			hasMajority: false,
+			controlMajority: false,
 			votingShareBps: 0,
 		});
 	});
@@ -147,11 +150,12 @@ describe('DGCL §160(c) / Irish CA s.109 Cap Table & circulating majority', () =
 
 	test('enforces Schedule 13D 5.00% threshold for §228 campaign initiation', () => {
 		expect(SCHEDULE_13D_ACTIVIST_BPS).toBe(500);
-		expect(classifyShareholderRole(5_001, false)).toBe('majority');
-		expect(classifyShareholderRole(500, false)).toBe('activist');
-		expect(classifyShareholderRole(499, true)).toBe('director');
-		expect(classifyShareholderRole(499, false)).toBe('minority');
-		expect(classifyShareholderRole(0, false)).toBe('observer');
+		const votes = (support: bigint) => computeCirculatingMajority(support, 10_000n);
+		expect(classifyShareholderRole(votes(5_001n), false)).toBe('majority');
+		expect(classifyShareholderRole(votes(500n), false)).toBe('activist');
+		expect(classifyShareholderRole(votes(499n), true)).toBe('director');
+		expect(classifyShareholderRole(votes(499n), false)).toBe('minority');
+		expect(classifyShareholderRole(votes(0n), false)).toBe('observer');
 
 		expect(canInitiateControlCampaign(499, false)).toBe(false);
 		expect(canInitiateControlCampaign(500, false)).toBe(true);

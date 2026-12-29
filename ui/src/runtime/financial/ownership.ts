@@ -187,7 +187,7 @@ export async function readCorporatePassport(entityId: string, signerId: string):
 	};
 }
 
-export async function readTakeoverStatus(entityId: string, signerId: string, targetEntityId: string): Promise<TakeoverStatus & { controlMajority: boolean }> {
+export async function readTakeoverStatus(entityId: string, signerId: string, targetEntityId: string): Promise<TakeoverStatus> {
 	const xln = await getXLN();
 	const targetId = xln.toEntityId(targetEntityId);
 	const targetNum = BigInt(targetId);
@@ -214,14 +214,12 @@ export async function readTakeoverStatus(entityId: string, signerId: string, tar
 		])
 		: [0n, 0n];
 	const capTable = computeCapTable(ENTITY_SHARE_SUPPLY, ctrlInTreasury, ownReserve);
-	const majority = computeCirculatingMajority(support, capTable.externalCirculating);
 	return {
-		controlMajority: majority.hasMajority,
+		...computeCirculatingMajority(support, capTable.externalCirculating),
 		targetEntityId: normalize(targetId),
 		currentBoardHash: normalize(entity.currentBoardHash),
 		pendingBoard,
 		externalCirculating: capTable.externalCirculating,
-		votingShareBps: majority.votingShareBps,
 	};
 }
 
