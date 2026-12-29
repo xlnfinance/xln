@@ -163,7 +163,6 @@ const endOpeningOfSibling = (
   }
   const route = getEntityCollectionValueForWrite(routes, orderId);
   if (!route) return { newState, outputs: [] };
-  removeCrossJurisdictionBookOrder(newState, route, storageChanges);
   const leg = normalizeEntityRef(newState.entityId) === normalizeEntityRef(route.source.counterpartyEntityId)
     ? 'source' : 'target';
   const accountId = findAccountKey(newState, edge.partner);
@@ -179,11 +178,16 @@ const endOpeningOfSibling = (
     if (reveal && awaitsCrossJurisdictionBookRemoval(newState.entityId, route)) {
       return { newState, outputs: [buildCrossJurisdictionBookRemovalOutput(route)] };
     }
+    // A late opening refusal cannot cancel the unfilled remainder of an active order.
+    const stillTrading = account && (account.status ?? 'active') === 'active'
+      && (route.status === 'resting' || route.status === 'partially_filled');
+    if (!stillTrading) removeCrossJurisdictionBookOrder(newState, route, storageChanges);
     if (reveal) transitionCrossJurisdictionRouteStatus(route, 'clear_requested', newState.timestamp);
     addMessage(newState, `🌉 Cross-j opening refusal ${orderId}: preserved ${leg} leg state (${route.status})`);
     return { newState, outputs: reveal ? wakeLocalProposer(newState) : [] };
   }
 
+  removeCrossJurisdictionBookOrder(newState, route, storageChanges);
   transitionCrossJurisdictionRouteStatus(route, 'cancelled', newState.timestamp);
   route.openingRefusal = reason;
   addMessage(newState, `🌉 Cross-j opening refusal ${orderId}: cancelled committed ${leg} leg (${reason})`);

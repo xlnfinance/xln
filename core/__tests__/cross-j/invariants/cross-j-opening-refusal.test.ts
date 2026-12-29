@@ -1,3 +1,4 @@
+import { handleRemoveCrossJurisdictionBookOrderEntityTx } from '../../../entity/tx/handlers/cross-j/book-order';
 import { expect, test } from 'bun:test';
 import { hasCrossJurisdictionBookOrder } from '../../../books/swap/cross-j';
 import {
@@ -25,7 +26,7 @@ import {
   optionsFor,
 } from './cross-j-order-fixture';
 
-test('a sibling refusal removes resting orders and closes only unfilled Pulls', async () => {
+test('a sibling refusal closes unfilled Pulls but preserves an active partial fill', async () => {
   // The source hub owns the book and has locked the unfilled order.
   const f1 = buildFixture('empty-source-order');
   const r1 = f1.resting('early-src');
@@ -65,11 +66,18 @@ test('a sibling refusal removes resting orders and closes only unfilled Pulls', 
     type: 'requestCrossJurisdictionClear',
     data: { orderId: 'early-src-fill', openingRefusal: 'above-limit' },
   }, f2.env, optionsFor(f2.env, f2.sourceHub, true));
-  expect(hasCrossJurisdictionBookOrder(res2.newState, r2)).toBe(false);
+  expect(hasCrossJurisdictionBookOrder(res2.newState, r2)).toBe(true);
   expect(res2.newState.crossJurisdictionSwaps?.get('early-src-fill')?.status).toBe('partially_filled');
   expect(res2.newState.crossJurisdictionSwaps?.get('early-src-fill')?.cumulativeFillRatio).toBe(16_384);
   expect(res2.outputs).toEqual([]);
   expect(res2.accountTxs).toBeUndefined();
+
+  const clear = await handleRequestCrossJurisdictionClearEntityTx(res2.newState, {
+    type: 'requestCrossJurisdictionClear', data: { orderId: r2.orderId, cancelRemainder: true },
+  }, f2.env, optionsFor(f2.env, res2.newState, true));
+  expect(hasCrossJurisdictionBookOrder(clear.newState, r2)).toBe(false);
+  expect(clear.newState.crossJurisdictionSwaps?.get(r2.orderId)?.status).toBe('clear_requested');
+  expect(clear.outputs).toHaveLength(1);
 
   // An open dispute still has time for a reveal.
   const f2d = buildFixture('disputed-source-order');
@@ -135,6 +143,48 @@ test('a sibling refusal removes resting orders and closes only unfilled Pulls', 
   expect(res4.newState.crossJurisdictionSwaps?.get('early-tgt-fill')?.cumulativeFillRatio).toBe(16_384);
   expect(res4.accountTxs).toBeUndefined();
   expect(res4.outputs).toEqual([]);
+
+});
+
+test('a late refusal leaves a partially filled target order tradable until removal reports its final amounts', async () => {
+  const f4 = buildFixture('filled-target-order', { sourceChainId: 8453, targetChainId: 1 });
+  const r4 = {
+    ...f4.resting('early-tgt-fill'),
+    status: 'partially_filled' as const,
+    fillSeq: 1,
+    cumulativeFillRatio: 16_384,
+    executionSourceAmount: 250_000_000n,
+    executionTargetAmount: 225_000_000n,
+  };
+  storeCrossJurisdictionRoute(f4.targetHub, r4);
+  putTestCrossPull(getTestAccountForWrite(f4.targetHub, f4.targetUserId), r4, 'target');
+  expect(crossJurisdictionBookOwnerRef(r4)).toBe(f4.targetHubId);
+  installCrossJBook(f4.targetHub, r4);
+  const res4 = await handleRequestCrossJurisdictionClearEntityTx(f4.targetHub, {
+    type: 'requestCrossJurisdictionClear',
+    data: { orderId: 'early-tgt-fill', openingRefusal: 'too-late' },
+  }, f4.env, optionsFor(f4.env, f4.targetHub, true));
+  expect(res4.newState.crossJurisdictionSwaps?.get('early-tgt-fill')?.status).toBe('partially_filled');
+  expect(res4.newState.crossJurisdictionSwaps?.get('early-tgt-fill')?.openingRefusal).toBeUndefined();
+  expect(res4.newState.crossJurisdictionSwaps?.get('early-tgt-fill')?.cumulativeFillRatio).toBe(16_384);
+  expect(res4.accountTxs).toBeUndefined();
+  expect(res4.outputs).toEqual([]);
+  expect(hasCrossJurisdictionBookOrder(res4.newState, r4)).toBe(true);
+
+  const removed = await handleRemoveCrossJurisdictionBookOrderEntityTx(res4.newState, {
+    type: 'removeCrossJurisdictionBookOrder', data: { orderId: r4.orderId },
+  }, f4.env, optionsFor(f4.env, res4.newState, true));
+  expect(hasCrossJurisdictionBookOrder(removed.newState, r4)).toBe(false);
+  expect(removed.outputs).toMatchObject([{
+    entityId: f4.sourceHubId,
+    entityTxs: [{
+      type: 'crossJurisdictionFillNotice',
+      data: {
+        orderId: r4.orderId, fillSeq: 1, cancelRemainder: true,
+        cumulativeExecutionSourceAmount: 250_000_000n, cumulativeExecutionTargetAmount: 225_000_000n,
+      },
+    }],
+  }]);
 });
 
 test('a sibling refusal permits an unpaired target close only when the source Pull is absent', async () => {
