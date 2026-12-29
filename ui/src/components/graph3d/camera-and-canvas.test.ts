@@ -719,40 +719,133 @@ test('GraphCanvas buttons===0 recovery clears drag/pointer/inertia and vector EM
 		// Even with 1px reverse jitter, signed Y component must remain negative (same swipe direction).
 		expect(afterJitter.axis.y * afterJitter.speed).toBeLessThan(0);
 
-		// Lost pointerup followed by mouse return with buttons===0 clears drag, pointers, inertia, and settles data-still.
+		// Flush while drag is still active so rAF queue is empty before buttons===0 return (proves wake() is called).
+		h.flushFrame(performance.now() + 20);
+		expect(h.canvasEl.dataset['still']).toBe('false');
+
+		// Lost pointerup followed by mouse return with buttons===0 clears drag, pointers, inertia, and wakes to settle data-still.
 		h.emit('pointermove', { pointerId: 1, pointerType: 'mouse', buttons: 0, clientX: 479, clientY: 300, button: 0 });
 		const internal = h.view as unknown as { drag: unknown; pointers: Map<number, unknown>; angVel: { speed: number } };
 		expect(internal.drag).toBeNull();
 		expect(internal.pointers.size).toBe(0);
 		expect(internal.angVel.speed).toBe(0);
-		h.flushFrame(performance.now() + 20);
+		h.flushFrame(performance.now() + 40);
 		expect(h.canvasEl.dataset['still']).toBe('true');
 	} finally {
 		h.cleanup();
 	}
 });
 
-test('GraphCanvas two-finger pinch+twist rolls Z-axis and safely handles lifting one finger', () => {
+test('GraphCanvas two-finger pinch+twist rolls Z-axis, resets pinch on 3->2 lift, and clamps coincident touches', () => {
 	const h = createCanvasHarness({ width: 1000, height: 600, dpr: 1 });
 	try {
 		h.view.show(makeSimpleState('pinch'), 0);
 		h.view.look('fit', true);
 		h.flushFrame(16);
 
-		const getCam = () => (h.view as unknown as { cam: Camera3D; pointers: Map<number, unknown>; pinchDist: number | null });
+		const getInternal = () => (h.view as unknown as {
+			cam: Camera3D;
+			drag: unknown;
+			pointers: Map<number, unknown>;
+			pinchDist: number | null;
+			pinchAngle: number | null;
+		});
 		h.emit('pointerdown', { pointerId: 1, clientX: 400, clientY: 300, button: 0 });
 		h.emit('pointerdown', { pointerId: 2, clientX: 600, clientY: 300, button: 0 });
-		expect(getCam().pointers.size).toBe(2);
+		expect(getInternal().pointers.size).toBe(2);
 		h.emit('pointermove', { pointerId: 2, clientX: 500, clientY: 420, button: 0 });
-		const rightAfterTwist = quatBasis(cameraQuat(getCam().cam)).right;
+		const rightAfterTwist = quatBasis(cameraQuat(getInternal().cam)).right;
 		expect(Math.abs(rightAfterTwist.y)).toBeGreaterThan(0.2);
 
-		// Third finger joins then lifts; pinchDist stays finite and >= 10.
+		// Third finger joins: must NOT start a 1-finger drag or fire a pick when finger 1 lifts.
 		h.emit('pointerdown', { pointerId: 3, clientX: 500, clientY: 200, button: 0 });
-		h.emit('pointerup', { pointerId: 3, clientX: 500, clientY: 200, button: 0 });
-		expect(getCam().pinchDist).not.toBeNull();
-		expect(getCam().pinchDist!).toBeGreaterThanOrEqual(10);
+		expect(getInternal().drag).toBeNull();
+		// Lift pointer 1 (part of the original pair) so surviving pair is {2:(500,420), 3:(500,200)}.
+		h.emit('pointerup', { pointerId: 1, clientX: 400, clientY: 300, button: 0 });
+		expect(h.events.picks.length).toBe(0);
+		expect(getInternal().pinchDist).toBeCloseTo(220, 4);
+		expect(getInternal().pinchAngle).toBeCloseTo(-Math.PI / 2, 4);
+
+		// Moving pointer 2 by 0px after recalibration must not cause a distance jump.
+		const distBefore = getInternal().cam.distance;
+		h.emit('pointermove', { pointerId: 2, clientX: 500, clientY: 420, button: 0 });
+		expect(getInternal().cam.distance).toBeCloseTo(distBefore, 6);
+
+		// Clear remaining pointers, then verify coincident touches clamp pinchDist to 10 (no div-by-zero).
+		h.emit('pointercancel', { pointerId: 2 });
+		h.emit('pointercancel', { pointerId: 3 });
+		h.emit('pointerdown', { pointerId: 10, clientX: 500, clientY: 300, button: 0 });
+		h.emit('pointerdown', { pointerId: 11, clientX: 500, clientY: 300, button: 0 });
+		expect(getInternal().pinchDist).toBe(10);
 	} finally {
 		h.cleanup();
 	}
+});
+
+test('GraphCanvas sorts overlapping horizontal planes strictly by |plane.y - camPos.y| from above and underneath', () => {
+	const makeLayeredState = (): GraphState => ({
+		...makeSimpleState('layers'),
+		planes: [
+			{ id: 'top-plane', label: 'TOP_PLANE', y: 1.5, x: -3, z: -3, width: 10, depth: 10 },
+			{ id: 'bot-plane', label: 'BOT_PLANE', y: -1.5, x: 3, z: 3, width: 10, depth: 10 },
+		],
+	});
+	const drawnOrderFor = (flipUnderneath: boolean): string[] => {
+		const prevDoc = (globalThis as Record<string, unknown>)['document'];
+		const prevWin = (globalThis as Record<string, unknown>)['window'];
+		const prevRaf = (globalThis as Record<string, unknown>)['requestAnimationFrame'];
+		const prevCaf = (globalThis as Record<string, unknown>)['cancelAnimationFrame'];
+		const prevRO = (globalThis as Record<string, unknown>)['ResizeObserver'];
+		const labels: string[] = [];
+		const rafQueue: Array<(now: number) => void> = [];
+		const ctx = {
+			save() {}, restore() {}, scale() {}, translate() {}, setTransform() {}, resetTransform() {},
+			beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, stroke() {}, fill() {},
+			arc() {}, ellipse() {}, rect() {}, fillRect() {}, strokeRect() {}, roundRect() {}, clearRect() {}, clip() {},
+			setLineDash() {}, measureText(text: string) { return { width: text.length * 7 }; },
+			fillText(text: string) { if (text === 'TOP_PLANE' || text === 'BOT_PLANE') labels.push(text); },
+			strokeText() {}, createLinearGradient() { return { addColorStop() {} }; },
+			createRadialGradient() { return { addColorStop() {} }; }, createPattern() { return null; },
+			strokeStyle: '', fillStyle: '', lineWidth: 1, lineCap: 'butt', lineJoin: 'miter',
+			font: '', textAlign: 'left', textBaseline: 'alphabetic', globalAlpha: 1,
+		};
+		const host = {
+			appendChild() {},
+			getBoundingClientRect() { return { left: 0, top: 0, width: 1000, height: 600 }; },
+		};
+		const canvasEl = {
+			className: '', style: { width: '', height: '', display: '', touchAction: '', cursor: '' },
+			dataset: {} as Record<string, string>, width: 0, height: 0, parentElement: host,
+			getContext() { return ctx; },
+			getBoundingClientRect() { return { left: 0, top: 0, width: 1000, height: 600 }; },
+			setPointerCapture() {}, addEventListener() {}, removeEventListener() {}, remove() {},
+		};
+		const g = globalThis as Record<string, unknown>;
+		g['document'] = { createElement: () => canvasEl };
+		g['window'] = { devicePixelRatio: 1, matchMedia: () => ({ matches: false }) };
+		g['requestAnimationFrame'] = (cb: (now: number) => void) => { rafQueue.push(cb); return rafQueue.length; };
+		g['cancelAnimationFrame'] = () => {};
+		g['ResizeObserver'] = class { observe() {} disconnect() {} };
+		const view = new GraphCanvas(host as unknown as HTMLElement, { pick() {}, hover() {}, hand() {} });
+		try {
+			view.show(makeLayeredState(), 0);
+			view.look('side', true);
+			const internal = view as unknown as { cam: Camera3D };
+			internal.cam = flipUnderneath
+				? { ...internal.cam, q: quatFromYawPitch(0, -0.8) }
+				: { ...internal.cam, q: quatFromYawPitch(0, 0.8) };
+			labels.length = 0;
+			rafQueue.splice(0).forEach(cb => cb(performance.now() + 16));
+			return labels;
+		} finally {
+			view.dispose();
+			g['document'] = prevDoc;
+			g['window'] = prevWin;
+			g['requestAnimationFrame'] = prevRaf;
+			g['cancelAnimationFrame'] = prevCaf;
+			g['ResizeObserver'] = prevRO;
+		}
+	};
+	expect(drawnOrderFor(false)).toEqual(['BOT_PLANE', 'TOP_PLANE']);
+	expect(drawnOrderFor(true)).toEqual(['TOP_PLANE', 'BOT_PLANE']);
 });

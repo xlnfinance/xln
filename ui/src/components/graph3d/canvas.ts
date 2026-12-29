@@ -1196,6 +1196,7 @@ export class GraphCanvas {
 			this.wake();
 			return;
 		}
+		if (this.pointers.size >= 2) return;
 		if (this.drag) {
 			const prevX = this.drag.x;
 			const prevY = this.drag.y;
