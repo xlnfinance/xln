@@ -89,7 +89,10 @@ async function elect(
     await networkHelpers.time.increaseTo(previousBoardValidUntil);
   }
   await (await registry.activateBoard(foundation)).wait();
-  expect((await registry.entities(foundation)).currentBoardHash).to.equal(hash);
+  const elected = await registry.entities(foundation);
+  expect(elected.currentBoardHash).to.equal(hash);
+  // Every change opens the window, so the next election here meets the refusal above.
+  expect(elected.previousBoardValidUntil > BigInt(await networkHelpers.time.latest())).to.equal(true);
   return (digest: string) =>
     buildClaimsHanko(
       digest,
