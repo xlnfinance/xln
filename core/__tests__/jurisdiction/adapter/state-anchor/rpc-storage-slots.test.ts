@@ -9,12 +9,14 @@ import { verifyGetProofResponse, type GetProofResponse } from '../../../../juris
 import {
   depositoryEntityNonceSlot,
   depositoryReserveSlot,
+  depositorySecretRevealSlot,
   depositoryTokenCountSlot,
   entityRegistryActionNonceSlot,
   entityRegistryBoardEpochSlot,
   entityRegistryFieldSlot,
   entityRegistryNextNumberSlot,
 } from '../../../../jurisdiction/adapter/rpc/state-anchor/rpc-storage-slots';
+import { hashHtlcSecret } from '../../../../protocol/htlc/utils';
 import { startLocalChain } from '../../../helpers/jurisdiction/local-chain';
 
 const CHAIN_ID = 31_337;
@@ -45,6 +47,9 @@ test('derived Depository/EntityRegistry slots prove the same values as the contr
   await (await jAdapter.entityRegistry.registerNumberedEntity(encodedBoard)).wait();
   const entityNumber = (await jAdapter.entityRegistry.nextNumber()) - 1n;
   const entityId = ethers.toBeHex(entityNumber, 32);
+  const secret = ethers.hexlify(ethers.randomBytes(32));
+  const hashlock = hashHtlcSecret(secret);
+  await (await jAdapter.depository.revealSecret(secret)).wait();
   const receipt = await (await jAdapter.depository.mintToReserve(entityId, TOKEN_ID, MINTED)).wait();
   const blockTag = ethers.toQuantity(Number(receipt!.blockNumber));
   const block = await provider.send('eth_getBlockByNumber', [blockTag, false]);
@@ -83,6 +88,7 @@ test('derived Depository/EntityRegistry slots prove the same values as the contr
     reserve: depositoryReserveSlot(entityId, TOKEN_ID),
     entityNonce: depositoryEntityNonceSlot(entityId),
     tokenCount: depositoryTokenCountSlot(),
+    secretReveal: depositorySecretRevealSlot(hashlock),
   };
   const dep = await prove(jAdapter.addresses.depository, Object.values(depositorySlots));
   expect(dep.get(depositorySlots.reserve)).toBe(MINTED);
@@ -90,4 +96,6 @@ test('derived Depository/EntityRegistry slots prove the same values as the contr
   expect(dep.get(depositorySlots.entityNonce)).toBe(await jAdapter.depository.entityNonces(entityId, { blockTag }));
   expect(dep.get(depositorySlots.tokenCount)).toBe(await jAdapter.depository.getTokensLength({ blockTag }));
   expect(dep.get(depositorySlots.tokenCount)).toBeGreaterThan(TOKEN_ID);
+  expect(dep.get(depositorySlots.secretReveal)).toBe(await jAdapter.depository.secretReveals(hashlock, { blockTag }));
+  expect(dep.get(depositorySlots.secretReveal)).toBeGreaterThan(0n);
 }, 60_000);

@@ -65,7 +65,8 @@ export class DisputeEvidenceUnavailableError extends RpcTransportUnavailableErro
       | 'J_DISPUTE_EVENT_START_BLOCK_MISSING'
       | 'J_DISPUTE_EVENT_PROOFBODY_LOG_MISSING'
       | 'J_DISPUTE_EVENT_STARTER_ARGUMENTS_MISSING'
-      | 'J_DISPUTE_EVENT_REFERENCE_READ_FAILED',
+      | 'J_DISPUTE_EVENT_REFERENCE_READ_FAILED'
+      | 'J_DISPUTE_EVENT_SECRET_LOG_MISSING',
     options?: { cause?: unknown },
   ) {
     super(code, options);

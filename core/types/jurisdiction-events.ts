@@ -26,6 +26,8 @@ export interface DisputeFinalizationEvidence {
   rightArguments: string;
   startedByLeft: boolean;
   sig: string;
+  /** Secrets by which the chain paid payments of the final body, sorted. Missing means that nobody has read them yet. */
+  revealedSecrets?: string[];
 }
 
 /**

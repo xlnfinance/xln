@@ -34,6 +34,8 @@ const normDecimal = (value: unknown): string => {
 };
 
 const canonicalDisputeFinalizationEvidenceKey = (evidence: DisputeFinalizationEvidence): string => {
+  // "Not read" must never pass for "none": the Hub would refund a payment that the chain has paid.
+  if (!evidence.revealedSecrets) throw new Error('J_DISPUTE_FINALIZATION_SECRETS_UNREAD');
   return JSON.stringify([
     normHex(evidence.sender),
     normHex(evidence.counterentity),
@@ -46,6 +48,7 @@ const canonicalDisputeFinalizationEvidenceKey = (evidence: DisputeFinalizationEv
     normHex(evidence.rightArguments),
     evidence.startedByLeft,
     normHex(evidence.sig),
+    evidence.revealedSecrets.map(normHex),
   ]);
 };
 

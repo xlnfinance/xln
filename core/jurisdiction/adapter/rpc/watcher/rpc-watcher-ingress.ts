@@ -2,6 +2,7 @@ import { watcherLogSources } from '../../receipt/log-quorum';
 import { heartbeat } from '../../../machine/history/j-prefix-anchors';
 import { isEntityReplicaRelevantToWatcher, needsSigningBoundaries } from '../../watcher/observe/watcher-replica';
 import { disputeReferenceFilter } from '../../events/dispute/log-reference';
+import { createRpcSecretRegistry } from '../../events/dispute/revealed-secrets';
 import type { RuntimeReplica, RuntimeInput } from '../../../../runtime/types';
 import {
   applyJBlockHeadersIngressTransform,
@@ -211,10 +212,10 @@ export const applyAuthenticatedWatcherRange = async (
     asked.services.sendAuthenticatedBatch,
   );
   if (asked.isCancelled()) return null;
-  const through = authenticatedRange.headers.at(-1)?.jHeight;
-  if (through === undefined) throw new Error('J_AUTHENTICATED_RANGE_TIP_UNAVAILABLE');
+  const tip = authenticatedRange.headers.at(-1);
+  if (!tip) throw new Error('J_AUTHENTICATED_RANGE_TIP_UNAVAILABLE');
   // Everything below speaks of the blocks that were read, not of the blocks that were asked for.
-  const request = { ...asked, toBlock: through };
+  const request = { ...asked, toBlock: tip.jHeight };
   const authenticatedIngress = prepareAuthenticatedWatcherIngress(
     authenticatedRange,
     request.expectedParentHash
@@ -239,6 +240,14 @@ export const applyAuthenticatedWatcherRange = async (
       if (from === undefined || from < 1) throw new Error('J_DISPUTE_EVENT_START_BLOCK_MISSING');
       return request.services.provider.getLogs(disputeReferenceFilter(event, depositoryAddress, from, to));
     },
+    secretRegistry: finalizedAt => createRpcSecretRegistry(
+      request.services.provider,
+      hashes => request.services.readSecretReveals(hashes, {
+        height: request.toBlock, hash: tip.jBlockHash, stateRoot: authenticatedRange.tipStateRoot,
+      }),
+      depositoryAddress,
+      request.watcherReplica.entityRegistryDeploymentBlock ?? 1, finalizedAt,
+    ),
     ...(request.services.readTokenRegistry ? { readTokenRegistry: request.services.readTokenRegistry } : {}),
     depositoryAddress,
     entityRegistryAddress,

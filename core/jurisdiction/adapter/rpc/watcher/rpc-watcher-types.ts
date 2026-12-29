@@ -41,6 +41,7 @@ export type RpcWatcherServices = {
   readCurrentBlockNumber(): Promise<number>;
   readSafeBlockNumber(): Promise<number>;
   readTokenRegistry?: (refresh?: boolean) => Promise<JTokenInfo[]>;
+  readSecretReveals: import('../../events/dispute/revealed-secrets').ReadSecretReveals;
   readBlockHeaders(heights: number[]): Promise<Array<{ jHeight: number; jBlockHash: string }>>;
   sendAuthenticatedBatch(
     calls: readonly { method: string; params: unknown[] }[],

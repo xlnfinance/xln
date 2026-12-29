@@ -22,7 +22,8 @@ import { verifyLatestHeaderAnchor } from './state-anchor/rpc-header-hash';
 import { createRpcReceiptReaders } from './rpc-receipts';
 import { createRpcSubmitTx } from './write/rpc-submission';
 import { createRpcTransactionSequencer } from './write/rpc-transaction-sequencer';
-import { createTronRevealSlotReader } from './wallet/tron-wallet-snapshot';
+import { createProvenSecretReveals } from './state-anchor/rpc-secret-reveals';
+import { createTronRevealSlotReader, createTronSecretReveals } from './wallet/tron-wallet-snapshot';
 import { createRpcWalletWriteMethods } from './wallet/rpc-wallet-writes';
 import { createRpcWatcherController } from './watcher/rpc-watcher-controller';
 import { createRpcWriteMethods } from './write/rpc-write-methods';
@@ -55,6 +56,11 @@ const createInitialLatestHeaderSlot = (): InitialLatestHeaderSlot => {
     },
   };
 };
+
+const createSecretRevealReader = (config: JAdapterConfig, provider: ethers.JsonRpcProvider, depository: () => string) =>
+  config.mode === 'tron'
+    ? createTronSecretReveals(config, depository)
+    : createProvenSecretReveals(provider, config.chainId, depository);
 
 // Only constructed for EVM adapters (TRON returns {} from createAuthenticatedTokenReadOptions).
 const createAuthenticatedTokenBlockReader = (
@@ -213,6 +219,7 @@ export async function createRpcAdapter(
     readCurrentBlockNumber: chainIo.readCurrentBlockNumber,
     readSafeBlockNumber: chainIo.readSafeBlockNumber,
     readTokenRegistry: refresh => reads.getTokenRegistry(refresh),
+    readSecretReveals: createSecretRevealReader(config, provider, () => stack.addresses.depository),
     readBlockHeaders: chainIo.readBlockHeaders,
     sendAuthenticatedBatch: chainIo.sendAuthenticatedBatch,
     logPageWidths,

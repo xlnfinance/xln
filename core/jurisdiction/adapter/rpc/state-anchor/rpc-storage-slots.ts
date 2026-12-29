@@ -15,6 +15,7 @@ const DEPOSITORY_SLOTS = {
   tokens: 9n,
   entityNonces: 11n,
   inActiveDebts: 12n,
+  secretReveals: 14n,
 } as const;
 
 const ENTITY_REGISTRY_SLOTS = {
@@ -109,6 +110,10 @@ export const depositoryInActiveDebtsSlot = (creditor: string): bigint =>
 
 export const depositoryEntityNonceSlot = (entityId: string): bigint =>
   bytes32MappingSlot(entityId, DEPOSITORY_SLOTS.entityNonces);
+
+/** `secretReveals[hash]`: the second in which the secret of a payment was first published, or 0. */
+export const depositorySecretRevealSlot = (hash: string): bigint =>
+  bytes32MappingSlot(hash, DEPOSITORY_SLOTS.secretReveals);
 
 export const depositoryTokenCountSlot = (): bigint => DEPOSITORY_SLOTS.tokens;
 

@@ -420,6 +420,7 @@ describe('audit fail-fast regressions', () => {
         starterCounterArguments: '0x',
         starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
         sig: '0x',
+        revealedSecrets: [],
       },
     ];
     const signedDisputeFinalized = prepareJEventInput(env, entityId, '1', {
@@ -552,6 +553,7 @@ describe('audit fail-fast regressions', () => {
       rightArguments: '0x',
       startedByLeft: true,
       sig: '0x',
+      revealedSecrets: [],
     }];
 
     const finalized = await applyDisputeFinalizedFixture(fixture, evidence);
@@ -588,6 +590,7 @@ describe('audit fail-fast regressions', () => {
       rightArguments: '0x',
       startedByLeft: true,
       sig: '0x',
+      revealedSecrets: [],
     }];
 
     const finalized = await applyDisputeFinalizedFixture(fixture, evidence);

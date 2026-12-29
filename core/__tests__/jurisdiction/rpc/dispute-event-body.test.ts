@@ -158,11 +158,14 @@ const watcherInput = () => {
   const depositoryAddress = `0x${'aa'.repeat(20)}`;
   const entityRegistryAddress = `0x${'bb'.repeat(20)}`;
   const watcherReplica = createTestJReplica({ name: 'disputes', chainId: 31337,
-    contracts: { depository: depositoryAddress, entityRegistry: entityRegistryAddress } });
+    contracts: { depository: depositoryAddress, entityRegistry: entityRegistryAddress, clauseEvaluator: `0x${'cc'.repeat(20)}` } });
   env.state.jReplicas.set(watcherReplica.name, watcherReplica);
   replica.state.config.jurisdiction = createJurisdictionConfig(watcherReplica.name,
     depositoryAddress, entityRegistryAddress, 'http://127.0.0.1:8545', 31337);
+  // No body here holds a payment of our own clause contract.
+  const unread = async (): Promise<never> => { throw new Error('TEST_SECRET_READ_UNEXPECTED'); };
   return { env, replica, watcherReplica, depositoryAddress, entityRegistryAddress,
+    secretRegistry: () => ({ revealedAt: unread, revealLogs: unread }),
     tokenByAddress: new Map(), trackedOwners: new Map(), observedThroughHeight: 42,
     observedTipBlockHash: coordinates.blockHash, observedHeadHeight: 42, confirmationDepth: 0 };
 };

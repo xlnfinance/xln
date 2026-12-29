@@ -1,6 +1,7 @@
 import { toEntityId } from '../../../protocol/identity';
 import { storageFailure } from '../../../protocol/errors/failure-taxonomy';
 import { resolveDisputeLogReferences, disputeReferenceFilter } from '../events/dispute/log-reference';
+import { attachRevealedSecrets, secretRevealFilter } from '../events/dispute/revealed-secrets';
 /**
  * BrowserVMProvider - In-browser EVM using @ethereumjs/vm
  * Self-contained environment with Depository.sol
@@ -1376,6 +1377,30 @@ export class BrowserVMProvider {
     };
   }
 
+  /** When the reveal registry first saw the secret of each hash, in seconds, or 0. */
+  async revealedAt(hashes: readonly string[]): Promise<ReadonlyMap<string, bigint>> {
+    return new Map(await Promise.all(hashes.map(async hash => [hash, await this.readSecretReveal(hash)] as const)));
+  }
+
+  private async readSecretReveal(hash: string): Promise<bigint> {
+    if (!this.depositoryAddress || !this.depositoryInterface) throw new Error('Depository not deployed');
+    const result = await this.runReadOnlyCall({
+      to: this.depositoryAddress,
+      caller: this.deployerAddress,
+      data: ethers.getBytes(this.depositoryInterface.encodeFunctionData('secretReveals', [hash])),
+      gasLimit: 100000n,
+    });
+    if (result.execResult.exceptionError) {
+      throw new Error(`BROWSERVM_SECRET_REVEAL_READ_FAILED:${safeStringify(result.execResult.exceptionError)}`);
+    }
+    return BigInt(this.depositoryInterface.decodeFunctionResult('secretReveals', result.execResult.returnValue)[0]);
+  }
+
+  /** The local chain keeps every log in memory, so no block has to be searched. */
+  async revealLogs(hash: string): Promise<ReturnType<BrowserVMProvider['getLogs']>> {
+    return this.getLogs(secretRevealFilter(this.getDepositoryAddress(), hash));
+  }
+
   /** Read the active FIFO debt queue through the current public mapping ABI. */
   async getDebts(entityId: string, tokenId: number): Promise<Array<{ amount: bigint; creditor: string }>> {
     if (!this.depositoryAddress || !this.depositoryInterface) throw new Error('Depository not deployed');
@@ -2125,8 +2150,11 @@ export class BrowserVMProvider {
       transactionHash,
       this.getBlockLogOffset(receipt),
     );
-    const events = await Promise.all(decoded.map(event => resolveDisputeLogReferences(event, async target =>
-      this.getLogs(disputeReferenceFilter(target, this.getDepositoryAddress())))));
+    const events = await Promise.all(decoded.map(async event => attachRevealedSecrets(
+      await resolveDisputeLogReferences(event, async target =>
+        this.getLogs(disputeReferenceFilter(target, this.getDepositoryAddress()))),
+      this.clauseEvaluatorAddress?.toString(), this,
+    )));
     this.log(`🔊 [BrowserVM] emitEvents: parsed ${events.length} events`);
 
     // Log individual events for debugging

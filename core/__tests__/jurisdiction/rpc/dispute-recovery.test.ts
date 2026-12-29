@@ -20,7 +20,7 @@ test('crash recovery reads (shared cursor, Entity anchor], binds its tip, and ne
   env.state.eReplicas.set(`${replica.entityId}:${replica.signerId}`, replica);
   const watcherReplica = createTestJReplica({ name: 'disputes', chainId: 31337,
     blockNumber: 41n, entityRegistryDeploymentBlock: 40,
-    contracts: { depository: started.address, entityRegistry: `0x${'bb'.repeat(20)}` } });
+    contracts: { depository: started.address, entityRegistry: `0x${'bb'.repeat(20)}`, clauseEvaluator: `0x${'cc'.repeat(20)}` } });
   replica.state.config.jurisdiction = createJurisdictionConfig(watcherReplica.name,
     started.address, watcherReplica.contracts!.entityRegistry!, 'http://127.0.0.1:8545', 31337);
   const ranges: number[][] = [];
@@ -36,12 +36,14 @@ test('crash recovery reads (shared cursor, Entity anchor], binds its tip, and ne
   if (!references) throw new Error('RECOVERY_CANCELLED');
   expect(ranges).toEqual([[42, 42]]);
   expect(Object.values(references.startBlocks)).toEqual([42]);
+  const unread = async (): Promise<never> => { throw new Error('TEST_SECRET_READ_UNEXPECTED'); };
   const decoded = await decodeAuthenticatedWatcherEvents({ env, watcherReplica, disputeReferences: references,
     logs: [{ ...fixture.logs[1], blockNumber: 43, blockHash: hash(43), index: 0 }],
     depositoryAddress: started.address, entityRegistryAddress: watcherReplica.contracts!.entityRegistry!,
     tokenByAddress: new Map(), trackedOwners: new Map(), observedThroughHeight: 43,
     observedTipBlockHash: hash(43), observedHeadHeight: 43, confirmationDepth: 0,
     readDisputeReferenceLogs: async () => { throw new Error('NO_HISTORY_READ_AFTER_RECOVERY'); },
+    secretRegistry: () => ({ revealedAt: unread, revealLogs: unread }),
   });
   expect(decoded.events.map(event => event.name)).toEqual(['DisputeFinalized']);
   await expect(rebuildWatcherDisputeReferences({ ...request, tipBlockHash: hash(99) })).rejects.toThrow('ANCHOR_MISMATCH');

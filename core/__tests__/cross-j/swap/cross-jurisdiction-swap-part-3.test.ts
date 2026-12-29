@@ -946,6 +946,7 @@ describe('cross-jurisdiction hashledger swap', () => {
         starterInitialArguments: '0x',
         starterCounterArguments: '0x',
         starterCounterProofbodyHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
+        revealedSecrets: [],
       },
     ];
     const finalizedEvent: JurisdictionEvent = {

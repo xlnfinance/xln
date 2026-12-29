@@ -2169,6 +2169,7 @@ test('H12 manual event ingress preserves disputeFinalizationEvidence', () => {
     rightArguments: '0x',
     startedByLeft: true,
     sig: '0x01',
+    revealedSecrets: [],
   };
   const input = buildJEventsRuntimeInput(
     env,

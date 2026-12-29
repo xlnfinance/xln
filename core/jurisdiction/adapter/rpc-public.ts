@@ -12,7 +12,9 @@
 import { ethers } from 'ethers';
 import { JURISDICTION } from '../../config/constants';
 import { createStructuredLogger } from '../../support/logger';
-import { isRpcExecutionFailure, isRpcTransportUnavailable, replacedBlockError } from '../../protocol/errors/j-adapter-failure';
+import {
+  DisputeEvidenceUnavailableError, isRpcExecutionFailure, isRpcTransportUnavailable, replacedBlockError,
+} from '../../protocol/errors/j-adapter-failure';
 import type { JBatch } from '../machine/batch';
 import { type AuthenticatedReceiptRange, type ReceiptReadProfile } from './receipt-root';
 import { type RpcBatchResponse } from './rpc-utils';
@@ -248,6 +250,8 @@ const FAILED_FETCH =
 export const isTransientRpcUnavailableError = (error: unknown): boolean => {
   for (let current = error, depth = 0; current instanceof Error && depth < 8; current = current.cause, depth += 1) {
     const code = (current as { code?: unknown }).code;
+    // Whatever words the node chose, it did not show the evidence of a dispute.
+    if (current instanceof DisputeEvidenceUnavailableError) return true;
     if (isRpcExecutionFailure(current)) return false;
     if (code === 'CALL_EXCEPTION') return true;
     if (code === 'BAD_DATA' && /missing response for request/i.test(current.message)) return true;

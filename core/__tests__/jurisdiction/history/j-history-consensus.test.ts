@@ -420,6 +420,7 @@ describe('J validator-local history and Entity-finalized ranges', () => {
       rightArguments: '0x',
       startedByLeft: false,
       sig: '0x01',
+      revealedSecrets: [],
     }];
     const localBlock: ValidatorJEventBlock = {
       jurisdictionRef,
@@ -531,6 +532,7 @@ describe('J validator-local history and Entity-finalized ranges', () => {
       rightArguments: '0x',
       startedByLeft: false,
       sig: '0x01',
+      revealedSecrets: [],
     }));
     const makeHistory = (orderedEvidence: typeof evidence) => recordValidatorJHistory(undefined, {
       jurisdictionRef,

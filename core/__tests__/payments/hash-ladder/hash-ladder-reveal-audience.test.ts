@@ -169,6 +169,7 @@ test('a DisputeFinalized event splits same-block reveal deduplication so pre- an
       rightArguments: '0x',
       startedByLeft: true,
       sig: '0x01',
+      revealedSecrets: [],
     },
   };
   const observed = read(env!, signerId!, [route], [
@@ -226,6 +227,7 @@ test('an unrelated DisputeFinalized on a co-hosted Entity never splits another E
       rightArguments: '0x',
       startedByLeft: true,
       sig: '0x01',
+      revealedSecrets: [],
     },
   };
   const observeForTarget = (env: RuntimeReplica, signerId: string, events: JEventIngress[]) => {

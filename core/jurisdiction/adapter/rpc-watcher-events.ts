@@ -1,6 +1,7 @@
 import { emptyDisputeReferences, rememberDisputeReference, type DisputeReferenceState } from '../../protocol/dispute/reference-state';
 import { ethers } from 'ethers';
 import { resolveDisputeLogReferences, type ReadDisputeReferenceLogs } from './events/dispute/log-reference';
+import { attachRevealedSecrets, type SecretRegistry } from './events/dispute/revealed-secrets';
 import { isJEventDeliveredByWatcher, isJEventRelevantToWatcher } from './events/event-observation';
 import {
   Depository__factory,
@@ -45,6 +46,7 @@ type WatcherEventDecodeInput = {
   confirmationDepth: number;
   disputeReferences?: DisputeReferenceState;
   readDisputeReferenceLogs?: ReadDisputeReferenceLogs;
+  secretRegistry?: (finalizedAt: number) => SecretRegistry;
   readTokenRegistry?: (refresh?: boolean) => Promise<JTokenInfo[]>;
 };
 
@@ -273,9 +275,17 @@ const decodeWatcherLog = async (
   if ((event.name === 'DisputeStarted' || event.name === 'CounterDisputeRegistered'
     || event.name === 'DisputeFinalized')
     && !isJEventDeliveredByWatcher(input.env, event, input.watcherReplica)) return;
-  result.events.push(await resolveDisputeLogReferences(event, input.readDisputeReferenceLogs ?? (async () => {
+  const resolved = await resolveDisputeLogReferences(event, input.readDisputeReferenceLogs ?? (async () => {
     throw new Error('J_DISPUTE_EVENT_REFERENCE_READER_MISSING');
-  }), result.disputeReferences, input.watcherReplica.entityRegistryDeploymentBlock));
+  }), result.disputeReferences, input.watcherReplica.entityRegistryDeploymentBlock);
+  if (resolved.name !== 'DisputeFinalized') {
+    result.events.push(resolved);
+    return;
+  }
+  if (!input.secretRegistry) throw new Error('J_SECRET_REGISTRY_READER_MISSING');
+  result.events.push(await attachRevealedSecrets(
+    resolved, input.watcherReplica.contracts?.clauseEvaluator, input.secretRegistry(event.blockNumber),
+  ));
 };
 
 export const decodeAuthenticatedWatcherEvents = async (

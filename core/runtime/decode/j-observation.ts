@@ -17,12 +17,14 @@ const validateDisputeEvidence = (value: unknown, code: string): void => {
   requireExactBoundaryKeys(evidence, [
     'sender', 'counterentity', 'initialNonce', 'finalNonce', 'initialProofbodyHash',
     'finalProofbodyHash', 'proposerIsLeft', 'leftArguments', 'rightArguments',
-    'startedByLeft', 'sig',
+    'startedByLeft', 'sig', 'revealedSecrets',
   ], [], `${code}_FIELDS`);
   for (const field of [
     'sender', 'counterentity', 'initialNonce', 'finalNonce', 'initialProofbodyHash',
     'finalProofbodyHash', 'leftArguments', 'rightArguments', 'sig',
   ]) requireString(evidence[field], `${code}_${field.toUpperCase()}`);
+  requireArray(evidence['revealedSecrets'], `${code}_REVEALED_SECRETS`).forEach((secret, index) =>
+    requireString(secret, `${code}_REVEALED_SECRET_${index}`));
   requireBoolean(evidence['proposerIsLeft'], `${code}_PROPOSER_IS_LEFT`);
   requireBoolean(evidence['startedByLeft'], `${code}_STARTED_BY_LEFT`);
 };

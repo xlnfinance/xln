@@ -36,6 +36,8 @@ import { getJEventJurisdictionRef } from '../../jurisdiction/machine/event-obser
 import { verifyAccountSignature } from '../../account/crypto';
 import { createDisputeProofHashWithNonce, hashProofBodyStruct } from '../../protocol/dispute/proof-builder';
 import { classifyCounterProofRoute } from './handlers/dispute/start-hanko';
+import { proofBodyPayments } from '../../protocol/dispute/proof-payments';
+import { hashHtlcSecret } from '../../protocol/htlc/utils';
 import { starterArgumentsFor } from '../../protocol/dispute/dispute-hash';
 import { buildAccountProofBodyFromJurisdictions, requireAccountClauseEvaluatorAddress } from '../../account/consensus/helpers';
 import {
@@ -737,7 +739,7 @@ const resolveSettledNonce = (
   other: string,
   finalProofbodyHash: string,
   evidenceList: readonly DisputeFinalizationEvidence[],
-): { initialNonce: number; settledNonce: number } => {
+): { initialNonce: number; settledNonce: number; revealedSecrets: readonly string[] } => {
   const initialProofbodyHash = data.initialProofbodyHash.toLowerCase();
   const [evidence, second] = evidenceList.filter(item =>
     item.sender.toLowerCase() === actor &&
@@ -748,13 +750,38 @@ const resolveSettledNonce = (
   if (second) throw halt('J_EVENT_DISPUTE_FINALIZATION_EVIDENCE_AMBIGUOUS', actor, other, data.initialNonce);
   const initialNonce = requireBoundaryUint(data.initialNonce, 'J_EVENT_DISPUTE_INITIAL_NONCE_INVALID');
   if (evidence) {
-    return { initialNonce, settledNonce: requireBoundaryUint(evidence.finalNonce, 'J_EVENT_DISPUTE_FINAL_NONCE_INVALID') };
+    if (!evidence.revealedSecrets) throw halt('J_EVENT_DISPUTE_SECRETS_UNREAD', actor, other, data.initialNonce);
+    return {
+      initialNonce, settledNonce: requireBoundaryUint(evidence.finalNonce, 'J_EVENT_DISPUTE_FINAL_NONCE_INVALID'),
+      revealedSecrets: evidence.revealedSecrets,
+    };
   }
   const isEmptyEvidence = data.finalizationEvidenceHash.toLowerCase() === `0x${'00'.repeat(32)}`;
   if (!isEmptyEvidence || finalProofbodyHash !== initialProofbodyHash) {
     throw halt('J_EVENT_DISPUTE_FINALIZATION_EVIDENCE_MISSING', actor, other, data.initialNonce);
   }
-  return { initialNonce, settledNonce: initialNonce };
+  return { initialNonce, settledNonce: initialNonce, revealedSecrets: [] };
+};
+
+/**
+ * The chain paid this peer by these secrets. One of them may have been public before we forwarded its payment, and then we
+ * learn it only here. It lets us collect from the payer, whose lock would otherwise be returned.
+ */
+const learnSecretsPaidToPeer = (
+  { newState, accountTxs, blockNumber, bookIntentSlot }: FinalizedJEventContext,
+  peer: string,
+  proofbody: ProofBodyStruct,
+  clauseEvaluator: string,
+  secrets: readonly string[],
+): void => {
+  const paid = new Set(proofBodyPayments(proofbody, clauseEvaluator).map(({ hash }) => hash));
+  for (const secret of secrets) {
+    const hashlock = hashHtlcSecret(secret).toLowerCase();
+    if (!paid.has(hashlock)) throw halt('J_EVENT_DISPUTE_SECRET_FOREIGN', peer, hashlock);
+    const entry = bookIntentSlot.getPaybookEntry(newState, hashlock);
+    if (!entry || entry.secret || entry.outboundEntity?.toLowerCase() !== peer) continue;
+    applyKnownHtlcSecret(newState, accountTxs, hashlock, secret, blockNumber, bookIntentSlot);
+  }
 };
 
 const retireFinalizedDisputeOps = (
@@ -805,7 +832,7 @@ const applyDisputeFinalizedJEvent = (
   const { hash, proofbody, tokenIds } = requireOnchainProofBody(
     account, data.finalProofbody, data.finalProofbodyHash, peer, 'jEvent.disputeFinalized',
   );
-  const { initialNonce, settledNonce } = resolveSettledNonce(
+  const { initialNonce, settledNonce, revealedSecrets } = resolveSettledNonce(
     data, actor, other, hash, context.disputeFinalizationEvidence,
   );
   const finalizedJNonce = Math.max(account.state.jNonce ?? 0, nextAccountNonceEpoch(settledNonce));
@@ -813,9 +840,8 @@ const applyDisputeFinalizedJEvent = (
   context.dirtyAccounts.add(peer);
   // Capture exact Pull economics before Account external finality retires the
   // active dispute clock and signed ProofBody evidence.
-  const crossJSettlements = resolveCrossJurisdictionFinalitySettlements(
-    newState, account, peer, proofbody, requireAccountClauseEvaluatorAddress(env.state, account.state),
-  );
+  const clauseEvaluator = requireAccountClauseEvaluatorAddress(env.state, account.state);
+  const crossJSettlements = resolveCrossJurisdictionFinalitySettlements(newState, account, peer, proofbody, clauseEvaluator);
   const { finality } = createAccountDisputeFinalityInput(
     account.state, newState.entityId.toLowerCase(), finalizedJNonce, tokenIds,
   );
@@ -823,6 +849,7 @@ const applyDisputeFinalizedJEvent = (
   retireDisputedLendingClaims(newState, account);
   const accountFinality = applyEntityAccountEnvelopeUpdate(env, peer, account, { type: 'applyDisputeFinality', finality });
   if (!accountFinality) throw new Error(`ACCOUNT_DISPUTE_FINALITY_RESULT_MISSING:${peer}`);
+  learnSecretsPaidToPeer(context, peer, proofbody, clauseEvaluator, revealedSecrets);
   retireDisputedPaybookEntries(newState, peer, context.accountTxs, context.bookIntentSlot);
   // A finalized dispute changes the authoritative Account epoch. Any
   // settlement drafted or Hanko-authorized against the previous epoch is unusable even

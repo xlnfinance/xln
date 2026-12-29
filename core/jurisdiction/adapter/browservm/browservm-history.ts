@@ -1,4 +1,5 @@
 import { resolveDisputeLogReferences, disputeReferenceFilter } from '../events/dispute/log-reference';
+import { attachRevealedSecrets } from '../events/dispute/revealed-secrets';
 import type { Depository, EntityRegistry } from '../../../../jurisdictions/typechain-types/index';
 import { createStructuredLogger } from '../../../support/logger';
 import type { RuntimeReplica, RuntimeTx } from '../../../runtime/types';
@@ -113,8 +114,9 @@ const collectHistoricalEvents = async (
       continue;
     }
     if (!CANONICAL_J_EVENTS.some(name => name === decoded.name)) continue;
-    const event = await resolveDisputeLogReferences(decoded, async item =>
-      options.browserVM.getLogs(disputeReferenceFilter(item, options.depositoryAddress)));
+    const event = await attachRevealedSecrets(await resolveDisputeLogReferences(decoded, async item =>
+      options.browserVM.getLogs(disputeReferenceFilter(item, options.depositoryAddress))),
+    options.browserVM.getClauseEvaluatorAddress(), options.browserVM);
     const events = byBlock.get(block) ?? [];
     events.push(event);
     byBlock.set(block, events);

@@ -106,6 +106,7 @@ const startController = (mode: 'rpc' | 'tron') => {
     assertStackBindingVerified() {},
     readCurrentBlockNumber: () => new Promise(resolve => reads.push({ answer: () => resolve(0) })),
     readSafeBlockNumber: async () => 0,
+    readSecretReveals: async () => { throw new Error('TEST_SECRET_READ_UNEXPECTED'); },
     readBlockHeaders: async () => [],
     sendAuthenticatedBatch: async () => [],
     logPageWidths: new Map(), resolveFinalityDepth: () => 0, isTransientRpcUnavailable: isTransientRpcUnavailableError,

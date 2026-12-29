@@ -56,6 +56,9 @@ const normalizeManualJEvents = (
       if (!event.disputeFinalizationEvidence && (!validEvidenceHash || !isZeroEvidenceHash || !finalMatchesInitial)) {
         throw new Error(`J_EVENT_MANUAL_FINALIZATION_EVIDENCE_MISSING:${label}:${index}`);
       }
+      if (event.disputeFinalizationEvidence && !event.disputeFinalizationEvidence.revealedSecrets) {
+        throw new Error(`J_EVENT_MANUAL_FINALIZATION_SECRETS_UNREAD:${label}:${index}`);
+      }
       if (args['proofbody'] === '0x') {
         throw new Error(`J_EVENT_MANUAL_PROOFBODY_UNRESOLVED:${label}:${index}:${event.name}`);
       }

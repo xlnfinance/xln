@@ -73,6 +73,7 @@ const setup = (certified: number, durable = 41) => {
     getLiveEntityRegistryAddress: async () => entityRegistryAddress,
     assertStackBindingVerified() {}, readCurrentBlockNumber: async () => chain.head,
     readSafeBlockNumber: async () => chain.head,
+    readSecretReveals: async () => { throw new Error('TEST_SECRET_READ_UNEXPECTED'); },
     readBlockHeaders: async heights => {
       reads.push('canonical');
       return heights.map(jHeight => ({ jHeight, jBlockHash: jHeight === 42 ? chain.replacement : localHash(jHeight) }));

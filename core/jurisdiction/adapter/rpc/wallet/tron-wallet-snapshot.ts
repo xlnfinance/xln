@@ -1,6 +1,7 @@
 import { ethers, type Provider } from 'ethers';
 import type { JAdapterConfig, JWalletSnapshot, JWalletSnapshotRequest } from '../../types';
 import { assertTronRpcHeaderBinding, parseNativeTronHeader } from '../../operations/tron-authority';
+import type { ReadSecretReveals } from '../../events/dispute/revealed-secrets';
 import { safeStringify } from '../../../../protocol/serialization';
 import { WalletSnapshotSourceAdvancedError } from './snapshot-source';
 
@@ -91,12 +92,11 @@ export const assertTronSnapshotSourceUnchanged = (
 };
 
 /**
- * A slot of the hash-ladder registry as the solidified state has it. The full node answers a call from its pending
- * state, where anybody can show a reveal that no block will ever hold.
+ * A number that the Depository holds in the solidified state, and the block of that state. The full node answers a call
+ * from its pending state, where anybody can show a reveal that no block will ever hold.
  */
-export const createTronRevealSlotReader = (config: JAdapterConfig, depository: () => string) => {
-  const read = solidityReader(config);
-  const view = async (selector: string, parameter: string) => {
+const solidDepositoryView = (read: ReturnType<typeof solidityReader>, depository: () => string) =>
+  async (selector: string, parameter: string) => {
     const answer = JSON.parse(await read('triggerconstantcontract', {
       owner_address: hexAddress(depository()), contract_address: hexAddress(depository()),
       function_selector: selector, parameter, visible: false,
@@ -107,11 +107,48 @@ export const createTronRevealSlotReader = (config: JAdapterConfig, depository: (
     const refBlock = `${height}${hash}`;
     return { value: Number(parseTronConstantUint(answer)), refBlock: /^[0-9a-f]{20}$/.test(refBlock) ? refBlock : undefined };
   };
+
+/** A slot of the hash-ladder registry as the solidified state has it. */
+export const createTronRevealSlotReader = (config: JAdapterConfig, depository: () => string) => {
+  const view = solidDepositoryView(solidityReader(config), depository);
   return async (ladderHash: string) => {
     const ladder = ladderHash.slice(2);
     const { value: ratio, refBlock } = await view('hashLadderReveals(bytes32,uint256)', ladder + 'f'.repeat(64));
     const raise = await view('hashLadderRevealBlock(bytes32)', ladder);
     return { ratio, block: raise.value, refBlock: raise.refBlock === refBlock ? refBlock : undefined };
+  };
+};
+
+/**
+ * The payment secrets that the solidified state knows. TRON serves no storage proof, but each answer names its block with
+ * 16 bits of the height and 8 bytes of the hash. The height alone would let a node that is a day behind pass for a new one.
+ */
+export const createTronSecretReveals = (config: JAdapterConfig, depository: () => string): ReadSecretReveals => {
+  const read = solidityReader(config);
+  const view = solidDepositoryView(read, depository);
+  const shortHash = async (height: number): Promise<string> => {
+    const block = parseNativeTronHeader(JSON.parse(await read('getblockbynum', { num: height })));
+    if (block.blockNumber !== height) throw new Error(`TRON_SECRET_REVEAL_BLOCK_MISMATCH:${height}`);
+    return block.blockHash.slice(18, 34);
+  };
+  return async (hashes, tip) => {
+    const { blockNumber } = parseNativeTronHeader(JSON.parse(await read('getnowblock', {})));
+    const reveals = new Map<string, bigint>();
+    const blocks = new Map<number, string>();
+    // One call after another: a public TRON node limits the calls in one second.
+    for (const hash of hashes) {
+      const { value, refBlock } = await view('secretReveals(bytes32)', hash.slice(2));
+      if (!refBlock) throw new Error('TRON_SECRET_REVEAL_WITHOUT_BLOCK');
+      // The answer carries the last 16 bits of its height, so the height near the head is known.
+      const ahead = (parseInt(refBlock.slice(0, 4), 16) - blockNumber) & 0xffff;
+      const height = blockNumber + (ahead < 0x8000 ? ahead : ahead - 0x10000);
+      if (height < tip.height) throw new Error(`J_SECRET_REGISTRY_BEHIND:${height}:${tip.height}`);
+      const known = blocks.get(height) ?? await shortHash(height);
+      blocks.set(height, known);
+      if (known !== refBlock.slice(4)) throw new Error(`TRON_SECRET_REVEAL_BLOCK_UNKNOWN:${height}`);
+      reveals.set(hash, BigInt(value));
+    }
+    return reveals;
   };
 };
 
