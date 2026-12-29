@@ -706,7 +706,10 @@ const forwardEntityInputs = (context: RelayRouteContext): boolean => {
   if (outcome === 'dropped') {
     rejectDelivery(context, 'RELAY_RECIPIENT_SEND_FAILED');
     const { store, send } = config;
-    target.ws.data?.relaySlot?.whenWritable(() => notifyMissedRelayWaiters(store, toKey, send));
+    target.ws.data?.relaySlot?.whenWritable(
+      () => notifyMissedRelayWaiters(store, toKey, send),
+      context.rawBytes.byteLength,
+    );
   } else {
     // A socket takes bytes for a browser that is already dead. The next session of this Runtime proves nothing about
     // them, so its start is a ready edge for every sender of the last one.

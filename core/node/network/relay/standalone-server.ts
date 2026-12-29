@@ -70,7 +70,7 @@ export const startStandaloneRelayServer = (options: StandaloneRelayOptions): Sta
       },
       message: (ws, message) => handleSharedRelayMessage(sharedOptions, ws, message),
       pong: ws => handleSharedRelayPong(ws),
-      drain: ws => ws.data.relaySlot.drain(ws.getBufferedAmount()),
+      drain: ws => ws.data.relaySlot.noteBuffered(ws.getBufferedAmount()),
       close: ws => {
         cleanupSharedRelaySocket(sharedOptions, ws);
       },

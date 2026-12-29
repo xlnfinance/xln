@@ -12,7 +12,7 @@ import {
   decodeMarketSnapshotPayload,
 } from '../../network/relay/market/wire';
 import type { HubChild } from '../orchestrator-types';
-import { isChildAlive } from '../../../support/process/child-alive';
+import { isHubChildServing } from '../health/health-model';
 
 type HubMarketLocation = Readonly<{
   host: string;
@@ -26,10 +26,10 @@ class MarketSnapshotUnavailableError extends Error {
 
 export const listConnectedMarketHubEntityIds = (children: readonly HubChild[]): string[] => Array.from(new Set(
   children.flatMap(child => {
-    if (!isChildAlive(child.proc) || !child.lastHealth) return [];
+    if (!isHubChildServing(child)) return [];
     return [
       child.lastInfo?.entityId,
-      child.lastHealth.entityId,
+      child.lastHealth?.entityId,
       ...(child.lastInfo?.hubEntities ?? []).map(entry => entry.entityId),
     ].map(value => String(value || '').trim().toLowerCase()).filter(Boolean);
   }),

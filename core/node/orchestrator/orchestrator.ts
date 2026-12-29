@@ -116,7 +116,7 @@ import {
   type MarketMakerStartDeps,
 } from './market-maker/node/mm-recovery-spawn';
 import { buildPrometheusMetrics } from './prometheus';
-import { deriveResetHealthOk } from './health/health-model';
+import { deriveResetHealthOk, findServingHubChild } from './health/health-model';
 import {
   buildAggregatedBootstrapReserveHealth,
   buildAggregatedCustodyHealth,
@@ -640,12 +640,7 @@ const getHubChildByEntityId = (hubEntityId: string): HubChild | null => {
 const getConnectedMarketHubEntityIds = (): string[] => listConnectedMarketHubEntityIds(hubChildren);
 
 const getHealthyHubChild = (requiredEngine?: HubChild['engine']): HubChild | null =>
-  hubChildren.find((candidate) =>
-    (requiredEngine === undefined || candidate.engine === requiredEngine) &&
-    isChildAlive(candidate.proc) &&
-    candidate.lastHealth &&
-    candidate.lastHealth.runtime?.halted !== true
-  ) || null;
+  findServingHubChild(hubChildren, requiredEngine);
 
 const getExitedHubChild = (): HubChild | null =>
   hubChildren.find((child) =>

@@ -6,7 +6,7 @@ import { getJurisdictionStackId, parseJurisdictionStackIdentity } from '../../..
 import { hubReach } from '../../../entity/profile/hub-reach';
 import { HUB_MESH_TOKEN_ID } from '../mesh/mesh-common';
 import { attachTestnetLinks, type PublicTestnetLink } from '../mesh/testnet-links';
-import { isChildAlive } from '../../../support/process/child-alive';
+import { isHubChildDown } from '../health/health-model';
 
 export type PublicHubJurisdiction = {
   name: string;
@@ -85,8 +85,7 @@ const collectOperatorHubs = (
     const directWsUrl = String(child.lastHealth?.directWsUrl || '').trim();
     const apiReachable = Boolean(child.lastInfo || child.lastHealth);
     const online =
-      isChildAlive(child.proc)
-      && (child.consecutiveHealthFailures ?? 0) < 3
+      !isHubChildDown(child)
       && apiReachable
       && Boolean(normalizedRuntimeId)
       && (relayStore.clients.has(normalizedRuntimeId) || Boolean(directWsUrl));
@@ -356,12 +355,8 @@ export const getDebugEntityEntries = (input: {
       }];
     const runtimeId = String(child.lastInfo?.runtimeId || child.lastHealth?.runtimeId || '') || undefined;
     const normalizedRuntimeId = normalizeRuntimeId(runtimeId);
-    const online =
-      isChildAlive(child.proc)
-      && (child.consecutiveHealthFailures ?? 0) < 3
-      && Boolean(child.lastHealth);
-    // A hub that fails its health polls can still hold its relay socket: the operator's verdict wins.
-    const refusedByOperator = (child.consecutiveHealthFailures ?? 0) >= 3;
+    // A Hub that is down can still hold its relay socket: the operator's verdict wins.
+    const down = isHubChildDown(child);
     for (const entry of hubEntities) {
       const entityId = String(entry?.entityId || '').trim();
       if (!entityId) continue;
@@ -373,7 +368,7 @@ export const getDebugEntityEntries = (input: {
         runtimeId: normalizedRuntimeId || runtimeId || existing?.runtimeId,
         name: String(entry?.name || existing?.name || child.name || entityId).trim(),
         isHub: entryIsHub,
-        online: online || (existing?.online === true && !refusedByOperator),
+        online: !down && (child.lastHealth !== null || existing?.online === true),
         lastUpdated: Math.max(existing?.lastUpdated || 0, serverTime),
         accounts: existing?.accounts || [],
         publicAccounts: existing?.publicAccounts || [],

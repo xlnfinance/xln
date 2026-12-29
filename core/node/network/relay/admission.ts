@@ -1,3 +1,5 @@
+import { errorMessage } from '../../../support/boundary-guards';
+import { createStructuredLogger } from '../../../support/logger';
 import { isLocalOperatorRequest } from '../../api/server/health/redaction';
 import { createRequestSlots } from '../../api/server/network/gossip-admission';
 import { resolveRequestClientIp } from '../../api/server/network/relay-direct';
@@ -11,9 +13,22 @@ const MiB = 1024 * 1024;
 const HELLO_MS = 10_000;
 const STALL_CLOSE_MS = 15_000;
 const MIN_DRAIN_PROGRESS_BYTES = 16 * 1024;
+const SOCKET_BUFFER_BYTES = 8 * MiB;
+const admissionLog = createStructuredLogger('relay.admission');
+
+/**
+ * Outgoing bytes: who may queue how much, and who is woken when.
+ * 1. The pool counts exactly what its open sockets have queued. A closed socket counts nothing.
+ * 2. A socket queues 8 MiB, or one message of any legal size while it is empty.
+ * 3. All sockets of one remote address together queue no more than they leave free for everybody else, and no more
+ *    than one largest message. So every further slow address takes at most half of the rest: no few of them fill the pool.
+ * 4. A refused sender waits with the size of its message. Each time queued bytes fall, every waiter whose own socket is
+ *    empty and whose message now fits is woken once, the oldest first.
+ * 5. A waiter that fails is logged. It stops neither the other waiters nor the socket that made the room.
+ * 6. A remote socket with queued bytes drains 16 KiB or all of them in every stall window, or it is closed.
+ */
 const createPool = () => {
   const maxPayload = Math.max(32 * MiB, resolveRuntimeWsMaxMessageBytes());
-  const perIpBufferedCap = Math.max(32 * MiB, Math.floor(maxPayload / 2));
   return {
     sockets: createRequestSlots(128, 1_024, 256, 8_192),
     pending: createRequestSlots(128, 1_024, 32, 512),
@@ -23,24 +38,37 @@ const createPool = () => {
     verified: createFrameBudget(16_384, 2 * maxPayload, 32_768, 128 * MiB),
     reads: createAddressReadBudgets(),
     maxPayload,
-    perIpBufferedCap,
+    /** Three largest messages: one slow address may hold one of them, and another address can still be sent one. */
+    capacity: 3 * maxPayload,
+    stallMs: STALL_CLOSE_MS,
     buffered: 0,
     bufferedByIp: new Map<string, number>(),
-    waiters: new Map<RelaySlot, () => void>(),
-    ipWaiters: new Map<string, Map<RelaySlot, () => void>>(),
+    waiters: new Map<RelaySlot, RelayWaiter>(),
   };
 };
+type RelayWaiter = Readonly<{ notify: () => void; size: number }>;
 export type RelayPool = ReturnType<typeof createPool>;
+
+const wakeWaiters = (pool: RelayPool): void => {
+  for (const [slot, waiter] of [...pool.waiters]) {
+    // A waiter may send, and that may run this loop again: what the inner run woke is gone here.
+    if (pool.waiters.get(slot) !== waiter || !slot.isWritable(waiter.size)) continue;
+    pool.waiters.delete(slot);
+    try {
+      waiter.notify();
+    } catch (error) {
+      admissionLog.error('waiter_failed', { error: errorMessage(error) });
+    }
+  }
+};
 
 export class RelaySlot {
   private timer?: ReturnType<typeof setTimeout>;
   private stallTimer: ReturnType<typeof setTimeout> | undefined;
-  private wsRef?: { getBufferedAmount?(): number; close?(code?: number, reason?: string): unknown };
-  private lastDrainAt = 0;
+  private ws?: RelaySocketControl;
   private drainedInWindow = 0;
   private closed = false;
   private buffered = 0;
-  private onDrain: (() => void) | undefined;
   private readonly peer;
   private readonly publicFrames = createFrameBudget(8, 2 * MiB, 32, MiB);
 
@@ -51,52 +79,32 @@ export class RelaySlot {
     private readonly deadline: number,
     /** Shared by all sockets of one remote address; the operator's own services have none. */
     readonly addressReads: ReadBudget | undefined,
-    private readonly clientIp: string = 'local',
-    private readonly isLocal: boolean = false,
+    private readonly clientIp: string,
+    private readonly isLocal: boolean,
   ) {
     this.peer = createFrameBudget(256, pool.maxPayload, 2_048, 32 * MiB);
   }
 
-  open(ws: { close(code: number, reason: string): unknown }): void {
-    this.wsRef = ws;
+  open(ws: RelaySocketControl): void {
+    this.ws = ws;
     this.timer = setTimeout(() => ws.close(1013, 'hello-timeout'), Math.max(0, this.deadline - Date.now()));
   }
 
-  bindSocket(ws: { getBufferedAmount?(): number; close?(code?: number, reason?: string): unknown }): void {
-    this.wsRef = ws;
-  }
-
-  private clearStallTimer(): void {
-    if (this.stallTimer) {
-      clearTimeout(this.stallTimer);
-      this.stallTimer = undefined;
-    }
-  }
-
-  private armStallTimer(now = Date.now()): void {
-    if (this.isLocal || this.closed || this.buffered <= 0 || !this.wsRef?.close) return;
-    if (this.stallTimer) return;
-    this.lastDrainAt = now;
-    this.stallTimer = setTimeout(() => {
-      this.stallTimer = undefined;
-      if (this.closed || this.buffered <= 0) return;
-      const liveBuffered = this.wsRef?.getBufferedAmount?.();
-      if (typeof liveBuffered === 'number' && liveBuffered < this.buffered) {
-        const drained = this.buffered - liveBuffered;
-        const totalWindowDrained = this.drainedInWindow + drained;
-        // Flush pool/IP waiters whenever partial progress relieves congestion.
-        this.drain(liveBuffered);
-        if (liveBuffered === 0) return;
-        if (totalWindowDrained >= MIN_DRAIN_PROGRESS_BYTES) {
-          this.armStallTimer();
-          return;
-        }
-      }
-      const ws = this.wsRef;
+  private restartStallWindow(): void {
+    clearTimeout(this.stallTimer);
+    this.stallTimer = undefined;
+    this.drainedInWindow = 0;
+    const ws = this.ws;
+    if (this.isLocal || !this.buffered || !ws) return;
+    const window = setTimeout(() => {
+      // Bytes may have left without a drain event. Enough of them started a new window here.
+      this.noteBuffered(ws.getBufferedAmount?.() ?? this.buffered);
+      if (this.stallTimer !== window) return;
+      ws.close(1013, 'send-buffer-stalled');
       this.release();
-      ws?.close?.(1013, 'send-buffer-stalled');
-    }, STALL_CLOSE_MS);
-    this.stallTimer.unref?.();
+    }, this.pool.stallMs);
+    window.unref?.();
+    this.stallTimer = window;
   }
 
   // A public market subscription may keep the connection, never the verified peer budget.
@@ -123,156 +131,55 @@ export class RelaySlot {
   }
 
   canSend(size: number): boolean {
-    if (this.closed) return false;
-    if (this.pool.buffered + size > 2 * this.pool.maxPayload) return false;
-    if (!this.isLocal) {
-      const ipBuffered = this.pool.bufferedByIp.get(this.clientIp) ?? 0;
-      // Allow one legal large envelope to start on an empty socket unless sibling sockets hold > 8 MiB.
-      const allowEmptyStart = !this.buffered && ipBuffered <= 8 * MiB;
-      if (!allowEmptyStart && ipBuffered > 0 && ipBuffered + size > this.pool.perIpBufferedCap) return false;
-    }
-    // One legal large envelope can start on an empty socket.
-    return !this.buffered || this.buffered + size <= 8 * MiB;
+    if (this.closed || (this.buffered && this.buffered + size > SOCKET_BUFFER_BYTES)) return false;
+    const free = this.pool.capacity - this.pool.buffered - size;
+    if (this.isLocal) return free >= 0;
+    const held = (this.pool.bufferedByIp.get(this.clientIp) ?? 0) + size;
+    return held <= Math.min(this.pool.maxPayload, free);
   }
 
-  private updateBufferedCounters(bytes: number): { prev: number; nextIp: number } {
-    const prev = this.buffered;
-    const delta = bytes - prev;
-    this.pool.buffered = Math.max(0, this.pool.buffered + delta);
-    let nextIp = 0;
-    if (!this.isLocal) {
-      nextIp = Math.max(0, (this.pool.bufferedByIp.get(this.clientIp) ?? 0) + delta);
-      if (nextIp === 0) this.pool.bufferedByIp.delete(this.clientIp);
-      else this.pool.bufferedByIp.set(this.clientIp, nextIp);
-    }
+  /** Room for a refused message. It waits for an empty socket, so a slow reader is not announced for every few bytes. */
+  isWritable(size: number): boolean {
+    return !this.buffered && this.canSend(size);
+  }
+
+  private count(bytes: number): void {
+    const delta = bytes - this.buffered;
     this.buffered = bytes;
-    return { prev, nextIp };
+    this.pool.buffered += delta;
+    if (this.isLocal) return;
+    const held = (this.pool.bufferedByIp.get(this.clientIp) ?? 0) + delta;
+    if (held) this.pool.bufferedByIp.set(this.clientIp, held);
+    else this.pool.bufferedByIp.delete(this.clientIp);
   }
 
-  noteBuffered(bytes: number, now = Date.now()): void {
-    // Ignore late drain callbacks after release() so pool.buffered/bufferedByIp never leak.
+  /** The socket now has this many bytes queued. Every reading comes here, from a send as well as from a drain event. */
+  noteBuffered(bytes: number): void {
+    // A drain event can still arrive after release().
     if (this.closed) return;
-    const { prev } = this.updateBufferedCounters(bytes);
-    if (bytes === 0) {
-      this.drainedInWindow = 0;
-      this.clearStallTimer();
-    } else if (bytes < prev) {
-      // Guard against 1-byte trickle readers resetting the stall deadline forever.
-      this.drainedInWindow += prev - bytes;
-      if (this.drainedInWindow >= MIN_DRAIN_PROGRESS_BYTES) {
-        this.drainedInWindow = 0;
-        this.clearStallTimer();
-        this.lastDrainAt = now;
-      }
-      this.armStallTimer(now);
-    } else {
-      this.armStallTimer(now);
-    }
+    const drained = Math.max(0, this.buffered - bytes);
+    this.count(bytes);
+    this.drainedInWindow += drained;
+    if (!bytes || !this.stallTimer || this.drainedInWindow >= MIN_DRAIN_PROGRESS_BYTES) this.restartStallWindow();
+    if (drained) wakeWaiters(this.pool);
   }
 
-  isStalled(now = Date.now()): boolean {
-    return !this.isLocal && !this.closed && this.buffered > 0 && now - this.lastDrainAt >= STALL_CLOSE_MS;
-  }
-
-  whenWritable(notify: () => void): void {
+  /** Senders of several messages can wait for one socket: the smallest decides, the others are refused and wait again. */
+  whenWritable(notify: () => void, size: number): void {
     if (this.closed) return;
-    if (this.buffered) {
-      this.onDrain = notify;
-      return;
-    }
-    if (this.pool.buffered > this.pool.maxPayload) {
-      this.pool.waiters.set(this, notify);
-      return;
-    }
-    if (!this.isLocal && (this.pool.bufferedByIp.get(this.clientIp) ?? 0) > 8 * MiB) {
-      let waiters = this.pool.ipWaiters.get(this.clientIp);
-      if (!waiters) {
-        waiters = new Map();
-        this.pool.ipWaiters.set(this.clientIp, waiters);
-      }
-      waiters.set(this, notify);
-    }
-  }
-
-  private flushWaiters(map: Map<RelaySlot, () => void>, canWake: () => boolean): unknown {
-    let hasError = false;
-    let firstError: unknown;
-    for (const [slot, notify] of map) {
-      if (!canWake()) break;
-      map.delete(slot);
-      if (slot.closed) continue;
-      if (slot.buffered) slot.onDrain = notify;
-      else {
-        try {
-          notify();
-        } catch (error) {
-          if (!hasError) {
-            hasError = true;
-            firstError = error;
-          }
-        }
-      }
-    }
-    if (hasError) throw firstError;
-    return undefined;
-  }
-
-  private flushCongestedWaiters(): void {
-    let hasError = false;
-    let firstError: unknown;
-    if (this.pool.buffered <= this.pool.maxPayload) {
-      try {
-        this.flushWaiters(this.pool.waiters, () => this.pool.buffered <= this.pool.maxPayload);
-      } catch (err) {
-        hasError = true;
-        firstError = err;
-      }
-    }
-    if (!this.isLocal) {
-      const ipWaiters = this.pool.ipWaiters.get(this.clientIp);
-      if (ipWaiters && (this.pool.bufferedByIp.get(this.clientIp) ?? 0) <= 8 * MiB) {
-        try {
-          this.flushWaiters(ipWaiters, () => (this.pool.bufferedByIp.get(this.clientIp) ?? 0) <= 8 * MiB);
-        } catch (err) {
-          if (!hasError) {
-            hasError = true;
-            firstError = err;
-          }
-        }
-        if (ipWaiters.size === 0) this.pool.ipWaiters.delete(this.clientIp);
-      }
-    }
-    if (hasError) throw firstError;
-  }
-
-  drain(bytes: number): void {
-    if (this.closed) return;
-    const congested = this.pool.buffered > this.pool.maxPayload || this.pool.waiters.size > 0;
-    const ipCongested = !this.isLocal && this.pool.ipWaiters.has(this.clientIp);
-    this.noteBuffered(bytes);
-    if (!bytes && this.onDrain) {
-      this.pool.waiters.set(this, this.onDrain);
-      this.onDrain = undefined;
-    } else if (!congested && !ipCongested) return;
-    this.flushCongestedWaiters();
+    const waiting = this.pool.waiters.get(this);
+    this.pool.waiters.set(this, { notify, size: Math.min(size, waiting?.size ?? size) });
   }
 
   release(): void {
     if (this.closed) return;
-    // Zero buffer counters before marking closed so late drain callbacks cannot re-add bytes.
-    this.updateBufferedCounters(0);
+    this.count(0);
     this.closed = true;
-    this.clearStallTimer();
+    clearTimeout(this.stallTimer);
     this.activate();
     this.freeSocket();
-    this.onDrain = undefined;
     this.pool.waiters.delete(this);
-    const ipWaiters = this.pool.ipWaiters.get(this.clientIp);
-    if (ipWaiters) {
-      ipWaiters.delete(this);
-      if (ipWaiters.size === 0) this.pool.ipWaiters.delete(this.clientIp);
-    }
-    this.flushCongestedWaiters();
+    wakeWaiters(this.pool);
   }
 }
 
@@ -294,6 +201,11 @@ export const reserveRelayUpgrade = (
   return new RelaySlot(pool, release, pending, now + HELLO_MS, local ? undefined : pool.reads(ip), ip, local);
 };
 
+type RelaySocketControl = {
+  getBufferedAmount?(): number;
+  close(code: number, reason: string): unknown;
+};
+
 export type RelayFlow = {
   data?: { relaySlot?: RelaySlot; type?: string };
   getBufferedAmount?(): number;
@@ -306,14 +218,13 @@ export const sendRelayPayload = <T extends string | Uint8Array>(
 ): WebSocketSendResult => {
   const slot = ws.data?.relaySlot;
   if (!slot) return ws.send(payload);
-  slot.bindSocket(ws);
+  // The socket may have drained since the last reading: admit against what it holds now.
+  slot.noteBuffered(ws.getBufferedAmount?.() ?? 0);
   const bytes = typeof payload === 'string' ? Buffer.byteLength(payload) : payload.byteLength;
   if (!slot.canSend(bytes)) {
     if (typeof payload === 'string') ws.close?.(1013, 'market-busy');
     return 0;
   }
-  const before = ws.getBufferedAmount?.();
-  if (typeof before === 'number') slot.noteBuffered(before);
   const result = ws.send(payload);
   slot.noteBuffered(ws.getBufferedAmount?.() ?? 0);
   return result;

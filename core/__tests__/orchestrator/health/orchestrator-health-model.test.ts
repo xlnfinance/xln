@@ -1,7 +1,9 @@
 import { expect, test } from 'bun:test';
 
-import { deriveHubRuntimeHealth, deriveResetHealthOk } from '../../../node/orchestrator/health/health-model';
+import { deriveResetHealthOk, findServingHubChild } from '../../../node/orchestrator/health/health-model';
+import { listConnectedMarketHubEntityIds } from '../../../node/orchestrator/hub/market-client';
 import {
+  buildAggregatedHubHealth,
   deriveAggregatedSystemStatus,
   readCustodyServiceHealth,
 } from '../../../node/orchestrator/health/aggregated-health-projections';
@@ -10,53 +12,46 @@ import {
   createHealthRecomputer,
   resolveCurrentCapabilityHealth,
 } from '../../../node/orchestrator/health/orchestrator-health-support';
-import type { AggregatedHealth, CustodySupportState, MarketMakerChild } from '../../../node/orchestrator/orchestrator-types';
+import type { AggregatedHealth, CustodySupportState, HubChild, MarketMakerChild } from '../../../node/orchestrator/orchestrator-types';
 
-test('orchestrator health treats hub process health separately from relay self-presence', () => {
-  const health = deriveHubRuntimeHealth({
-    processExitCode: null,
-    hasHealth: true,
-    hasSelfRelayPresence: false,
-    runtimeHalted: false,
-  });
+const hubChild = (name: string, change: Partial<HubChild> = {}): HubChild => ({
+  name,
+  engine: 'typescript',
+  proc: { exitCode: null, signalCode: null },
+  lastHealth: { entityId: `0x${name}`, runtimeId: RUNTIME_ID },
+  lastInfo: null,
+  exitCode: null,
+  exitSignal: null,
+  recentStderr: [],
+  consecutiveHealthFailures: 0,
+  ...change,
+} as unknown as HubChild);
+const RUNTIME_ID = '0x' + '11'.repeat(20);
 
-  expect(health.online).toBe(true);
-  expect(health.selfRelayPresence).toBe(false);
+test.each([
+  ['its process exited', { proc: { exitCode: 1, signalCode: null } }],
+  ['its process was killed and the exit event is still to come', { proc: { exitCode: null, signalCode: 'SIGKILL' } }],
+  ['it was never started', { proc: null }],
+  ['it missed three health polls', { consecutiveHealthFailures: 3 }],
+  ['its Runtime halted', { lastHealth: { entityId: '0xH1', runtime: { halted: true } } }],
+  ['it has not answered a poll yet', { lastHealth: null }],
+])('every reader leaves out a Hub when %s, and the next Hub serves', (_reason, change) => {
+  const h1 = hubChild('H1', change as unknown as Partial<HubChild>);
+  const h2 = hubChild('H2');
+  // The relay socket of a dead Hub closes later than its process.
+  const report = buildAggregatedHubHealth([h1, h2], new Set([RUNTIME_ID]), '127.0.0.1');
+  expect(report.map(hub => hub.online)).toEqual([false, true]);
+  expect(listConnectedMarketHubEntityIds([h1, h2])).toEqual(['0xh2']);
+  expect(findServingHubChild([h1, h2])).toBe(h2);
+  expect(findServingHubChild([h1])).toBeNull();
+  expect(findServingHubChild([h1, h2], 'rust')).toBeNull();
 });
 
-test('orchestrator health does not mark hubs online without a live process and health payload', () => {
-  expect(deriveHubRuntimeHealth({
-    processExitCode: undefined,
-    hasHealth: true,
-    hasSelfRelayPresence: true,
-    runtimeHalted: false,
-  }).online).toBe(false);
-
-  expect(deriveHubRuntimeHealth({
-    processExitCode: null,
-    hasHealth: false,
-    hasSelfRelayPresence: true,
-    runtimeHalted: false,
-  }).online).toBe(false);
-
-  expect(deriveHubRuntimeHealth({
-    processExitCode: 1,
-    hasHealth: true,
-    hasSelfRelayPresence: true,
-    runtimeHalted: false,
-  }).online).toBe(false);
-});
-
-test('orchestrator health fails closed when a live runtime has halted', () => {
-  expect(deriveHubRuntimeHealth({
-    processExitCode: null,
-    hasHealth: true,
-    hasSelfRelayPresence: true,
-    runtimeHalted: true,
-  })).toEqual({
-    online: false,
-    selfRelayPresence: true,
-  });
+test('a slow Hub keeps serving, with or without its own relay socket', () => {
+  const h1 = hubChild('H1', { consecutiveHealthFailures: 2 });
+  expect(findServingHubChild([h1])).toBe(h1);
+  expect(listConnectedMarketHubEntityIds([h1])).toEqual(['0xh1']);
+  expect(buildAggregatedHubHealth([h1], new Set(), '127.0.0.1')[0]).toMatchObject({ online: true, selfRelayPresence: false });
 });
 
 test('orchestrator health latches a reset failure until a fresh reset clears it', () => {

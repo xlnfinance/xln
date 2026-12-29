@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { reserveRelayUpgrade, RelaySlot } from '../../../node/network/relay/admission';
+import { reserveRelayUpgrade, sendRelayPayload, type RelaySlot } from '../../../node/network/relay/admission';
 import { createRelayStore } from '../../../node/network/relay/store';
 import { MAX_WS_PREAUTH_MESSAGE_BYTES, resolveRuntimeWsMaxMessageBytes } from '../../../node/network/p2p/ws-protocol';
 
@@ -82,161 +82,158 @@ test('pending frame limits survive disconnect until admitted work finishes', () 
   expect(peers[1]!.take(1, false, true)).toBeNull();
 });
 
-test('queued bytes block new sends without evicting accepted work, then signal readiness once', () => {
-  const { connect } = relay();
-  const full = Math.max(32 * MiB, resolveRuntimeWsMaxMessageBytes());
-  const a = connect('192.0.2.10');
-  const b = connect('192.0.2.11');
-  const c = connect('192.0.2.12');
-  expect(a.canSend(full)).toBe(true);
-  a.noteBuffered(full);
-  expect(a.canSend(1)).toBe(false);
-  b.noteBuffered(full);
-  expect(c.canSend(1)).toBe(false);
-  let ready = 0;
-  c.whenWritable(() => { ready++; });
-  a.drain(0);
-  expect(c.canSend(1)).toBe(true);
-  expect(ready).toBe(1);
-  b.release();
-  expect(ready).toBe(1);
-});
+const LARGEST = Math.max(32 * MiB, resolveRuntimeWsMaxMessageBytes());
+type Peer = Readonly<{ slot: RelaySlot; closes: string[]; socket: Parameters<typeof sendRelayPayload<Uint8Array>>[0]; holds(bytes: number): void }>;
 
-test('per-IP buffered bytes cap isolates a non-reading address and resists 1-byte trickle resets (node-2-1)', () => {
-  const { connect } = relay();
-  const full = Math.max(32 * MiB, resolveRuntimeWsMaxMessageBytes());
-  const base = 10_000;
-  const attacker1 = connect('198.51.100.7');
-  const attacker2 = connect('198.51.100.7');
-  const victim = connect('198.51.100.8');
-  attacker1.bindSocket({ close: () => {} });
-  attacker1.noteBuffered(full, base);
-  expect(attacker2.canSend(1)).toBe(false);
-  expect(victim.canSend(1)).toBe(true);
-  // Draining 1 byte at a time must not reset the stall deadline.
-  attacker1.noteBuffered(full - 1, base + 14_000);
-  expect(attacker1.isStalled(base + 15_500)).toBe(true);
-  // Draining >= 16 KiB resets the stall deadline cleanly.
-  attacker1.noteBuffered(full - 1 - 16 * 1024, base + 16_000);
-  expect(attacker1.isStalled(base + 16_500)).toBe(false);
-  attacker1.drain(0);
-  expect(attacker2.canSend(1)).toBe(true);
-});
+/** Peers of one relay. `holds` sets what the kernel has not taken yet; only `slot.noteBuffered` is a drain event. */
+const buffers = (stallMs = 15_000) => {
+  const store = createRelayStore('test-relay-buffers');
+  const connect = (ip: string): Peer => {
+    const slot = reserveRelayUpgrade(store, request, ip, Date.now());
+    if (slot instanceof Response) throw new Error('Unexpected relay refusal');
+    store.admission!.stallMs = stallMs;
+    let queued = 0;
+    const closes: string[] = [];
+    const socket = {
+      data: { relaySlot: slot },
+      getBufferedAmount: () => queued,
+      send: (payload: Uint8Array) => payload.byteLength,
+      close: (_code?: number, reason?: string) => { closes.push(String(reason)); },
+    };
+    slot.open(socket);
+    slot.activate();
+    return { slot, closes, socket, holds: bytes => { queued = bytes; } };
+  };
+  return { pool: () => store.admission!, connect };
+};
+const small = new Uint8Array(1);
 
-test('drain re-checks pool buffer after each wake and isolates throwing callbacks', () => {
-  const { connect } = relay();
-  const full = Math.max(32 * MiB, resolveRuntimeWsMaxMessageBytes());
-  const holder = connect();
-  const first = connect();
-  const second = connect();
-  const third = connect();
-  holder.noteBuffered(full + 1);
-  let wokeFirst = 0;
-  let wokeSecond = 0;
-  let wokeThird = 0;
-  first.whenWritable(() => {
-    wokeFirst++;
-    first.noteBuffered(full + 1);
-  });
-  second.whenWritable(() => {
-    wokeSecond++;
-    throw new Error('waiter-boom');
-  });
-  third.whenWritable(() => {
-    wokeThird++;
-  });
-
-  // First waiter immediately refills the pool above maxPayload; others stay queued.
-  holder.drain(0);
-  expect([wokeFirst, wokeSecond, wokeThird]).toEqual([1, 0, 0]);
-
-  // Next drain throws from second waiter, yet third waiter still wakes.
-  expect(() => first.drain(0)).toThrow('waiter-boom');
-  expect([wokeFirst, wokeSecond, wokeThird]).toEqual([1, 1, 1]);
-});
-
-test('late drain after release does not leak pool.buffered or bufferedByIp (node-2-1)', () => {
-  const store = createRelayStore('test-relay-leak');
-  const slot = reserveRelayUpgrade(store, request, '203.0.113.50', 1_000) as RelaySlot;
-  expect(slot instanceof RelaySlot).toBe(true);
-  slot.noteBuffered(4 * MiB);
-  expect(store.admission!.buffered).toBe(4 * MiB);
-  expect(store.admission!.bufferedByIp.get('203.0.113.50')).toBe(4 * MiB);
-
-  slot.release();
-  expect(store.admission!.buffered).toBe(0);
-  expect(store.admission!.bufferedByIp.has('203.0.113.50')).toBe(false);
-
-  // Late WS drain callback after release must be ignored completely.
-  slot.drain(2 * MiB);
-  expect(store.admission!.buffered).toBe(0);
-  expect(store.admission!.bufferedByIp.has('203.0.113.50')).toBe(false);
-});
-
-test('per-IP whenWritable waiter wakes when sibling socket releases buffer (node-2-1)', () => {
-  const store = createRelayStore('test-relay-ip-waiters');
-  const a = reserveRelayUpgrade(store, request, '203.0.113.51', 1_000) as RelaySlot;
-  const b = reserveRelayUpgrade(store, request, '203.0.113.51', 1_000) as RelaySlot;
-  a.noteBuffered(12 * MiB);
-  expect(b.canSend(store.admission!.perIpBufferedCap)).toBe(false);
-  let woke = 0;
-  b.whenWritable(() => { woke += 1; });
-  expect(woke).toBe(0);
-  a.release();
-  expect(woke).toBe(1);
-  b.release();
-});
-
-test('relay stall timer counts cumulative drain progress within the same window', () => {
-  const store = createRelayStore('test-relay-stall-window');
-  const slot = reserveRelayUpgrade(store, request, '203.0.113.52', 1_000) as RelaySlot;
-  let closed = false;
-  let liveBuffered = 64 * 1024;
-  let scheduled: (() => void) | null = null;
-  const origSetTimeout = globalThis.setTimeout;
-  const origClearTimeout = globalThis.clearTimeout;
-  globalThis.setTimeout = ((fn: () => void) => {
-    scheduled = fn;
-    return { unref() {} } as unknown as ReturnType<typeof setTimeout>;
-  }) as typeof setTimeout;
-  globalThis.clearTimeout = (() => {
-    scheduled = null;
-  }) as typeof clearTimeout;
-  try {
-    slot.bindSocket({
-      getBufferedAmount: () => liveBuffered,
-      close: () => { closed = true; },
-    });
-    slot.noteBuffered(64 * 1024, 1_000);
-    // 10 KiB drains before timer expiry (below 16 KiB threshold on its own).
-    liveBuffered = 54 * 1024;
-    slot.noteBuffered(54 * 1024, 2_000);
-    // Another 10 KiB drains before expiry -> 20 KiB total in window must keep socket open.
-    liveBuffered = 44 * 1024;
-    expect(scheduled).not.toBeNull();
-    scheduled!();
-    expect(closed).toBe(false);
-    expect(scheduled).not.toBeNull();
-    expect(store.admission!.buffered).toBe(44 * 1024);
-  } finally {
-    globalThis.setTimeout = origSetTimeout;
-    globalThis.clearTimeout = origClearTimeout;
-    slot.release();
+test('two slow addresses with the largest messages leave room for a third one', () => {
+  const { connect } = buffers();
+  for (const ip of ['198.51.100.1', '198.51.100.2']) {
+    const slow = connect(ip).slot;
+    expect(slow.canSend(LARGEST)).toBe(true);
+    slow.noteBuffered(LARGEST);
   }
+  expect(connect('198.51.100.3').slot.canSend(LARGEST / 2)).toBe(true);
+  expect(connect(local).slot.canSend(LARGEST)).toBe(true);
 });
 
-test('release isolates throwing pool waiters before flushing ipWaiters', () => {
-  const store = createRelayStore('test-relay-release-isolate');
-  const a = reserveRelayUpgrade(store, request, '203.0.113.53', 1_000) as RelaySlot;
-  const b = reserveRelayUpgrade(store, request, '203.0.113.53', 1_000) as RelaySlot;
-  const c = reserveRelayUpgrade(store, request, '203.0.113.54', 1_000) as RelaySlot;
-  a.noteBuffered(12 * MiB);
-  let ipWoke = 0;
-  b.whenWritable(() => { ipWoke += 1; });
-  store.admission!.waiters.set(c, () => { throw new Error('pool-waiter-boom'); });
-  expect(() => a.release()).toThrow('pool-waiter-boom');
-  expect(ipWoke).toBe(1);
-  expect(store.admission!.ipWaiters.has('203.0.113.53')).toBe(false);
-  b.release();
-  c.release();
+test('however many slow addresses take all they can, the next one can still be sent to', () => {
+  const { connect, pool } = buffers();
+  for (let i = 1; i <= 12; i++) {
+    const { slot } = connect('198.51.100.' + i);
+    let size = LARGEST;
+    while (!slot.canSend(size)) size = Math.floor(size / 2);
+    slot.noteBuffered(size);
+  }
+  expect(pool().buffered).toBeLessThan(3 * LARGEST);
+  expect(connect('203.0.113.9').slot.canSend(64 * 1024)).toBe(true);
+});
+
+test('one address holds at most one largest message over all its sockets', () => {
+  const { connect } = buffers();
+  const [first, second] = [connect('198.51.100.7').slot, connect('198.51.100.7').slot];
+  first.noteBuffered(8 * MiB);
+  expect(second.canSend(LARGEST)).toBe(false);
+  expect(second.canSend(LARGEST - 8 * MiB)).toBe(true);
+  first.noteBuffered(LARGEST);
+  expect(second.canSend(1)).toBe(false);
+  expect(connect('198.51.100.8').slot.canSend(LARGEST)).toBe(true);
+});
+
+test('a waiter wakes once, only when its own message fits both the pool and its address', () => {
+  const { connect } = buffers();
+  const [sibling, waiting] = [connect('198.51.100.7').slot, connect('198.51.100.7').slot];
+  const [x, y] = [connect('198.51.100.8').slot, connect('198.51.100.9').slot];
+  for (const slot of [sibling, x, y]) slot.noteBuffered(LARGEST);
+  let woke = 0;
+  expect(waiting.canSend(MiB)).toBe(false);
+  waiting.whenWritable(() => { woke += 1; }, MiB);
+  // The pool has room again, the address has not.
+  x.noteBuffered(0);
+  y.noteBuffered(0);
+  expect(woke).toBe(0);
+  sibling.noteBuffered(LARGEST - MiB + 1);
+  expect(woke).toBe(0);
+  sibling.noteBuffered(LARGEST - MiB);
+  expect(woke).toBe(1);
+  sibling.release();
+  expect(woke).toBe(1);
+});
+
+test('a socket with queued bytes is announced when it is empty, not for every few bytes', () => {
+  const { slot } = buffers().connect(remote);
+  slot.noteBuffered(8 * MiB);
+  let woke = 0;
+  slot.whenWritable(() => { woke += 1; }, 1);
+  slot.noteBuffered(MiB);
+  expect(woke).toBe(0);
+  slot.noteBuffered(0);
+  expect(woke).toBe(1);
+});
+
+test('a drain seen only by the next send wakes the waiter: no drain event follows an empty socket', () => {
+  const { slot, socket, holds } = buffers().connect(remote);
+  slot.noteBuffered(10 * MiB);
+  let woke = 0;
+  slot.whenWritable(() => { woke += 1; }, MiB);
+  holds(0);
+  expect(sendRelayPayload(socket, small)).toBe(1);
+  expect(woke).toBe(1);
+});
+
+test('a waiter that refills the pool leaves the later ones waiting; one that throws harms nobody', () => {
+  const { connect, pool } = buffers();
+  const [holder, first, second, third] = [connect(remote).slot, connect(remote).slot, connect(remote).slot, connect(remote).slot];
+  holder.noteBuffered(LARGEST);
+  const woke: string[] = [];
+  first.whenWritable(() => { woke.push('first'); first.noteBuffered(LARGEST); }, 1);
+  second.whenWritable(() => { woke.push('second'); throw new Error('waiter-boom'); }, 1);
+  third.whenWritable(() => { woke.push('third'); }, 1);
+  holder.noteBuffered(0);
+  expect(woke).toEqual(['first']);
+  first.release();
+  expect(woke).toEqual(['first', 'second', 'third']);
+  expect([pool().buffered, pool().bufferedByIp.size, pool().waiters.size]).toEqual([0, 0, 0]);
+});
+
+test('a stalled socket is closed although the waiter it frees throws', async () => {
+  const { connect, pool } = buffers(30);
+  const [stalled, sibling] = [connect(remote), connect(remote)];
+  stalled.holds(LARGEST);
+  stalled.slot.noteBuffered(LARGEST);
+  let woke = 0;
+  sibling.slot.whenWritable(() => { woke += 1; throw new Error('waiter-boom'); }, 1);
+  await Bun.sleep(80);
+  expect(stalled.closes).toEqual(['send-buffer-stalled']);
+  expect([woke, pool().buffered]).toEqual([1, 0]);
+});
+
+test('16 KiB in a window keep a slow socket, a trickle does not, and an operator socket has no window', async () => {
+  const { connect } = buffers(200);
+  const [slow, trickle, own] = [connect(remote), connect(remote), connect(local)];
+  for (const peer of [slow, trickle, own]) {
+    peer.holds(64 * 1024);
+    peer.slot.noteBuffered(64 * 1024);
+  }
+  await Bun.sleep(100);
+  slow.slot.noteBuffered(54 * 1024);
+  trickle.slot.noteBuffered(64 * 1024 - 1);
+  // The rest of the 16 KiB leaves without a drain event.
+  slow.holds(44 * 1024);
+  await Bun.sleep(200);
+  expect([slow.closes, trickle.closes, own.closes]).toEqual([[], ['send-buffer-stalled'], []]);
+  for (const peer of [slow, trickle, own]) peer.slot.release();
+});
+
+test('a closed socket counts nothing, whatever it reported before or reports after', () => {
+  const { connect, pool } = buffers();
+  for (const bytes of [4 * MiB, -10]) {
+    const { slot } = connect(remote);
+    slot.noteBuffered(bytes);
+    slot.release();
+    slot.noteBuffered(2 * MiB);
+    expect([pool().buffered, pool().bufferedByIp.size]).toEqual([0, 0]);
+  }
 });

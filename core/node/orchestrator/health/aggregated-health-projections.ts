@@ -1,6 +1,6 @@
 import { normalizeRuntimeId } from '../../network/p2p/auth/runtime-id';
 import { compareStableText } from '../../../protocol/serialization';
-import { deriveHubRuntimeHealth } from './health-model';
+import { isHubChildServing } from './health-model';
 import { isRecord } from '../../../support/boundary-guards';
 import type {
   AggregatedHealth,
@@ -60,20 +60,12 @@ export const buildAggregatedHubHealth = (
     const relayOnline = normalizedRuntimeId
       ? relayClientIds.has(normalizedRuntimeId)
       : false;
-    const staleHealth = (child.consecutiveHealthFailures ?? 0) >= 3;
-    const runtimeHealth = deriveHubRuntimeHealth({
-      processExitCode:
-        child.exitSignal !== null ? 1 : child.proc?.exitCode,
-      hasHealth: Boolean(child.lastHealth) && !staleHealth,
-      hasSelfRelayPresence: relayOnline,
-      runtimeHalted: child.lastHealth?.runtime?.halted === true,
-    });
     return {
       entityId,
       name: child.name,
-      online: runtimeHealth.online,
+      online: isHubChildServing(child),
       runtimeId,
-      selfRelayPresence: runtimeHealth.selfRelayPresence,
+      selfRelayPresence: relayOnline,
       pid: child.proc?.pid ?? null,
       apiPort: child.apiPort,
       apiUrl: String(
