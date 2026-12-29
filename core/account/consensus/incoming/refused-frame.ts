@@ -291,7 +291,7 @@ export const withdrawRefusedFrame = (
   // immediately instead of waiting REFUSED_FRAME_MIN_AGE_MS for another resend.
   const terminalRetryRefusal =
     retriedAfterRefusal
-    && pending.accountTxs.some(tx => isClockCreditRefusableAccountTx(tx) || tx.type === 'lending_disburse')
+    && pending.accountTxs.some(tx => isClockCreditRefusableAccountTx(tx) || tx.type === 'lending_disburse' || tx.type === 'lending_rate')
     && (pendingNonce === undefined || proof.nonce > pendingNonce);
   if (
     !carriedByFrame
@@ -325,7 +325,7 @@ export const withdrawRefusedFrame = (
   } else if (
     clockRefusable
     && !belowOwn
-    && pending.accountTxs.some(tx => isClockCreditRefusableAccountTx(tx) || tx.type === 'lending_disburse')
+    && pending.accountTxs.some(tx => isClockCreditRefusableAccountTx(tx) || tx.type === 'lending_disburse' || tx.type === 'lending_rate')
     && (pendingNonce === undefined || proof.nonce > pendingNonce)
   ) {
     if (retriedAfterRefusal) return evictPeerRefusedFrame(account, events);

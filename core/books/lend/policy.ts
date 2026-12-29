@@ -2,10 +2,15 @@ import type { AccountReplica, AccountTx } from '../../types/account';
 import type { LendingBankTerms, LendingFacility, LendingTermId } from '../../types/finance/lending';
 import type { EntityState } from '../../entity/types';
 import { requireBoundaryInteger, requireBoundaryRecord, requireExactBoundaryKeys, requireBigInt, requireMap } from '../../protocol/boundary-validation';
-import { LENDING_TERM_MS } from './state';
+import { computeLendingInterest, LENDING_TERM_MS } from './state';
 import { decodeLendingRequest, lendingRequestKey } from './requests';
 import { UINT256_MAX } from '../../protocol/boundary/integer-ranges';
-import { assertLendingClock } from '../../protocol/dispute/lending-covenant';
+import { assertLendingClock, lendingMaximumAmount } from '../../protocol/dispute/lending-covenant';
+
+const entityId = (value: unknown, code: string): string => {
+  if (typeof value !== 'string' || !/^0x[0-9a-f]{64}$/.test(value)) throw new Error(code);
+  return value;
+};
 
 const term = (value: unknown): LendingTermId => {
   if (value !== '1h' && value !== '1d' && value !== '1m' && value !== 'demand') throw new Error('LENDING_POLICY_TERM_INVALID');
@@ -73,18 +78,39 @@ export const decodeLendingFacility = (value: unknown): LendingFacility => {
 export const validateLendingPolicies = (lending: Record<string, unknown>): void => {
   requireExactBoundaryKeys(lending, ['savings', 'loans'], ['terms', 'facilities', 'requests'], 'LENDING_BOOK_FIELDS');
   const withdrawalOrders = new Set<number>();
-  for (const raw of requireMap(lending['savings'], 'LENDING_SAVINGS_MAP_INVALID').values()) {
+  for (const [key, raw] of requireMap(lending['savings'], 'LENDING_SAVINGS_MAP_INVALID')) {
     const savings = requireBoundaryRecord(raw, 'LENDING_SAVINGS_INVALID');
     if ('availableAmount' in savings || 'borrowedAmount' in savings) throw new Error('LENDING_ALLOCATION_MIGRATION_REQUIRED');
     if (savings['status'] === 'closing') throw new Error('LENDING_WITHDRAWAL_MIGRATION_REQUIRED');
-    if (savings['status'] === 'queued' || savings['closeOrder'] !== undefined) {
+    requireExactBoundaryKeys(
+      savings,
+      ['positionId', 'hubEntityId', 'lenderEntityId', 'tokenId', 'principalAmount', 'interestBps', 'termId', 'termMs', 'createdAt', 'updatedAt', 'status'],
+      ['closeOrder'],
+      'LENDING_SAVINGS_FIELDS',
+    );
+    const positionId = savings['positionId'];
+    if (typeof positionId !== 'string' || positionId === '' || positionId !== key) throw new Error('LENDING_SAVINGS_KEY_INVALID');
+    entityId(savings['hubEntityId'], 'LENDING_SAVINGS_ENTITY_INVALID');
+    entityId(savings['lenderEntityId'], 'LENDING_SAVINGS_ENTITY_INVALID');
+    requireBoundaryInteger(savings['tokenId'], 'LENDING_POLICY_TOKEN_INVALID', 1);
+    const principalAmount = requireBigInt(savings['principalAmount'], 'LENDING_SAVINGS_AMOUNT_INVALID', 1n);
+    if (principalAmount > UINT256_MAX) throw new Error('LENDING_SAVINGS_AMOUNT_INVALID');
+    rate(savings['interestBps']);
+    const savingsTermId = term(savings['termId']);
+    const termMs = requireBoundaryInteger(savings['termMs'], 'LENDING_WITHDRAWAL_CLOCK_INVALID', 1);
+    if (termMs !== LENDING_TERM_MS[savingsTermId]) throw new Error('LENDING_SAVINGS_TERM_MS_INVALID');
+    const status = savings['status'];
+    if (status !== 'open' && status !== 'queued' && status !== 'closed' && status !== 'disputed') {
+      throw new Error('LENDING_SAVINGS_STATUS_INVALID');
+    }
+    const opened = requireBoundaryInteger(savings['createdAt'], 'LENDING_WITHDRAWAL_CLOCK_INVALID', 0);
+    // Never compared with createdAt: an Account clock may step back between two frames.
+    requireBoundaryInteger(savings['updatedAt'], 'LENDING_WITHDRAWAL_CLOCK_INVALID');
+    requireBoundaryInteger(opened + termMs, 'LENDING_WITHDRAWAL_CLOCK_INVALID');
+    if (status === 'queued' || savings['closeOrder'] !== undefined) {
       const order = requireBoundaryInteger(savings['closeOrder'], 'LENDING_WITHDRAWAL_ORDER_INVALID', 1);
-      if (savings['status'] === 'open' || withdrawalOrders.has(order)) throw new Error('LENDING_WITHDRAWAL_ORDER_INVALID');
+      if (status === 'open' || withdrawalOrders.has(order)) throw new Error('LENDING_WITHDRAWAL_ORDER_INVALID');
       withdrawalOrders.add(order);
-      const opened = requireBoundaryInteger(savings['createdAt'], 'LENDING_WITHDRAWAL_CLOCK_INVALID', 0);
-      // Never compared with createdAt: an Account clock may step back between two frames.
-      requireBoundaryInteger(savings['updatedAt'], 'LENDING_WITHDRAWAL_CLOCK_INVALID');
-      requireBoundaryInteger(opened + requireBoundaryInteger(savings['termMs'], 'LENDING_WITHDRAWAL_CLOCK_INVALID', 1), 'LENDING_WITHDRAWAL_CLOCK_INVALID');
     }
   }
   if (lending['terms'] !== undefined) for (const [key, raw] of requireMap(lending['terms'], 'LENDING_TERMS_MAP_INVALID')) {
@@ -98,12 +124,45 @@ export const validateLendingPolicies = (lending: Record<string, unknown>): void 
     const request = decodeLendingRequest(raw);
     if (key !== lendingRequestKey(request.borrowerEntityId, request.tokenId, request.termId)) throw new Error('LENDING_REQUEST_KEY_INVALID');
   }
-  for (const raw of requireMap(lending['loans'], 'LENDING_LOANS_MAP_INVALID').values()) {
+  for (const [key, raw] of requireMap(lending['loans'], 'LENDING_LOANS_MAP_INVALID')) {
     const loan = requireBoundaryRecord(raw, 'LENDING_LOAN_INVALID');
     if ('lenderEntityId' in loan || 'positionId' in loan) throw new Error('LENDING_ALLOCATION_MIGRATION_REQUIRED');
+    requireExactBoundaryKeys(
+      loan,
+      [
+        'requestId', 'loanId', 'hubEntityId', 'borrowerEntityId', 'tokenId',
+        'principalAmount', 'accruedAt', 'accruedInterest', 'interestRemainder',
+        'repaymentAmount', 'repaidAmount', 'interestBps', 'termId', 'termMs',
+        'openedAt', 'lateMs', 'dueAt', 'updatedAt', 'status',
+      ],
+      ['approval'],
+      'LENDING_LOAN_FIELDS',
+    );
+    const loanId = loan['loanId'];
+    if (typeof loanId !== 'string' || loanId === '' || loanId !== key) throw new Error('LENDING_LOAN_KEY_INVALID');
+    const requestId = loan['requestId'];
+    if (typeof requestId !== 'string' || requestId === '') throw new Error('LENDING_LOAN_REQUEST_ID_INVALID');
+    entityId(loan['hubEntityId'], 'LENDING_LOAN_ENTITY_INVALID');
+    entityId(loan['borrowerEntityId'], 'LENDING_LOAN_ENTITY_INVALID');
+    requireBoundaryInteger(loan['tokenId'], 'LENDING_POLICY_TOKEN_INVALID', 1);
+    const loanTermId = term(loan['termId']);
+    if (loanTermId === 'demand') throw new Error('LENDING_LOAN_TERM_REQUIRED');
+    if (loan['termMs'] !== LENDING_TERM_MS[loanTermId]) throw new Error('LENDING_LOAN_TERM_MS_INVALID');
+    const loanStatus = loan['status'];
+    if (
+      loanStatus !== 'opening'
+      && loanStatus !== 'active'
+      && loanStatus !== 'repaid'
+      && loanStatus !== 'defaulted'
+      && loanStatus !== 'disputed'
+    ) throw new Error('LENDING_LOAN_STATUS_INVALID');
     assertLendingClock({ principal: loan['principalAmount'], interestBps: loan['interestBps'], openedAt: loan['openedAt'],
       accruedAt: loan['accruedAt'], accruedInterest: loan['accruedInterest'], interestRemainder: loan['interestRemainder'],
       termMs: loan['termMs'], lateMs: loan['lateMs'] });
+    if (loan['dueAt'] !== Number(loan['openedAt']) + Number(loan['termMs'])) throw new Error('LENDING_LOAN_DUE_AT_INVALID');
+    requireBoundaryInteger(loan['updatedAt'], 'LENDING_LOAN_CLOCK_INVALID', 0);
+    requireBigInt(loan['repaidAmount'], 'LENDING_LOAN_AMOUNT_INVALID', 0n);
+    requireBigInt(loan['repaymentAmount'], 'LENDING_LOAN_AMOUNT_INVALID', 0n);
     if (loan['approval'] !== undefined) {
       const approval = decodeLendingFacility(loan['approval']);
       if (approval.borrowerEntityId !== loan['borrowerEntityId'] || approval.tokenId !== loan['tokenId'] || approval.termId !== loan['termId']) throw new Error('LENDING_LOAN_APPROVAL_BINDING');
@@ -163,5 +222,25 @@ export const approvedLendingDraw = (
     }
   }
   if (reserved + request.amount > approval.maxPrincipal) return { ok: false, reason: 'approved facility exhausted' };
+  const termMs = LENDING_TERM_MS[request.termId];
+  if (!Number.isSafeInteger(now + termMs + terms.loanLateMs)) {
+    return { ok: false, reason: 'loan exceeds maximum protocol bounds' };
+  }
+  const maxRepayment = lendingMaximumAmount({
+    principal: request.amount,
+    interestBps: terms.loanInterestBps,
+    openedAt: now,
+    accruedAt: now,
+    accruedInterest: 0n,
+    interestRemainder: 0n,
+    termMs,
+    lateMs: terms.loanLateMs,
+  });
+  if (maxRepayment > UINT256_MAX) {
+    return { ok: false, reason: 'loan exceeds maximum protocol bounds' };
+  }
+  if (terms.loanInterestBps > 0 && computeLendingInterest(request.amount, terms.loanInterestBps) === 0n) {
+    return { ok: false, reason: 'loan amount below minimum interest threshold' };
+  }
   return { ok: true, approval, interestBps: terms.loanInterestBps, lateMs: terms.loanLateMs };
 };

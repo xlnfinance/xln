@@ -26,16 +26,18 @@ export const demandSavingsRenewals = (
     if (!account) throw new Error(`LENDING_DEMAND_ACCOUNT_MISSING:${position.positionId}`);
     if (account.status !== 'active' || account.pendingFrame || hasQueuedWork(account, stagedAccountTxs?.(accountId))) continue;
     const claim = demandSavingsClaim(position, account.state);
+    const effectiveNow = Math.max(state.timestamp, account.currentFrame?.timestamp ?? 0);
     const terms = state.lending?.terms?.get(
       lendingTermsKey({ ...account.state.domain, tokenId: position.tokenId, termId: 'demand' }),
     );
-    if (!terms || terms.expiresAt <= state.timestamp) continue;
+    if (!terms || terms.expiresAt <= effectiveNow) continue;
     const triggerAt =
       claim.interestBps !== terms.savingsInterestBps
         ? Math.max(state.timestamp, claim.accruedAt + 1)
         : claim.openedAt + claim.termMs - RENEW_BEFORE_MS;
-    if (triggerAt >= terms.expiresAt) continue;
-    const renewed = renewDemandSavings(claim, terms.savingsInterestBps, Math.max(triggerAt, state.timestamp));
+    const quoteAt = Math.max(triggerAt, effectiveNow);
+    if (quoteAt >= terms.expiresAt) continue;
+    const renewed = renewDemandSavings(claim, terms.savingsInterestBps, quoteAt);
     if (!renewed.ok) continue;
     const risk = accountLendingRisk(account).get(position.tokenId);
     if (!risk) throw new Error('LENDING_DEMAND_RISK_MISSING');

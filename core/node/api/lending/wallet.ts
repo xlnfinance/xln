@@ -171,7 +171,6 @@ export function decodeLendingState(
     requestStatus !== 'not-funded' &&
     requestStatus !== 'opening' &&
     requestStatus !== 'active' &&
-    requestStatus !== 'closing' &&
     requestStatus !== 'repaid' &&
     requestStatus !== 'defaulted' &&
     requestStatus !== 'disputed'

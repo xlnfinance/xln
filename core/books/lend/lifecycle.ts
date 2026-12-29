@@ -4,6 +4,7 @@ import type { LendingLoan } from '../../types/finance/lending';
 import { lendingLoanRepaymentAmount, lendingPositionCloseAmount } from './state';
 import type { LendingFollowupContext } from './committed';
 import type { AccountTxTarget } from '../../entity/tx/handlers/account/orderbook/queue';
+import { getEntityAccountForWrite } from '../../entity/state/persistent-account-map';
 import { createStructuredLogger, shortId } from '../../support/logger';
 
 const lendingLog = createStructuredLogger('entity.lending');
@@ -77,6 +78,12 @@ export function applyLendingCloseRequest(
   pool.status = 'queued';
   pool.closeOrder = order;
   pool.updatedAt = accountTimestamp;
+  // Auto-derived lending_rate updates are re-derived from live terms when idle;
+  // strip any rolled-back entries so this withdrawal immediately wins priority.
+  if (context.account.mempool.some(queued => queued.type === 'lending_rate')) {
+    const writableAccount = getEntityAccountForWrite(context.state.accounts, counterpartyId) ?? context.account;
+    writableAccount.mempool = writableAccount.mempool.filter(queued => queued.type !== 'lending_rate');
+  }
 }
 
 export function applyLendingClosePayout(

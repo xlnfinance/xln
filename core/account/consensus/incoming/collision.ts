@@ -151,6 +151,9 @@ export const evictRefusedPendingFrame = (
       // Peer refused this draw (e.g. expired authorization or clock skew) after retry.
       // Evict it so the bilateral lane never loops, and surface the draw for Entity cleanup.
       failedLendingDisbursements.push(tx.data);
+    } else if (tx.type === 'lending_rate') {
+      // Re-derived purely from live terms by demandSavingsRenewals; never pin a refused rate.
+      continue;
     } else if (isCrossJOpeningAccountTx(tx)) {
       continue;
     } else if (isCreditRefusableAccountTx(tx) || isClockCreditRefusableAccountTx(tx)) {
