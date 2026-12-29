@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test';
-import { createEmptyBatch, initJBatch, type JBatch } from '../../../jurisdiction/machine/batch';
+import { createJAdapter } from '../../../jurisdiction/adapter';
+import { projectFoundationPrice } from '../../../runtime/j-submit/gas/foundation-fee';
+import { createEmptyBatch, initJBatch, J_BATCH_CONTRACT_LIMITS, type JBatch } from '../../../jurisdiction/machine/batch';
 import { createEmptyEnv } from '../../../runtime';
 import { collectGasFacts, readGasCheck } from '../../../runtime/j-submit/gas/gas-check';
 import { addr, entity, makeJurisdiction, makeState } from '../../helpers/cross-j';
@@ -58,4 +60,49 @@ test('a deadline call precedes the deposit in a mixed draft and has its own paye
   const facts = collect(batch);
   expect(facts.gasUnits).toEqual([1_000_000n, 1_000_000n]);
   expect(facts.signerPays).toBe(false);
+});
+
+const quoted = (facts: ReturnType<typeof collect>, feeAmount: bigint) => projectFoundationPrice(
+  facts.draft, { feeTokenId: 1n, feeAmount, pendingTokenId: 0n, pendingAmount: 0n, effectiveAt: 0n }, 1n, facts.feeQueue,
+);
+
+test('six signed transfers and one free draft share the reserve, never the fee threshold', () => {
+  const facts = collect(transfer(1), transfer(6));
+  expect(quoted(facts, 2n)).toMatchObject({
+    estimate: null, unit: { tokenId: 1, amount: 2n },
+    queue: { tokenId: 1, signedAmount: 2n, draftAmount: 0n, covered: false },
+  });
+  expect(quoted(facts, 1n).queue).toEqual({ tokenId: 1, signedAmount: 1n, draftAmount: 0n, covered: true });
+  expect(facts.draft?.blocked).toBeUndefined();
+  expect(collect(transfer(1), transfer(5)).feeQueue).toBeUndefined();
+});
+
+test('a free later deposit cannot fund a signed fee, and an earlier one can cover the draft', () => {
+  const later = quoted(collect(deposit, transfer(6)), 3n);
+  expect(later).toMatchObject({ estimate: null, queue: { signedAmount: 3n, draftAmount: 0n, covered: false } });
+  const earlier = quoted(collect(transfer(6), deposit), 3n);
+  expect(earlier).toMatchObject({ queue: { signedAmount: 0n, draftAmount: 3n, covered: true } });
+});
+
+test('each recovered contract call counts once and its fees stay out of the draft quote', () => {
+  const funds = { ...deposit, externalTokenToReserve: deposit.externalTokenToReserve.map(row => ({ ...row, amount: 60n })) };
+  const facts = collect(transfer(6), funds, transfer(J_BATCH_CONTRACT_LIMITS.maxTotalOps + 6));
+  expect(quoted(facts, 2n)).toMatchObject({
+    estimate: { amount: 2n, insufficient: false },
+    queue: { signedAmount: 4n, draftAmount: 2n, covered: true },
+  });
+  expect(quoted(facts, 3n).queue?.covered).toBe(false);
+  expect(quoted(collect(transfer(3), transfer(6)), 1n).queue?.covered).toBeNull();
+});
+
+test('the live zero-rate schedule is read for a signed fee even with one draft row', async () => {
+  const adapter = await createJAdapter({ mode: 'browservm', chainId: 31337 });
+  try {
+    const result = await readGasCheck({ ...collect(transfer(1), transfer(6)), adapter });
+    expect(result.foundationFee).toMatchObject({
+      estimate: null, queue: { signedAmount: 0n, draftAmount: 0n, covered: true },
+    });
+  } finally {
+    await adapter.close();
+  }
 });

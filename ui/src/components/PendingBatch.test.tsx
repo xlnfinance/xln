@@ -383,3 +383,18 @@ test('the home strip counts a collateral row once and still lists every pair', a
     for (const pair of pairs) expect(html).toContain(pair.entity);
   }
 });
+
+test('the mixed coverage notice belongs to this entity and height and does not refuse the draft', async () => {
+  installBrowser();
+  const { walletBatchState, feeReserveWarning } = await import('./PendingBatch');
+  const owner = '0x' + '11'.repeat(32);
+  const paid = { ...signed, reserveToReserve: Array.from({ length: 6 }, () => ({ receivingEntity: '0x33', tokenId: 1, amount: 1n })) };
+  const state = { ...initJBatch(), batch: signed, recoveryBatches: [paid] };
+  const coverage = { tokenId: 1, signedAmount: 2n, draftAmount: 0n, covered: false };
+  const quote = { entityId: owner, height: 3, estimate: null, unit: { tokenId: 1, amount: 2n }, queue: coverage };
+  const costs = { entityId: owner, height: 3, price: null, quote };
+  expect(walletBatchState(state, costs).coverage).toEqual(coverage);
+  expect(walletBatchState(state, { ...costs, height: 4 }).coverage).toBeUndefined();
+  expect(walletBatchState(state, { ...costs, entityId: 'other' }).coverage).toBeUndefined();
+  expect(feeReserveWarning(quote.estimate)).toBeNull();
+});
