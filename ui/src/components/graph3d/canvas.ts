@@ -413,9 +413,11 @@ export class GraphCanvas {
 		// Floor planes sorted back-to-front so multi-plane graphs stay readable from above and underneath.
 		const labelReqs: LabelRequest[] = [];
 		const labelObstacles: Rect[] = [];
-		const sortedPlanes = [...state.planes].sort(
-			(a, b) => proj({ x: b.x, y: b.y, z: b.z }).depth - proj({ x: a.x, y: a.y, z: a.z }).depth,
-		);
+		const sortedPlanes = [...state.planes].sort((a, b) => {
+			const dy = Math.abs(b.y - camPos.y) - Math.abs(a.y - camPos.y);
+			if (Math.abs(dy) > 1e-6) return dy;
+			return proj({ x: b.x, y: b.y, z: b.z }).depth - proj({ x: a.x, y: a.y, z: a.z }).depth;
+		});
 		for (const plane of sortedPlanes) {
 			const hw = plane.width * 0.5;
 			const hd = plane.depth * 0.5;
@@ -1113,15 +1115,39 @@ export class GraphCanvas {
 		this.cam = { ...this.cam, q };
 	}
 
+	private blendAngVel(axis: Vec3, instSpeed: number): void {
+		const wx = this.angVel.axis.x * this.angVel.speed * 0.35 + axis.x * instSpeed * 0.65;
+		const wy = this.angVel.axis.y * this.angVel.speed * 0.35 + axis.y * instSpeed * 0.65;
+		const wz = this.angVel.axis.z * this.angVel.speed * 0.35 + axis.z * instSpeed * 0.65;
+		const mag = Math.hypot(wx, wy, wz);
+		if (mag <= 1e-4) {
+			this.angVel = { axis: { x: 0, y: 1, z: 0 }, speed: 0 };
+			return;
+		}
+		this.angVel = {
+			axis: { x: wx / mag, y: wy / mag, z: wz / mag },
+			speed: Math.min(10, mag),
+		};
+	}
+
+	private resetPinch(): void {
+		if (this.pointers.size >= 2) {
+			const [a, b] = [...this.pointers.values()];
+			this.pinchDist = Math.max(10, Math.hypot(b!.x - a!.x, b!.y - a!.y));
+			this.pinchAngle = Math.atan2(b!.y - a!.y, b!.x - a!.x);
+		} else {
+			this.pinchDist = null;
+			this.pinchAngle = null;
+		}
+	}
+
 	private handlePointerDown(event: PointerEvent): void {
 		this.canvas.setPointerCapture(event.pointerId);
 		this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
 		this.targetCam = null;
 		this.angVel = { axis: { x: 0, y: 1, z: 0 }, speed: 0 };
-		if (this.pointers.size === 2) {
-			const [a, b] = [...this.pointers.values()];
-			this.pinchDist = Math.hypot(b!.x - a!.x, b!.y - a!.y);
-			this.pinchAngle = Math.atan2(b!.y - a!.y, b!.x - a!.x);
+		if (this.pointers.size >= 2) {
+			this.resetPinch();
 			this.drag = null;
 			return;
 		}
@@ -1141,7 +1167,11 @@ export class GraphCanvas {
 
 	private handlePointerMove(event: PointerEvent): void {
 		if (this.drag && event.pointerType === 'mouse' && typeof event.buttons === 'number' && event.buttons === 0) {
+			this.pointers.delete(event.pointerId);
 			this.drag = null;
+			this.angVel = { axis: { x: 0, y: 1, z: 0 }, speed: 0 };
+			this.wake();
+			return;
 		}
 		if (this.pointers.has(event.pointerId)) {
 			this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
@@ -1199,10 +1229,7 @@ export class GraphCanvas {
 				if (Math.abs(angle) > 1e-6) {
 					this.applyLocalRotation({ x: 0, y: 0, z: 1 }, angle);
 					const instSpeed = Math.min(10, Math.abs(angle) / moveDt);
-					this.angVel = {
-						axis: { x: 0, y: 0, z: angle >= 0 ? 1 : -1 },
-						speed: this.angVel.speed * 0.35 + instSpeed * 0.65,
-					};
+					this.blendAngVel({ x: 0, y: 0, z: angle >= 0 ? 1 : -1 }, instSpeed);
 				}
 			} else {
 				const m = this.canvasViewMetrics();
@@ -1212,10 +1239,7 @@ export class GraphCanvas {
 				if (delta) {
 					this.applyLocalRotation(delta.axis, delta.angle);
 					const instSpeed = Math.min(10, delta.angle / moveDt);
-					this.angVel = {
-						axis: delta.axis,
-						speed: this.angVel.speed * 0.35 + instSpeed * 0.65,
-					};
+					this.blendAngVel(delta.axis, instSpeed);
 				}
 			}
 			this.wake();
@@ -1232,10 +1256,7 @@ export class GraphCanvas {
 
 	private handlePointerUp(event: PointerEvent): void {
 		this.pointers.delete(event.pointerId);
-		if (this.pointers.size < 2) {
-			this.pinchDist = null;
-			this.pinchAngle = null;
-		}
+		this.resetPinch();
 		const drag = this.drag;
 		this.drag = null;
 		if (performance.now() - this.lastMoveAt > 80) {
@@ -1250,10 +1271,7 @@ export class GraphCanvas {
 
 	private handlePointerCancel(event: PointerEvent): void {
 		this.pointers.delete(event.pointerId);
-		if (this.pointers.size < 2) {
-			this.pinchDist = null;
-			this.pinchAngle = null;
-		}
+		this.resetPinch();
 		this.drag = null;
 		this.angVel = { axis: { x: 0, y: 1, z: 0 }, speed: 0 };
 		this.wake();

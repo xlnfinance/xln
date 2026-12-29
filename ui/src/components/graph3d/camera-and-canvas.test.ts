@@ -699,3 +699,60 @@ test('GraphCanvas allows full 3-axis rotation: underneath, upside-down, rim & Al
 		h.cleanup();
 	}
 });
+
+test('GraphCanvas buttons===0 recovery clears drag/pointer/inertia and vector EMA prevents 1px reverse-jitter flip', () => {
+	const h = createCanvasHarness({ width: 1000, height: 600, dpr: 1 });
+	try {
+		h.view.show(makeSimpleState('inertia'), 0);
+		h.view.look('fit', true);
+		h.flushFrame(16);
+
+		// Fast swipe right builds -Y angular velocity; 1px jitter left must NOT flip inertia into +Y.
+		h.emit('pointerdown', { pointerId: 1, pointerType: 'mouse', buttons: 1, clientX: 400, clientY: 300, button: 0 });
+		h.emit('pointermove', { pointerId: 1, pointerType: 'mouse', buttons: 1, clientX: 480, clientY: 300, button: 0 });
+		const afterFast = (h.view as unknown as { angVel: { axis: { x: number; y: number; z: number }; speed: number } }).angVel;
+		expect(afterFast.speed).toBeGreaterThan(1);
+		expect(afterFast.axis.y).toBeLessThan(-0.5);
+
+		h.emit('pointermove', { pointerId: 1, pointerType: 'mouse', buttons: 1, clientX: 479, clientY: 300, button: 0 });
+		const afterJitter = (h.view as unknown as { angVel: { axis: { x: number; y: number; z: number }; speed: number } }).angVel;
+		// Even with 1px reverse jitter, signed Y component must remain negative (same swipe direction).
+		expect(afterJitter.axis.y * afterJitter.speed).toBeLessThan(0);
+
+		// Lost pointerup followed by mouse return with buttons===0 clears drag, pointers, inertia, and settles data-still.
+		h.emit('pointermove', { pointerId: 1, pointerType: 'mouse', buttons: 0, clientX: 479, clientY: 300, button: 0 });
+		const internal = h.view as unknown as { drag: unknown; pointers: Map<number, unknown>; angVel: { speed: number } };
+		expect(internal.drag).toBeNull();
+		expect(internal.pointers.size).toBe(0);
+		expect(internal.angVel.speed).toBe(0);
+		h.flushFrame(performance.now() + 20);
+		expect(h.canvasEl.dataset['still']).toBe('true');
+	} finally {
+		h.cleanup();
+	}
+});
+
+test('GraphCanvas two-finger pinch+twist rolls Z-axis and safely handles lifting one finger', () => {
+	const h = createCanvasHarness({ width: 1000, height: 600, dpr: 1 });
+	try {
+		h.view.show(makeSimpleState('pinch'), 0);
+		h.view.look('fit', true);
+		h.flushFrame(16);
+
+		const getCam = () => (h.view as unknown as { cam: Camera3D; pointers: Map<number, unknown>; pinchDist: number | null });
+		h.emit('pointerdown', { pointerId: 1, clientX: 400, clientY: 300, button: 0 });
+		h.emit('pointerdown', { pointerId: 2, clientX: 600, clientY: 300, button: 0 });
+		expect(getCam().pointers.size).toBe(2);
+		h.emit('pointermove', { pointerId: 2, clientX: 500, clientY: 420, button: 0 });
+		const rightAfterTwist = quatBasis(cameraQuat(getCam().cam)).right;
+		expect(Math.abs(rightAfterTwist.y)).toBeGreaterThan(0.2);
+
+		// Third finger joins then lifts; pinchDist stays finite and >= 10.
+		h.emit('pointerdown', { pointerId: 3, clientX: 500, clientY: 200, button: 0 });
+		h.emit('pointerup', { pointerId: 3, clientX: 500, clientY: 200, button: 0 });
+		expect(getCam().pinchDist).not.toBeNull();
+		expect(getCam().pinchDist!).toBeGreaterThanOrEqual(10);
+	} finally {
+		h.cleanup();
+	}
+});
