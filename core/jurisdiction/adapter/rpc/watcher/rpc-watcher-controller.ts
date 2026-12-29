@@ -44,16 +44,17 @@ export const resolveRpcWatcherPollMs = (configured: number | undefined): number 
   return configured;
 };
 
+/** How far every Entity here has read this chain; one imported late is behind the watcher's own cursor. */
+const scannedThrough = (env: RuntimeReplica, services: RpcWatcherServices, context: string): number | null =>
+  getMinimumScannedSignerJHeight(env, requireWatcherJurisdictionReplica(env, services.depositoryAddress, services.chainId, context));
+
 const createWatcherSession = (
   env: RuntimeReplica,
   generation: number,
   services: RpcWatcherServices,
 ): RpcWatcherSession => {
   const startBlock = getWatcherStartBlock(env, services.depositoryAddress, services.chainId);
-  const localScan = getMinimumScannedSignerJHeight(
-    env,
-    requireWatcherJurisdictionReplica(env, services.depositoryAddress, services.chainId, 'session-start'),
-  );
+  const localScan = scannedThrough(env, services, 'session-start');
   let session: RpcWatcherSession;
   const readWatchedErc20Tokens = createWatchedErc20TokenReader(
     services.getDepository(),
@@ -285,9 +286,12 @@ const scheduleNextPoll = (
     session.interval = null;
     if (state.session !== session || state.generation !== session.generation) return;
     const before = session.lastSyncedBlock;
+    const scannedBefore = scannedThrough(session.env, services, 'before-poll');
     void pollOnce(state, services).finally(() => {
       if (state.session !== session || state.generation !== session.generation) return;
-      const advanced = session.lastSyncedBlock > before;
+      // Of an Entity imported late only its own scan moves: the cursor stays at the head.
+      const advanced = session.lastSyncedBlock > before
+        || (scannedThrough(session.env, services, 'after-poll') ?? 0) > (scannedBefore ?? Infinity);
       // Local j_anchor / pendingHistoryRange commits complete in <10ms; re-poll promptly instead of sleeping pollMs (up to 5s).
       const pendingCommit = session.pendingAnchor !== null || session.pendingHistoryRange !== null;
       const nextDelayMs = advanced || session.wakePending ? 0 : pendingCommit ? Math.min(25, session.pollMs) : session.pollMs;

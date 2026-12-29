@@ -1,5 +1,6 @@
 import { resolveDisputeLogReferences, disputeReferenceFilter } from '../events/dispute/log-reference';
 import type { Depository, EntityRegistry } from '../../../../jurisdictions/typechain-types/index';
+import { isRuntimeMempoolCapacityError } from '../../../runtime/mempool/input-queue';
 import type { RuntimeReplica, RuntimeTx } from '../../../runtime/types';
 import {
   buildRegisteredTokenCursorTx,
@@ -21,6 +22,9 @@ import {
 } from '../../machine/registration-evidence';
 import { CANONICAL_J_EVENTS } from '../../machine/event-catalog';
 import { decodeJEventLog } from '../../machine/events/log-decoder';
+
+const RETRY_WHEN_FULL_MS = 100;
+
 type BrowserVmHistoryOptions = {
   chainId: number;
   depositoryAddress: string;
@@ -170,6 +174,7 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
   let watcherEnv: RuntimeReplica | null = null;
   let pollInFlight: Promise<void> | null = null;
   let wakePending = false;
+  let retry: ReturnType<typeof setTimeout> | null = null;
   let progress: BrowserVmWatcherProgress = {
     scannedThroughHeight: 0,
   };
@@ -184,17 +189,20 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
     }
     const targetBlock = Number(options.browserVM.getBlockNumber());
     const committedCursor = Number(watcherReplica.blockNumber ?? 0n);
-    const minimumLocalScan = getMinimumScannedSignerJHeight(env, watcherReplica);
+    const nextFromBlock = (): number => {
+      const minimumLocalScan = getMinimumScannedSignerJHeight(env, watcherReplica);
+      return Math.max(
+        options.browserVM.getEntityRegistryDeploymentBlock(),
+        Math.min(committedCursor + 1, minimumLocalScan === null ? committedCursor + 1 : minimumLocalScan + 1),
+      );
+    };
     if (!Number.isSafeInteger(targetBlock) || targetBlock < 0) {
       throw new Error(`BROWSERVM_WATCHER_TARGET_INVALID:${String(targetBlock)}`);
     }
     if (!Number.isSafeInteger(committedCursor) || committedCursor < 0) {
       throw new Error(`BROWSERVM_WATCHER_CURSOR_INVALID:${String(committedCursor)}`);
     }
-    const fromBlock = Math.max(
-      options.browserVM.getEntityRegistryDeploymentBlock(),
-      Math.min(committedCursor + 1, minimumLocalScan === null ? committedCursor + 1 : minimumLocalScan + 1),
-    );
+    const fromBlock = nextFromBlock();
     if (fromBlock > targetBlock) return;
     const tipBlockHash = options.browserVM.getBlockHashAt(targetBlock);
     const logs = await options.browserVM.getAuthenticatedLogsForRange(fromBlock, targetBlock, [
@@ -209,6 +217,13 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
       targetBlock,
       tipBlockHash,
     );
+    // Stopped while it read: nothing may enter a Runtime that drains.
+    if (watcherEnv !== env || (env.infrastructure?.persistenceQuiescing && !env.scenarioMode)) return;
+    // An Entity imported while it read is behind this range: its history starts with its own first block.
+    if (nextFromBlock() < fromBlock) {
+      wakePending = true;
+      return;
+    }
     // A poll that throws before its enqueue is re-read from the same block;
     // its dedup keys must not outlive it or those J events are dropped.
     stageSeenLogs(txCounter);
@@ -246,17 +261,29 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
   const pollSerialized = async (): Promise<void> => {
     if (pollInFlight) return await pollInFlight;
     const currentPoll = (async () => {
-      do {
-        wakePending = false;
-        await poll();
-      } while (wakePending);
+      try {
+        do {
+          wakePending = false;
+          await poll();
+        } while (wakePending);
+      } finally {
+        // At once after the last look at the flag: a wake a moment later must start a scan of its own.
+        pollInFlight = null;
+      }
     })();
     pollInFlight = currentPoll;
-    try {
-      await currentPoll;
-    } finally {
-      if (pollInFlight === currentPoll) pollInFlight = null;
-    }
+    await currentPoll;
+  };
+
+  const wake = (): void => {
+    if (!watcherEnv || watcherEnv.scenarioMode) return;
+    wakePending = true;
+    void pollSerialized().catch(error => {
+      // Any other fault of the in-process chain has no caller here. It surfaces as an unhandled rejection.
+      if (!isRuntimeMempoolCapacityError(error)) throw error;
+      // The Runtime is full for now, and the range is read again.
+      if (watcherEnv) retry = setTimeout(wake, RETRY_WHEN_FULL_MS);
+    });
   };
 
   const stopWatching = (): void => {
@@ -264,6 +291,8 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
     watcherUnsubscribe = null;
     watcherEnv = null;
     wakePending = false;
+    if (retry) clearTimeout(retry);
+    retry = null;
   };
 
   return {
@@ -274,12 +303,7 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
         if (watcherEnv) await pollSerialized();
       });
     },
-    wakeWatcher(): void {
-      if (!watcherEnv || watcherEnv.scenarioMode) return;
-      wakePending = true;
-      // A fault of the in-process chain has no caller here. It surfaces as an unhandled rejection.
-      void pollSerialized();
-    },
+    wakeWatcher: wake,
     isWatching: (): boolean => watcherUnsubscribe !== null,
     stopWatching,
     async stopWatchingAndWait(): Promise<void> {

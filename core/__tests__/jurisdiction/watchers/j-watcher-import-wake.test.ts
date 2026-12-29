@@ -9,6 +9,7 @@ import { getJWatcherDrainStatus, isJWatcherDrainComplete } from '../../../jurisd
 import { createRpcWatcherController } from '../../../jurisdiction/adapter/rpc/watcher/rpc-watcher-controller';
 import { isTransientRpcUnavailableError } from '../../../jurisdiction/adapter/rpc-public';
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
+import { LIMITS } from '../../../config/constants';
 import { createEmptyEnv, enqueueRuntimeInput, startRuntimeLoop, stopRuntimeLoopAndWait } from '../../../runtime';
 import { attachLiveJAdapter } from '../../../runtime/j-submit/live-jadapters';
 import type { RuntimeReplica } from '../../../runtime/types';
@@ -167,19 +168,50 @@ test('a stop cancels a wake, during a scan and before the scan it asked for', as
   }
 });
 
-test('the in-process chain, which scans on its events alone, scans for an imported Entity too', async () => {
-  const booted = await bootScenario({ name: SEED, seed: SEED, signerIds: ['1'], storageEnabled: false, mode: 'browservm' });
+/** An Entity on the in-process chain, imported but not yet scanned for: the caller decides what comes first. */
+const importInProcess = async (seed: string) => {
+  const booted = await bootScenario({ name: seed, seed, signerIds: ['1'], storageEnabled: false, mode: 'browservm' });
   const { env: runtime, jadapter, jurisdiction } = booted;
   adapter = jadapter;
   runtime.quietRuntimeLogs = true;
-  runtime.scenarioMode = false;
   const signer = new ethers.Wallet(ethers.hexlify(getSignerPrivateKey(runtime, '1'))).address;
   const signerId = signer.toLowerCase();
   const entityId = generateLazyEntityId([signer], 1n).toLowerCase();
   const config = { mode: 'proposer-based' as const, threshold: 1n, validators: [signerId], shares: { [signerId]: 1n }, jurisdiction };
-  await commitRuntimeInput(runtime, {
-    runtimeTxs: [createTestEntityImportRuntimeTx(runtime, { entityId, signerId, data: { isProposer: true, config } })],
-    entityInputs: [],
-  });
-  await until(() => (runtime.runtimeMempool?.runtimeTxs ?? []).some(tx => tx.type === 'observeJRange'), 'scan of the import');
+  const importTx = createTestEntityImportRuntimeTx(runtime, { entityId, signerId, data: { isProposer: true, config } });
+  const commitImport = () => commitRuntimeInput(runtime, { runtimeTxs: [importTx], entityInputs: [] });
+  const ranges = (): number => (runtime.runtimeMempool?.runtimeTxs ?? []).filter(tx => tx.type === 'observeJRange').length;
+  return { runtime, jadapter, importTx, commitImport, ranges };
+};
+
+test('the in-process chain, which scans on its events alone, scans for an imported Entity too', async () => {
+  const { runtime, commitImport, ranges } = await importInProcess(SEED);
+  runtime.scenarioMode = false;
+  await commitImport();
+  await until(() => ranges() > 0, 'scan of the import');
+}, 30_000);
+
+test('the in-process chain hands nothing to a Runtime that stopped it during the scan', async () => {
+  const { runtime, jadapter, commitImport, ranges } = await importInProcess(`${SEED}-stop`);
+  await commitImport();
+  runtime.scenarioMode = false;
+  const before = ranges();
+  jadapter.wakeWatcher();
+  await jadapter.stopWatchingAndWait();
+  await Bun.sleep(50);
+  expect(ranges()).toBe(before);
+}, 30_000);
+
+test('the in-process chain reads again after the Runtime was full', async () => {
+  const { runtime, jadapter, importTx, commitImport, ranges } = await importInProcess(`${SEED}-full`);
+  await commitImport();
+  runtime.scenarioMode = false;
+  const queued = (runtime.runtimeMempool ??= { runtimeTxs: [], entityInputs: [] }).runtimeTxs;
+  queued.push(...Array.from({ length: LIMITS.MAX_RUNTIME_MEMPOOL_RUNTIME_TXS - queued.length }, () => importTx));
+  const before = ranges();
+  jadapter.wakeWatcher();
+  await Bun.sleep(50);
+  expect(ranges()).toBe(before);
+  queued.length = 0;
+  await until(() => ranges() > 0, 'scan after the queue had room');
 }, 30_000);
