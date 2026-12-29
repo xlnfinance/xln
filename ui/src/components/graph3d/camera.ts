@@ -125,7 +125,7 @@ export const fitCameraDistance = (
 		const rx = dx * cosY - dz * sinY;
 		const rz = dx * sinY + dz * cosY;
 		const ry = dy * cosP - rz * sinP;
-		const k = dy * sinP + rz * cosP;
+		const k = -(dy * sinP + rz * cosP);
 		const distX = (Math.abs(rx) * fov) / halfW - k;
 		const distY = (Math.abs(ry) * fov) / halfH - k;
 		required = Math.max(required, distX, distY);
@@ -159,7 +159,8 @@ export const projectPoint = (
 	const rx = dx * cosY - dz * sinY;
 	const rz = dx * sinY + dz * cosY;
 	const ry = dy * cosP - rz * sinP;
-	const depth = dy * sinP + rz * cosP + camera.distance;
+	// Camera sits on the +Z (yaw=0, pitch=0) side looking toward `target`, so larger forward dot is closer (smaller depth).
+	const depth = camera.distance - (dy * sinP + rz * cosP);
 	const safeDepth = Math.max(0.4, depth);
 	const scale = fov / safeDepth;
 	return {

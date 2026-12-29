@@ -14,7 +14,7 @@ export type ViewSettings = {
 	turning: boolean;
 };
 
-const KEY = 'xln-network-view-v3';
+const KEY = 'xln-network-view-v1';
 export const DEFAULT_SETTINGS: ViewSettings = { theme: 'dark', reserves: 'stick', bars: 'close', detail: 'story', owners: false, turning: false };
 
 const CHOICES: { [Name in keyof ViewSettings]: ReadonlyArray<ViewSettings[Name]> } = {

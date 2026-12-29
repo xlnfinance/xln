@@ -43,21 +43,15 @@ export const hudOf = (moment: Moment, preferredToken = 1): Hud => {
 	const figures = sumNetwork(moment.replicas, moment.amounts);
 	const tokens = [...new Set(figures.map(f => f.token))].sort((a, b) => a - b);
 	const primaryToken = tokens.includes(preferredToken) ? preferredToken : (tokens[0] ?? preferredToken);
-	const primary = figures.find(f => f.token === primaryToken && f.source === '')?.sums
-		?? figures.filter(f => f.token === primaryToken).reduce(
-			(acc, f) => ({
-				reserves: acc.reserves + f.sums.reserves,
-				collateral: acc.collateral + f.sums.collateral,
-				owed: acc.owed + f.sums.owed,
-				held: acc.held + f.sums.held,
-				debts: acc.debts + f.sums.debts,
-			}),
-			{ reserves: 0n, collateral: 0n, owed: 0n, held: 0n, debts: 0n },
-		);
+	const primary = figures.find(f => f.token === primaryToken && f.source === '')?.sums ?? null;
+	const confirmed = primary !== null && moment.amounts.hasUnit(primaryToken);
 
 	const nodes = moment.graph.nodes;
-	const hasAnyReserveCore = nodes.some(n => n.selected.core !== null && n.selected.core !== undefined);
-	const hasAnyDebtCore = nodes.some(n => {
+	const allReservesKnown = nodes.length > 0 && nodes.every(n => {
+		const core = n.selected.core as { reserves?: unknown } | null | undefined;
+		return core !== null && core !== undefined && core.reserves !== undefined && core.reserves !== null;
+	});
+	const allDebtsKnown = nodes.length > 0 && nodes.every(n => {
 		const core = n.selected.core as { debts?: unknown } | null | undefined;
 		return core !== null && core !== undefined && Array.isArray(core.debts);
 	});
@@ -66,11 +60,11 @@ export const hudOf = (moment: Moment, preferredToken = 1): Hud => {
 	return {
 		primaryToken,
 		extraCurrencies: Math.max(0, tokens.length - 1),
-		reserve: hasAnyReserveCore ? primary.reserves : null,
-		collateral: primary.collateral,
-		unsecured: primary.owed,
-		held: primary.held,
-		debt: hasAnyDebtCore ? primary.debts : null,
+		reserve: confirmed && allReservesKnown ? primary.reserves : null,
+		collateral: confirmed ? primary.collateral : 0n,
+		unsecured: confirmed ? primary.owed : 0n,
+		held: confirmed ? primary.held : 0n,
+		debt: confirmed && allDebtsKnown ? primary.debts : null,
 		disputes,
 	};
 };
@@ -293,10 +287,6 @@ export const momentToGraphState = (input: {
 
 		if (note) {
 			lines.push({ text: note, tone: 'muted' });
-		} else if (selected === standee.id || hovered === standee.id) {
-			if (!reserveKnown) lines.push({ text: 'Reserve —', tone: 'muted' });
-			else if (reservePrimary !== null && reservePrimary > 0n) lines.push({ text: moment.amounts.shortAmount(reservePrimary, composition.reserveToken), tone: 'secured' });
-			else if (totalDebtCount === 0) lines.push({ text: '—', tone: 'muted' });
 		} else if (standee.look === 'hub' && totalDebtCount > 0 && debtsKnown) {
 			const allDebts = debtsOf(info?.state);
 			const primaryDebtToken = allDebts.some(d => d.tokenId === composition.reserveToken)
@@ -306,6 +296,13 @@ export const momentToGraphState = (input: {
 				.filter(d => d.tokenId === primaryDebtToken)
 				.reduce((sum, d) => sum + d.remaining, 0n);
 			lines.push({ text: `Debt ${moment.amounts.shortAmount(totalDebt, primaryDebtToken)}`, tone: 'debt' });
+		} else if (selected === standee.id || hovered === standee.id) {
+			if (!reserveKnown) lines.push({ text: 'Reserve —', tone: 'muted' });
+			else if (reservePrimary !== null) lines.push({ text: moment.amounts.shortAmount(reservePrimary, composition.reserveToken), tone: reservePrimary > 0n ? 'secured' : 'muted' });
+		}
+		if (reserveKnown) {
+			const extraRes = reservesOf((info?.state as { reserves?: unknown } | undefined)?.reserves).filter(([, amt]) => amt > 0n).length - 3;
+			if (extraRes > 0 && lines.length < 2) lines.push({ text: `+${extraRes} more reserve${extraRes === 1 ? '' : 's'}`, tone: 'muted' });
 		}
 
 		const runtimeId = ownersById.get(standee.id);
@@ -361,10 +358,12 @@ export const momentToGraphState = (input: {
 
 			const hasMoney = allParts.some(p => p.held || p.kind !== 'credit');
 			const baseScale = (composition.scale.lengthPerMinor.get(tokenId) ?? 0) * WORLD;
-			// Crowd rows aggregate many users — cap scale so segments keep their true proportions.
-			const totalPartsAmount = allParts.reduce((s, p) => s + p.amount, 0n);
-			const crowdCap = left.role === 'crowd' || right.role === 'crowd'
-				? room / Math.max(1, Number(totalPartsAmount))
+			// Crowd rows aggregate many users — cap scale by real MONEY only so unlimited credit never collapses proportions.
+			const moneyPartsAmount = allParts
+				.filter(p => p.held || p.kind !== 'credit')
+				.reduce((s, p) => s + p.amount, 0n);
+			const crowdCap = (left.role === 'crowd' || right.role === 'crowd') && moneyPartsAmount > 0n
+				? room / Number(moneyPartsAmount)
 				: Infinity;
 			const scaleRaw = Math.min(baseScale, crowdCap);
 			const measured = fitRow(allParts, scaleRaw, room, 0.045);
@@ -379,15 +378,19 @@ export const momentToGraphState = (input: {
 			const lines: LabelLine[] = [];
 			const rightOwesLeft = sumParts(grouped.left, p => p.kind === 'owed');
 			const leftOwesRight = sumParts(grouped.right, p => p.kind === 'owed');
+			const secured = sumParts(allParts, p => p.kind === 'collateral');
+			const held = sumParts(allParts, p => p.held);
 			if (rightOwesLeft > 0n) {
 				lines.push({ text: `${rightName} owes ${leftName} ${moment.amounts.shortAmount(rightOwesLeft, tokenId)}`, tone: 'owed', strong: true });
-			} else if (leftOwesRight > 0n) {
+			}
+			if (leftOwesRight > 0n) {
 				lines.push({ text: `${leftName} owes ${rightName} ${moment.amounts.shortAmount(leftOwesRight, tokenId)}`, tone: 'owed', strong: true });
-			} else {
-				const secured = sumParts(allParts, p => p.kind === 'collateral');
-				if (secured > 0n) {
-					lines.push({ text: `${moment.amounts.shortAmount(secured, tokenId)} secured`, tone: 'secured' });
-				}
+			}
+			if (secured > 0n && lines.length < 2) {
+				lines.push({ text: `${moment.amounts.shortAmount(secured, tokenId)} secured`, tone: 'secured' });
+			}
+			if (held > 0n && lines.length < 2) {
+				lines.push({ text: `${moment.amounts.shortAmount(held, tokenId)} on hold`, tone: 'muted' });
 			}
 			candidateRows.push({
 				hasMoney,
@@ -437,9 +440,14 @@ export const momentToGraphState = (input: {
 			}
 		}
 
+		if (entry.disputed) {
+			labelLines.unshift({ text: 'In dispute', tone: 'debt', strong: true });
+		} else if (entry.closed && owedEdges.length === 0 && labelLines.length === 0) {
+			labelLines.push({ text: 'Account closed', tone: 'muted' });
+		}
 		if (labelLines.length === 0) {
-			const news = focus.news.get(entry.id);
-			if (news) labelLines.push({ text: news, tone: 'muted' });
+			const newsEntry = [...focus.news.entries()].find(([rawId]) => shownAccount(composition, rawId) === entry.id);
+			if (newsEntry) labelLines.push({ text: newsEntry[1], tone: 'muted' });
 		}
 
 		const active = moved.size === 0 || moved.has(entry.id) || entry.disputed || entry.disagrees || selected === entry.id || hovered === entry.id;
@@ -464,7 +472,7 @@ export const momentToGraphState = (input: {
 	}
 
 	return {
-		key: `${recordingId}|${composition.standees.map(s => s.id).join(',')}|${settings.bars}`,
+		key: `${recordingId}|${composition.standees.map(s => s.id).join(',')}`,
 		split: settings.bars === 'spread',
 		reserves: settings.reserves,
 		planes,

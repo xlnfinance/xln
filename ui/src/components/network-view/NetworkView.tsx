@@ -228,9 +228,13 @@ function Table({ recording, playback, live, library, settings: { value: settings
 				: { left: 8, top: 112, right: 8, bottom: dockHeight + 16 + (inspecting ? window.innerHeight * PANEL_ON_A_PHONE : 0) },
 		});
 	}, [ready, wide, inspecting, dockHeight, settings.theme, settings.turning, selected]);
+	const prevStepRef = useRef<number>(-1);
 	useEffect(() => {
-		stage.current?.show(graphState, Math.min(480, beatMs * 0.75));
-	}, [ready, graphState, beatMs]);
+		const stepChanged = prevStepRef.current !== -1 && prevStepRef.current !== step.position;
+		prevStepRef.current = step.position;
+		// Do not restart a 480 ms tween when only hover or selection changes.
+		stage.current?.show(graphState, stepChanged ? Math.min(480, beatMs * 0.75) : 0);
+	}, [ready, graphState, beatMs, step.position]);
 
 	const atEnd = at === steps.length - 1;
 	const advance = useEffectEvent(() => setAt(Math.min(at + 1, steps.length - 1)));
@@ -297,8 +301,13 @@ function Table({ recording, playback, live, library, settings: { value: settings
 						<li><i className="is-secured" />Collateral / Reserve</li>
 						<li><i className="is-owed" />Credit used</li>
 						<li><i className="is-credit" />Unused credit</li>
+						<li><i className="is-hold" />On hold</li>
 						<li><i className="is-knob" />Δ balance</li>
+						<li><i className="is-cut" />Shortened</li>
 						<li><i className="is-debt" />Dispute / FIFO Debt</li>
+						<li><i className="is-closed" />Closed</li>
+						<li><i className="is-hub" />Hub</li>
+						{graphState.entities.some(e => e.copies.length > 1) && <li><i className="is-member" />Board copies</li>}
 					</ul>
 					<ul className="nv-legend" aria-label="What the marks in time mean">
 						{MARKS.filter(([kind]) => steps.some(({ news }) => news === kind)).map(([kind, words]) => <li key={kind}><i className={`nv-dot is-${kind}${kind === 'none' ? ' is-tick' : ''}`} />{words}</li>)}

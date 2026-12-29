@@ -5,7 +5,7 @@ import { accountParts } from '@xln/frontend/lib/network3d/model/accountParts';
 import { formatLedgerAmount } from '@xln/frontend/lib/network3d/timeline/presentationStage';
 import { graphReserveValue } from '@xln/frontend/lib/view/panels/graph3d/graph3d-helpers';
 import { deriveShown, type Replicas } from './crowd';
-import { debtsOf } from './sums';
+import { debtsOf, reservesOf } from './sums';
 import { must } from './must';
 
 /** Local pure copy of `moneyScale` from `graph3d-stage.ts` so `network-view` never imports `three`. */
@@ -100,7 +100,7 @@ export const scaleFor = (
 	let fullReserve = 0n;
 	for (const replicas of moments) {
 		for (const { state } of replicas.values()) {
-			if (state?.reserves instanceof Map) for (const token of state.reserves.keys()) tokens.add(Number(token));
+			for (const [token] of reservesOf(state?.reserves)) tokens.add(token);
 			for (const debt of debtsOf(state)) tokens.add(debt.tokenId);
 			for (const account of state?.accounts?.values() ?? []) {
 				for (const token of account.state.deltas.keys()) tokens.add(token);
@@ -116,13 +116,10 @@ export const scaleFor = (
 	for (const replicas of moments) {
 		for (const [key, { entityId, state }] of replicas) {
 			const holder = String(entityId || key.split(':')[0]).toLowerCase();
-			if (state?.reserves instanceof Map) {
-				for (const [rawTok, rawAmt] of state.reserves) {
-					const amt = typeof rawAmt === 'bigint' ? rawAmt : 0n;
-					if (amt <= 0n) continue;
-					const unit = natural.get(Number(rawTok)) ?? 0;
-					maxColumnNatural = Math.max(maxColumnNatural, Number(amt) * unit);
-				}
+			for (const [tok, amt] of reservesOf(state?.reserves)) {
+				if (amt <= 0n) continue;
+				const unit = natural.get(tok) ?? 0;
+				maxColumnNatural = Math.max(maxColumnNatural, Number(amt) * unit);
 			}
 			const debtByToken = new Map<number, bigint>();
 			for (const debt of debtsOf(state)) {

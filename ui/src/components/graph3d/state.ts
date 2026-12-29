@@ -191,7 +191,7 @@ const formatCompact = (value: number): string => {
 /**
  * Project a drawn scenario (`EvaluatedGraphState`) onto the shared Canvas 2D
  * contract using linear scales (money-based, never distorted by unlimited credit
- * or `pow(0.72)`).
+ * or `pow(0.72)`). Pass scenario-wide maxima so bars/columns never rescale frame to frame.
  */
 export const scenarioToGraphState = (
 	state: EvaluatedGraphState,
@@ -199,6 +199,8 @@ export const scenarioToGraphState = (
 		key: string;
 		selectedId: string | null;
 		reserves?: ReserveShape;
+		maxEntityMoney?: number;
+		maxBarMoney?: number;
 	},
 ): GraphState => {
 	const reserves = options.reserves ?? 'stick';
@@ -218,8 +220,8 @@ export const scenarioToGraphState = (
 			]
 		: [{ id: 'plane-0', label: '', y: planeY(0), x: cx, z: cz, width: spanX, depth: spanZ }];
 
-	// Linear column scale across all entities (no pow(0.72) distortion, no $100k floor).
-	const maxEntityMoney = Math.max(1, ...state.entities.map(e => Math.max(e.reserveUsd, e.debtUsd)));
+	// Linear column scale across all entities (scenario-wide when supplied, never pow(0.72)).
+	const maxEntityMoney = Math.max(1, options.maxEntityMoney ?? 0, ...state.entities.map(e => Math.max(e.reserveUsd, e.debtUsd)));
 	const colScale = 1.9 / maxEntityMoney;
 
 	// Linear bar scale based on money (collateral + owed + held), excluding unused credit spikes.
@@ -235,7 +237,7 @@ export const scenarioToGraphState = (
 			),
 		);
 	};
-	const maxBarMoney = Math.max(1, ...state.accounts.map(rowMoneyMax));
+	const maxBarMoney = Math.max(1, options.maxBarMoney ?? 0, ...state.accounts.map(rowMoneyMax));
 	const worldPerUsd = 1.65 / maxBarMoney;
 
 	const entities: EntityPiece[] = state.entities.map(e => {
