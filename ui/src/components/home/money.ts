@@ -66,7 +66,7 @@ export function useBalancePosition(wallet: WalletView, lending: Iterable<readonl
     ...(places.onchain ? cash(wallet.onchain) : []),
     // The coin for network fees is counted in the sum of all tokens and belongs to no one token.
     ...(places.onchain && tokenId === undefined && external?.native
-      ? [coinPosition(nativeGasAsset(external.chainId), external.native)] : []),
+      ? [coinPosition(nativeGasAsset(external.chainId, external.depository), external.native)] : []),
   ];
   return addPositions(parts.filter(part => part !== null));
 }

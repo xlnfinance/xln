@@ -43,3 +43,9 @@ test('two transactions say what the first can cost and what both take at this pr
   expect(gasOfAll(both)).toBe(9_000_000n);
   expect(render(price, pick('normal'), 1, 10n ** 18n)).not.toContain('gas-total-all');
 });
+
+test('an unlisted EVM network shows its own units without a borrowed dollar quote', () => {
+  const html = render(price, pick('normal'), 31339, 10n ** 18n);
+  expect(html).toContain('0.021 native coin');
+  expect(html).not.toMatch(/ETH|\$[0-9]/);
+});

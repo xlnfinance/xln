@@ -82,3 +82,33 @@ test('unrelated fragments are ignored and invalid proposals never produce partia
   expect(() => shareNetworkLink({ ...draft, deploymentBlock: '0' }, base)).toThrow();
   expect(() => shareNetworkLink(draft, 'file:///wallet')).toThrow();
 });
+
+test('only the importing wallet reuses the ticker of a manual deployment, without assigning it a USD price', async () => {
+  const { useApp } = await import('./store');
+  const { nativeGasAsset, localNetworkTicker } = await import('./financial/move');
+  const { getJurisdictionIdentityRef } = await import('@xln/core/jurisdiction/machine/jurisdiction-runtime');
+  const { activeVaultId, vaults } = useApp.getState();
+  const request = networkInput({ ...draft, ticker: 'xyz' }).runtimeTxs[0];
+  if (request?.type !== 'importJ') throw new Error('Expected a network import');
+  const chain = request.data.chainId;
+  const { depository, account } = draft.contracts;
+  const networkTickers = {
+    [getJurisdictionIdentityRef(request.data)]: request.data.ticker,
+    [getJurisdictionIdentityRef({ chainId: chain, depositoryAddress: account })]: 'ETH',
+  };
+  const saved = { id: 'mine', kind: 'test' as const, name: 'Test', createdAt: 1, networkTickers };
+  try {
+    useApp.setState({ activeVaultId: saved.id, vaults: [saved] });
+    const ticker = localNetworkTicker(chain, depository);
+    expect(ticker).toBe('XYZ');
+    expect(nativeGasAsset(chain, depository)).toMatchObject({ symbol: 'XYZ', decimals: 18, unpriced: true });
+    expect(nativeGasAsset(chain, account)).toMatchObject({ symbol: 'ETH', unpriced: true });
+    const link = shareNetworkLink({ ...draft, ticker: ticker ?? '' }, 'https://wallet.example.org/ui/');
+    expect(readNetworkLink(new URL(link).hash)).toEqual({ ...draft, ticker: 'XYZ', rpc: '' });
+    expect(localNetworkTicker(chain + 1, depository)).toBeUndefined();
+    useApp.setState({ activeVaultId: 'other' });
+    expect(localNetworkTicker(chain, depository)).toBeUndefined();
+  } finally {
+    useApp.setState({ activeVaultId, vaults });
+  }
+});

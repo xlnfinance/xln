@@ -40,6 +40,8 @@ export type VaultMeta = {
   entityId?: string;
   /** What its owner chose at the start, with the hubs that were not asked yet. The next start goes on with it. */
   setup?: WalletSetup;
+  /** Display labels for manually connected deployments, by chain and Depository. Never a price source. */
+  networkTickers?: Record<string, string>;
 };
 
 export type Toast = {
@@ -308,6 +310,7 @@ type AppState = {
   vaultsDamaged: boolean;
   activeVaultId: string | null;
   addVault: (vault: VaultMeta) => void;
+  rememberNetworkTicker: (vaultId: string, stack: string, ticker: string) => void;
   finishPasswordEnrollment: (id: string) => Promise<void>;
   revokeDeviceAccess: (id: string) => Promise<void>;
   removeVault: (id: string, options?: { preservePasswordVault?: boolean }) => Promise<void>;
@@ -488,6 +491,11 @@ export const useApp = create<AppState>((set, get) => ({
   ...loadVaults(),
   activeVaultId: getStoredItem(ACTIVE_VAULT_KEY),
   addVault: vault => set({ vaults: changeStoredVaults(vaults => [...vaults.filter(v => v.id !== vault.id), vault]) }),
+  rememberNetworkTicker: (vaultId, stack, ticker) => set({
+    vaults: changeStoredVaults(vaults => vaults.map(vault => vault.id !== vaultId ? vault : {
+      ...vault, networkTickers: { ...vault.networkTickers, [stack]: ticker },
+    })),
+  }),
   passwordVaultRevision: 0,
   finishPasswordEnrollment: async id => {
     if (!hasPasswordVault(id)) {

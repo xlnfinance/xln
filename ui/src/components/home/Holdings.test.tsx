@@ -183,6 +183,13 @@ test('an incomplete external read never looks empty, and gas alone counts as a b
     }
     expect(renderExternal({ native: 1n, rows: [], chainId: 728126428 })).toContain('0.000001 TRX');
     expect(renderExternal({ native: 1n, rows: [], chainId: 1 })).toContain('&lt;0.000001 ETH');
+    const manual = renderExternal({ native: 10n ** 18n, rows: [], chainId: 31339 });
+    expect(manual).toContain('1 native coin');
+    expect(manual).toContain('No USD rate');
+    // The section also contains a dollar scale. Check the value of the coin itself.
+    const gas = manual.split('data-testid="home-gas"')[1];
+    expect(gas).toContain('aria-label="native coin: 1 native coin, No USD rate"');
+    expect(gas).not.toMatch(/ETH|\$[0-9]/);
     expect(renderExternal(before)).toContain('home-gas');
     expect(renderExternal(before)).not.toContain('No tokens here yet.');
     expect(renderExternal({ native: 0n, rows: [] })).toContain('No tokens here yet.');

@@ -213,3 +213,7 @@ test('a transfer to another entity is recognised, and an ID the wallet never saw
 	const cut = validateMove({ intent: toReserve(unknown.slice(0, -1)), self, available: 10n, awaiting: false, sentBatch: false, allowance: null });
 	expect(cut).toContain('not a full entity ID');
 });
+
+test('a manual EVM deployment without a known currency never prices its gas as Ether', () => {
+	expect(nativeGasAsset(31339).symbol).not.toBe('ETH');
+});

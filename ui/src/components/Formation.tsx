@@ -36,7 +36,8 @@ type RegistrationPayer = { network: string; registry: string; signerId: string; 
 /** Assets funds the active Entity's signer. A connected network may have no local Entity yet. */
 function RegistrationGas({ chainId, payer }: { chainId: number; payer?: RegistrationPayer | undefined }) {
   const switchTo = useSwitchEntity();
-  const help = `Add ${nativeGasAsset(chainId).symbol} for gas`;
+  const depository = payer && getEmbeddedEnv()?.state.jReplicas.get(payer.network)?.contracts?.depository;
+  const help = `Add ${nativeGasAsset(chainId, depository ?? null).symbol} for gas`;
   if (!payer) return <span>{help}</span>;
   const { network, registry, signerId, wallet } = payer;
   const matches = wallet.summaries.filter(row =>

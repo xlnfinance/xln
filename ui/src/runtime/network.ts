@@ -1,3 +1,4 @@
+import { getJurisdictionIdentityRef } from '@xln/core/jurisdiction/machine/jurisdiction-runtime';
 import { sendRuntimeInput } from './commands';
 import { JsonRpcProvider } from 'ethers';
 import { XLNC_MAINNET_CHAIN_ID } from '@xln/core/jurisdiction/adapter/chain-ids';
@@ -41,9 +42,10 @@ export async function connectNetwork(draft: NetworkDraft, signal: AbortSignal): 
   const env = getEmbeddedEnv();
   if (!env) throw new Error('Network configuration requires a wallet running on this device');
   const expectedAdapter = requireAdapter();
+  const vaultId = useApp.getState().activeVaultId;
   const assertSession = () => {
     signal.throwIfAborted();
-    if (getEmbeddedEnv() !== env) throw new Error('RUNTIME_SESSION_CHANGED');
+    if (getEmbeddedEnv() !== env || useApp.getState().activeVaultId !== vaultId) throw new Error('RUNTIME_SESSION_CHANGED');
   };
   assertSession();
   const input = networkInput(draft);
@@ -84,6 +86,17 @@ export async function connectNetwork(draft: NetworkDraft, signal: AbortSignal): 
     assertSession();
     return env.state.jReplicas.has(name);
   }, `Connect ${name}`);
+  assertSession();
+  const app = useApp.getState();
+  if (vaultId && !app.networks.has(name)) {
+    const stack = getJurisdictionIdentityRef(tx.data);
+    if (!stack || getJurisdictionIdentityRef(env.state.jReplicas.get(name)) !== stack) throw new Error('Imported deployment does not match the request');
+    try {
+      app.rememberNetworkTicker(vaultId, stack, tx.data.ticker);
+    } catch (error) {
+      app.toast(`Connected ${name}, but could not save its currency on this device. ${String(error)}`, 'danger');
+    }
+  }
 }
 
 /**

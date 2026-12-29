@@ -146,8 +146,11 @@ export function usePartialBalance(wallet: WalletView, places?: PlaceVisibility, 
 	const external = useApp(s => s.externalWallet);
 	const page = wallet.accountsPage;
 	if (places?.accounts !== false && page && (page.nextCursor != null || page.totalItems !== wallet.accounts.length)) return true;
-	return places?.onchain !== false && (!external || (tokenId === undefined && external.native == null) ||
-		external.rows.some(row => row.error && (tokenId === undefined || row.tokenId === tokenId)));
+	if (places?.onchain === false) return false;
+	if (!external) return true;
+	if (tokenId === undefined && (external.native == null ||
+		(external.native > 0n && nativeGasAsset(external.chainId, external.depository).unpriced))) return true;
+	return external.rows.some(row => row.error && (tokenId === undefined || row.tokenId === tokenId));
 }
 
 function readPendingReserveByToken(entityId: string, jBatchState: JBatchState | undefined): Map<number, bigint> {
@@ -262,10 +265,11 @@ export function useWallet(entityId: string | null): WalletView {
 		const totals = walletTokenTotals({ onchain, reserves, accounts, jurisdiction, debtTotals });
 
 		const paybookFeesEarned = core?.paybook?.feesEarned ?? 0n;
+		const gas = nativeGasAsset(externalWallet?.chainId, externalWallet?.depository);
 		const usd = {
 			// Native gas is not an ERC-20 row and must never be added to the wrapped token.
-			onchain: externalWallet?.native != null
-				? getAssetValueUsd(externalWallet.native, nativeGasAsset(externalWallet.chainId))
+			onchain: externalWallet?.native != null && !gas.unpriced
+				? getAssetValueUsd(externalWallet.native, gas)
 				: 0,
 			reserve: 0,
 			pending: 0,

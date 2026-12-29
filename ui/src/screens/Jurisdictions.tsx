@@ -8,6 +8,7 @@ import { fullNodeMessage, getDesktopBridge, nodeMessages } from '../runtime/desk
 import { useI18n } from '../i18n/useI18n';
 import { getEmbeddedEnv } from '../runtime/adapter';
 import { useServedEntities } from '../runtime/entities';
+import { localNetworkTicker } from '../runtime/financial/move';
 import type { NetworkInfo } from '../runtime/network-catalog';
 import { readNetworkLink, type NetworkDraft } from '../runtime/network-input';
 import { useApp } from '../runtime/store';
@@ -93,7 +94,7 @@ function useGasPrice(name: string, network: JReplica) {
 function JurisdictionRow({ name, network, onShare }: LocalNetwork & { onShare: (draft: NetworkDraft) => void }) {
   const entry = useApp(state => state.networks.get(name));
   const listed = entry?.chainId === network.chainId ? entry : undefined;
-  const currency = listed?.currency;
+  const currency = listed?.currency ?? localNetworkTicker(network.chainId, network.contracts?.depository);
   const { adapter, price } = useGasPrice(name, network);
   const { saved, progress } = useNetworkProgress(name);
   const scan = adapter?.getWatcherScanProgress?.().scannedThroughHeight ?? 0;

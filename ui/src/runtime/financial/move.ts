@@ -1,4 +1,6 @@
 import { useApp } from '../store';
+import { getJurisdictionStackId } from '@xln/core/jurisdiction/machine/jurisdiction-stack';
+import { getAssetUsdPrice } from '$lib/utils/assetPricing';
 import { DEBT_ENFORCEMENT_CHUNK } from '@xln/core/jurisdiction/machine/batch/reserve-simulation';
 import { appendCandidate } from '@xln/core/jurisdiction/machine/batch/reserve-candidate';
 import { ordinaryCalls } from '@xln/core/jurisdiction/machine/batch/partition';
@@ -171,16 +173,29 @@ export function hasSentBatch(frame: RuntimeAdapterViewFrame | null): boolean {
 	return Boolean(sent && countBatchOps(sent) > 0);
 }
 
-/**
- * The canonical wallet-boundary recipient: hex lowercased, TRON Base58 only on a TRON
- * J-adapter. Input that does not normalize is returned as typed, so validateMove
- * rejects it instead of a guess being sent.
- */
-/** The configuration names the coin that pays for fees. A wallet without a site knows only the coin of the machine. */
-export function nativeGasAsset(chainId: number | undefined): { symbol: string; decimals: TokenDecimals } {
-	const native = isTronChainId(Number(chainId ?? 0));
-	const network = [...useApp.getState().networks.values()].find(entry => entry.chainId === Number(chainId));
-	return { symbol: network?.currency ?? (native ? 'TRX' : 'ETH'), decimals: asTokenDecimals(native ? 6 : 18) };
+/** Only a label is put in invitations. Its spelling cannot grant the coin a USD rate. */
+export function localNetworkTicker(chainId: number | undefined, depositoryAddress: string | undefined): string | undefined {
+	if (!chainId || !depositoryAddress) return;
+	const { activeVaultId, vaults } = useApp.getState();
+	const key = getJurisdictionStackId({ chainId, depositoryAddress });
+	const ticker = vaults.find(vault => vault.id === activeVaultId)?.networkTickers?.[key];
+	return typeof ticker === 'string' && /^[A-Z0-9]{1,12}$/.test(ticker) ? ticker : undefined;
+}
+
+type GasAsset = { symbol: string; decimals: TokenDecimals; unpriced?: true };
+
+export function nativeGasAsset(chainId: number | undefined, depository?: string | null): GasAsset {
+	const { externalWallet, networks } = useApp.getState();
+	const current = externalWallet?.chainId === chainId ? externalWallet?.depository : undefined;
+	const manual = localNetworkTicker(chainId, depository === undefined ? current : depository ?? undefined);
+	const tron = isTronChainId(Number(chainId ?? 0));
+	const decimals = asTokenDecimals(tron ? 6 : 18);
+	if (manual) return { symbol: manual, decimals, unpriced: true };
+	const listed = [...networks.values()].find(entry => entry.chainId === chainId);
+	// Remote wallets can lack a catalog. Only name ETH on known Ethereum networks and the local test chain.
+	const ether = chainId === 1 || chainId === 11155111 || chainId === 31337;
+	const symbol = listed?.currency ?? (tron ? 'TRX' : ether ? 'ETH' : 'native coin');
+	return getAssetUsdPrice(symbol) > 0 ? { symbol, decimals } : { symbol, decimals, unpriced: true };
 }
 
 /** The form of a jurisdiction address its own network accepts: exchanges and wallets send TRC-20 only to a T address. */
@@ -208,6 +223,7 @@ export function resolveMoveJurisdictionMode(
 	return isTronChainId(Number(chainId ?? 0)) ? 'tron' : undefined;
 }
 
+/** Keep unrecognized input for the form to reject. Only a native TRON adapter accepts Base58. */
 export function normalizeMoveRecipient(input: string, jurisdictionMode: string | undefined): string {
 	try {
 		return normalizeExternalRecipient(input, jurisdictionMode);

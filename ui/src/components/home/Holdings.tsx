@@ -69,15 +69,16 @@ function Place({ entityId, id, note, more, usd, rows, showZero, legend, status, 
 }
 
 /** The coin for network fees is part of the total balance, so the list must show it too. */
-function GasRow({ entityId, amount, chainId }: { entityId: string; amount: bigint; chainId: number | undefined }) {
-  const gas = nativeGasAsset(chainId);
+function GasRow({ entityId, amount, gas }: { entityId: string; amount: bigint; gas: ReturnType<typeof nativeGasAsset> }) {
   const compact = formatAmount(amount, gas.decimals, 6);
   const exact = formatAmount(amount, gas.decimals, gas.decimals);
+  const units = `${compact === '0' ? '<0.000001' : compact} ${gas.symbol}`;
   return (
     <div data-testid="home-gas">
       <VisualValue
         plain name={gas.symbol} picture={<CoinMark symbol={gas.symbol} size={LOGO} />}
-        value={formatUsd(getAssetValueUsd(amount, gas))} under={`${compact === '0' ? '<0.000001' : compact} ${gas.symbol}`} position={coinPosition(gas, amount)}
+        value={gas.unpriced ? units : formatUsd(getAssetValueUsd(amount, gas))}
+        under={gas.unpriced ? 'No USD rate' : units} position={coinPosition(gas, amount)}
         remember={`${entityId}:onchain:gas`} notes={[`${exact} ${gas.symbol}. For Jurisdiction fees, in your own address.`]}
       />
     </div>
@@ -89,8 +90,10 @@ export function Holdings({ wallet, showZero, onOpenAccount }: { wallet: WalletVi
   const { t } = useI18n();
   const places = useApp(s => s.places);
   const external = useApp(s => s.externalWallet);
+  const gas = external?.native ? nativeGasAsset(external.chainId, external.depository) : null;
   const onchainStatus = !external ? t('home.loadingBalance')
-    : external.native == null || external.rows.some(row => row.error) ? t('home.balanceUnavailable') : null;
+    : external.native == null || external.rows.some(row => row.error) ? t('home.balanceUnavailable')
+    : gas?.unpriced ? 'The dollar total excludes the coin for network fees.' : null;
   const allowance = (tokenId: number) => {
     const row = external?.rows.find(entry => entry.tokenId === tokenId);
     return row ? allowanceNote(row) : null;
@@ -120,7 +123,7 @@ export function Holdings({ wallet, showZero, onOpenAccount }: { wallet: WalletVi
       ) : null}
       {places.onchain ? (
         <Place entityId={wallet.entityId} id="onchain" status={onchainStatus} note={`In your own address${on}.`} more={allowance} usd={wallet.usd.onchain} rows={wallet.onchain} showZero={showZero} legend={legend === 'onchain'}>
-          {external?.native ? <GasRow entityId={wallet.entityId} amount={external.native} chainId={external.chainId} /> : null}
+          {gas && external?.native ? <GasRow entityId={wallet.entityId} amount={external.native} gas={gas} /> : null}
         </Place>
       ) : null}
     </>

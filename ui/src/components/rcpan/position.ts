@@ -119,7 +119,8 @@ export function cashPosition(tokenId: number, amount: bigint, pending: bigint, c
 }
 
 /** The coin that pays for network fees. It has no number in the contract, so its symbol finds the rate. */
-export function coinPosition(coin: { symbol: string; decimals: number }, amount: bigint): Position | null {
+export function coinPosition(coin: { symbol: string; decimals: number; unpriced?: true }, amount: bigint): Position | null {
+  if (coin.unpriced) return null;
   const rate = getAssetUsdMicros(coin.symbol);
   return rate > 0n ? scaled(loose(amount, 1), rate * 10n ** BigInt(USD_DECIMALS - MICRO_DECIMALS - coin.decimals)) : null;
 }

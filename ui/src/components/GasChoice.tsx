@@ -1,6 +1,6 @@
 import type { JGasCheck } from '@xln/core/node/api/public/runtime-module';
 import { asTokenDecimals } from '@xln/core/account/tx/units';
-import { amountToUsd, getAssetUsdPrice } from '$lib/utils/assetPricing';
+import { amountToUsd } from '$lib/utils/assetPricing';
 import { formatAmount, formatFee, formatUsd, parseAmount } from '../runtime/format';
 import { nativeGasAsset } from '../runtime/financial/move';
 
@@ -61,7 +61,7 @@ export function GasChoice({ price, pick, onPick, chainId, network, native, spons
   const total = price.units * perUnit;
   const count = 1 + price.later.length;
   const dollars = (amount: bigint): string | null => {
-    if (getAssetUsdPrice(coin.symbol) === 0) return null;
+    if (coin.unpriced) return null;
     const usd = amountToUsd(amount, coin.decimals, coin.symbol);
     return usd < 0.01 ? 'under $0.01' : formatUsd(usd);
   };
