@@ -1,6 +1,7 @@
+import { initJBatch, isBatchEmpty } from '../../../jurisdiction/machine/batch';
 import { expect, test } from 'bun:test';
 import { applyEntityInput } from '../../../entity/consensus';
-import { selectSettlementContinuation } from '../../../entity/consensus/account/settlement-continuation';
+import { selectSettlementContinuation, settlementContinuationSteps } from '../../../entity/consensus/account/settlement-continuation';
 import { hasProposableAccount, hasQueuedOrPendingAccountWork } from '../../../entity/consensus/account/work-index';
 import type { EntityReplica, EntityState } from '../../../entity/types';
 import { generateLazyEntityId } from '../../../entity/factory';
@@ -19,12 +20,21 @@ import {
 } from '../../helpers/consensus/settlement-transition';
 import { makeAccount, makeJurisdiction, makeState, openWritableEntityAccounts, registerTestSigner } from '../../helpers/cross-j';
 
-const signedContinuations = async (withStaleApproval = false) => {
+type ContinuationOptions = {
+  withStaleApproval?: boolean;
+  discardBetweenFailures?: boolean;
+  emptyDraft?: { broadcast: boolean };
+};
+
+const signedContinuations = async ({
+  withStaleApproval = false, discardBetweenFailures = false, emptyDraft,
+}: ContinuationOptions = {}) => {
   const seed = 'settlement-independent-withdrawals';
   const env = createEmptyEnv(seed);
   env.state.timestamp = 5_000;
   const jurisdiction = makeJurisdiction(seed, 31337, 'a1', 'b2');
-  const signers = ['1', '2', '3'].map(slot => {
+  const slots = discardBetweenFailures ? ['1', '2', '3', '4'] : ['1', '2', '3'];
+  const signers = slots.map(slot => {
     const signerId = registerTestSigner(env, seed, slot);
     return { signerId, entityId: generateLazyEntityId([signerId], 1n).toLowerCase() };
   }).sort((a, b) => compareStableText(a.entityId, b.entityId));
@@ -32,7 +42,8 @@ const signedContinuations = async (withStaleApproval = false) => {
   const blocked = signers[1]!.entityId;
   const ready = signers[2]!.entityId;
   const state = makeState(owner.entityId, owner.signerId, jurisdiction);
-  state.reserves.set(1, 8n);
+  state.reserves.set(1, discardBetweenFailures ? 12n : 8n);
+  if (emptyDraft) state.jBatchState = initJBatch();
   installProofStack(env, state);
   const intents = new Map<string, PendingSettlementContinuation>();
   const approve = async (local: EntityState, remote: EntityState, amount: bigint) => {
@@ -47,14 +58,14 @@ const signedContinuations = async (withStaleApproval = false) => {
     local.deferredAccountProposals?.delete(remote.entityId);
     return (await commitHankoStep(env, local, remote, 3_000)).data;
   };
-  // Install the two Accounts in reverse order. The executor visits the lower id first.
+  // Install the Accounts in reverse order. The executor visits the lower id first.
   for (const { entityId, signerId } of signers.slice(1).reverse()) {
     const peer = makeState(entityId, signerId, jurisdiction, owner.entityId);
     installProofStack(env, peer);
     openWritableEntityAccounts(state).set(entityId, makeAccount(owner.entityId, entityId, {
       chainId: jurisdiction.chainId!, depositoryAddress: jurisdiction.depositoryAddress!,
     }));
-    const stale = entityId === ready && withStaleApproval
+    const stale = entityId === ready && (withStaleApproval || discardBetweenFailures)
       ? await approve(createEntityFrameCandidateState(state), createEntityFrameCandidateState(peer), 3n)
       : undefined;
     await approve(state, peer, 4n);
@@ -63,12 +74,12 @@ const signedContinuations = async (withStaleApproval = false) => {
     expect(workspace.status).toBe('ready_to_submit');
     if (stale) {
       expect(stale.workspaceHash).not.toBe(workspace.workspaceHash);
-      writableAccount(state, entityId).mempool.push({ type: 'settle_transition', data: stale });
+      if (withStaleApproval) writableAccount(state, entityId).mempool.push({ type: 'settle_transition', data: stale });
     }
     intents.set(entityId, {
-      workspaceHash: workspace.workspaceHash,
-      actions: entityId === blocked ? [{ type: 'r2r', toEntityId: entityId, tokenId: 2, amount: 100n }] : [],
-      broadcast: false,
+      workspaceHash: discardBetweenFailures && stale ? stale.workspaceHash : workspace.workspaceHash,
+      actions: entityId !== ready ? [{ type: 'r2r', toEntityId: entityId, tokenId: 2, amount: 100n }] : [],
+      broadcast: entityId === ready && emptyDraft?.broadcast === true,
     });
   }
   state.settlementContinuations = PersistentEntityCollectionMap.from(intents);
@@ -78,7 +89,7 @@ const signedContinuations = async (withStaleApproval = false) => {
 };
 
 test.each([false, true])('a blocked withdrawal keeps its intent and another settles (obsolete approval %s)', async stale => {
-  const { env, state, owner, blocked, ready, intents, replica } = await signedContinuations(stale);
+  const { env, state, owner, blocked, ready, intents, replica } = await signedContinuations({ withStaleApproval: stale });
   const { outcome, workingReplica } = await applyEntityInput(env, replica, {
     ...owner, entityTxs: [{ type: 'chat', data: { from: owner.signerId, message: 'wake' } }],
   });
@@ -93,6 +104,68 @@ test.each([false, true])('a blocked withdrawal keeps its intent and another sett
   expect(after.jBatchState?.batch.settlements?.map(row => row.rightEntity) ?? []).toEqual([ready]);
   expect(after.settlementContinuations?.has(ready)).toBe(false);
   expect(state.settlementContinuations?.size).toBe(2);
+});
+
+test.each([false, true])('an empty send before a ready settlement respects its broadcast flag (%s)', async broadcast => {
+  const { env, state, owner, ready, replica } = await signedContinuations({ withStaleApproval: true, emptyDraft: { broadcast } });
+  expect(isBatchEmpty(state.jBatchState!.batch)).toBe(true);
+  expect(state.jBatchState?.sentBatch).toBeUndefined();
+  expect(state.accounts.get(ready)?.mempool.some(tx =>
+    tx.type === 'settle_transition' && tx.data.kind === 'hanko')).toBe(true);
+
+  // The outer send sees no work. Clearing an obsolete approval then makes this withdrawal actionable.
+  const { outcome, workingReplica, outputs, jOutputs } = await applyEntityInput(env, replica, {
+    ...owner, entityTxs: [{ type: 'j_broadcast', data: {} }],
+  });
+  expect(outcome.kind).toBe('committed');
+  const after = workingReplica.state;
+  expect(after.accounts.get(ready)?.mempool.some(tx =>
+    tx.type === 'settle_transition' && tx.data.kind === 'hanko')).toBe(false);
+  expect(after.settlementContinuations?.has(ready)).toBe(false);
+
+  // A signed send runs inside the continuation. A draft without that instruction stays unsigned.
+  const batch = after.jBatchState!;
+  expect(batch.batch.settlements.map(row => row.rightEntity)).toEqual(broadcast ? [] : [ready]);
+  expect(batch.sentBatch?.batch.settlements.map(row => row.rightEntity)).toEqual(broadcast ? [ready] : undefined);
+  expect(jOutputs).toHaveLength(broadcast ? 1 : 0);
+  expect(outputs.some(output => output.entityId.toLowerCase() === owner.entityId &&
+    output.entityTxs?.some(tx => tx.type === 'j_broadcast'))).toBe(false);
+});
+
+test('a refused settlement between two failed transfers keeps exactly one refusal event', async () => {
+  const { env, state, owner, blocked: first, ready: refused, signers, replica, intents } =
+    await signedContinuations({ discardBetweenFailures: true });
+  const last = signers[3]!.entityId;
+  // Both outer settlements can run, but their dependent transfers need token 2.
+  // The middle intent was signed for an earlier workspace of that same Account.
+  expect(state.reserves.get(2) ?? 0n).toBe(0n);
+  const steps = [...settlementContinuationSteps(state)];
+  expect(steps.map(step => [step.counterpartyId, step.kind === 'execute'
+    ? step.txs.map(tx => tx.type) : step.reason])).toEqual([
+    [first, ['settle_execute', 'r2r']],
+    [refused, 'workspace_changed'],
+    [last, ['settle_execute', 'r2r']],
+  ]);
+
+  const applied = await applyEntityInput(env, replica, {
+    ...owner, entityTxs: [{ type: 'chat', data: { from: owner.signerId, message: 'wake' } }],
+  });
+  expect(applied.outcome.kind).toBe('committed');
+  const after = applied.workingReplica.state;
+  expect(state.settlementContinuations?.size).toBe(3);
+  expect(after.settlementContinuations?.size).toBe(2);
+  expect(after.settlementContinuations?.has(refused)).toBe(false);
+  for (const peer of [first, last]) {
+    expect(after.settlementContinuations?.get(peer)).toEqual(intents.get(peer));
+    expect(after.accounts.get(peer)?.state.settlementWorkspace?.status).toBe('ready_to_submit');
+  }
+  expect(after.jBatchState?.batch.settlements ?? []).toEqual([]);
+  expect(after.jBatchState?.batch.reserveToReserve ?? []).toEqual([]);
+  expect(applied.candidateEffects.filter(effect =>
+    effect.kind === 'runtimeEvent' && effect.eventName === 'SettlementRefused')).toEqual([{
+    kind: 'runtimeEvent', eventName: 'SettlementRefused',
+    data: { entityId: owner.entityId, counterpartyId: refused, reason: 'workspace_changed' },
+  }]);
 });
 
 test('a ready signed settlement gets one leader change after a later frame', async () => {
