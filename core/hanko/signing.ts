@@ -589,8 +589,6 @@ type CertifiedBoardAuthorityRecord = Readonly<Pick<
   | 'boardHash'
   | 'previousBoardHash'
   | 'previousBoardValidUntil'
-  | 'previousBoardHash2'
-  | 'previousBoardValidUntil2'
   | 'boardEpoch'
 >>;
 
@@ -614,11 +612,10 @@ const isPreviousBoardInGrace = (
   record: CertifiedBoardAuthorityRecord,
   reconstructedBoardHash: string,
   timestampSeconds: number,
-): boolean => [
-  [record.previousBoardHash, record.previousBoardValidUntil] as const,
-  [record.previousBoardHash2, record.previousBoardValidUntil2] as const,
-].some(([boardHash, validUntil]) =>
-  boardHash !== ethers.ZeroHash && reconstructedBoardHash === boardHash && timestampSeconds < validUntil);
+): boolean =>
+  record.previousBoardHash !== ethers.ZeroHash &&
+  reconstructedBoardHash === record.previousBoardHash &&
+  timestampSeconds < record.previousBoardValidUntil;
 
 export type HankoVerificationContext = CertifiedBoardNodeContext & {
   state?: EntityRuntimeContext['state'] | undefined;

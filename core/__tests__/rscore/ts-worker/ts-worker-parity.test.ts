@@ -474,8 +474,6 @@ describe('TS Account worker engine parity with canonical sequential transitions'
       boardHash: accountId,
       previousBoardHash: `0x${'00'.repeat(32)}`,
       previousBoardValidUntil: 0,
-      previousBoardHash2: `0x${'00'.repeat(32)}`,
-      previousBoardValidUntil2: 0,
       boardEpoch: 0,
     };
     const inbound = await coordinator.applyAccountInputs({
@@ -558,8 +556,6 @@ describe('TS Account worker engine parity with canonical sequential transitions'
       boardHash: parentBoardHash,
       previousBoardHash: ethers.ZeroHash,
       previousBoardValidUntil: 0,
-      previousBoardHash2: ethers.ZeroHash,
-      previousBoardValidUntil2: 0,
       boardEpoch: 0,
     };
     const childBoard = {
@@ -567,8 +563,6 @@ describe('TS Account worker engine parity with canonical sequential transitions'
       boardHash: childBoardHash,
       previousBoardHash: ethers.ZeroHash,
       previousBoardValidUntil: 0,
-      previousBoardHash2: ethers.ZeroHash,
-      previousBoardValidUntil2: 0,
       boardEpoch: 0,
     };
     const workerStub = {

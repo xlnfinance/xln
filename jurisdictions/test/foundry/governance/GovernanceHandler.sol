@@ -75,7 +75,7 @@ contract GovernanceHandler is CommonBase, StdCheats, StdUtils {
     }
     candidateBoards = _candidateBoards;
     candidateBoardPks = _candidateBoardPks;
-    (,,,,,,, EntityArticles memory arts,,) = _ep.entities(bytes32(_entityNum));
+    (,,,,,,, EntityArticles memory arts) = _ep.entities(bytes32(_entityNum));
     ghostMinFoundationDelay = arts.foundationDelay;
     ghostFoundationLockedZero = (arts.foundationDelay == 0);
   }

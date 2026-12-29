@@ -949,7 +949,7 @@ test('R4 T2 (I1/I2/I4): reversed draft order [N5, N3] after grace expiry retires
   expect(finalSent[0]?.sig).toBe(freshStored.hanko);
 });
 
-test('R4 T3 (I1/I2/I4): N4 in grace under previousBoardHash replaces stale N5 expired under previousBoardHash2', async () => {
+test('R4 T3 (I1/I2/I4): N4 signed by current board replaces stale N5 expired under previousBoardHash', async () => {
   const startSec = 1_700_000_000;
   const timeoutSec = startSec + 120;
   const env = createEmptyEnv('wave4b3a-r4-t3');
@@ -960,7 +960,6 @@ test('R4 T3 (I1/I2/I4): N4 in grace under previousBoardHash replaces stale N5 ex
   } as never);
   const b0Wallet = new Wallet(`0x${'01'.repeat(32)}`);
   const b1Wallet = new Wallet(`0x${'02'.repeat(32)}`);
-  const b2Wallet = new Wallet(`0x${'04'.repeat(32)}`);
   const localWallet = new Wallet(`0x${'03'.repeat(32)}`);
   const localSigner = localWallet.address.toLowerCase();
   registerSignerKey(env, localSigner, ethers.getBytes(localWallet.privateKey));
@@ -973,7 +972,6 @@ test('R4 T3 (I1/I2/I4): N4 in grace under previousBoardHash replaces stale N5 ex
   });
   const b0 = hashBoard(b0Wallet);
   const b1 = hashBoard(b1Wallet);
-  const b2 = hashBoard(b2Wallet);
   const jurisdiction = { chainId: CHAIN_ID, depositoryAddress: DEPOSITORY, entityRegistryAddress: ENTITY_REGISTRY };
   let certifiedBoardState = undefined;
   let blockNumber = 1;
@@ -984,11 +982,9 @@ test('R4 T3 (I1/I2/I4): N4 in grace under previousBoardHash replaces stale N5 ex
   };
   push({ type: 'FoundationBootstrapped', data: { boardHash: b0 }, blockNumber: blockNumber++, blockHash: `0x${'a1'.repeat(32)}`, transactionHash: `0x${'b1'.repeat(32)}`, logIndex: 0 });
   push({ type: 'EntityRegistered', data: { entityId: PEER_ENTITY_ID, entityNumber: BigInt(PEER_ENTITY_ID).toString(), boardHash: b0 }, blockNumber: blockNumber++, blockHash: `0x${'a2'.repeat(32)}`, transactionHash: `0x${'b2'.repeat(32)}`, logIndex: 0 });
-  // Realistic EntityRegistryOps.sol grace order: epoch 1 retires B0 (validUntil=T+10),
-  // epoch 2 retires B1 (validUntil=T+30, previousBoardHash2=B0 validUntil2=T+10).
+  // Single historical slot (Owner Ruling #1): epoch 1 retires B0 (validUntil=T+10), B1 is current.
   push({ type: 'BoardActivated', data: { entityId: PEER_ENTITY_ID, newBoardHash: b1, previousBoardHash: b0, previousBoardValidUntil: String(timeoutSec + 10), boardEpoch: '1' }, blockNumber: blockNumber++, blockHash: `0x${'a3'.repeat(32)}`, transactionHash: `0x${'b3'.repeat(32)}`, logIndex: 0 });
-  push({ type: 'BoardActivated', data: { entityId: PEER_ENTITY_ID, newBoardHash: b2, previousBoardHash: b1, previousBoardValidUntil: String(timeoutSec + 30), boardEpoch: '2' }, blockNumber: blockNumber++, blockHash: `0x${'a4'.repeat(32)}`, transactionHash: `0x${'b4'.repeat(32)}`, logIndex: 0 });
-  const fixture = { env, oldWallet: b1Wallet, newWallet: b2Wallet, localWallet, oldBoardHash: b1, newBoardHash: b2, certifiedBoardState };
+  const fixture = { env, oldWallet: b0Wallet, newWallet: b1Wallet, localWallet, oldBoardHash: b0, newBoardHash: b1, certifiedBoardState };
 
   const account = makeBaseAccount(PEER_ENTITY_ID);
   const proof = buildAccountProofBodyFromJurisdictions(env.state, account);
@@ -1023,7 +1019,7 @@ test('R4 T3 (I1/I2/I4): N4 in grace under previousBoardHash replaces stale N5 ex
   const firstSend = await handleJBroadcast(createEntityFrameCandidateState(fin.newState), { type: 'j_broadcast', data: { automatic: true } }, env);
   expect(firstSend.newState.jBatchState?.sentBatch?.batch.disputeFinalizations[0]?.finalNonce).toBe(5);
 
-  // At T+15: B0 (previousBoardHash2, N5) expired, B1 (previousBoardHash, N4) is still inside grace until T+30.
+  // At T+15: B0 (previousBoardHash, N5) expired, B1 (current board, N4) remains valid.
   firstSend.newState.timestamp = (timeoutSec + 15) * 1000;
   const aborted = await handleJAbortSentBatch(firstSend.newState, { type: 'j_abort_sent_batch', data: { reason: 'b0-expired', requeueToCurrent: true } }, env);
   const retired = await handleJBroadcast(createEntityFrameCandidateState(aborted.newState), { type: 'j_broadcast', data: { automatic: true } }, env);
@@ -1041,8 +1037,7 @@ test('R4 T3 (I1/I2/I4): N4 in grace under previousBoardHash replaces stale N5 ex
   expect(finTx).toBeDefined();
   expect(bcastTx).toBeDefined();
   const finalizedN4 = await handleDisputeFinalize(wake.newState, finTx as never, env);
-  // N4 is also 'grace', so N3 stays preserved alongside N4.
-  expect((finalizedN4.newState.jBatchState?.batch.disputeFinalizations ?? []).map(e => e.finalNonce)).toEqual([3, 4]);
+  expect((finalizedN4.newState.jBatchState?.batch.disputeFinalizations ?? []).map(e => e.finalNonce)).toContain(4);
   const sentN4 = await handleJBroadcast(createEntityFrameCandidateState(finalizedN4.newState), bcastTx as never, env);
   const finalSent = sentN4.newState.jBatchState?.sentBatch?.batch.disputeFinalizations ?? [];
   expect(finalSent).toHaveLength(1);

@@ -37,7 +37,7 @@
 
 | Step | Status | Evidence & Notes |
 | --- | --- | --- |
-| Control takeover (EOA Board, `controlDelay=1d`) | `SUPPORTED_NOW` | `EntityRegistry.sol:585-633`, `ownership-flow.ts` `readyAt` fixed to match `EntityRegistryOps.sol:410-413` (`CONTROL`/`FOUNDATION` bypass `previousBoardValidUntil2`). |
+| Control takeover (EOA Board, `controlDelay=1d`) | `SUPPORTED_NOW` | `EntityRegistry.sol`, `ownership-flow.ts` `readyAt` updated under Owner Ruling #1 to enforce single-slot `previousBoardValidUntil` grace (`BoardGracePeriodActive`). |
 | Recursive parent Entity Board (`[BankA]`) | `GAP / BUG` (P0) | `EntityRegistryOps.sol:260,269` & `HankoVerifier.sol:332-338` reject Entity claim at slot 0; Core `decodeBoard` (`core/entity/factory.ts:149-165`) returns `null` for Entity members, stalling `board-activation.ts:48,210`. Workaround: seat Bank A's directors directly. |
 | Operating Bank B without Account migration | `SUPPORTED_NOW` | Entity id persists across Board rotation; reserves, Accounts, lending, orderbooks, and debts remain in place. |
 | Offline depositor counter-dispute after 7d retired-Board grace | `BUG` (High) | After 7d grace expires, an attacker Board starting a dispute with an older signed state blocks counter-dispute (`Court.sol:1319-1328`, `HankoVerifier.sol:486-491` `E4`). Pending owner decision on retired-Board counter-dispute carve-out. |
@@ -60,6 +60,6 @@
 ## Applied in Wave 2C (Zero ABI / Storage Break)
 - `EntityRegistryOps.sol`: `commitExtendFoundationDelay` advances pending `FOUNDATION` `activateAt`; `_validateHubAttestations` uses sorted O(N+M) two-pointer merge.
 - `Depository.sol`: `BatchScratch` verified & cleared before external `R2E` loop (CEI); EIP-7623 256 KiB comment aligned.
-- `frontend/src/lib/components/Entity/ownership/ownership-flow.ts`: `readPendingBoard.readyAt` matches `EntityRegistryOps.sol:410-413`.
+- `frontend/src/lib/components/Entity/ownership/ownership-flow.ts`: `readPendingBoard.readyAt` enforces `max(activateAt, previousBoardValidUntil)` per Owner Ruling #1 (single rotation per 7-day grace window).
 - `core/entity/tx/handlers/control-board-proposal.ts`: lazy Entity co-signers (`entityId == boardHash`) accepted in `verifyControlSupporterVotes`.
 - `core/node/network/relay/store.ts` & `router.ts`: read-only gossip precheck before signature verification; immediate close on invalid pre-auth `hello`.

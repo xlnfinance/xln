@@ -6,7 +6,6 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
 
 - [ ] Exercise the board rotation and revocation flows in the browser. Require fresh authorization after revocation. Verify retention under quota pressure and restore from a clean device before reducing backup data.
 - [ ] Mirror Wave 4B-3a stale-grace counter-finalize retirement, initial-body exit hold-back, `finalizeQueued` reset, and `+1ms` wake in `rscore/crates/entity-kernel/src/local_control.rs` (`next_broadcast`, Cycle 6/7 Rust parity).
-- [ ] Align `core/hanko/signing.ts` `isPreviousBoardGraceAllowed` with `EntityRegistryOps.sol` `retiredBoardValidUntil` for 3+ board rotations within 7 days (Cycle 1/7).
 - [ ] Verify multi-signer reconnect redelivery when a peer comes back online after a half-open round without manual round reset (noted in `scripts/qa/swarm-test.ts`).
 
 - [ ] Verify a successful GitHub `build-and-test` push run on `main` for the exact candidate SHA before rollout.

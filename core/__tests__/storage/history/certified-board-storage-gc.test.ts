@@ -192,8 +192,6 @@ test('retained checkpoint roots preserve board witnesses until snapshot pruning 
         boardEpoch: epoch,
         previousBoardHash: `0x${Math.max(0, epoch - 1).toString(16).padStart(64, '0')}`,
         previousBoardValidUntil: 0,
-        previousBoardHash2: `0x${Math.max(0, epoch - 2).toString(16).padStart(64, '0')}`,
-        previousBoardValidUntil2: 0,
         source: epoch === 1 ? 'EntityRegistered' : 'BoardActivated',
       };
       const updated = putCertifiedBoardRecord(getCertifiedBoardNodeStore(env), previous.boardRegistryRoot, record);
@@ -309,8 +307,6 @@ test('owner-scoped certified board hydration prevents subtree collision when one
     boardEpoch: 1,
     previousBoardHash: `0x${'00'.repeat(32)}`,
     previousBoardValidUntil: 0,
-    previousBoardHash2: `0x${'00'.repeat(32)}`,
-    previousBoardValidUntil2: 0,
     source: 'FoundationBootstrapped',
   };
   const extraBoard: CertifiedBoardRecord = {
@@ -320,8 +316,6 @@ test('owner-scoped certified board hydration prevents subtree collision when one
     boardEpoch: 1,
     previousBoardHash: `0x${'00'.repeat(32)}`,
     previousBoardValidUntil: 0,
-    previousBoardHash2: `0x${'00'.repeat(32)}`,
-    previousBoardValidUntil2: 0,
     source: 'EntityRegistered',
   };
   const applyBoard = (id: string, record: CertifiedBoardRecord): string => {

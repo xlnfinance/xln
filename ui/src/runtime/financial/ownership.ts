@@ -157,8 +157,6 @@ export async function readCorporatePassport(entityId: string, signerId: string):
 		pendingBoard,
 		previousBoardHash: normalize(entity.previousBoardHash),
 		previousBoardValidUntil: BigInt(entity.previousBoardValidUntil),
-		previousBoardHash2: normalize(entity.previousBoardHash2),
-		previousBoardValidUntil2: BigInt(entity.previousBoardValidUntil2),
 		controlDelay: BigInt(entity.articles.controlDelay),
 		dividendDelay: BigInt(entity.articles.dividendDelay),
 		foundationDelay: BigInt(entity.articles.foundationDelay),

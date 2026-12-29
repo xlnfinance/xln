@@ -135,7 +135,6 @@ export interface EntityRegistryInterface extends Interface {
       | "releaseControlShares"
       | "releaseControlSharesByControl"
       | "releaseControlSharesByControlWithCollateral"
-      | "retiredBoardValidUntil"
       | "safeBatchTransferFrom"
       | "safeTransferFrom"
       | "setApprovalForAll"
@@ -498,10 +497,6 @@ export interface EntityRegistryInterface extends Interface {
     ]
   ): string;
   encodeFunctionData(
-    functionFragment: "retiredBoardValidUntil",
-    values: [BytesLike, BytesLike]
-  ): string;
-  encodeFunctionData(
     functionFragment: "safeBatchTransferFrom",
     values: [
       AddressLike,
@@ -826,10 +821,6 @@ export interface EntityRegistryInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "releaseControlSharesByControlWithCollateral",
-    data: BytesLike
-  ): Result;
-  decodeFunctionResult(
-    functionFragment: "retiredBoardValidUntil",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -1695,9 +1686,7 @@ export interface EntityRegistry extends BaseContract {
         bigint,
         bigint,
         bigint,
-        EntityArticlesStructOutput,
-        string,
-        bigint
+        EntityArticlesStructOutput
       ] & {
         currentBoardHash: string;
         previousBoardHash: string;
@@ -1707,8 +1696,6 @@ export interface EntityRegistry extends BaseContract {
         registrationBlock: bigint;
         proposerType: bigint;
         articles: EntityArticlesStructOutput;
-        previousBoardHash2: string;
-        previousBoardValidUntil2: bigint;
       }
     ],
     "view"
@@ -1944,12 +1931,6 @@ export interface EntityRegistry extends BaseContract {
     ],
     [void],
     "nonpayable"
-  >;
-
-  retiredBoardValidUntil: TypedContractMethod<
-    [arg0: BytesLike, arg1: BytesLike],
-    [bigint],
-    "view"
   >;
 
   safeBatchTransferFrom: TypedContractMethod<
@@ -2320,9 +2301,7 @@ export interface EntityRegistry extends BaseContract {
         bigint,
         bigint,
         bigint,
-        EntityArticlesStructOutput,
-        string,
-        bigint
+        EntityArticlesStructOutput
       ] & {
         currentBoardHash: string;
         previousBoardHash: string;
@@ -2332,8 +2311,6 @@ export interface EntityRegistry extends BaseContract {
         registrationBlock: bigint;
         proposerType: bigint;
         articles: EntityArticlesStructOutput;
-        previousBoardHash2: string;
-        previousBoardValidUntil2: bigint;
       }
     ],
     "view"
@@ -2577,9 +2554,6 @@ export interface EntityRegistry extends BaseContract {
     [void],
     "nonpayable"
   >;
-  getFunction(
-    nameOrSignature: "retiredBoardValidUntil"
-  ): TypedContractMethod<[arg0: BytesLike, arg1: BytesLike], [bigint], "view">;
   getFunction(
     nameOrSignature: "safeBatchTransferFrom"
   ): TypedContractMethod<

@@ -571,11 +571,6 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     return keccak256(abi.encode(tokenType, contractAddress, externalTokenId));
   }
 
-  /// @dev Issuers may not use their own Class A control shares as collateral.
-  function _requireAllowedCollateral(bytes32 owner, TokenMetadata storage meta) private view {
-    if (DepositoryOps.isIssuerControlToken(owner, meta, entityRegistry)) revert E4();
-  }
-
   function _requireSettlementOutflow(bytes32 owner, uint256 tokenId) private {
     _requireGovOutflowAllowed(owner, tokenId, bytes32(0));
     _enforceDebts(owner, tokenId, DEBT_ENFORCEMENT_CHUNK);
@@ -587,14 +582,6 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
       Settlement memory settlement = settlements[i];
       for (uint256 j = 0; j < settlement.diffs.length; j++) {
         SettlementDiff memory diff = settlement.diffs[j];
-        if (
-          !diff.collateralDiff.negative && diff.collateralDiff.magnitude != 0 &&
-          GovReserveCheckpoints.isGovShareToken(diff.tokenId)
-        ) {
-          TokenMetadata storage meta = _tokens[diff.tokenId];
-          _requireAllowedCollateral(settlement.leftEntity, meta);
-          _requireAllowedCollateral(settlement.rightEntity, meta);
-        }
         if (diff.leftDiff.negative) _requireSettlementOutflow(settlement.leftEntity, diff.tokenId);
         if (diff.rightDiff.negative) _requireSettlementOutflow(settlement.rightEntity, diff.tokenId);
       }
@@ -700,16 +687,10 @@ contract Depository is ReentrancyGuardLite, IDepositoryDelegateErrorAbi {
     bytes32 receivingEntity = params.receivingEntity;
     if (receivingEntity == bytes32(0) || params.pairs.length == 0) revert E7();
     _requireGovOutflowAllowed(entity, tokenId, bytes32(0));
-    // A12-02b: unconditionally forbid placing an issuer's own CONTROL shares into
-    // Account collateral (even when funded by a third party), preventing issuer
-    // self-voting through ER-F4 collateral attestations.
-    if (GovReserveCheckpoints.isGovShareToken(tokenId)) {
-      TokenMetadata storage meta = _tokens[tokenId];
-      _requireAllowedCollateral(receivingEntity, meta);
-      for (uint256 i = 0; i < params.pairs.length; i++) {
-        _requireAllowedCollateral(params.pairs[i].entity, meta);
-      }
-    }
+    // Owner Ruling #2: issuer CONTROL/DIVIDEND share tokens are first-class
+    // assets usable in Account collateral, transfers, and instant IPO swap pairs.
+    // Issuer self-voting remains blocked by EntityRegistryOps (TreasuryCannotVote /
+    // InvalidShareSupportSignature).
    
     // debts must be paid before any transfers from reserve
     _enforceDebts(entity, tokenId, DEBT_ENFORCEMENT_CHUNK);

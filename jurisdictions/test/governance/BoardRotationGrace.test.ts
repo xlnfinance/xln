@@ -190,10 +190,9 @@ describe('EntityRegistry board rotation grace', function () {
     expect(await provider.verifyHankoSignature(newNestedHanko, digest)).to.deep.equal([parentId, true]);
   });
 
-  it('cannot evict a retired board before its exact grace boundary (two historical slots)', async function () {
-    // Redesign: two retired slots. The rotation right after old->new lands at
-    // once (old moves to slot 2); only a THIRD rotation must wait until the
-    // oldest retired board's seven-day evidence window has elapsed.
+  it('cannot evict a retired board before its exact grace boundary (single historical slot)', async function () {
+    // Owner Ruling #1: single retired slot. A second rotation must wait until
+    // the active retired board's seven-day evidence window has elapsed.
     const {
       provider,
       foundation,
@@ -218,39 +217,22 @@ describe('EntityRegistry board rotation grace', function () {
     const thirdBoardHash = boardHashOf(thirdBoard);
     const secondSupport = await proposalSignature(thirdBoardHash, deriveHardhatPrivateKey(2));
     await provider.proposeBoard(entityId, thirdBoard, 0, [secondSupport]);
-    await time.increase(DEFAULT_ARTICLES.controlDelay);
-    const secondActivation = await (await provider.activateBoard(entityId)).wait();
-    const secondActivationBlock = await ethers.provider.getBlock(secondActivation!.blockNumber);
-    const secondValidUntil = BigInt(secondActivationBlock!.timestamp + BOARD_GRACE_SECONDS);
-    const afterSecond = await provider.entities(entityId);
-    expect(afterSecond.currentBoardHash).to.equal(thirdBoardHash);
-    expect(afterSecond.previousBoardHash).to.equal(newBoardHash);
-    expect(afterSecond.previousBoardValidUntil).to.equal(secondValidUntil);
-    expect(afterSecond.previousBoardHash2).to.equal(oldBoardHash);
-    expect(afterSecond.previousBoardValidUntil2).to.equal(firstValidUntil);
-    expect(await provider.boardEpochs(entityId)).to.equal(2n);
-
-    const fourthBoard = encodeSingleSignerBoard(fourthSigner.address);
-    const fourthBoardHash = boardHashOf(fourthBoard);
-    const thirdSupport = await proposalSignature(fourthBoardHash, deriveHardhatPrivateKey(4));
-    await provider.proposeBoard(entityId, fourthBoard, 0, [thirdSupport]);
-    await time.increase(DEFAULT_ARTICLES.controlDelay);
 
     const proofDigest = ethers.keccak256(ethers.toUtf8Bytes('board-grace-overlap-regression'));
     const oldHanko = buildSingleSignerHanko(entityId, proofDigest, deriveHardhatPrivateKey(1));
     const middleHanko = buildSingleSignerHanko(entityId, proofDigest, deriveHardhatPrivateKey(2));
-    const currentHanko = buildSingleSignerHanko(entityId, proofDigest, deriveHardhatPrivateKey(4));
+    const thirdHanko = buildSingleSignerHanko(entityId, proofDigest, deriveHardhatPrivateKey(4));
+    // Owner Ruling #1: only one board rotation is allowed per 7-day grace window.
     await time.setNextBlockTimestamp(Number(firstValidUntil) - 1);
     await expect(provider.activateBoard(entityId)).to.be.revertedWithCustomError(
       provider,
       'BoardGracePeriodActive',
     );
     const unchanged = await provider.entities(entityId);
-    expect(unchanged.currentBoardHash).to.equal(thirdBoardHash);
-    expect(unchanged.previousBoardHash).to.equal(newBoardHash);
-    expect(unchanged.previousBoardHash2).to.equal(oldBoardHash);
-    expect(unchanged.proposedBoardHash).to.equal(fourthBoardHash);
-    expect(await provider.boardEpochs(entityId)).to.equal(2n);
+    expect(unchanged.currentBoardHash).to.equal(newBoardHash);
+    expect(unchanged.previousBoardHash).to.equal(oldBoardHash);
+    expect(unchanged.proposedBoardHash).to.equal(thirdBoardHash);
+    expect(await provider.boardEpochs(entityId)).to.equal(1n);
     expect(await provider.verifyHankoSignature(oldHanko, proofDigest)).to.deep.equal([entityId, true]);
     expect(await provider.verifyHankoSignature(middleHanko, proofDigest)).to.deep.equal([entityId, true]);
     expect(await provider.verifyCurrentHankoSignature(oldHanko, proofDigest)).to.deep.equal([ethers.ZeroHash, false]);
@@ -258,15 +240,14 @@ describe('EntityRegistry board rotation grace', function () {
     await time.setNextBlockTimestamp(Number(firstValidUntil));
     await expect(provider.activateBoard(entityId)).to.emit(provider, 'BoardActivated');
     const rotated = await provider.entities(entityId);
-    expect(rotated.currentBoardHash).to.equal(fourthBoardHash);
-    expect(rotated.previousBoardHash).to.equal(thirdBoardHash);
-    expect(rotated.previousBoardHash2).to.equal(newBoardHash);
-    expect(rotated.previousBoardValidUntil2).to.equal(secondValidUntil);
-    expect(await provider.boardEpochs(entityId)).to.equal(3n);
+    expect(rotated.currentBoardHash).to.equal(thirdBoardHash);
+    expect(rotated.previousBoardHash).to.equal(newBoardHash);
+    expect(await provider.boardEpochs(entityId)).to.equal(2n);
     expect(await provider.verifyHankoSignature(oldHanko, proofDigest)).to.deep.equal([ethers.ZeroHash, false]);
     expect(await provider.verifyHankoSignature(middleHanko, proofDigest)).to.deep.equal([entityId, true]);
-    expect(await provider.verifyHankoSignature(currentHanko, proofDigest)).to.deep.equal([entityId, true]);
+    expect(await provider.verifyHankoSignature(thirdHanko, proofDigest)).to.deep.equal([entityId, true]);
     expect(oldSigner.address).not.to.equal(newSigner.address);
+    expect(fourthSigner.address).not.to.equal(outsider.address);
   });
 
   it('applies current-only rotation authority to every registered claim in a recursive Hanko', async function () {

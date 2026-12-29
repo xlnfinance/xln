@@ -54,8 +54,6 @@ export type CorporatePassport = {
 	pendingBoard: PendingBoard | null;
 	previousBoardHash: string;
 	previousBoardValidUntil: bigint;
-	previousBoardHash2: string;
-	previousBoardValidUntil2: bigint;
 	controlDelay: bigint;
 	dividendDelay: bigint;
 	foundationDelay: bigint;

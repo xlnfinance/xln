@@ -137,7 +137,6 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
       | "releaseControlShares"
       | "releaseControlSharesByControl"
       | "releaseControlSharesByControlWithCollateral"
-      | "retiredBoardValidUntil"
       | "safeBatchTransferFrom"
       | "safeTransferFrom"
       | "setApprovalForAll"
@@ -508,10 +507,6 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
     ]
   ): string;
   encodeFunctionData(
-    functionFragment: "retiredBoardValidUntil",
-    values: [BytesLike, BytesLike]
-  ): string;
-  encodeFunctionData(
     functionFragment: "safeBatchTransferFrom",
     values: [
       AddressLike,
@@ -844,10 +839,6 @@ export interface EntityRegistrySupplyHarnessInterface extends Interface {
   ): Result;
   decodeFunctionResult(
     functionFragment: "releaseControlSharesByControlWithCollateral",
-    data: BytesLike
-  ): Result;
-  decodeFunctionResult(
-    functionFragment: "retiredBoardValidUntil",
     data: BytesLike
   ): Result;
   decodeFunctionResult(
@@ -1713,9 +1704,7 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
         bigint,
         bigint,
         bigint,
-        EntityArticlesStructOutput,
-        string,
-        bigint
+        EntityArticlesStructOutput
       ] & {
         currentBoardHash: string;
         previousBoardHash: string;
@@ -1725,8 +1714,6 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
         registrationBlock: bigint;
         proposerType: bigint;
         articles: EntityArticlesStructOutput;
-        previousBoardHash2: string;
-        previousBoardValidUntil2: bigint;
       }
     ],
     "view"
@@ -1974,12 +1961,6 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
     ],
     [void],
     "nonpayable"
-  >;
-
-  retiredBoardValidUntil: TypedContractMethod<
-    [arg0: BytesLike, arg1: BytesLike],
-    [bigint],
-    "view"
   >;
 
   safeBatchTransferFrom: TypedContractMethod<
@@ -2350,9 +2331,7 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
         bigint,
         bigint,
         bigint,
-        EntityArticlesStructOutput,
-        string,
-        bigint
+        EntityArticlesStructOutput
       ] & {
         currentBoardHash: string;
         previousBoardHash: string;
@@ -2362,8 +2341,6 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
         registrationBlock: bigint;
         proposerType: bigint;
         articles: EntityArticlesStructOutput;
-        previousBoardHash2: string;
-        previousBoardValidUntil2: bigint;
       }
     ],
     "view"
@@ -2621,9 +2598,6 @@ export interface EntityRegistrySupplyHarness extends BaseContract {
     [void],
     "nonpayable"
   >;
-  getFunction(
-    nameOrSignature: "retiredBoardValidUntil"
-  ): TypedContractMethod<[arg0: BytesLike, arg1: BytesLike], [bigint], "view">;
   getFunction(
     nameOrSignature: "safeBatchTransferFrom"
   ): TypedContractMethod<

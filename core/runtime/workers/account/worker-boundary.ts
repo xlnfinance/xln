@@ -43,8 +43,6 @@ const requireCertifiedBoard = (
     boardHash: requireBytes32(row['boardHash'], `${code}_BOARD_HASH`),
     previousBoardHash: requireBytes32(row['previousBoardHash'], `${code}_PREVIOUS_BOARD_HASH`),
     previousBoardValidUntil: requireInteger(row['previousBoardValidUntil'], `${code}_PREVIOUS_VALID_UNTIL`),
-    previousBoardHash2: requireBytes32(row['previousBoardHash2'], `${code}_PREVIOUS_BOARD_HASH_2`),
-    previousBoardValidUntil2: requireInteger(row['previousBoardValidUntil2'], `${code}_PREVIOUS_VALID_UNTIL_2`),
     boardEpoch: requireInteger(row['boardEpoch'], `${code}_BOARD_EPOCH`),
   };
 };

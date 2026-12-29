@@ -71,7 +71,7 @@ const evidenceBody = (
 export const registrationEvidenceKey = (stackKey: string, entityId: string): string =>
   `${bytes32(stackKey, 'STACK_KEY')}:${bytes32(entityId, 'ENTITY_ID')}`;
 
-/** Hashes of the active board of a registered Entity and of the two boards before it, as this Runtime saw them on the chain. */
+/** Hashes of the active board of a registered Entity and of the board before it, as this Runtime saw them on the chain. */
 export const getChainBoardHashes = (
   env: RuntimeReplica,
   entityId: string,
@@ -79,9 +79,11 @@ export const getChainBoardHashes = (
   jurisdiction: Parameters<typeof resolveStackCertifiedRegisteredBoardRecord>[2],
 ): string[] => {
   const record = resolveStackCertifiedRegisteredBoardRecord(env, entityId, jurisdiction);
-  return record
-    ? [record.boardHash, record.previousBoardHash, record.previousBoardHash2]
-    : [evidence.boardHash.toLowerCase()];
+  if (!record) return [evidence.boardHash.toLowerCase()];
+  const hashes = [record.boardHash, record.previousBoardHash]
+    .map(hash => hash.toLowerCase())
+    .filter(hash => hash !== ZERO_BYTES32);
+  return [...new Set(hashes)];
 };
 
 const buildRegistrationEvidenceRawLogDigest = (

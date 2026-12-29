@@ -24,8 +24,6 @@ export type TsAccountWorkerCertifiedBoard = Readonly<
     | 'boardHash'
     | 'previousBoardHash'
     | 'previousBoardValidUntil'
-    | 'previousBoardHash2'
-    | 'previousBoardValidUntil2'
     | 'boardEpoch'
   >
 >;

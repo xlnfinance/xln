@@ -129,12 +129,10 @@ export const readPendingBoard = async (
   ]);
   if (!block) throw new Error('PENDING_BOARD_LATEST_BLOCK_MISSING');
   if (encodedBoard === '0x') return null;
-  // Mirrors EntityRegistryOps.activateBoard: only BOARD (0) and DIVIDEND (2) wait
-  // for a second retired board's seven-day grace; CONTROL (1) and FOUNDATION (3) do not.
-  const proposerType = Number(entity.proposerType);
-  const waitsForGrace = proposerType === 0 || proposerType === 2;
-  const readyAt = waitsForGrace && entity.previousBoardValidUntil2 > entity.activateAt
-    ? entity.previousBoardValidUntil2
+  // Mirrors EntityRegistryOps.activateBoard: only one rotation is allowed per
+  // seven-day dispute-evidence grace window.
+  const readyAt = entity.previousBoardValidUntil > entity.activateAt
+    ? entity.previousBoardValidUntil
     : entity.activateAt;
   return {
     boardHash: entity.proposedBoardHash.toLowerCase(),

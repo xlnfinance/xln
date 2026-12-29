@@ -475,7 +475,6 @@ library EntityRegistryOps {
     mapping(bytes32 => uint256) storage boardEpochs,
     mapping(bytes32 => uint256) storage pendingProposalNonce,
     mapping(bytes32 => bytes) storage proposedBoards,
-    mapping(bytes32 => mapping(bytes32 => uint64)) storage retiredBoardValidUntil,
     bytes32 entityId
   ) external {
     if (entity.proposerType == ProposerType.DIVIDEND && entity.articles.dividendDelay == 0) {
@@ -483,22 +482,13 @@ library EntityRegistryOps {
     } else if (entity.proposerType == ProposerType.FOUNDATION && entity.articles.foundationDelay == 0) {
       revert FoundationAuthorityDisabled();
     }
-    if (
-      block.timestamp < entity.previousBoardValidUntil2 &&
-      entity.proposerType != ProposerType.CONTROL &&
-      entity.proposerType != ProposerType.FOUNDATION
-    ) revert BoardGracePeriodActive();
+    // Only one board rotation is allowed per 7-day dispute-evidence grace window.
+    if (block.timestamp < entity.previousBoardValidUntil) revert BoardGracePeriodActive();
     bytes32 proposedBoardHash = entity.proposedBoardHash;
     bytes32 previousBoardHash = entity.currentBoardHash;
     uint256 previousBoardValidUntil = block.timestamp + BOARD_GRACE_PERIOD;
-    if (entity.previousBoardHash2 != bytes32(0) && block.timestamp < entity.previousBoardValidUntil2) {
-      retiredBoardValidUntil[entityId][entity.previousBoardHash2] = uint64(entity.previousBoardValidUntil2);
-    }
-    entity.previousBoardHash2 = entity.previousBoardHash;
-    entity.previousBoardValidUntil2 = entity.previousBoardValidUntil;
     entity.previousBoardHash = previousBoardHash;
     entity.previousBoardValidUntil = previousBoardValidUntil;
-    retiredBoardValidUntil[entityId][previousBoardHash] = uint64(previousBoardValidUntil);
     entity.currentBoardHash = proposedBoardHash;
     uint256 boardEpoch = ++boardEpochs[entityId];
     bytes memory encodedBoard = proposedBoards[entityId];
@@ -1276,9 +1266,7 @@ library EntityRegistryOps {
       activateAt: 0,
       registrationBlock: block.number,
       proposerType: ProposerType.BOARD,
-      articles: articles,
-      previousBoardHash2: bytes32(0),
-      previousBoardValidUntil2: 0
+      articles: articles
     });
     controlTokenId = entityNumber;
     dividendTokenId = entityNumber | 0x8000000000000000000000000000000000000000000000000000000000000000;

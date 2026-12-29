@@ -68,7 +68,6 @@ const CASES = [
       boardRecords: [{
         stackKey: 'j1', entityId: A, boardHash: H, boardEpoch: 1,
         previousBoardHash: H2, previousBoardValidUntil: 0,
-        previousBoardHash2: H2, previousBoardValidUntil2: 0,
         source: 'BoardActivated',
       }],
     },

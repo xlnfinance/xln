@@ -586,8 +586,8 @@ test('own Hankos of a replaced board count only when the chain named that board'
   const { config, ...state } = replica(desktop, company).state;
   const account = state.accounts.get(desktop.personal)!;
   const hash = account.currentFrame.stateHash;
-  const [retired, second, third, madeUp] = [1, 2, 3, 4].map(n => `0x${String(n).repeat(64)}`) as [string, string, string, string];
-  const hashes = [retired, second, third].map(key => {
+  const [retired, second, madeUp] = [1, 2, 4].map(n => `0x${String(n).repeat(64)}`) as [string, string, string];
+  const hashes = [retired, second].map(key => {
     const signer = computeAddress(key).toLowerCase();
     return hashBoard(encodeBoard({ mode: 'proposer-based', threshold: 1n, validators: [signer], shares: { [signer]: 1n } })).toLowerCase();
   });
@@ -595,17 +595,17 @@ test('own Hankos of a replaced board count only when the chain named that board'
   installEvents(env, observer, [
     boardEvent('FoundationBootstrapped', hashes[0]!),
     boardEvent('EntityRegistered', hashes[0]!, { entityId: company }),
-    // Both graces have ended, and the Account still waits for a signature of the latest board.
-    ...[1, 2].map(boardEpoch => boardEvent('BoardActivated', hashes[boardEpoch]!, {
-      entityId: company, height: 2 + boardEpoch, boardEpoch, previousBoardHash: hashes[boardEpoch - 1]!, previousBoardValidUntil: 1,
-    })),
+    // Grace has ended, and the Account still waits for a signature of the latest board.
+    boardEvent('BoardActivated', hashes[1]!, {
+      entityId: company, height: 3, boardEpoch: 1, previousBoardHash: hashes[0]!, previousBoardValidUntil: 1,
+    }),
   ]);
   const open = (key: string): void => {
     const { currentDisputeProofHanko: _hanko, currentDisputeHash: _hash, ...rest } = account;
     assertUncoveredAccountParts(env, { ...observer, accounts: new Map([[desktop.personal, {
       ...rest,
       currentFrameHanko: buildSingleSignerHanko(company, hash, getBytes(key)),
-      boardHankoRefreshMigration: { boardEpoch: 2, reason: 'pending' },
+      boardHankoRefreshMigration: { boardEpoch: 1, reason: 'pending' },
     }]]) } as unknown as EntityState);
   };
   open(retired);

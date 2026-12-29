@@ -76,7 +76,7 @@ contract EntityRegistry is ERC1155 {
   // weight. Keyed by seconds like everything else in this system.
   mapping(uint256 => mapping(address => Checkpoints.Trace208)) private _dividendCheckpoints;
   // Appended strictly after slot 12 so `ENTITY_REGISTRY_SLOTS` (3,4,5,7) and
-  // `ENTITY_FIELD_OFFSETS` (0..9) stay byte-for-byte intact for eth_getProof anchors.
+  // `ENTITY_FIELD_OFFSETS` (0..7) stay byte-for-byte intact for eth_getProof anchors.
   // Exact nonce of the currently pending board proposal (across either boardActionNonces
   // or controlActionNonces) so cancellation always binds to and emits the exact nonce.
   mapping(bytes32 => uint256) public pendingProposalNonce;
@@ -102,11 +102,8 @@ contract EntityRegistry is ERC1155 {
   mapping(bytes32 => uint32) public boardChangeDelays;
   // Per-counterparty watchtower appointment fence.
   mapping(bytes32 => mapping(bytes32 => uint256)) public watchtowerPairMinSequence;
-  // Slot 21: ER-F1 pending control actions (populated in ER-F1 upgrade).
-  // Slot 22: ER-F2 O(1) retired-board grace expiry map (replaces bounded array).
-  // Anchored slots 3,4,5,7,11 and Entity offsets 0..9 stay byte-for-byte intact.
-  mapping(bytes32 => mapping(bytes32 => uint64)) public retiredBoardValidUntil;
-  // Slot 23: queued CONTROL-approved treasury share releases (timelocked by `controlDelay`).
+  // Slot 21: queued CONTROL-approved treasury share releases (timelocked by `controlDelay`).
+  // Anchored slots 3,4,5,7,11 and Entity offsets 0..7 stay byte-for-byte intact.
   mapping(bytes32 => PendingControlRelease) public pendingControlReleases;
 
   // Fixed token supplies for all entities (immutable and fair)
@@ -243,8 +240,6 @@ contract EntityRegistry is ERC1155 {
       activateAt: 0,
       registrationBlock: block.number,
       proposerType: ProposerType.BOARD,
-      previousBoardHash2: bytes32(0),
-      previousBoardValidUntil2: 0,
       articles: EntityArticles({
         controlDelay: 1 days,
         dividendDelay: 3 days,
@@ -598,7 +593,6 @@ contract EntityRegistry is ERC1155 {
       boardEpochs,
       pendingProposalNonce,
       proposedBoards,
-      retiredBoardValidUntil,
       entityId
     );
   }
@@ -705,7 +699,7 @@ contract EntityRegistry is ERC1155 {
     bytes calldata hankoData,
     bytes32 hash
   ) external view returns (bytes32 entityId, bool success) {
-    return HankoVerifier.verify(entities, retiredBoardValidUntil, hankoData, hash, false);
+    return HankoVerifier.verify(entities, hankoData, hash, false);
   }
 
   /// @notice Counter-dispute proof verification that accepts historically retired
@@ -714,7 +708,7 @@ contract EntityRegistry is ERC1155 {
     bytes calldata hankoData,
     bytes32 hash
   ) external view returns (bytes32 entityId, bool success) {
-    return HankoVerifier.verifyCounterDispute(entities, retiredBoardValidUntil, hankoData, hash);
+    return HankoVerifier.verifyCounterDispute(entities, hankoData, hash);
   }
 
   function verifyCurrentHankoSignature(
@@ -728,7 +722,7 @@ contract EntityRegistry is ERC1155 {
     bytes calldata hankoData,
     bytes32 hash
   ) internal view returns (bytes32 entityId, bool success) {
-    return HankoVerifier.verify(entities, retiredBoardValidUntil, hankoData, hash, true);
+    return HankoVerifier.verify(entities, hankoData, hash, true);
   }
 
   // === GOVERNANCE FUNCTIONS ===
@@ -770,11 +764,19 @@ contract EntityRegistry is ERC1155 {
     EntityArticles memory articles
   ) internal returns (uint256 entityNumber) {
     entityNumber = nextNumber++;
-    (, uint256 controlTokenId, uint256 dividendTokenId) =
+    (bytes32 entityId, uint256 controlTokenId, uint256 dividendTokenId) =
       EntityRegistryOps.initRegisteredEntity(entities, entityNumber, boardHash, articles);
     address treasury = entityTreasury(entityNumber);
     _mint(treasury, controlTokenId, TOTAL_CONTROL_SUPPLY, "");
     _mint(treasury, dividendTokenId, TOTAL_DIVIDEND_SUPPLY, "");
+    // Owner Ruling #2: auto-register CONTROL and DIVIDEND share tokens on approved
+    // share depositories at company registration so they are immediately tradable.
+    uint256 depCount = _shareDepositories.length;
+    for (uint256 d = 0; d < depCount; d++) {
+      address dep = _shareDepositories[d];
+      EntityRegistryOps.registerShareReleaseToken(controlReserveTokenIds, entityId, dep, controlTokenId);
+      EntityRegistryOps.registerShareReleaseToken(dividendReserveTokenIds, entityId, dep, dividendTokenId);
+    }
   }
 
   function _requireDividendShareMajority(
