@@ -16,6 +16,7 @@ import { deriveEntityEncryptionPublicKey } from '../../../../entity/auth/crypto'
 import { buildEntityTransactionProposalAction, hashEntityProposalAction } from '../../../../entity/auth/authorization';
 import { computeProfileHash, signProfileRuntimeRoute } from '../../../../entity/profile/profile-signing';
 import { buildQuorumHanko } from '../../../../hanko/signing';
+import { getProfileAuthorityRefusal } from '../../../../entity/consensus/frame/infra-context-validation';
 import { createEntityFrameWirePrefixMeter } from '../../../../entity/consensus/frame';
 import { fitMeasuredEntityPrefix } from '../../../../entity/consensus/proposal/wire-prefix';
 import { fitEntityProposalToWireBudget } from '../../../../entity/consensus/proposal/wire-budget';
@@ -42,9 +43,6 @@ import type { Profile } from '../../../../entity/profile';
 import type { AccountTx } from '../../../../types/account';
 import type { EntityTx } from '../../../../types/entity-tx';
 import { addr, entity, makeAccount, makeJurisdiction, makeState } from '../../../helpers/cross-j';
-
-/** Every Profile is genuine and no draft may close unprepared. */
-const untroubled = { assertRouteAuthority: async () => {}, refusableDrafts: new Map<EntityTx, string>() };
 
 test('a payment belongs to the vote that first reaches quorum within one frame', async () => {
   const source = entity('a1');
@@ -85,7 +83,8 @@ test('a payment belongs to the vote that first reaches quorum within one frame',
   // Missing profiles refuse this payment. Only the command crossing quorum should leave the queue.
   const prepare = () => materializeHtlcPreparedInfraContext({
     state, proposalTxs: [voteB, voteC], profiles: [],
-    assertRouteAuthority: untroubled.assertRouteAuthority, standingVotes: new Set(),
+    assertRouteAuthority: async () => { throw new Error('A missing profile cannot authorize a route'); },
+    standingVotes: new Set(),
     entityEncryptionPublicKey: state.entityEncryptionPublicKey,
     entityEncryptionPrivateKey: hexlify(deriveSignerKeySync(source, 'entity-encryption')),
     isEntityOnline: () => undefined,
@@ -157,8 +156,12 @@ test('htlcPayment uses preceding certified catch-up height for preparation and v
       observedAt: 200,
     },
   };
+  const directRoute = {
+    refusableDrafts: new Map<EntityTx, string>(),
+    assertRouteAuthority: async (route: readonly string[]) => { expect(route).toEqual([source, target]); },
+  };
   const prepare = async (proposalTxs: EntityTx[]) => {
-    const input = { state, proposalTxs, profiles, ...untroubled, resolveRoute: async () => [source, target] };
+    const input = { state, proposalTxs, profiles, ...directRoute, resolveRoute: async () => [source, target] };
     const originated = await materializeOriginatedHtlcPayments(input);
     expect(() => assertOriginatedHtlcPayments({ ...input, originated })).not.toThrow();
     return { input, originated };
@@ -172,7 +175,7 @@ test('htlcPayment uses preceding certified catch-up height for preparation and v
       state,
       proposalTxs: [payment, duplicatePayment],
       profiles,
-      ...untroubled,
+      ...directRoute,
       resolveRoute: async () => [source, target],
     }),
   ).rejects.toMatchObject({
@@ -191,7 +194,7 @@ test('htlcPayment uses preceding certified catch-up height for preparation and v
       state,
       proposalTxs: [unroutablePayment],
       profiles,
-      ...untroubled,
+      ...directRoute,
       resolveRoute: async () => [source, target],
     }),
   ).rejects.toMatchObject({
@@ -285,7 +288,13 @@ test.each([2n, 3n])('WAL replays the votes reaching quorum %s and co-validators 
   const advertisedProfiles = await profilesWith(1);
   const prepareOriginated = (proposalTxs: EntityTx[]) => materializeOriginatedHtlcPayments({
     state: { ...validator.replica.state, timestamp: frame.timestamp }, proposalTxs,
-    profiles: advertisedProfiles, ...untroubled, resolveRoute: async tx => tx.data.route,
+    profiles: advertisedProfiles, refusableDrafts: new Map(), resolveRoute: async tx => tx.data.route,
+    assertRouteAuthority: async route => {
+      for (const id of route) {
+        const profile = advertisedProfiles.find(entry => entry.entityId === id)!;
+        expect(await getProfileAuthorityRefusal(proposer.env, profile, validator.replica.state)).toBeUndefined();
+      }
+    },
   });
   frame.entityContext = {
     ...frame.entityContext, htlc: { ...frame.entityContext.htlc, originated: await prepareOriginated(effective) },
