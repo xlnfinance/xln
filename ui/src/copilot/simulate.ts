@@ -102,10 +102,16 @@ export function resolveDraftHandoff(action: CopilotDraftTxAction, catalog: reado
     case 'collateral':
     case 'dispute_sim': {
       const account = entityIdOf(first(params, ['counterpartyId', 'hubId']));
-      const part = kind === 'credit_limit' ? 'all' : kind === 'collateral' ? 'collateral' : 'dispute';
+      if (!account) return { path: '/manage', label: 'Choose an account' };
+      // The balance offers a simulation. Manage > Dispute prepares a real dispute.
+      if (kind === 'dispute_sim') return {
+        path: link(`/accounts/${account}`, { token: token.known }),
+        label: 'Open balances to simulate a dispute',
+      };
       return {
-        path: account ? manageHref(account, part, token.known ?? undefined) : '/manage',
-        label: kind === 'dispute_sim' ? 'Open Account to simulate dispute' : 'Open Account to review & sign',
+        path: manageHref(account, kind === 'credit_limit' ? 'all' : 'collateral', token.known ?? undefined),
+        label: kind === 'credit_limit' ? 'Choose who may owe whom and set the limit' : 'Review collateral and enter the amount',
+        ...lacks(token),
       };
     }
   }
