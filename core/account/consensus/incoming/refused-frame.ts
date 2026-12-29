@@ -236,8 +236,8 @@ export const withdrawRefusedFrame = (
     || proof.proofBodyHash.toLowerCase()
       !== buildAccountProofBodyFromJurisdictions(context, account).proofBodyHash.toLowerCase()
   ) return undefined;
-  // Nothing resends a frame while both sides stay online, so a refused deposit does not wait. It is signed again once
-  // and the second refusal drops it, so it cannot loop.
+  // Nothing resends a frame of a committed Account while both sides stay online, so a refused deposit does not wait.
+  // It is signed again once and the second refusal drops it, so it cannot loop.
   // The second refusal ends these terms immediately, even while the retried frame is fresh.
   const refusableTerms = clockRefusable
     ? pending.accountTxs.some(tx =>

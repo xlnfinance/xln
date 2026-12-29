@@ -8,6 +8,9 @@
  * consensus-visible: on the offline -> online edge for that peer runtime, the
  * local proposer replica enqueues one marker per Entity, and Entity consensus
  * re-emits the retained bytes unchanged. Nothing here is durable state.
+ *
+ * The first frame of an Account is also sent again while both sides stay
+ * online: see `opening-resend.ts`.
  */
 import type { EntityInput, EntityReplica } from '../../entity/types';
 import type { EntityTx } from '../../types/entity-tx';
@@ -51,7 +54,7 @@ const entityIdsOnPeerRuntime = (
  * replica alone dropped a second peer that came online in the same frame:
  * its retained proposals were never re-sent.
  */
-const alreadyQueuedCounterparties = (env: RuntimeReplica): Map<string, Set<string>> => {
+export const alreadyQueuedCounterparties = (env: RuntimeReplica): Map<string, Set<string>> => {
   const queued = new Map<string, Set<string>>();
   const note = (entityId: string, signerId: string, tx: EntityTx): void => {
     if (tx.type !== 'proposeAccountsNow') return;
@@ -69,7 +72,7 @@ const alreadyQueuedCounterparties = (env: RuntimeReplica): Map<string, Set<strin
   return queued;
 };
 
-const proposeAccountsNowInput = (replica: EntityReplica, counterparties: string[]): EntityInput => {
+export const proposeAccountsNowInput = (replica: EntityReplica, counterparties: string[]): EntityInput => {
   const tx: ProposeAccountsNowTx = {
     type: 'proposeAccountsNow',
     data: { version: 1, proposerSignerId: replica.signerId, counterparties },

@@ -88,10 +88,23 @@ describe('RuntimeP2P direct transport policy', () => {
 
     await p2p.announceLocalProfilesToDirectRuntime(targetRuntimeId, directClient);
 
-    expect(sent).toEqual([{
-      to: targetRuntimeId,
-      payload: { profiles: [profile], jurisdictions: [] },
-    }]);
+    const once = { to: targetRuntimeId, payload: { profiles: [profile], jurisdictions: [] } };
+    expect(sent).toEqual([once]);
+
+    // The same profile stays unsent until an unanswered opening asks for it: the peer or the relay may have refused it.
+    const relayed: unknown[] = [];
+    p2p.seedRuntimeIds = [];
+    p2p.lastAnnouncedProfiles = new Map([[profile.entityId.toLowerCase(), {}]]);
+    p2p.announceTopologyUnchanged = () => p2p.lastAnnouncedProfiles.size > 0;
+    p2p.getActiveClient = () => ({ sendGossipAnnounce: (_from: string, payload: unknown) => { relayed.push(payload); return true; } });
+    p2p.publishProfilesToOpenDirectClients([profile]);
+    await p2p.announceProfilesForEntitiesNow([profile.entityId], 'unchanged', false);
+    expect([sent, relayed]).toEqual([[once], []]);
+
+    // Both sends are over when the call returns, so the opening after it finds the profile there.
+    await p2p.republishProfiles([{ entityId: profile.entityId, runtimeId: targetRuntimeId }]);
+    expect(sent).toEqual([once, once]);
+    expect(relayed).toEqual([{ profiles: [profile], jurisdictions: [] }]);
   });
 
   test('relay session authentication cannot bypass the envelope source signature', async () => {

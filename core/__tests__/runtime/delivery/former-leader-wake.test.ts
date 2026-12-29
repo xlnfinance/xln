@@ -5,6 +5,7 @@ import { boardSyncInput, enqueuePeerReadyBoardSync } from '../../../runtime/deli
 import { getEntityLeaderState, getEntityLeaderTimeoutMs } from '../../../entity/consensus/leader';
 import { deliveryAccepted } from '../../../protocol/payments/delivery-result';
 import { scheduleHook } from '../../../entity/scheduler/hook-state';
+import { enqueueLocalMarkers, proposeAccountsNowInput } from '../../../runtime/mempool/propose-accounts-now';
 import { generateHookPings } from '../../../runtime/mempool/work';
 import { getNextWallClockWakeTimestamp } from '../../../runtime/mempool/wake';
 import type { RuntimeReplica } from '../../../runtime/types';
@@ -162,3 +163,15 @@ for (const [label, hookIn] of [['had no work due', 365 * 24 * HOUR], ['had its o
     expect([a, other].map(done)).toEqual([after, after]);
   }, 60_000);
 }
+
+test('a resend marker of a seat that no longer leads is dropped and never sent to the leader', async () => {
+  const { devices: [a, , c], replica, settle, ask, done, refusals } = await openCompany(365 * 24 * HOUR);
+  await settle();
+  expect(getEntityLeaderState(replica(c).state).activeValidatorId).toBe(a.signer);
+  enqueueLocalMarkers(c.env, [proposeAccountsNowInput(replica(c), [`0x${'77'.repeat(32)}`])]);
+  await ask(c, 'after the marker');
+  await settle();
+  expect(refusals).toEqual([]);
+  expect(replica(c).mempool).toEqual([]);
+  expect(done(a)).toEqual([0, 0, 1]);
+}, 60_000);

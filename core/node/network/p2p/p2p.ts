@@ -1886,6 +1886,23 @@ export class RuntimeP2P {
     return true;
   }
 
+  /**
+   * Sends these signed profiles again now, also to a peer that got them. A peer or relay refuses the profile of a new
+   * registered Entity until it reads the registration from the chain, and it never says so.
+   */
+  async republishProfiles(targets: readonly { entityId: string; runtimeId: string }[]): Promise<void> {
+    for (const { entityId, runtimeId } of targets) {
+      const client = this.directClients.get(normalizeRuntimeId(runtimeId));
+      if (client) this.directPublishedProfiles.get(client)?.delete(normalizeId(entityId));
+      this.lastAnnouncedProfiles.delete(normalizeId(entityId));
+    }
+    try {
+      await this.announceProfilesForEntitiesNow(targets.map(({ entityId }) => entityId), 'opening-resend', false);
+    } catch (error) {
+      this.env.warn('network', 'P2P_ANNOUNCE_FAILED', { reason: 'opening-resend', error: (error as Error).message });
+    }
+  }
+
   announceProfilesForEntities(entityIds: string[], reason: string = 'runtime-change') {
     if (this.closing || this.closed || this.backgroundIoPaused) return;
     if (!entityIds || entityIds.length === 0) return;

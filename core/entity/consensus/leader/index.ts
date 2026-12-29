@@ -84,14 +84,18 @@ export const getNextEntityFailoverLeader = (state: EntityLeaderStateView): strin
 export const isEntityActiveLeader = (replica: EntityReplica): boolean =>
   getEntityLeaderState(replica.state).activeValidatorId === normalizeEntityRef(replica.signerId);
 
+const isLeaderOnlyTx = ({ type }: EntityReplica['mempool'][number]): boolean =>
+  type === 'scheduledWake' || type === 'proposeAccountsNow';
+
 /**
- * Remove stale `scheduledWake` entries from a non-leader's mempool so they are
+ * Remove stale wakes and resend markers from a non-leader's mempool so they are
  * never forwarded across the wire or allowed to suppress leader-timeout votes.
+ * Only the leader's own Runtime may author either; every other one refuses them.
  */
 export const dropNonLeaderScheduledWakes = (replica: EntityReplica, isLeader: boolean): void => {
   if (isLeader) return;
-  if (!replica.mempool.some(tx => tx.type === 'scheduledWake')) return;
-  replica.mempool = replica.mempool.filter(tx => tx.type !== 'scheduledWake');
+  if (!replica.mempool.some(isLeaderOnlyTx)) return;
+  replica.mempool = replica.mempool.filter(tx => !isLeaderOnlyTx(tx));
 };
 
 export const getReplicaProposalLeader = (replica: EntityReplica): EntityLeaderState => {

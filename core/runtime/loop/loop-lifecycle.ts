@@ -16,6 +16,7 @@ import {
 import { yieldRuntimeIoTurn } from '../replica/platform.ts';
 import { ensureRuntimeInfrastructure } from '../envelope/replica-envelope.ts';
 import { deleteScheduledWakeIndex, rebuildScheduledWakeIndex } from '../mempool/scheduled-wake.ts';
+import { getNextOpeningResendAt, resendDueOpenings } from '../mempool/opening-resend.ts';
 import {
   startJurisdictionWatchers,
   stopJurisdictionWatchers,
@@ -105,7 +106,9 @@ const waitForNextRuntimeWork = async (
     else if (getRuntimeFramePeriodMs(env) === 0 && tickDelayMs > 0) await waitForFrameDelay(control, tickDelayMs);
     return;
   }
-  const nextDueAt = deps.getNextWallClockWakeTimestamp(env);
+  const hookDueAt = deps.getNextWallClockWakeTimestamp(env);
+  const openingDueAt = getNextOpeningResendAt(env);
+  const nextDueAt = hookDueAt !== null && openingDueAt !== null ? Math.min(hookDueAt, openingDueAt) : hookDueAt ?? openingDueAt;
   // A closed j-catchup fence holds due hooks; opening it wakes the loop.
   if (nextDueAt === null || isJCatchupFenced(env)) {
     await waitForRuntimeLoopWake(env);
@@ -115,7 +118,8 @@ const waitForNextRuntimeWork = async (
     env,
     Math.min(Math.max(0, nextDueAt - getWallClockMs()), WALL_CLOCK_RECHECK_MS),
   );
-  if (!control.running || waitResult !== 'timeout' || getWallClockMs() < nextDueAt) return;
+  // The next turn of the loop sends a due opening again.
+  if (!control.running || waitResult !== 'timeout' || hookDueAt === null || getWallClockMs() < hookDueAt) return;
   // A timer observes overdue work now; its historical deadline remains wake
   // metadata. Reusing the deadline as ingress time replays every missed retry
   // after downtime and can starve a dispute whose real timeout has passed.
@@ -159,7 +163,9 @@ const processAvailableRuntimeWork = async (
   offerBatchMs: number,
 ): Promise<void> => {
   startJurisdictionWatchers(env);
-  if (!deps.hasRuntimeWork(env)) return;
+  const resent = resendDueOpenings(env, () => control.running);
+  if (resent) await resent;
+  if (!control.running || !deps.hasRuntimeWork(env)) return;
   const remainingDelayMs = getRemainingRuntimeFrameDelayMs(env);
   if (remainingDelayMs > 0) {
     await waitForFrameDelay(control, remainingDelayMs);
@@ -245,6 +251,7 @@ const startRuntimeLoopWithDeps = (
     setRuntimeDeliveryReady(env, true, state.silentJurisdictions);
   }
   rebuildScheduledWakeIndex(env);
+  delete state.openingResends;
   startJurisdictionWatchers(env);
   control.promise = runRuntimeLoop(env, state, config, control, deps);
   state.loopPromise = control.promise;
@@ -334,6 +341,7 @@ const detachRuntimeEnv = (env: RuntimeReplica): void => {
     state.stopLoop = null;
     state.wakeLoop = null;
     state.wakeRequested = false;
+    delete state.openingResends;
     if (inferRuntimeLifecyclePhase(state) !== 'halted') {
       transitionRuntimeLifecycle(state, 'stopped');
     }

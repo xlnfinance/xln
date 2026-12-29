@@ -604,6 +604,7 @@ const buildEntityProposalEvictingRejected = async (
         entity: shortId(context.workingReplica.entityId),
         txType: error.txType,
         rejection: error.rejection,
+        jHeight: context.workingReplica.state.lastFinalizedJHeight,
         evicted: refused.length,
         remaining: selection.proposalTxs.length - refused.length,
       });

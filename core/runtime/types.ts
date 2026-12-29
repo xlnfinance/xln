@@ -592,6 +592,14 @@ interface RuntimeInfrastructure {
     hubAnswers: Map<string, { askedAt: number; dueAt: number | null }>;
     initialized: boolean;
   };
+  /** Account openings without an answer, per replica, as of its frame `frameHash`. Timing of this process, never State. */
+  openingResends?: {
+    lookedAt: number;
+    tracks: Map<string, {
+      frameHash: string | undefined;
+      waits: Map<string, { frameHanko: string; attempts: number; dueAt: number | null }>;
+    }>;
+  };
   persistencePaused?: boolean;
   persistenceQuiescing?: boolean;
   /** Operator/HLT fence: a stopped external watcher must not be resurrected by the Runtime loop. */
