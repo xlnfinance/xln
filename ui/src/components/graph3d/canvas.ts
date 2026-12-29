@@ -375,6 +375,8 @@ export class GraphCanvas {
 			if (rawT >= 1) {
 				this.drawnState = this.targetState;
 				this.glideMs = 0;
+				// One slow frame can skip the whole glide, so its end is always drawn.
+				this.dirty = true;
 			} else {
 				this.drawnState = tweenState(this.fromState, this.targetState, rawT);
 				moving = true;

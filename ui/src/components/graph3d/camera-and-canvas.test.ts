@@ -500,6 +500,22 @@ test('GraphCanvas spread mode uses full maxGap > 0.6 on wide spans without clamp
 	expect(splitSpan).toBeGreaterThan(closeSpan * 2.5);
 });
 
+test('GraphCanvas draws the end of a step when one slow frame skips the whole glide', () => {
+	const h = createCanvasHarness({ width: 1200, height: 700, dpr: 1 });
+	try {
+		const first = makeSimpleState('slow');
+		h.view.show(first, 0);
+		h.flushFrame(performance.now());
+		h.view.show({ ...first, accounts: [] }, 400);
+		h.flushFrame(performance.now());
+		h.strokeCalls.length = 0;
+		h.flushFrame(performance.now() + 5_000);
+		expect(h.strokeCalls.length).toBeGreaterThan(0);
+	} finally {
+		h.cleanup();
+	}
+});
+
 test('GraphCanvas keeps in-flight step glide alive on show(state, 0), keeps bounds.center stable, and renders cut mark & multi-row dispute cage', () => {
 	const h = createCanvasHarness({ width: 1200, height: 700, dpr: 1 });
 	try {
