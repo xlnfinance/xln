@@ -13,7 +13,7 @@ import {
   lendingTermsKey,
   validateLendingPolicies,
 } from '../../../books/lend/policy';
-import { demandSavingsRenewals } from '../../../books/lend/renewals';
+import { demandSavingsRenewals, recordRefusedLendingRates, RENEW_RETRY_BACKOFF_MS } from '../../../books/lend/renewals';
 import { decodeLendingRequest, openLendingRequests } from '../../../books/lend/requests';
 import {
   computeLendingInterest,
@@ -438,16 +438,31 @@ describe('Wave 5B lending audit P1/P2/P3 regressions', () => {
     expect(account.pendingFrame).toBeUndefined();
     expect(account.mempool).toEqual([]);
 
-    // Post-eviction: payeeRefusedLast stops demandSavingsRenewals from looping in the same frame.
+    // Post-eviction: refused lending_rate records backoff so same-frame renewal does not spin,
+    // yet an idle Account recovers automatically after RENEW_RETRY_BACKOFF_MS without a hash resync.
+    state.timestamp = 103_000;
+    expect(second?.ok).toBe(true);
+    if (second?.ok) {
+      expect(second.refusedTransactions).toEqual([
+        { tx: rateTx, reason: 'ACCOUNT_CREDIT_POLICY_PEER_REFUSED' },
+      ]);
+      recordRefusedLendingRates(state, second.refusedTransactions);
+    }
     putTerms(lending, domain, { termId: 'demand', savingsInterestBps: 50, loanInterestBps: 0, loanLateMs: 0, expiresAt: 100_000_000_000 });
     account.currentDisputeProofBodyHash = '0x' + '22'.repeat(32);
     expect(payeeRefusedLast(account)).toBe(true);
-    expect(demandSavingsRenewals(state)).toEqual([]);
+    expect(demandSavingsRenewals(state).filter(w => w.triggerAt <= state.timestamp)).toEqual([]);
+    const scheduled = demandSavingsRenewals(state);
+    expect(scheduled).toHaveLength(1);
+    expect(scheduled[0]!.triggerAt).toBe(103_000 + RENEW_RETRY_BACKOFF_MS);
 
-    // Once a bilateral commit re-syncs the proof body hashes, renewals resume.
-    account.currentDisputeProofBodyHash = account.counterpartyDisputeProofBodyHash;
-    expect(payeeRefusedLast(account)).toBe(false);
-    expect(demandSavingsRenewals(state)).toHaveLength(1);
+    // Advance past backoff WITHOUT touching proof-body hashes; updated bank terms emit fresh lending_rate.
+    state.timestamp = 103_000 + RENEW_RETRY_BACKOFF_MS;
+    putTerms(lending, domain, { termId: 'demand', savingsInterestBps: 75, loanInterestBps: 0, loanLateMs: 0, expiresAt: 100_000_000_000 });
+    expect(payeeRefusedLast(account)).toBe(true);
+    const resumed = demandSavingsRenewals(state).filter(w => w.triggerAt <= state.timestamp);
+    expect(resumed).toHaveLength(1);
+    expect(resumed[0]!.tx).toMatchObject({ type: 'lending_rate', data: { positionId: POS_1, interestBps: 75 } });
   });
 
   test('P2-5: validateLendingPolicies and decodeLendingRequest reject corrupted open savings, loans, and refusal reasons', () => {
@@ -477,8 +492,10 @@ describe('Wave 5B lending audit P1/P2/P3 regressions', () => {
       ['negative repaidAmount', { savings: new Map(), loans: new Map([['loan-aaaa1111bbbb2222', makeValidLoan('loan-aaaa1111bbbb2222', { repaidAmount: -1n })]]) }],
       ['demand loan', { savings: new Map(), loans: new Map([['loan-aaaa1111bbbb2222', makeValidLoan('loan-aaaa1111bbbb2222', { termId: 'demand', termMs: LENDING_YEAR_MS })]]) }],
       ['active zero principal', { savings: new Map(), loans: new Map([['loan-aaaa1111bbbb2222', makeValidLoan('loan-aaaa1111bbbb2222', { status: 'active', principalAmount: 0n })]]) }],
+      ['disputed zero principal', { savings: new Map(), loans: new Map([['loan-aaaa1111bbbb2222', makeValidLoan('loan-aaaa1111bbbb2222', { status: 'disputed', principalAmount: 0n })]]) }],
       ['repaid nonzero principal', { savings: new Map(), loans: new Map([['loan-aaaa1111bbbb2222', makeValidLoan('loan-aaaa1111bbbb2222', { status: 'repaid', principalAmount: 1n })]]) }],
       ['repaid nonzero interest', { savings: new Map(), loans: new Map([['loan-aaaa1111bbbb2222', makeValidLoan('loan-aaaa1111bbbb2222', { status: 'repaid', principalAmount: 0n, accruedInterest: 1n })]]) }],
+      ['repaid repayment > repaid', { savings: new Map(), loans: new Map([['loan-aaaa1111bbbb2222', makeValidLoan('loan-aaaa1111bbbb2222', { status: 'repaid', principalAmount: 0n, accruedInterest: 0n, interestRemainder: 0n, repaidAmount: 10n, repaymentAmount: 11n })]]) }],
       ['repayment < repaid', { savings: new Map(), loans: new Map([['loan-aaaa1111bbbb2222', makeValidLoan('loan-aaaa1111bbbb2222', { repaidAmount: 10n, repaymentAmount: 9n })]]) }],
       ['repayment > UINT256_MAX', { savings: new Map(), loans: new Map([['loan-aaaa1111bbbb2222', makeValidLoan('loan-aaaa1111bbbb2222', { repaymentAmount: UINT256_MAX + 1n })]]) }],
     ];

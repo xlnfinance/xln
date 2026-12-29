@@ -162,10 +162,9 @@ export const validateLendingPolicies = (lending: Record<string, unknown>): void 
     assertLendingClock({ principal: loan['principalAmount'], interestBps: loan['interestBps'], openedAt: loan['openedAt'],
       accruedAt: loan['accruedAt'], accruedInterest: loan['accruedInterest'], interestRemainder: loan['interestRemainder'],
       termMs: loan['termMs'], lateMs: loan['lateMs'] });
-    if (
-      (loanStatus === 'opening' || loanStatus === 'active' || loanStatus === 'defaulted')
-      && loan['principalAmount'] === 0n
-    ) throw new Error('LENDING_LOAN_STATUS_AMOUNT_INVALID');
+    if (loanStatus !== 'repaid' && loan['principalAmount'] === 0n) {
+      throw new Error('LENDING_LOAN_STATUS_AMOUNT_INVALID');
+    }
     if (
       loanStatus === 'repaid'
       && (loan['principalAmount'] !== 0n || loan['accruedInterest'] !== 0n || loan['interestRemainder'] !== 0n)
@@ -174,7 +173,12 @@ export const validateLendingPolicies = (lending: Record<string, unknown>): void 
     requireBoundaryInteger(loan['updatedAt'], 'LENDING_LOAN_CLOCK_INVALID', 0);
     const repaidAmount = requireBigInt(loan['repaidAmount'], 'LENDING_LOAN_AMOUNT_INVALID', 0n);
     const repaymentAmount = requireBigInt(loan['repaymentAmount'], 'LENDING_LOAN_AMOUNT_INVALID', 0n);
-    if (repaidAmount > UINT256_MAX || repaymentAmount > UINT256_MAX || repaymentAmount < repaidAmount) {
+    if (
+      repaidAmount > UINT256_MAX
+      || repaymentAmount > UINT256_MAX
+      || repaymentAmount < repaidAmount
+      || (loanStatus === 'repaid' && repaymentAmount !== repaidAmount)
+    ) {
       throw new Error('LENDING_LOAN_AMOUNT_INVALID');
     }
     if (loan['approval'] !== undefined) {

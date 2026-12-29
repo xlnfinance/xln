@@ -1062,10 +1062,15 @@ const withdrawnBefore = (withdrawal: AccountWithdrawal | undefined, result: Hand
     ...withdrawal.failedLendingDisbursements ?? [],
     ...('failedLendingDisbursements' in result ? result.failedLendingDisbursements : undefined) ?? [],
   ];
+  const refused = [
+    ...withdrawal.refusedTransactions ?? [],
+    ...('refusedTransactions' in result ? result.refusedTransactions : undefined) ?? [],
+  ];
   return {
     ...withdrawal,
     ...(ended.length > 0 ? { endedOpenings: ended } : {}),
     ...(failedDraws.length > 0 ? { failedLendingDisbursements: failedDraws } : {}),
+    ...(refused.length > 0 ? { refusedTransactions: refused } : {}),
   };
 };
 

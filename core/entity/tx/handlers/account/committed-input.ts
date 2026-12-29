@@ -29,6 +29,7 @@ import { buildHubRebalancePolicyTxs } from './lifecycle/admin';
 import { entityTokenUsdAnchors, type EntityTokenUsdAnchors } from '../../../../jurisdiction/machine/jurisdiction-runtime';
 import { failOriginatedPayment, terminatePayment } from '../../../../books/pay/lifecycle';
 import { applyRejectedLendingDraws, failedProposalHtlcFollowup } from '../../../consensus/account/failed-proposal-followups';
+import { recordRefusedLendingRates } from '../../../../books/lend/renewals';
 import { findLiveSourcePull } from '../../../../extensions/cross-j/pull-binding';
 import { applyCommittedCrossJurisdictionAccountTxFollowup } from '../account-cross-j-followups';
 import { endCrossJurisdictionOpening } from '../cross-j/route-lifetime';
@@ -473,6 +474,7 @@ const applyRefusedAccountIntentFollowups = (
   storageChanges?: RuntimeOverlayRecord[],
 ): void => {
   effects.candidateEffects.push(...refusedAccountIntentEvents(state.entityId, counterpartyId, result));
+  recordRefusedLendingRates(state, result.refusedTransactions);
   for (const failure of result.failedHtlcLocks ?? []) {
     const followup = failedProposalHtlcFollowup(state, failure);
     if (followup.kind === 'absent') continue;

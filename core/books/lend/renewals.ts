@@ -1,4 +1,5 @@
 import { hasQueuedWork, payeeRefusedLast } from '../../account/consensus/held-forward';
+import type { AccountRefusedTransaction } from '../../account/consensus/types';
 import type { AccountTx } from '../../types/account';
 import type { EntityState } from '../../entity/types';
 import type { AccountTxTarget } from '../../entity/tx/handlers/account/orderbook/queue';
@@ -8,8 +9,23 @@ import { demandSavingsClaim } from './state';
 import { lendingTermsKey } from './policy';
 
 const RENEW_BEFORE_MS = 24 * 60 * 60 * 1000;
+export const RENEW_RETRY_BACKOFF_MS = 60 * 60 * 1000;
 
 const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/** Record the refusal timestamp on open demand savings so retries back off cleanly without freezing idle Accounts. */
+export const recordRefusedLendingRates = (
+  state: EntityState,
+  refusedTransactions: readonly AccountRefusedTransaction[] | undefined,
+): void => {
+  for (const { tx } of refusedTransactions ?? []) {
+    if (tx.type !== 'lending_rate') continue;
+    const position = state.lending?.savings.get(tx.data.positionId);
+    if (position && position.termId === 'demand' && position.status === 'open') {
+      position.updatedAt = Math.max(position.updatedAt, state.timestamp);
+    }
+  }
+};
 
 /** Derive both wakeup and admission from the same Account-owned claim. No
  * persisted rate queue/checkpoint, no history scan, and no renewal above risk.
@@ -27,7 +43,6 @@ export const demandSavingsRenewals = (
     if (
       account.status !== 'active'
       || account.pendingFrame
-      || payeeRefusedLast(account)
       || hasQueuedWork(account, stagedAccountTxs?.(accountId))
     ) continue;
     const claim = demandSavingsClaim(position, account.state);
@@ -36,10 +51,14 @@ export const demandSavingsRenewals = (
       lendingTermsKey({ ...account.state.domain, tokenId: position.tokenId, termId: 'demand' }),
     );
     if (!terms || terms.expiresAt <= effectiveNow) continue;
-    const triggerAt =
+    const baseTriggerAt =
       claim.interestBps !== terms.savingsInterestBps
         ? Math.max(state.timestamp, claim.accruedAt + 1)
         : claim.openedAt + claim.termMs - RENEW_BEFORE_MS;
+    const triggerAt = payeeRefusedLast(account)
+      ? Math.max(baseTriggerAt, position.updatedAt + RENEW_RETRY_BACKOFF_MS)
+      : baseTriggerAt;
+    if (!Number.isSafeInteger(triggerAt)) continue;
     const quoteAt = Math.max(triggerAt, effectiveNow);
     if (quoteAt >= terms.expiresAt) continue;
     const renewed = renewDemandSavings(claim, terms.savingsInterestBps, quoteAt);
