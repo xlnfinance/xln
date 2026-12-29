@@ -518,14 +518,19 @@ test('filtered or older activity pages resolve withdrawal fate from external bat
     marks: [], fromHeight: 50, toHeight: 100, allowOwnFallback: false,
   });
   expect(searchFiltered.find(row => row.id === 'sp-7')).toMatchObject({ tone: 'neutral', state: UNKNOWN_MOVE_STATE, txHash: null });
-  // Out-of-window JBatchQueued from a filtered page below fromHeight must NOT skew outcome() inside the window.
+  // Search hits outside the scanned range cannot establish whether the first send was a fee bump.
   const staleQueuedBelow: RuntimeActivityEvent = {
     ...r2e, id: 'q-4', height: 4, rawType: 'JBatchQueued', status: 'sent', title: 'Batch queued',
   };
   const isolatedWindow = walletMovements([staleQueuedBelow, r2e], 'self', [], {
     marks: [queued, processed], fromHeight: 6, toHeight: 20, allowOwnFallback: false,
   });
-  expect(isolatedWindow.find(row => row.id === 'r2e-7')).toMatchObject({ tone: 'settled', state: 'done', txHash: '0xabc' });
+  expect(isolatedWindow.find(row => row.id === 'r2e-7')).toMatchObject({ tone: 'neutral', state: UNKNOWN_MOVE_STATE, txHash: null });
+  const previousEnd = { ...processed, id: 'previous-end', height: 6, txHash: '0x001' };
+  const anchored = walletMovements([staleQueuedBelow, r2e], 'self', [], {
+    marks: [previousEnd, queued, processed], fromHeight: 6, toHeight: 20, allowOwnFallback: false,
+  });
+  expect(anchored.find(row => row.id === 'r2e-7')).toMatchObject({ tone: 'settled', state: 'done', txHash: '0xabc' });
   // Unfiltered own-page marks resolve a withdrawal when allowOwnFallback is explicitly true.
   const ownResolved = walletMovements([r2e, queued, processed], 'self', [], {
     marks: [], fromHeight: 50, toHeight: 100, allowOwnFallback: true,
@@ -533,6 +538,26 @@ test('filtered or older activity pages resolve withdrawal fate from external bat
   expect(ownResolved.find(row => row.id === 'r2e-7')).toMatchObject({ tone: 'settled', state: 'done', txHash: '0xabc' });
   // Merging duplicate marks keeps one copy sorted by height.
   expect(mergeBatchMarks([queued], [queued, processed])).toHaveLength(2);
+  // The live head owns the record when a rollback reuses an event id.
+  const changed = { ...processed, txHash: '0xdef' };
+  expect(mergeBatchMarks([changed], [processed])).toEqual([changed]);
+});
+
+test('a fee bump for the previous batch cannot settle a later withdrawal', () => {
+  const move: RuntimeActivityEvent = {
+    ...swap('swap'), id: 'B', height: 7, type: 'j_batch', kind: 'onchain', rawType: 'r2e', status: 'queued',
+  };
+  const first = { ...move, id: 'queue-A', height: 5, rawType: 'JBatchQueued', status: 'recorded' };
+  const bump = { ...first, id: 'bump-A', height: 8 };
+  const paid = { ...first, id: 'paid-A', height: 9, rawType: 'HankoBatchProcessed', txHash: '0xaaa' };
+  const result = (fromHeight: number, marks: RuntimeActivityEvent[], newest: boolean) =>
+    walletMovements([move], 'self', [], { fromHeight, toHeight: 11, marks, newest })[0];
+  expect(result(6, [bump, paid], true)).toMatchObject({ tone: 'neutral', txHash: null });
+  expect(result(5, [first, bump, paid], true)).toMatchObject({ state: 'not sent yet', txHash: null });
+  expect(result(5, [first, bump, paid], false)).toMatchObject({ tone: 'neutral', txHash: null });
+  const second = { ...first, id: 'queue-B', height: 10 };
+  const done = { ...paid, id: 'paid-B', height: 11, txHash: '0xbbb' };
+  expect(result(5, [first, bump, paid, second, done], false)).toMatchObject({ tone: 'settled', txHash: '0xbbb' });
 });
 
 test('batch status excludes unscanned frames, a split frame and a tip newer than the marks page', () => {
