@@ -71,26 +71,42 @@ export const handleResolveHtlcLockEntityTx = (
   const outputs: EntityInput[] = [];
   const accountTxs: AccountTxTarget[] = [];
   const localSentLock = lock.senderIsLeft === (account.state.leftEntity.toLowerCase() === entityState.entityId.toLowerCase());
-  const entry = persistVerifiedPaymentSecret(newState, normalizedCounterparty, lock, secret, bookIntentSlot);
+  const existing = bookIntentSlot.getPaybookEntry(newState, lock.hashlock);
+  const hadSecret = Boolean(existing?.secret);
+  const hadAckPending = Boolean(existing?.secretAckPending);
+  let entry: ReturnType<typeof persistVerifiedPaymentSecret>;
+  try {
+    entry = persistVerifiedPaymentSecret(newState, normalizedCounterparty, lock, secret, bookIntentSlot);
+  } catch (error) {
+    throw rejectFailure('PAYBOOK_RESOLVE_CONFLICT', error instanceof Error ? error.message : String(error));
+  }
+  if (!hadSecret && entry.pendingFee) {
+    bookIntentSlot.addPaybookFees(newState, entry.pendingFee);
+    delete entry.pendingFee;
+  }
   if (!localSentLock) {
-    armPaymentSecretAckTimeout(newState, entry);
-  } else if (hasInboundPayment(entry)) {
-    if (entry.pendingFee) {
-      bookIntentSlot.addPaybookFees(newState, entry.pendingFee);
-      delete entry.pendingFee;
+    if (!hadAckPending && !entry.inboundSettled) {
+      armPaymentSecretAckTimeout(newState, entry);
     }
-    if (!entry.inboundSettled) {
-      accountTxs.push({
-        accountId: entry.inboundEntity,
-        tx: {
-          type: 'htlc_resolve',
-          data: {
-            lockId: entry.hashlock,
-            outcome: 'secret',
-            secret,
-          },
+  } else if (
+    hasInboundPayment(entry)
+    && !entry.originated
+    && !entry.inboundSettled
+    && !hadSecret
+    && entry.inboundEntity.toLowerCase() !== normalizedCounterparty.toLowerCase()
+  ) {
+    accountTxs.push({
+      accountId: entry.inboundEntity,
+      tx: {
+        type: 'htlc_resolve',
+        data: {
+          lockId: entry.hashlock,
+          outcome: 'secret',
+          secret,
         },
-      });
+      },
+    });
+    if (!hadAckPending) {
       armPaymentSecretAckTimeout(newState, entry);
     }
   }

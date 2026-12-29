@@ -282,6 +282,7 @@ const validatePaybookState = (value: unknown, context: string): void => {
       const deadlineAt = entry['secretAckDeadlineAt'];
       if (
         typeof entry['inboundEntity'] !== 'string'
+        || typeof entry['secret'] !== 'string'
         || typeof startedAt !== 'number' || !Number.isSafeInteger(startedAt) || startedAt < 0
         || typeof deadlineAt !== 'number' || !Number.isSafeInteger(deadlineAt) || deadlineAt < startedAt
       ) {

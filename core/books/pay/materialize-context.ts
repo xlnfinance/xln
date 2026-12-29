@@ -109,6 +109,8 @@ export const expandEffectiveHtlcFrameTxsWithOwners = (
         typeof data.authorSignerId !== 'string'
         || typeof data.boardHash !== 'string'
         || typeof data.boardEpoch !== 'number'
+        || !Number.isSafeInteger(data.boardEpoch)
+        || data.boardEpoch < 0
         || typeof data.nonce !== 'bigint'
       ) {
         return data.txs.flatMap(child => expand(child, owner));
@@ -263,6 +265,9 @@ const inboundBindingWithContext = (
   // honest sibling transaction; cryptographic and storage failures still halt.
   let binding: PreparedHtlcEntry['binding'];
   try {
+    if (!Number.isSafeInteger(proposal.frame.timestamp) || proposal.frame.timestamp < 0) {
+      throw new Error('HTLC_PREPARED_FRAME_TIMESTAMP_INVALID');
+    }
     binding = buildInboundBinding(tx, proposal, accountTx);
     validatePreparedHtlcBinding(binding);
   } catch (error) {
@@ -393,7 +398,7 @@ const decryptInboundEnvelopeUncached = (
  */
 const revealTooLate = (nowMs: number, timelock: bigint, chainId?: number): boolean => {
   const { enforcementReserveMs, minTimelockDeltaMs } = resolveHtlcTimingProfile(chainId);
-  return timelock <= BigInt(nowMs + enforcementReserveMs + minTimelockDeltaMs);
+  return timelock <= BigInt(nowMs) + BigInt(enforcementReserveMs) + BigInt(minTimelockDeltaMs);
 };
 
 type InboundPass = MaterializeHtlcPreparedContextInput & {
@@ -443,7 +448,7 @@ const materializeForwardOutcome = (
   const { minTimelockDeltaMs } = resolveHtlcTimingProfile(jurisdiction?.chainId);
   const outboundTimelock = binding.timelock - BigInt(minTimelockDeltaMs);
   if (
-    binding.timelock > BigInt(effectiveNow) + BigInt(maxHtlcHorizonMs(jurisdiction?.chainId))
+    binding.timelock > BigInt(input.state.timestamp) + BigInt(maxHtlcHorizonMs(jurisdiction?.chainId))
     || outboundTimelock <= 0n
     || revealTooLate(effectiveNow, outboundTimelock, jurisdiction?.chainId)
     || binding.revealBeforeHeight - paymentRevealHeightDeltaBlocks(jurisdiction?.blockTimeMs, jurisdiction?.chainId)
@@ -488,7 +493,7 @@ const materializeInboundEntry = (
     // A late lock is already committed. Keep its secret: the payer gets the
     // cancel, its upstream is refunded, and no reveal can land out of time.
     if (
-      binding.timelock > BigInt(effectiveNow) + BigInt(maxHtlcHorizonMs(jurisdiction?.chainId))
+      binding.timelock > BigInt(input.state.timestamp) + BigInt(maxHtlcHorizonMs(jurisdiction?.chainId))
       || revealTooLate(effectiveNow, binding.timelock, jurisdiction?.chainId)
       || binding.revealBeforeHeight <= jHeight
     ) {

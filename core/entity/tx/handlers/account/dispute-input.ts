@@ -47,12 +47,13 @@ const persistDisputeEvidenceSecrets = (context: UnsafeFrameContext): void => {
       || (existingEndpoint !== undefined && existingEndpoint.toLowerCase() !== counterpartyId.toLowerCase())
     )) continue;
     const hadSecret = Boolean(existing?.secret);
+    const hadAckPending = Boolean(existing?.secretAckPending);
     const route = persistVerifiedPaymentSecret(state, counterpartyId, lock, secret, bookIntentSlot);
     if (!hadSecret && route.pendingFee) {
       bookIntentSlot.addPaybookFees(state, route.pendingFee);
       delete route.pendingFee;
     }
-    if (!localSentLock || !hasInboundPayment(route) || route.inboundSettled) continue;
+    if (!localSentLock || !hasInboundPayment(route) || route.inboundSettled || hadSecret) continue;
     effects.accountTxs.push({
       accountId: route.inboundEntity,
       tx: {
@@ -60,7 +61,7 @@ const persistDisputeEvidenceSecrets = (context: UnsafeFrameContext): void => {
         data: { lockId: hashlock, outcome: 'secret', secret },
       },
     });
-    armPaymentSecretAckTimeout(state, route);
+    if (!hadAckPending) armPaymentSecretAckTimeout(state, route);
   }
 };
 

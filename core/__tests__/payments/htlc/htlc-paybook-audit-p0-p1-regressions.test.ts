@@ -262,9 +262,15 @@ describe('Wave 5C HTLC Paybook audit P0/P1/P2 regressions', () => {
   test('P1-1: manual resolveHtlcLock arms secretAckPending, forwards Hub fee/resolve, and rejects with FailureDispositionError', () => {
     const { state, aliceAcc, bobAcc } = setupHub();
     const aliceSent = isLeftEntity(ALICE, HUB);
+    const SECRET_3 = `0x${'c3'.repeat(32)}`;
+    const HASHLOCK_3 = hashHtlcSecret(SECRET_3);
+    const SECRET_4 = `0x${'d4'.repeat(32)}`;
+    const HASHLOCK_4 = hashHtlcSecret(SECRET_4);
     aliceAcc.state.locks = aliceAcc.state.locks.updated(HASHLOCK_1, makeLock(aliceSent));
+    aliceAcc.state.locks = aliceAcc.state.locks.updated(HASHLOCK_3, makeLock(aliceSent, { lockId: HASHLOCK_3, hashlock: HASHLOCK_3 }));
     const hubSent = isLeftEntity(HUB, BOB);
     bobAcc.state.locks = bobAcc.state.locks.updated(HASHLOCK_2, makeLock(hubSent, { lockId: HASHLOCK_2, hashlock: HASHLOCK_2, amount: 95n }));
+    bobAcc.state.locks = bobAcc.state.locks.updated(HASHLOCK_4, makeLock(hubSent, { lockId: HASHLOCK_4, hashlock: HASHLOCK_4 }));
 
     // Inbound manual resolve arms secretAckPending.
     const inProgram = createBookIntentProgram();
@@ -304,6 +310,61 @@ describe('Wave 5C HTLC Paybook audit P0/P1/P2 regressions', () => {
     expect(fwdRes.newState.paybook.entries.get(HASHLOCK_2)?.pendingFee).toBeUndefined();
     expect(fwdRes.newState.paybook.entries.get(HASHLOCK_2)?.secretAckPending).toBe(true);
     expect(fwdRes.accountTxs.map(t => t.accountId)).toEqual([ALICE, BOB]);
+
+    // Manual INBOUND resolve on forwarding Hub also collects pendingFee, and retry does NOT reset ACK deadline.
+    putPaybook(state, {
+      hashlock: HASHLOCK_3,
+      tokenId: 1,
+      amount: 100n,
+      inboundEntity: ALICE,
+      outboundEntity: BOB,
+      pendingFee: 7n,
+      createdTimestamp: state.timestamp,
+    });
+    const inFeeProgram = createBookIntentProgram();
+    const inFeeRes = handleResolveHtlcLockEntityTx(
+      state,
+      { type: 'resolveHtlcLock', data: { counterpartyEntityId: ALICE, lockId: HASHLOCK_3, secret: SECRET_3 } },
+      false,
+      inFeeProgram.openSlot(),
+    );
+    applyBookIntentProgram(inFeeRes.newState, inFeeProgram);
+    expect(inFeeRes.newState.paybook.feesEarned).toBe(7n);
+    const firstDeadline = inFeeRes.newState.paybook.entries.get(HASHLOCK_3)?.secretAckDeadlineAt;
+    inFeeRes.newState.timestamp = state.timestamp + 50_000;
+    const retryProgram = createBookIntentProgram();
+    const retryRes = handleResolveHtlcLockEntityTx(
+      inFeeRes.newState,
+      { type: 'resolveHtlcLock', data: { counterpartyEntityId: ALICE, lockId: HASHLOCK_3, secret: SECRET_3 } },
+      false,
+      retryProgram.openSlot(),
+    );
+    applyBookIntentProgram(retryRes.newState, retryProgram);
+    expect(retryRes.newState.paybook.entries.get(HASHLOCK_3)?.secretAckDeadlineAt).toBe(firstDeadline);
+
+    // Manual outbound resolve on originated self-cycle does NOT push inbound resolve or overwrite ACK timer.
+    putPaybook(state, {
+      hashlock: HASHLOCK_4,
+      tokenId: 1,
+      amount: 100n,
+      originated: true,
+      inboundEntity: ALICE,
+      outboundEntity: BOB,
+      secretAckPending: true,
+      secretAckStartedAt: state.timestamp,
+      secretAckDeadlineAt: state.timestamp + 10_000,
+      createdTimestamp: state.timestamp,
+    });
+    const scProgram = createBookIntentProgram();
+    const scRes = handleResolveHtlcLockEntityTx(
+      state,
+      { type: 'resolveHtlcLock', data: { counterpartyEntityId: BOB, lockId: HASHLOCK_4, secret: SECRET_4 } },
+      false,
+      scProgram.openSlot(),
+    );
+    applyBookIntentProgram(scRes.newState, scProgram);
+    expect(scRes.accountTxs.map(t => t.accountId)).toEqual([BOB]);
+    expect(scRes.newState.paybook.entries.get(HASHLOCK_4)?.secretAckDeadlineAt).toBe(state.timestamp + 10_000);
 
     // Invalid inputs throw typed FailureDispositionError('reject').
     for (const data of [
@@ -480,7 +541,7 @@ describe('Wave 5C HTLC Paybook audit P0/P1/P2 regressions', () => {
     });
     expect(anchorCtx.entries[0]?.outcome).toEqual({ kind: 'reject', reason: 'deadline_unsafe' });
 
-    // Over-horizon timelock on final recipient is also rejected.
+    // Over-horizon timelock on final recipient is also rejected even with skewed proposal timestamp.
     const overHorizon = BigInt(now + maxHtlcHorizonMs(domain.chainId) + 10_000);
     const overEnv = await createOnionEnvelopes(
       [HUB, BOB], SECRET_2, new Map([[HUB, state.entityEncryptionPublicKey!], [BOB, bobPub]]), [domain],
@@ -488,7 +549,7 @@ describe('Wave 5C HTLC Paybook audit P0/P1/P2 regressions', () => {
       { blockTimeMs: 12_000, chainId: domain.chainId, hashlock: HASHLOCK_2, tokenId: 1, senderLockAmount: 100n, timelock: overHorizon, revealBeforeHeight: 500 },
       makeEphemeral(40),
     );
-    const overInput = makePeerInput(HUB, BOB, domain, now, [{
+    const overInput = makePeerInput(HUB, BOB, domain, now + 30_000, [{
       type: 'htlc_lock',
       data: { lockId: HASHLOCK_2, hashlock: HASHLOCK_2, tokenId: 1, amount: 100n, timelock: overHorizon, revealBeforeHeight: 500, envelope: overEnv },
     }], entity('f2'));
@@ -577,6 +638,33 @@ describe('Wave 5C HTLC Paybook audit P0/P1/P2 regressions', () => {
     applyCommittedAccountFrameFollowups(state, BOB, frame, false, [], undefined, [], p2.openSlot());
     applyBookIntentProgram(state, p2);
     expect(state.paybook.entries.has(HASHLOCK_1)).toBe(false);
+
+    // Outbound commit before inbound marks outboundSettled = true.
+    putPaybook(state, {
+      hashlock: HASHLOCK_1, tokenId: 1, amount: 100n, inboundEntity: ALICE, outboundEntity: BOB,
+      secret: SECRET_1, createdTimestamp: state.timestamp,
+    });
+    const pOutFirst = createBookIntentProgram();
+    applyCommittedAccountFrameFollowups(state, BOB, frame, false, [], undefined, [], pOutFirst.openSlot());
+    applyBookIntentProgram(state, pOutFirst);
+    expect(state.paybook.entries.get(HASHLOCK_1)?.outboundSettled).toBe(true);
+
+    // applyHtlcSecretFollowups on an inboundSettled entry retires without pushing to finalized inbound.
+    const SECRET_5 = `0x${'e5'.repeat(32)}`;
+    const HASHLOCK_5 = hashHtlcSecret(SECRET_5);
+    putPaybook(state, {
+      hashlock: HASHLOCK_5, tokenId: 1, amount: 100n, inboundEntity: ALICE, outboundEntity: BOB,
+      inboundSettled: true, createdTimestamp: state.timestamp,
+    });
+    const pSettled = createBookIntentProgram();
+    const settledTxs: Array<{ accountId: string; tx: AccountTx }> = [];
+    applyHtlcSecretFollowups(
+      { env: {} as never, state, newState: state, input: { fromEntityId: BOB }, accountTxs: settledTxs, candidateEffects: [], bookIntentSlot: pSettled.openSlot() },
+      [{ hashlock: HASHLOCK_5, secret: SECRET_5 }],
+    );
+    applyBookIntentProgram(state, pSettled);
+    expect(settledTxs).toEqual([]);
+    expect(state.paybook.entries.has(HASHLOCK_5)).toBe(false);
 
     // Conflicting tokenId in paybook does NOT throw inside handleUnsafeAccountFrame.
     bobAcc.state.locks = bobAcc.state.locks.updated(HASHLOCK_2, makeLock(hubSentBob, { lockId: HASHLOCK_2, hashlock: HASHLOCK_2, tokenId: 1 }));

@@ -365,9 +365,12 @@ export function applyHtlcSecretFollowups(ctx: HtlcSecretFollowupContext, reveale
 
   const counterparty = ctx.input?.fromEntityId.toLowerCase();
   for (const { secret, hashlock } of revealedSecrets) {
+    const existing = bookIntentSlot.getPaybookEntry(newState, hashlock);
+    if (!existing || existing.secret) continue;
+    if (!hasInboundPayment(existing) && (!counterparty || existing.outboundEntity?.toLowerCase() !== counterparty)) continue;
+    if (existing.originated && counterparty && existing.outboundEntity?.toLowerCase() !== counterparty) continue;
     const route = bookIntentSlot.getPaybookEntryForWrite(newState, hashlock);
-    if (!route || route.secret) continue;
-    if (!hasInboundPayment(route) && (!counterparty || route.outboundEntity?.toLowerCase() !== counterparty)) continue;
+    if (!route) continue;
     const eventAmount = route.amount;
     const eventTokenId = route.tokenId;
     route.secret = secret;
@@ -377,6 +380,10 @@ export function applyHtlcSecretFollowups(ctx: HtlcSecretFollowupContext, reveale
     }
 
     if (hasInboundPayment(route)) {
+      if (route.inboundSettled) {
+        programPaymentTermination(newState, hashlock, bookIntentSlot);
+        continue;
+      }
       accountTxs.push({
         accountId: route.inboundEntity,
         tx: { type: 'htlc_resolve', data: { lockId: hashlock, outcome: 'secret', secret } },

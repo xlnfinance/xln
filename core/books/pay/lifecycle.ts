@@ -208,6 +208,7 @@ export function retireDisputedPaybookEntries(
         && outboundAccount
         && (
           outboundAccount.state.locks.has(entry.hashlock)
+          || (!entry.secret && outboundAccount.status === 'active')
           || Boolean(outboundAccount.activeDispute)
           || outboundAccount.status === 'dispute_preparing'
         ),

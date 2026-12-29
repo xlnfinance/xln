@@ -99,7 +99,12 @@ const applyCommittedHtlcResolveFollowup = (
   // Propagation still needs the inbound lock reference; if inbound already
   // settled (e.g. after on-chain reveal), retiring the outbound leg closes it.
   if (resolvesForwardedOutbound) {
-    if (route.inboundSettled) programPaymentTermination(newState, hashlock, bookIntentSlot);
+    if (route.inboundSettled) {
+      programPaymentTermination(newState, hashlock, bookIntentSlot);
+    } else {
+      const writableRoute = bookIntentSlot.getPaybookEntryForWrite(newState, hashlock);
+      if (writableRoute) writableRoute.outboundSettled = true;
+    }
     return;
   }
   // Both self-cycle legs share the canonical hashlock. Only the committed
@@ -116,7 +121,14 @@ const applyCommittedHtlcResolveFollowup = (
   }
   if (resolvesInbound && isForwardingPayment(route) && !route.originated) {
     const outboundAccount = route.outboundEntity ? newState.accounts.get(route.outboundEntity) : undefined;
-    const outboundLockOpen = route.outboundSettled !== true && Boolean(outboundAccount?.state.locks.has(hashlock));
+    const outboundLockOpen = route.outboundSettled !== true && Boolean(
+      outboundAccount
+      && (
+        outboundAccount.state.locks.has(hashlock)
+        || Boolean(outboundAccount.activeDispute)
+        || outboundAccount.status === 'dispute_preparing'
+      ),
+    );
     if (outboundLockOpen) {
       const writableRoute = bookIntentSlot.getPaybookEntryForWrite(newState, hashlock);
       if (!writableRoute) throw new Error(`PAYBOOK_ENTRY_WRITE_MISSING:${hashlock}`);
