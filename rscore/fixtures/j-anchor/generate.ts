@@ -1,5 +1,4 @@
 /** The oracle runs the signed Entity transition, independently of cold import. */
-import { createEntityFrameCandidateState } from '../../../core/entity/state-clone';
 import { join } from 'node:path';
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../core/account/crypto';
 import {
@@ -10,6 +9,7 @@ import { PersistentEntityAccountMap } from '../../../core/entity/state/persisten
 import { PersistentEntityCollectionMap } from '../../../core/entity/state/persistent-collection-map';
 import { applyJAnchor, buildJAnchorTx, type JHistoryAnchorTxData } from '../../../core/entity/tx/j-anchor/j-anchor-finality';
 import { validateEntityTx } from '../../../core/entity/tx-validation';
+import { createEntityFrameCandidateState } from '../../../core/entity/state-clone';
 import type { EntityState } from '../../../core/entity/types';
 import { initJBatch } from '../../../core/jurisdiction/machine/batch';
 import { getCertifiedBoardStackKey } from '../../../core/jurisdiction/machine/board-registry';
@@ -41,9 +41,9 @@ const values = {
   boardRecords: [{
     stackKey: getCertifiedBoardStackKey(jurisdiction), entityId, boardHash: word('33'), boardEpoch: 2,
     previousBoardHash: word('22'), previousBoardValidUntil: 2000,
-    previousBoardHash2: word('11'), previousBoardValidUntil2: 1900, source: 'BoardActivated' as const,
+    source: 'BoardActivated',
   }],
-};
+} satisfies JHistoryAnchorTxData['values'];
 
 const summarize = (state: EntityState) => ({
   root: computeCanonicalEntityConsensusStateHashCold(state),
