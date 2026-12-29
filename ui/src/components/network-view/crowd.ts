@@ -17,8 +17,8 @@ export type Member = { id: string; name: string; hub: boolean; network: string; 
 export type Pile = { id: string; members: string[]; peers: string[]; network: string };
 export type Crowd = { alone: Member[]; piles: Pile[] };
 
-/** On a crowded table: so many people of one hub stand apart; makers with several accounts each are one pile. */
-const MOST_ALONE = { one: 16, several: 1 } as const;
+/** On a crowded table: so many people of one hub stand apart, fewer on a phone; makers with several accounts each are one pile. */
+const MOST_ALONE = { one: 16, onPhone: 9, several: 1 } as const;
 export const CROWDED = 12;
 
 export const membersOf = (graph: MergedRuntimeGraph): Member[] => {
@@ -46,7 +46,7 @@ export const membersOf = (graph: MergedRuntimeGraph): Member[] => {
 };
 
 /** `activity`: how often a participant's money moved; the busiest stay apart. `open`: piles taken apart by hand. */
-export const gatherCrowd = (members: readonly Member[], activity: ReadonlyMap<string, number>, open: ReadonlySet<string>): Crowd => {
+export const gatherCrowd = (members: readonly Member[], activity: ReadonlyMap<string, number>, open: ReadonlySet<string>, phone = false): Crowd => {
 	const alike = new Map<string, Member[]>();
 	const alone: Member[] = [];
 	for (const member of members) {
@@ -58,7 +58,7 @@ export const gatherCrowd = (members: readonly Member[], activity: ReadonlyMap<st
 	const piles: Pile[] = [];
 	for (const group of alike.values()) {
 		const { peers, network, name } = must(group[0], 'pile');
-		const most = members.length <= CROWDED ? members.length : peers.length === 1 ? MOST_ALONE.one : MOST_ALONE.several;
+		const most = members.length <= CROWDED ? members.length : peers.length === 1 ? (phone ? MOST_ALONE.onPhone : MOST_ALONE.one) : MOST_ALONE.several;
 		// Colons part the two ends of an account; after `0x…` in the order, so the hub is always its Left.
 		const id = `zz-${network}-${peers.length > 1 ? name.split(' ')[0] : ''}-${peers.map(peer => peer.slice(2, 10)).join('-')}`.replaceAll(':', '-').toLowerCase();
 		if (group.length <= most || open.has(id)) { alone.push(...group); continue; }

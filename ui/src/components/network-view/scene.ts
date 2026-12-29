@@ -62,7 +62,8 @@ export const BALL_RADIUS = { person: 4.2, crowd: 4.2, hub: 5.8 } as const;
 export const HUB_RING = 1.3;
 /** In a column a reserve is this wide, by the ball. */
 export const COLUMN = 0.6;
-const TUBE_RADIUS = { few: 1.75, crowd: 1.55 } as const;
+const TUBE_RADIUS = { few: 1.75, crowd: 1.55, onPhone: 2 } as const;
+const thickIn = ({ crowded, tight }: Pick<Scene, 'crowded' | 'tight'>): number => TUBE_RADIUS[tight ? 'onPhone' : crowded ? 'crowd' : 'few'];
 /** From the middle of one row to the next, in radii. */
 const ROW = 3.7;
 const SMALLEST = 0.02;
@@ -72,6 +73,8 @@ const LEAST = 2;
 export const CLEARANCE = 4;
 /** Accounts of a busy hub begin where they no longer touch each other. */
 export const FAN = 10;
+/** Said beside a bar that has a scale of its own. */
+const LARGER = ' is drawn larger';
 /** The trace of a closed account. */
 const [DASH, GAP] = [1.8, 2.2];
 /** A debt is never so short that it looks like a ball, in radii. */
@@ -231,12 +234,15 @@ const amountLines = (left: Standee, right: Standee, token: number, parts: readon
 	});
 });
 
-/** One figure for a whole bar, in the colour of most of its money; without money, which currency it is in. */
-const figureOf = (parts: readonly AccountPart[], token: number): Line => {
-	const [secured, owed, held] = [sumOf(parts, part => part.kind === 'collateral' && !part.held), sumOf(parts, part => part.kind === 'owed' && !part.held), sumOf(parts, part => part.held)];
-	const sum = secured + owed + held;
-	if (sum === 0n) return { text: tokenOf(token).symbol, tone: 'quiet' };
-	return { text: shortAmount(sum, token), tone: secured >= owed && secured >= held ? 'secured' : owed >= held ? 'owed' : 'hold' };
+/** A figure for every colour of a bar, and who owes it: the creditor is at its other end. Without money, which currency it is in. */
+const figuresOf = (left: Standee, right: Standee, token: number, parts: readonly AccountPart[]): Line[] => {
+	const held = sumOf(parts, part => part.held);
+	const money = ([['left', left, right], ['right', right, left]] as const).flatMap(([side, owner, other]): Line[] => {
+		const [secured, owed] = (['collateral', 'owed'] as const).map(kind => sumOf(parts, part => part.side === side && part.kind === kind && !part.held)) as [bigint, bigint];
+		return [...(secured > 0n ? [{ text: `${owner.name} has ${shortAmount(secured, token)}`, tone: 'secured' as const }] : []), ...(owed > 0n ? [{ text: `${other.name} owes ${shortAmount(owed, token)}`, tone: 'owed' as const }] : [])];
+	});
+	const lines = [...money, ...(held > 0n ? [{ text: `${shortAmount(held, token)} on hold`, tone: 'hold' as const }] : [])];
+	return lines.length > 0 ? lines : [{ text: tokenOf(token).symbol, tone: 'quiet' }];
 };
 
 const between = (from: Spot, to: Spot, share: number): Spot => ({ x: from.x + (to.x - from.x) * share, y: from.y + (to.y - from.y) * share });
@@ -244,12 +250,14 @@ const between = (from: Spot, to: Spot, share: number): Spot => ({ x: from.x + (t
 /** Where the room of an account begins: a hub's ring is a part of the hub. */
 const bodyOf = ({ look }: Standee): number => BALL_RADIUS[look] * (look === 'hub' ? HUB_RING : 1);
 
-const drawAccounts = (scene: Scene, replicas: Replicas, isAbout: (id: string) => boolean): Pick<Picture, 'tubes' | 'rails' | 'words'> & { owes: ReadonlyMap<string, bigint>; collars: ReadonlyMap<string, number> } => {
+const drawAccounts = (scene: Scene, replicas: Replicas, isAbout: (id: string) => boolean): Pick<Picture, 'tubes' | 'rails' | 'words'> & { owes: ReadonlyMap<string, bigint>; claims: ReadonlyMap<string, bigint>; collars: ReadonlyMap<string, number> } => {
 	const tubes: Tube[] = [];
 	const rails: Rail[] = [];
 	const words: Word[] = [];
 	/** What everybody owes without security, in the currency of the reserves. */
 	const owes = new Map<string, bigint>();
+	/** And what everybody is owed. */
+	const claims = new Map<string, bigint>();
 	const debts = collectGraphDebtEdges(replicas).map(debt => ({ ...debt, id: [debt.debtorId, debt.creditorId].sort().join(':') }));
 	const standing = new Map(scene.standees.map(standee => [standee.id, standee]));
 	const accounts = accountsOf(scene, replicas);
@@ -263,7 +271,7 @@ const drawAccounts = (scene: Scene, replicas: Replicas, isAbout: (id: string) =>
 	}
 	const many = new Map<string, number>();
 	for (const { left, right } of accounts) for (const { id } of [left, right]) many.set(id, (many.get(id) ?? 0) + 1);
-	const clearOf = (standee: Standee): number => { const count = many.get(standee.id) ?? 0; return count <= FAN ? 0 : Math.max(0, (count * TUBE_RADIUS.crowd * 2.2) / Math.PI - bodyOf(standee) - CLEARANCE); };
+	const clearOf = (standee: Standee): number => { const count = many.get(standee.id) ?? 0; return count <= FAN ? 0 : Math.max(0, (count * thickIn(scene) * 2.2) / Math.PI - bodyOf(standee) - CLEARANCE); };
 	// A hub with many accounts is as wide as the circle they begin on.
 	const collars = new Map(accounts.flatMap(({ left, right }) => [left, right]).filter(standee => clearOf(standee) > 0).map(standee => [standee.id, bodyOf(standee) + clearOf(standee)]));
 	for (const { id, left, right, deltas, disputed, closed } of accounts) {
@@ -271,14 +279,14 @@ const drawAccounts = (scene: Scene, replicas: Replicas, isAbout: (id: string) =>
 		const distance = Math.hypot(to.x - from.x, to.y - from.y);
 		const [start, end] = [bodyOf(left) + Math.min(distance * 0.4, clearOf(left)), distance - bodyOf(right) - Math.min(distance * 0.4, clearOf(right))];
 		const room = Math.max(1, end - start - CLEARANCE * 2);
-		const thick = scene.crowded ? TUBE_RADIUS.crowd : TUBE_RADIUS.few;
+		const thick = thickIn(scene);
 		const all = [...deltas].sort(([a], [b]) => a - b).flatMap(([token, delta]) => {
 			const row = accountParts(deriveShown(delta, true), delta);
 			const parts = [...row.left, ...row.right];
 			// The account of many people is longer than any one's: it is shown whole and smaller, so its parts keep their proportions.
 			const whole = left.look === 'crowd' || right.look === 'crowd' ? room / Math.max(1, Number(sumOf(parts, () => true))) : Infinity;
 			const scale = Math.min(must(scene.lengthPerMinor.get(token), 'scale'), whole);
-			if (token === scene.reserveToken) for (const { side, kind, amount, held } of parts) if (kind === 'owed' && !held) { const debtor = side === 'left' ? right.id : left.id; owes.set(debtor, (owes.get(debtor) ?? 0n) + amount); }
+			if (token === scene.reserveToken) for (const { side, kind, amount, held } of parts) if (kind === 'owed' && !held) { const [debtor, creditor] = side === 'left' ? [right.id, left.id] : [left.id, right.id]; owes.set(debtor, (owes.get(debtor) ?? 0n) + amount); claims.set(creditor, (claims.get(creditor) ?? 0n) + amount); }
 			const measured = fitRow(parts, scale, room, LEAST * thick);
 			const total = parts.length === 0 ? 0 : measured.reduce((sum, { length }) => sum + length, 0);
 			return total < SMALLEST ? [] : [{ token, parts, measured, total }];
@@ -288,8 +296,10 @@ const drawAccounts = (scene: Scene, replicas: Replicas, isAbout: (id: string) =>
 		const rows = filled.length > 0 ? filled : closed ? [] : all.slice(0, 1);
 		const owed = debts.filter(debt => debt.id === id);
 		const count = rows.length + owed.length;
-		const radius = Math.min(scene.crowded ? TUBE_RADIUS.crowd : TUBE_RADIUS.few, (BALL_RADIUS.person * 2.4) / (Math.max(1, count) * ROW));
-		const asideOf = (index: number): number => (index - (count - 1) / 2) * radius * ROW;
+		const radius = Math.min(thick, (BALL_RADIUS.person * 2.4) / (Math.max(1, count) * ROW));
+		// The first currency lies above the others, as in the reserves.
+		const upwards = Math.abs(to.x - from.x) < 1 || to.x > from.x ? 1 : -1;
+		const asideOf = (index: number): number => upwards * ((count - 1) / 2 - index) * radius * ROW;
 		const shared = { account: id, from, to, radius: scene.crowded && (scene.marks.get(id) ?? []).length > 0 ? radius * 1.35 : radius, dim: closed || !isAbout(id) ? (scene.crowded ? 1 : 0.5) : 0, marks: scene.marks.get(id) ?? [] };
 		const [half, middle] = [Math.max(room / 2, radius), (start + end) / 2];
 		const fillingOf = ({ part: { kind, held }, length, cut }: Measured): Filling => ({ kind, held, cut, length });
@@ -328,8 +338,9 @@ const drawAccounts = (scene: Scene, replicas: Replicas, isAbout: (id: string) =>
 		const coin = short && !scene.crowded && several && filled.length === 1 && owed.length === 0 && !scene.news.has(id);
 		if (short && rows.length < 2 && !coin && (!scene.tagged.has(id) || owed.length > 0)) continue;
 		// What is said of a tube stands on its side of the account, so nobody reads one currency for another or a debt for money.
+		const larger = (token: number): Line[] => (several && scene.ownScale.has(token) ? [{ text: `${tokenOf(token).symbol}${LARGER}`, tone: 'plain' }] : []);
 		const said: Array<{ aside: number; lines: Line[] }> = [
-			...rows.map(({ token, parts }, index) => ({ aside: asideOf(index), lines: short ? amountLines(left, right, token, parts) : accountLines(left, right, token, parts, scene.asked.has(id), scene.narrow) })),
+			...rows.map(({ token, parts }, index) => ({ aside: asideOf(index), lines: short ? amountLines(left, right, token, parts) : [...accountLines(left, right, token, parts, scene.asked.has(id), scene.narrow), ...larger(token)] })),
 			...owed.map((debt, index) => {
 				const aside = asideOf(rows.length + index);
 				const [debtor, creditor] = debt.debtorId === left.id ? [left, right] : [right, left];
@@ -340,7 +351,7 @@ const drawAccounts = (scene: Scene, replicas: Replicas, isAbout: (id: string) =>
 		// Two bars side by side with nothing said of them still tell which currency each one is.
 		if (coin || (short && rows.length > 1)) {
 			rows.forEach(({ token, parts }, index) => words.push({
-				id: `account:${id}:coin:${token}`, lines: [figureOf(parts, token)], ...(coin ? {} : { side: asideOf(index) > 0 ? 1 as const : -1 as const }), aside: true, at: between(from, to, (start + end) / 2 / distance), reach: Math.abs(asideOf(index)) + radius * 1.3,
+				id: `account:${id}:coin:${token}`, lines: figuresOf(left, right, token, parts), ...(coin ? {} : { side: asideOf(index) > 0 ? 1 as const : -1 as const }), aside: true, at: between(from, to, (start + end) / 2 / distance), reach: Math.abs(asideOf(index)) + radius * 1.3,
 				span: distance, along: { x: (to.x - from.x) / distance, y: (to.y - from.y) / distance }, rank: 3,
 			}));
 			continue;
@@ -360,7 +371,7 @@ const drawAccounts = (scene: Scene, replicas: Replicas, isAbout: (id: string) =>
 			const having = owners.filter(({ at }) => at !== null);
 			if (having.length > 0) {
 				for (const { side, lines, at } of having) words.push({
-					id: both ? `account:${id}:${side}` : `account:${id}`, lines: both ? lines : accountLines(left, right, token, parts, scene.asked.has(id), false), ...(both ? { side: side === 'left' ? 1 as const : -1 as const } : {}), ...(isAbout(id) ? {} : { aside: true }), at: between(from, to, (at ?? middle) / distance), reach: radius * 1.3, span: distance, along: { x: (to.x - from.x) / distance, y: (to.y - from.y) / distance }, rank: scene.marks.has(id) ? 0 : 2,
+					id: both ? `account:${id}:${side}` : `account:${id}`, lines: both ? lines : [...accountLines(left, right, token, parts, scene.asked.has(id), false), ...larger(token)], ...(both ? { side: side === 'left' ? 1 as const : -1 as const } : {}), ...(isAbout(id) ? {} : { aside: true }), at: between(from, to, (at ?? middle) / distance), reach: radius * 1.3, span: distance, along: { x: (to.x - from.x) / distance, y: (to.y - from.y) / distance }, rank: scene.marks.has(id) ? 0 : 2,
 				});
 				continue;
 			}
@@ -389,7 +400,7 @@ const drawAccounts = (scene: Scene, replicas: Replicas, isAbout: (id: string) =>
 		rails.push({ id: `link:${one}:${other}`, from, to, aside: 0, start, end, radius: 0.12 });
 		words.push({ id: `account:link:${one}:${other}`, on: true, lines: [{ text: 'Same person', tone: 'quiet' }], at: between(from, to, 0.5), reach: 1, span: distance, along: { x: (to.x - from.x) / distance, y: (to.y - from.y) / distance }, rank: 3 });
 	}
-	return { tubes, rails, words, owes, collars };
+	return { tubes, rails, words, owes, claims, collars };
 };
 
 const MARGIN = 23;
@@ -397,6 +408,8 @@ const MARGIN = 23;
 const BESIDE = 27;
 /** Names stand under the lowest pieces, on the same ground. */
 const UNDER = 15;
+/** On a phone letters are larger beside everything else, and the group at the bottom of a fan has two lines. */
+const UNDER_ON_A_PHONE = 44;
 /** And over the highest. */
 const OVER = 7;
 /** On a narrow screen a ground reaches further aside, for names of people at its edge: so many times. */
@@ -415,7 +428,8 @@ const platesOf = (standees: readonly Standee[], narrow: boolean, turned: boolean
 		return other === name || (!turned && (theirs.every(({ x }) => x < left) || theirs.every(({ x }) => x > right))) ? theirs.map(({ y }) => y) : [];
 	});
 	const [low, high] = [Math.min(...beside), Math.max(...beside)];
-	return [{ name, x: (left + right) / 2, y: (low + high + OVER - UNDER) / 2, width: Math.max(widest, right - left) + (MARGIN + BESIDE) * 2, depth: high - low + MARGIN * 2 + OVER + UNDER }];
+	const under = narrow && standees.some(({ network, look, spot }) => network === name && look === 'crowd' && spot.y === low) && spots.length > 8 ? UNDER_ON_A_PHONE : UNDER;
+	return [{ name, x: (left + right) / 2, y: (low + high + OVER - under) / 2, width: Math.max(widest, right - left) + (MARGIN + BESIDE) * 2, depth: high - low + MARGIN * 2 + OVER + under }];
 }).flat();
 
 /** "Company (3 of 4 must sign)": what is in brackets has a quiet line of its own. */
@@ -448,7 +462,7 @@ export const drawScene = (scene: Scene, replicas: Replicas): Picture => {
 		const state = [...replicas.values()].find(({ entityId }) => String(entityId).toLowerCase() === id)?.state;
 		return [...(state?.reserves instanceof Map ? state.reserves : new Map<number, bigint>())].filter(([token]) => Number(token) !== scene.reserveToken).slice(0, 1).map(([token, amount]): Line => ({ text: `Reserve ${shortAmount(BigInt(amount as bigint), Number(token))}`, tone: amount > 0n ? 'secured' : 'quiet' }));
 	};
-	const { tubes, rails, words, owes, collars } = drawAccounts(scene, replicas, isAbout);
+	const { tubes, rails, words, owes, claims, collars } = drawAccounts(scene, replicas, isAbout);
 	const ringOf = (id: string, look: Standee['look']): number => collars.get(id) ?? BALL_RADIUS[look] * (look === 'hub' ? HUB_RING : 1);
 	const grounds = platesOf(scene.standees, scene.narrow, scene.turned === true);
 	/** On a crowded table the balls show who holds how much; the sum is written once, by the name of the network. */
@@ -459,15 +473,16 @@ export const drawScene = (scene: Scene, replicas: Replicas): Picture => {
 		const held = [...replicas.values()].filter(({ entityId }) => here.has(String(entityId).toLowerCase())).flatMap(({ state }) => reservesOf(state?.reserves));
 		return new Set(held.filter(([token, amount]) => token !== scene.reserveToken && amount > 0n).map(([token]) => token)).size;
 	};
-	/** On a phone there is no room for it beside the hub. */
+	/** What a busy hub owes is written by the name of its network: among its accounts there is no room for it. */
+	const above = scene.crowded && grounds.length > 1;
 	const debtOn = (network: string): Line[] => {
-		const owing = scene.tight ? scene.standees.filter(({ id, look, network: on }) => on === network && look === 'hub' && (owes.get(id) ?? 0n) > 0n) : [];
+		const owing = above ? scene.standees.filter(({ id, look, network: on }) => on === network && look === 'hub' && (owes.get(id) ?? 0n) > 0n) : [];
 		const sum = owing.reduce((total, { id }) => total + must(owes.get(id), 'owes'), 0n);
 		return owing[0] ? [{ text: `${owing.length === 1 ? `${owing[0].name} owes` : 'Hubs owe'} ${shortAmount(sum, scene.reserveToken)} unsecured`, tone: 'owed' }] : [];
 	};
 	return {
 		tubes, rails, plates: grounds,
-		scales: ((tokens: ReadonlySet<number>) => tokens.size > 1 && [...tokens].some(token => scene.ownScale.has(token)))(new Set(tubes.filter(({ debt, parts }) => debt || parts.some(({ kind, held }) => held || kind === 'owed' || kind === 'collateral')).map(({ id }) => Number(id.split(':').at(-1))))),
+		scales: !words.some(({ lines }) => lines.some(({ text }) => text.endsWith(LARGER))) && ((tokens: ReadonlySet<number>) => tokens.size > 1 && [...tokens].some(token => scene.ownScale.has(token)))(new Set(tubes.filter(({ debt, parts }) => debt || parts.some(({ kind, held }) => held || kind === 'owed' || kind === 'collateral')).map(({ id }) => Number(id.split(':').at(-1))))),
 		balls: scene.standees.map(({ id, look, spot }) => ({
 			id, look, at: spot, radius: BALL_RADIUS[look], ring: BALL_RADIUS[look] * (look === 'hub' ? HUB_RING : 1), disc: collars.get(id) ?? 0, marks: scene.marks.get(id) ?? [], board: scene.boards.get(id) ?? [],
 			bars: scene.fullReserve > 0n ? Number((reserveOf(id) * 1000n) / barWorth(scene.fullReserve)) / 1000 : 0,
@@ -480,7 +495,8 @@ export const drawScene = (scene: Scene, replicas: Replicas): Picture => {
 					...namedIn(name),
 					...((scene.tight || grounds.length > 1) && !scene.asked.has(id) ? [] : reserveOf(id) > 0n ? [{ text: `${scene.crowded ? '' : 'Reserve '}${shortAmount(reserveOf(id), scene.reserveToken)}`, tone: 'secured' as const }] : !scene.crowded && scene.fullReserve > 0n && look !== 'crowd' ? [{ text: `Reserve ${shortAmount(0n, scene.reserveToken)}`, tone: 'quiet' as const }] : []),
 					...(othersOf(id)),
-					...(scene.crowded && !scene.tight && look === 'hub' && (owes.get(id) ?? 0n) > 0n ? [{ text: `owes ${shortAmount(must(owes.get(id), 'owes'), scene.reserveToken)} unsecured`, tone: 'owed' as const }] : []),
+					...(look === 'crowd' && !scene.tight && (claims.get(id) ?? 0n) > 0n ? [{ text: `${shortAmount(must(claims.get(id), 'claims'), scene.reserveToken)} unsecured`, tone: 'owed' as const }] : []),
+					...(scene.crowded && !above && look === 'hub' && (owes.get(id) ?? 0n) > 0n ? [{ text: `owes ${shortAmount(must(owes.get(id), 'owes'), scene.reserveToken)} unsecured`, tone: 'owed' as const }] : []),
 					...(scene.notes.has(id) ? [{ text: must(scene.notes.get(id), 'note'), tone: 'plain' as const }] : []),
 				],
 			})),

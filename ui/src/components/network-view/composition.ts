@@ -74,7 +74,7 @@ export const compose = (playback: Playback, open: ReadonlySet<string>, tall: boo
 			for (const id of account.split(':')) activity.set(id, (activity.get(id) ?? 0) + 1);
 		}
 	}
-	const crowd = gatherCrowd(members, activity, open);
+	const crowd = gatherCrowd(members, activity, open, tall);
 	const authored = new Map(end.graph.nodes.flatMap(({ entityId, selected }): Array<[string, Spot]> => (selected.position ? [[entityId, selected.position]] : [])));
 	const written = playback.runtimes === 1 && end.graph.accounts.length > 0 && crowd.piles.length === 0 && members.every(({ id }) => authored.has(id))
 		// An arrangement in depth has people behind one another; on a table they need places of their own.

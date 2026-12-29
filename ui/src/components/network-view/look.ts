@@ -18,7 +18,7 @@ type Look = {
 export const LOOKS = {
 	dark: {
 		room: ['#10151f', '#05070b'], plate: 0x161c28, edge: 0x35415a, rim: 0xa9c0ea, lit: 0xdbe7ff, knob: 0xe4eaf6, ink: 0xffffff, ring: 0x8ea3c8,
-		secured: 0x17c97f, owed: 0xf7a428, hold: 0x58aeff, debt: 0xff4a4d, warn: 0xffc24a, glow: 0.3, glass: 0.075, under: 'light', fade: 0.42,
+		secured: 0x17c97f, owed: 0xf7a428, hold: 0x58aeff, debt: 0xff4a4d, warn: 0xffc24a, glow: 0.3, glass: 0.1, under: 'light', fade: 0.42,
 	},
 	light: {
 		room: ['#ffffff', '#e9edf3'], plate: 0xdfe6f2, edge: 0x7f93b5, rim: 0x1a3468, lit: 0x24365c, knob: 0x141821, ink: 0x141821, ring: 0x51658c,

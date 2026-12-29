@@ -94,13 +94,14 @@
 .nv i.is-credit { background: color-mix(in srgb, var(--nv-quiet) 46%, transparent); box-shadow: inset 0 0 0 1px var(--nv-quiet); }
 .nv-legend .is-now { background: none; box-shadow: inset 0 0 0 2px var(--nv-ink); }
 .nv-legend .nv-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--nv-ink); vertical-align: 0.5px; } .nv-legend .nv-dot.is-chain { background: var(--nv-fill-secured); } .nv-legend .nv-dot.is-dispute { background: var(--nv-fill-debt); box-shadow: none; }
+.nv-legend .nv-dot.is-tick { width: 2px; border-radius: 0; margin: 0 12px 0 4px; } .nv-legend .nv-dot.is-none { height: 6px; background: var(--nv-quiet); }
 .nv-legend .is-split { background: linear-gradient(90deg, var(--nv-fill-secured) 34%, transparent 34% 66%, var(--nv-fill-owed) 66%); box-shadow: none; } .nv-legend .of-scale { font-style: normal; }
 .nv-legend .is-knob { width: 6px; height: 14px; border-radius: 4px; background: var(--nv-ink); vertical-align: -2.5px; }
 .nv-rows { margin-top: 16px; }
 .nv-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: calc(100% + 20px); min-height: 38px; margin: 0 -12px; padding: 4px 12px; border-radius: 12px; text-align: left; }
 .nv-row:hover { background: var(--nv-hover); }
 .nv-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nv-row small { flex: none; font-size: 13px; color: var(--nv-quiet); }
+.nv-row small { flex: none; font-size: 13px; color: var(--nv-quiet); text-decoration: underline; text-underline-offset: 2px; }
 .nv-details { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--nv-line); }
 .nv-details summary { cursor: pointer; font-weight: 500; }
 .nv-details p, .nv-scroll > p { margin-top: 8px; color: var(--nv-quiet); }
@@ -128,6 +129,7 @@
 .nv i.nv-mark.is-past { background: var(--nv-dot); }
 .nv i.nv-mark.is-none { width: 2px; height: 6px; margin: 0; translate: -50% -50%; border-radius: 0; opacity: 0.7; }
 .nv-head { position: absolute; top: 50%; width: 20px; height: 20px; border-radius: 50%; background: #fff; translate: -50% -50%; box-shadow: 0 0 0 1px rgba(20, 24, 33, 0.14), 0 2px 10px rgba(0, 0, 0, 0.34); }
+.nv-head::after { content: ''; position: absolute; inset: 6px; border-radius: 50%; } .nv-head.is-chain::after { background: var(--nv-fill-secured); } .nv-head.is-dispute::after { background: var(--nv-fill-debt); }
 .nv-track:hover .nv-head, .nv-track:focus-visible .nv-head { box-shadow: 0 0 0 1px rgba(20, 24, 33, 0.14), 0 0 0 7px var(--nv-press), 0 2px 10px rgba(0, 0, 0, 0.34); }
 .nv-tip { position: absolute; bottom: 38px; max-width: 220px; padding: 6px 12px; border-radius: 12px; background: var(--nv-card); box-shadow: var(--nv-shade); font-size: 13px; line-height: 1.35; transform: translateX(-50%); pointer-events: none; }
 .nv-tip strong { margin-right: 8px; color: var(--nv-quiet); font-weight: 600; }
@@ -149,7 +151,7 @@
 	.nv-caption strong { font-size: 16px; white-space: normal; text-wrap: balance; } .nv-caption { min-height: 0; } .nv-caption span { font-size: 13px; }
 	.nv-title { padding: 0 8px 0 4px; }
 	.nv-count { justify-self: start; padding: 0; }
-	.nv-legends { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; gap: 0 8px; white-space: nowrap; } .nv-legend { display: contents; } .nv-legend .of-scale { grid-column: 1 / -1; } .nv-legend li { display: grid; grid-template-columns: 16px auto; align-items: center; gap: 6px; } .nv-legend i { margin: 0; justify-self: center; } .nv-legend .of-scale { display: block; }
+	.nv-legends { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; gap: 0 8px; white-space: nowrap; } .nv-legend { display: contents; } .nv-legend .of-scale { grid-column: 1 / -1; } .nv-legend li { display: grid; grid-template-columns: 16px auto; align-items: center; gap: 6px; } .nv-legend i, .nv-legend .nv-dot.is-tick { margin: 0; justify-self: center; } .nv-legend .of-scale { display: block; }
 	.nv-word { font-size: 12px; } .nv-word.is-name span:first-child { font-size: 14px; }
 	.nv-word.is-account { max-width: 156px; white-space: normal; } .nv-word.is-left { text-align: right; }
 	.nv-word.is-name { max-width: 152px; text-align: center; white-space: normal; } .nv-word.is-name.is-right { text-align: left; } .nv-word.is-name.is-left { text-align: right; } .nv-word.is-name span:not(:first-child) { white-space: nowrap; }

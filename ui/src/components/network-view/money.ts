@@ -22,19 +22,19 @@ export const shortAmount = (amount: bigint, tokenId: number): string => {
 		const rest = String(hundredths % 100n).padStart(2, '0').replace(/0+$/, '');
 		return `${amount < 0n ? '−' : ''}${hundredths / 100n}${rest ? `.${rest}` : ''}${step[1]} ${symbol}`;
 	}
-	return spokenAmount(amount, tokenId);
+	return spokenAmount(amount, tokenId, 2);
 };
 
 /** A limit nobody can reach is no limit: scenarios write a hundred billion for "as much as you like". */
 export const unlimited = (amount: bigint, tokenId: number): boolean => amount >= 100_000_000_000n * 10n ** BigInt(tokenOf(tokenId).decimals);
 
 /** In a sentence: the whole number and what is behind the point, cut to hundredths when it is long; less than one is written to the sixth place. */
-export const spokenAmount = (amount: bigint, tokenId: number): string => {
+export const spokenAmount = (amount: bigint, tokenId: number, exactTo = 3): string => {
 	const { symbol, decimals } = tokenOf(tokenId);
 	const [digits = '', fraction = ''] = formatLedgerAmount(amount, { symbol, decimals }).split('.');
 	const exact = fraction.replace(/0+$/, '');
 	// Thousandths are written where they are all there is, so that two parts add up to their sum.
-	const cut = /[1-9]/.test(digits) && exact.length > 3 ? exact.slice(0, 2).replace(/0+$/, '') : exact.slice(0, 6);
+	const cut = /[1-9]/.test(digits) && exact.length > exactTo ? exact.slice(0, 2).replace(/0+$/, '') : exact.slice(0, 6);
 	return `${digits}${cut ? `.${cut.padEnd(2, '0')}` : ''} ${symbol}`;
 };
 

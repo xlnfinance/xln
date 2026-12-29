@@ -7,6 +7,7 @@ const SPEEDS = [0.5, 1, 2, 4] as const;
 const MARK_EVERY = 16;
 /** More steps than this are a rhythm: a signed step is a tick, and only what reaches the chain or a dispute is a dot. */
 const MOST_DOTS = 60;
+export const isDense = (steps: readonly Step[]): boolean => steps.length > MOST_DOTS;
 const RANK: Record<NewsKind, number> = { none: 0, money: 1, chain: 2, dispute: 3 };
 
 type Mark = { at: number; kind: NewsKind };
@@ -41,7 +42,7 @@ export function TimeMachine(props: {
 	onAt(at: number): void; onPlaying(playing: boolean): void; onSpeed(speed: number): void;
 }) {
 	const { steps, at, playing, speed, width, titleOf, onAt, onPlaying, onSpeed } = props;
-	const dense = steps.length > MOST_DOTS;
+	const dense = isDense(steps);
 	const marks = useMemo(() => apart(marksOf(steps, Math.max(12, Math.floor(width / (dense ? 6 : MARK_EVERY)))), ((dense ? 8 : 12) * (steps.length - 1)) / width), [steps, width, dense]);
 	const track = useRef<HTMLDivElement>(null);
 	const [pointed, setPointed] = useState<number | null>(null);
@@ -66,7 +67,7 @@ export function TimeMachine(props: {
 			>
 				<i className="nv-line" /><i className="nv-line is-past" style={{ width: share(at) }} />
 				{marks.filter(mark => mark.at === at || (Math.abs(mark.at - at) / Math.max(1, last)) * width > 13).map(mark => <i key={mark.at} className={`nv-mark is-${mark.kind}${mark.at <= at ? ' is-past' : ''}`} style={{ left: share(mark.at) }} />)}
-				<b className="nv-head" style={{ left: share(at) }} />
+				<b className={`nv-head is-${must(steps[at], 'step').news}`} style={{ left: share(at) }} />
 				{pointed !== null && <span className="nv-tip" style={{ left: `clamp(110px, ${share(pointed)}, calc(100% - 110px))` }}><strong>{pointed + 1}</strong>{titleOf(pointed)}</span>}
 			</div>
 			<div className="nv-transport">
