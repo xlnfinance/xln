@@ -1,13 +1,5 @@
 /* ---------- sheet / modal ---------- */
 
-.scrim {
-	position: fixed;
-	inset: 0;
-	background: var(--scrim);
-	z-index: 60;
-	animation: fade-scrim var(--dur-fast) var(--ease);
-}
-
 @keyframes fade-scrim {
 	from {
 		opacity: 0;
@@ -30,7 +22,6 @@
 	display: flex;
 	flex-direction: column;
 	overflow: hidden;
-	--fade: var(--surface-solid, var(--surface));
 }
 
 .sheet-grab {

@@ -1,18 +1,3 @@
-/* ---------- review pass: shared polish ---------- */
-
-/* Dark theme: the lifted card must be lighter than its tray, never sunken into it. */
-:root[data-theme='dark'] .panel {
-	background: color-mix(in srgb, var(--bg) 55%, var(--surface));
-}
-
-:root[data-theme='dark'] .panel-card {
-	background: var(--surface-2);
-	box-shadow:
-		0 0 0 1px var(--line-2),
-		0 10px 28px rgba(0, 0, 0, 0.35);
-	--fade: var(--surface-2);
-}
-
 /* Disclosures: one quiet chevron instead of the browser triangle. */
 details > summary {
 	list-style: none;
@@ -97,15 +82,6 @@ details[open] > summary::before {
 	.tabs {
 		-webkit-mask-image: linear-gradient(90deg, #000 85%, transparent);
 		mask-image: linear-gradient(90deg, #000 85%, transparent);
-	}
-
-	.panel-card .actions.pills {
-		display: grid;
-		grid-template-columns: repeat(3, minmax(0, 1fr));
-	}
-
-	.testmode .note {
-		display: none;
 	}
 
 	.sheet-body {

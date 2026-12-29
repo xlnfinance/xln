@@ -13,77 +13,10 @@
 		var(--bg);
 }
 
-.panel-head-row {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 12px;
-	flex-wrap: wrap;
-}
-
-.panel.wallet-overview .panel-amount .display {
-	letter-spacing: -0.04em;
-	font-weight: 650;
-}
-
-/* 5-cell institutional balance sheet summary strip inside BalancePanel */
-.balance-sheet-strip {
-	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(148px, 1fr));
-	gap: 1px;
-	margin-top: 16px;
-	border-radius: var(--radius-m);
-	background: var(--line);
-	overflow: hidden;
-}
-
-.bs-cell {
-	padding: 12px;
-	min-width: 0;
-	overflow: hidden;
-	background: var(--surface-2);
-}
-
 /* Tactile institutional action bar */
 .wallet-actions {
 	margin-top: 20px;
 }
-
-/* Institutional RCPAN Bilateral Scale */
-.unified-capacity.rcpan-panel {
-	margin: 16px 0 4px;
-	padding: 12px 16px;
-	border-radius: var(--radius-m);
-	background: var(--surface-2);
-}
-
-.rcpan-scale {
-	position: relative;
-	display: flex;
-	align-items: center;
-	width: 100%;
-	height: 10px;
-	border-radius: var(--radius-pill);
-	background: var(--surface-3);
-	padding: 2px;
-	overflow: visible;
-}
-
-.sec-chip {
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-	font-size: 11px;
-	color: var(--ink-2);
-	padding: 4px 8px;
-	border-radius: var(--radius-pill);
-	background: var(--surface);
-}
-
-.sec-chip b { color: var(--ink); font-weight: 600; }
-.sec-chip.risk { color: var(--ink); }
-.sec-chip.debt { color: var(--ink); }
-.sec-chip.hold { color: var(--hold); }
 
 /* Watchtower & Protection Card */
 .recovery-coverage-card .side-box {
@@ -156,60 +89,8 @@
 	font-size: 16px;
 }
 
-.shell-switcher { display: flex; flex-direction: column; gap: 6px; padding: 8px 0 4px; }
-.shell-switcher.compact { flex-direction: row; align-items: center; padding: 0; }
-.shell-pill {
-	border: 0;
-	background: transparent;
-	color: var(--ink-2);
-	font-size: 11px;
-	font-weight: 600;
-	padding: 4px 8px;
-	border-radius: var(--radius-pill);
-	cursor: pointer;
-}
-.shell-pill.active { background: var(--surface); color: var(--accent); }
-.shell-pill:hover:not(.active) { color: var(--ink); }
-.shell-switcher.compact .shell-pill { padding: 4px 6px; font-weight: 500; color: var(--ink-3); }
-.shell-switcher.compact .shell-pill.active { background: none; box-shadow: none; color: var(--ink-2); }
-
-.pro-flow-chip {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	padding: 6px 12px;
-	border-radius: var(--radius-pill);
-	background: var(--surface);
-	color: var(--ink-2);
-	font-size: 12px;
-	font-weight: 500;
-	cursor: pointer;
-	transition: border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
-}
-.pro-flow-chip:hover { border-color: var(--accent); color: var(--display); }
-
-.gate-shell-foot {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 12px;
-	padding-top: 12px;
-	border-top: 1px solid var(--line);
-}
-
 @media (max-width: 760px) {
-	.balance-sheet-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-	.bs-cell:nth-child(odd) { border-left: 0; }
-	.bs-cell:nth-child(n + 3) { border-top: 1px solid var(--line); }
 	.anatomy-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-	.panel.wallet-overview .panel-card { padding: 20px 16px 16px; }
-	.panel.wallet-overview .panel-foot { padding: 12px 16px; }
-}
-
-/* Inline Inspector, What-If Strip & Minimal Help Pills */
-.inspector-card {
-	margin-bottom: 16px;
-	border-color: color-mix(in srgb, var(--accent) 32%, var(--line-2));
 }
 .what-if-strip {
 	margin-top: 8px;
@@ -435,17 +316,14 @@
 
 @media (prefers-reduced-motion: reduce) {
 	.kn-roll-up,
-	.kn-roll-down,
-	.cross-pulse-dot.active,
-	.recipient-stamp,
-	.what-if-delta-pill {
+.kn-roll-down,
+.recipient-stamp {
 		animation: none !important;
 		transition: none !important;
 	}
 }
 
 @media (max-width: 1100px) {
-	.two-col > .aside:has(.inspector-card),
 	.two-col.sovereignty-col > .aside {
 		order: -1;
 	}

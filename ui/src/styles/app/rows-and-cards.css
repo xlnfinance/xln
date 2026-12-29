@@ -94,19 +94,6 @@ button.row:hover,
 	margin-top: 8px;
 }
 
-.sub {
-	padding: 8px 0 8px 46px;
-	border-top: 1px dashed var(--line);
-}
-
-.sub .t {
-	font-size: 14px;
-}
-
-.sub .v {
-	font-size: 14px;
-}
-
 .chip {
 	color: var(--ink-2);
 	font-size: 12px;
@@ -159,7 +146,6 @@ button.more:hover {
 	background: var(--surface);
 	border-radius: var(--radius-m);
 	padding: var(--edge);
-	--fade: var(--surface);
 }
 
 .card h3 {

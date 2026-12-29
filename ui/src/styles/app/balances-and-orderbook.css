@@ -1,9 +1,3 @@
-/* ---------- hero ---------- */
-
-.hero {
-	padding: 16px 0 6px;
-}
-
 .hero-label {
 	font-size: 12px;
 	color: var(--ink-2);

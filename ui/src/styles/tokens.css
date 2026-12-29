@@ -43,7 +43,6 @@
 	/* Only what floats above the page has a shadow. */
 	--shadow-float: 0 8px 24px rgba(0, 0, 0, 0.35);
 
-
 	/* Fill behind white button ink; follows the accent unless a theme needs more contrast. */
 	--accent-fill: var(--accent);
 }
@@ -95,7 +94,6 @@
 	--send: #2563ff;
 	--btn-ink: #ffffff;
 	--scrim: rgba(10, 16, 26, 0.36);
-	--fade: #f6f6f7;
 }
 
 :root[data-theme='dark'] {
@@ -140,7 +138,6 @@
 	--batch-line: #3f3f45;
 	--btn-ink: #ffffff;
 	--scrim: rgba(3, 6, 11, 0.68);
-	--fade: #181818;
 }
 
 /* Optional indigo accent preset. */
@@ -176,7 +173,6 @@
 	--ink-2: #5a6066;
 	--ink-3: #7f868c;
 	--display: #0d1013;
-	--fade: var(--bg);
 }
 :root[data-material='bank'][data-theme='dark'] {
 	--bg: #121415;
@@ -190,7 +186,6 @@
 	--ink-2: #9ba2a8;
 	--ink-3: #6c7379;
 	--display: #fafbfc;
-	--fade: var(--bg);
 }
 
 :root[data-material='terminal'],
@@ -212,7 +207,6 @@
 	--accent-fill: #148a4a;
 	--credit: #148a4a;
 	--btn-ink: #ffffff;
-	--fade: var(--bg);
 }
 :root[data-material='terminal'][data-theme='dark'] {
 	--bg: #0b0d0c;
@@ -232,7 +226,6 @@
 	--accent-fill: #15803d;
 	--credit: #3ddc84;
 	--btn-ink: #ffffff;
-	--fade: var(--bg);
 }
 :root[data-material='terminal'] .num,
 :root[data-material='terminal'] .display {

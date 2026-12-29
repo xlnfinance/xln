@@ -144,60 +144,6 @@
 	min-width: 0;
 }
 
-.toolbar {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 8px;
-	align-items: center;
-	margin-bottom: 16px;
-}
-
-.toolbar-date {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	font-size: 13px;
-	font-weight: 500;
-	color: var(--ink-2);
-}
-
-.toolbar-date .input.boxed {
-	width: 142px;
-	padding: 8px 12px;
-	font-size: 13px;
-}
-
-.toolbar > .input.boxed {
-	flex: 1 1 200px;
-	min-width: 160px;
-	padding: 8px 12px;
-}
-
-@media (max-width: 760px) {
-	.toolbar {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-	}
-
-	.toolbar .input.boxed {
-		min-width: 0;
-	}
-
-	.toolbar > .input.boxed {
-		grid-column: 1 / -1;
-	}
-
-	.toolbar-date {
-		flex-direction: column;
-		align-items: stretch;
-		gap: 4px;
-	}
-
-	.toolbar-date .input.boxed {
-		width: 100%;
-	}
-}
-
 .activity-receipt {
 	position: sticky;
 	top: 24px;

@@ -206,17 +206,6 @@
 .ledger-app .card.places {
 	padding-block: 0;
 }
-.ledger-app .ledger-money-grid .wallet-overview .panel-card {
-	padding: 0;
-	border-radius: 0;
-	background: none;
-}
-.ledger-app .dash-aside {
-	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
-	align-items: start;
-	gap: var(--gap-block);
-}
 .ledger-journal > header {
 	justify-content: space-between;
 	gap: var(--gap-value);
@@ -383,12 +372,6 @@
 .id-box {
 	border-radius: var(--radius-s);
 	background: var(--surface-3);
-}
-
-@media (max-width: 1000px) {
-	.ledger-app .dash-aside {
-		grid-template-columns: minmax(0, 1fr);
-	}
 }
 @media (max-width: 840px) {
 	.ledger-live {

@@ -1,3 +1,5 @@
+/* Entry has one primary action; saved identities stay distinct even with equal names. */
+
 /* ---------- gate ---------- */
 
 .gate {
@@ -9,12 +11,6 @@
 	padding: 48px 24px 80px;
 	gap: 12px;
 	text-align: center;
-}
-
-.gate-sub {
-	font-size: 16px;
-	max-width: 44ch;
-	margin-bottom: 20px;
 }
 
 .gate-error {
@@ -70,11 +66,6 @@
 	display: block;
 	font-size: 13px;
 	margin-top: 2px;
-}
-
-.gate-sandbox {
-	margin-top: 12px;
-	color: var(--ink-2);
 }
 
 .gate-form {

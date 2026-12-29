@@ -1,7 +1,6 @@
 /* Settings: design sample + swatches inside segmented controls */
 .design-sample {
 	margin: 12px 0 16px;
-	--fade: var(--surface);
 }
 .segc button .sw {
 	display: inline-block;
@@ -50,7 +49,16 @@
 
 /* Paper: receipts, the sovereignty page and payment requests print as clean documents. */
 @media print {
-	.rail, .tabbar, .tour, .toasts, .icon-btn, .btn, nav, [data-testid='nav-home'], [data-testid='nav-manage'], [data-testid='nav-settings'], [data-testid='nav-activity'] {
+	.tabbar,
+.tour,
+.toasts,
+.icon-btn,
+.btn,
+nav,
+[data-testid='nav-home'],
+[data-testid='nav-manage'],
+[data-testid='nav-settings'],
+[data-testid='nav-activity'] {
 		display: none !important;
 	}
 	body, .app, .screen, .card, .sheet, .sheet-card {

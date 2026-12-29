@@ -92,10 +92,6 @@
 	white-space: nowrap;
 	color: var(--ink);
 }
-.desk-table tr.tappable:hover td {
-	background: var(--surface-2);
-	cursor: pointer;
-}
 .desk-table td.bar-cell {
 	width: 220px;
 	padding-right: 0;

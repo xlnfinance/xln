@@ -90,23 +90,3 @@ button.crumb:hover {
 	border-radius: 2px;
 	background: var(--accent);
 }
-
-/* ---------- dashboard grid ---------- */
-
-.dash {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr) 360px;
-	gap: 48px;
-	align-items: start;
-}
-
-.dash-main {
-	min-width: 0;
-}
-
-@media (max-width: 1100px) {
-	.dash {
-		grid-template-columns: minmax(0, 1fr);
-		gap: 40px;
-	}
-}

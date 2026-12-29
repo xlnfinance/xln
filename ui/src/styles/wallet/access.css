@@ -10,7 +10,6 @@
 	border-radius: 16px;
 	background: var(--surface);
 	box-shadow: var(--shadow-float);
-	--fade: var(--surface);
 }
 
 .gate-sheet .gate-cards,

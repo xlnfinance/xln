@@ -28,7 +28,6 @@ import './styles/app/overview.css';
 import './styles/app/j-batch.css';
 
 import './styles/wallet.css';
-import './styles/wallet/balances.css';
 import './styles/wallet/movements.css';
 import './styles/wallet/sidebar.css';
 import './styles/wallet/access.css';

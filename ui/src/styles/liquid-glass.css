@@ -18,15 +18,10 @@
 }
 
 /* Primary Liquid Glass Panes */
+
 .gate-sheet,
-.rail,
-.panel.wallet-overview,
 .card,
-.inspector-card,
-.wallet-account,
-.wallet-finances,
 .sheet,
-.wallet-more nav,
 .picker-menu,
 .recipient-stamp,
 .cross-conduit,
@@ -34,8 +29,7 @@
 .toast,
 .side-box,
 .id-box,
-.icon-btn,
-.pro-flow-chip {
+.icon-btn {
 	-webkit-backdrop-filter: var(--xln-pane-filter);
 	backdrop-filter: var(--xln-pane-filter);
 }
@@ -70,68 +64,19 @@
 	margin: 2px 0 4px;
 }
 
-.gate-shell-foot {
-	display: flex;
-	flex-wrap: wrap;
-	width: 100%;
-	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
-	padding-top: 12px;
-	border-top: 1px solid var(--line);
-}
-
 /* Floating Desktop Liquid Glass Dock */
 @media (min-width: 841px) {
-	.rail {
-		inset: 14px auto 14px 14px;
-		width: calc(var(--side-w) - 18px);
-		border-radius: 24px;
-		background: var(--glass-dock);
-		box-shadow: var(--shadow-float);
-		padding: 20px 12px 16px;
-	}
 
 	.main {
 		padding-left: calc(var(--side-w) + 12px);
 	}
-
-	.rail-item {
-		height: 38px;
-		padding: 0 12px;
-		border-radius: var(--radius-pill);
-	}
-
-	.rail-item.active {
-		background: color-mix(in srgb, var(--accent-dim) 90%, var(--surface));
-		box-shadow: inset 0 1px 0 var(--glass-highlight, transparent);
-	}
 }
 
 @media (min-width: 841px) and (max-width: 1099px) {
-	.rail {
-		width: var(--rail-w);
-		padding: 20px 8px;
-	}
 
 	.main {
 		padding-left: calc(var(--rail-w) + 20px);
 	}
-
-	.rail-item {
-		width: 56px;
-		min-height: 52px;
-		border-radius: 16px;
-		padding: 0;
-	}
-}
-
-/* Glass Cards, Hero Balance Sheet & Flow Panels */
-.panel {
-	background: transparent;
-	border: 0;
-	box-shadow: none;
-	padding: 0;
 }
 
 .resources {
@@ -148,20 +93,6 @@
 	box-shadow: inset 0 1px 0 var(--glass-highlight, transparent);
 }
 
-.resource {
-	border-radius: 16px;
-	transition: background var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
-}
-
-.resource:hover {
-	background: var(--glass-pane);
-}
-
-.pro-flow-chip {
-	border-radius: var(--radius-pill);
-	background: var(--glass-dock);
-}
-
 .anatomy-cell {
 	border-radius: 12px;
 	background: color-mix(in srgb, var(--surface-2) calc(100% - 22% * var(--xln-glass)), transparent);
@@ -175,20 +106,6 @@
 	box-shadow: none;
 	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
-}
-
-.balance-sheet-strip,
-.unified-capacity.rcpan-panel {
-	border-radius: 16px;
-	background: color-mix(in srgb, var(--surface-2) calc(100% - 22% * var(--xln-glass)), transparent);
-}
-
-.bs-cell {
-	background: transparent;
-}
-
-.wallet-account {
-	padding: 16px;
 }
 
 .test-money {
@@ -216,32 +133,8 @@
 	.wallet-home .page-head { gap: 6px; margin-bottom: 12px; }
 	.wallet-home .test-money { gap: 0 8px; padding: 12px 12px 2px; margin: 0 0 12px; }
 	.wallet-home .test-money > [role='status'] { padding: 4px 6px; }
-	.wallet-home .panel.wallet-overview .panel-card { padding: 16px 12px; }
-	.wallet-home .panel-head-row { gap: 6px; }
-	.wallet-home .panel-amount { margin: 6px 0; }
-	.wallet-home .balance-sheet-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 8px; }
-	.wallet-home .bs-cell { display: flex; flex-direction: column; justify-content: space-between; padding: 8px; }
-	.wallet-home .bs-cell:nth-child(3) { border-top: 0; }
-	.wallet-home .bs-cell:nth-child(4) { grid-column: 1 / -1; }
-	.wallet-home .panel-card .actions { margin-top: 12px; }
 	.wallet-home .xln-flow-grid[data-layout="tiles"] { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 	.wallet-home .xln-flow-grid[data-layout="tiles"] > button { flex-direction: column; gap: 4px; min-height: 46px; padding: 4px 2px; font-size: 12px; }
-}
-
-.inspector-card {
-	border-radius: 24px;
-	border-color: color-mix(in srgb, var(--accent) 26%, var(--glass-border, var(--line)));
-}
-
-.shell-pill {
-	border-radius: var(--radius-pill);
-}
-
-.shell-pill.active {
-	background: var(--surface);
-	box-shadow:
-		inset 0 1px 0 var(--glass-highlight, transparent),
-		0 2px 6px rgba(15, 23, 42, 0.08);
 }
 
 .recipient-stamp,
@@ -251,9 +144,6 @@
 }
 
 @media (max-width: 560px) {
-	.gate-shell-foot {
-		justify-content: center;
-	}
 
 	.gate-sheet {
 		padding: 32px 20px 24px;

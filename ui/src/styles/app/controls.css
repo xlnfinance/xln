@@ -4,7 +4,6 @@
 	background: var(--surface);
 	border-radius: var(--radius-m);
 	padding: var(--s4);
-	--fade: var(--surface);
 	display: flex;
 	flex-direction: column;
 	gap: 8px;
@@ -195,11 +194,6 @@ textarea.input.boxed {
 	place-items: center;
 	flex: none;
 	margin-top: 1px;
-}
-
-.check .ck.todo {
-	background: var(--surface-3);
-	color: var(--ink-3);
 }
 
 /* A row of equal flow buttons. */
