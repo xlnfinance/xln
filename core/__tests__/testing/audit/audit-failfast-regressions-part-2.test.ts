@@ -1031,6 +1031,22 @@ describe('audit fail-fast regressions', () => {
     expect(
       getIncomingAccountDeadlineViolation(account.state, frame, false, { entityTimestamp: 100_000, finalizedJHeight: 50 })?.reason,
     ).toContain('HTLC_LOCK_REOPENED_IN_FRAME');
+
+    // Another payment beside it is judged by its own clock, and the frame knows a lock that it opened itself.
+    const reopened = frame.accountTxs.pop();
+    if (reopened?.type !== 'htlc_lock') throw new Error('TEST_LOCK_MISSING');
+    const violation = () => getIncomingAccountDeadlineViolation(
+      account.state, frame, false, { entityTimestamp: 100_000, finalizedJHeight: 50 },
+    )?.reason;
+    expect(violation()).toBeUndefined();
+    const other = { ...reopened, data: { ...reopened.data, lockId: 'other-lock' } };
+    frame.accountTxs.push({ ...other, data: { ...other.data, timelock: 1n } });
+    expect(violation()).toContain('HTLC_LOCK_FRAME_CLOCK_EXPIRED');
+    const late = `0x${'44'.repeat(32)}`;
+    frame.accountTxs.splice(1, 1,
+      { ...other, data: { ...other.data, hashlock: hashHtlcSecret(late), timelock: 110_000n, revealBeforeHeight: 100 } },
+      { type: 'htlc_resolve', data: { lockId: 'other-lock', outcome: 'secret', secret: late } });
+    expect(violation()).toContain('HTLC_SECRET_REVEALED_BY_PAYER');
   });
 
   test('failed account tx mutations do not leak into later valid txs in the same proposal', async () => {
