@@ -12,8 +12,9 @@ import { hashPushToken } from '../../node/watchtower/push/registration';
 import { createRpcTransactionSequencer } from '../../jurisdiction/adapter/rpc/write/rpc-transaction-sequencer';
 import { JBroadcastReceiptError, classifyJAdapterFailure } from '../../protocol/errors/j-adapter-failure';
 import { applyBatchFeeOverrides } from '../../jurisdiction/adapter/rpc/write/rpc-batch-plan';
-import type { RuntimeRecoveryBundleV1 } from '../../node/storage/recovery/types';
-import type { RuntimeDbLike } from '../../node/storage/types';
+import type { RuntimeRecoveryBundleV1 } from '../../node/storage/recovery/bundle/types';
+import { computeRuntimeOutputCommitment } from '../../node/storage/wal/outbox-payload';
+import type { PersistedFrameJournal, RuntimeDbLike } from '../../node/storage/types';
 
 describe('kaizen core batch B+C (800+/1000 regressions)', () => {
   test('[945/1000] verifyStorageTailIntegrity fails closed when HEAD is missing on a non-empty WAL', async () => {
@@ -29,49 +30,34 @@ describe('kaizen core batch B+C (800+/1000 regressions)', () => {
   });
 
   test('[870/1000] selectRecoveryCandidate rejects cross-height fork on shared base snapshot and missing tip hash', () => {
-    const baseSnapshot = (height: number, postStateHash: string): RuntimeRecoveryBundleV1 => ({
-      version: 1,
-      kind: 'snapshot',
-      runtimeId: '0x' + '11'.repeat(20),
-      runtimeHeight: height,
-      createdAt: 1000,
-      checkpointHash: '0x' + 'aa'.repeat(32),
-      frames: height > 0 ? [{ height, timestamp: 1000, postStateHash }] : [],
-    } as unknown as RuntimeRecoveryBundleV1);
-
-    const branchA: RuntimeRecoveryBundleV1 = {
-      version: 1,
-      kind: 'journal_tail',
-      runtimeId: '0x' + '11'.repeat(20),
-      baseRuntimeHeight: 10,
-      baseCheckpointHash: '0x' + 'aa'.repeat(32),
-      runtimeHeight: 16,
-      createdAt: 2000,
-      frames: [
-        { height: 15, timestamp: 1500, postStateHash: '0x' + 'aa'.repeat(32) },
-        { height: 16, timestamp: 1600, postStateHash: '0x' + 'ab'.repeat(32) },
-      ],
-    } as unknown as RuntimeRecoveryBundleV1;
-
-    const branchB: RuntimeRecoveryBundleV1 = {
-      version: 1,
-      kind: 'journal_tail',
-      runtimeId: '0x' + '11'.repeat(20),
-      baseRuntimeHeight: 10,
-      baseCheckpointHash: '0x' + 'aa'.repeat(32),
-      runtimeHeight: 15,
-      createdAt: 1900,
-      frames: [
-        { height: 15, timestamp: 1500, postStateHash: '0x' + 'bb'.repeat(32) },
-      ],
-    } as unknown as RuntimeRecoveryBundleV1;
-
-    const snap = baseSnapshot(10, '0x' + '10'.repeat(32));
-    expect(() => selectRecoveryCandidate([snap, branchA, branchB])).toThrow('RECOVERY_CONFLICTING_SNAPSHOTS_AT_HEIGHT');
-    // Non-genesis snapshot missing tip postStateHash must fail closed too.
-    const emptyTip = baseSnapshot(10, '');
-    emptyTip.frames = [];
-    expect(() => selectRecoveryCandidate([emptyTip])).toThrow('RECOVERY_CONFLICTING_SNAPSHOTS_AT_HEIGHT');
+    const hash = (byte: string) => '0x' + byte.repeat(32);
+    const frame = (height: number, postStateHash: string): PersistedFrameJournal => ({
+      height, timestamp: height * 100, postStateHash, materializedState: height === 10,
+      replicaMetaDigest: hash('04'), runtimeInput: { runtimeTxs: [], entityInputs: [] },
+      runtimeOutputCount: 0, runtimeOutputsDigest: computeRuntimeOutputCommitment([]).digest,
+      entityContexts: new Map(), logs: [],
+    });
+    // Selection consumes decoded bundles. Validation of signatures happens before selection.
+    const snap: RuntimeRecoveryBundleV1 = {
+      version: 3, kind: 'snapshot', runtimeId: '0x' + '11'.repeat(20),
+      runtimeHeight: 10, runtimeTimestamp: 1000, createdAt: 1000, signers: [], signature: '',
+      checkpointHash: hash('aa'), frames: [frame(10, hash('10'))],
+    };
+    const tail = (tip: number, at15: string): RuntimeRecoveryBundleV1 => ({
+      version: 3, kind: 'journal_tail', runtimeId: snap.runtimeId, baseRuntimeHeight: snap.runtimeHeight,
+      baseCheckpointHash: hash('aa'), runtimeHeight: tip, runtimeTimestamp: tip * 100,
+      createdAt: tip * 100, signers: [], signature: '',
+      frames: Array.from({ length: tip - 10 }, (_, index) => {
+        const height = index + 11;
+        return frame(height, height === 15 ? at15 : hash(height.toString()));
+      }),
+    });
+    const longest = tail(16, hash('aa'));
+    const select = (at15: string) => selectRecoveryCandidate([snap, longest, tail(15, at15)]);
+    expect(select(hash('aa')).height).toBe(16);
+    expect(() => select(hash('bb'))).toThrow('RECOVERY_CONFLICTING_SNAPSHOTS_AT_HEIGHT:height=15');
+    expect(() => selectRecoveryCandidate([{ ...snap, frames: [] }]))
+      .toThrow('RECOVERY_CONFLICTING_SNAPSHOTS_AT_HEIGHT:height=10:missing-tip-hash');
   });
 
   test('[840/1000] replayed older push unregister cannot delete a newer push registration', async () => {

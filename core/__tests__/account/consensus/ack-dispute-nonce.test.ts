@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 
 import { applyAccountInput, proposeAccountFrame } from '../../../account/consensus';
 import { beatsDisputeProof, replaceLocalDisputeDraft } from '../../../account/consensus/dispute/hanko';
-import type { AccountInput } from '../../../account/types';
+import type { AccountInput } from '../../../types/account';
 import { createAccountConsensusContext } from '../../../entity/account/account-consensus-context';
 import { createDisputeProofHashWithNonce } from '../../../protocol/dispute/proof-builder';
 import { hashHtlcSecret } from '../../../protocol/htlc/utils';
