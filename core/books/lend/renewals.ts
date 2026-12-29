@@ -1,4 +1,4 @@
-import { hasQueuedWork } from '../../account/consensus/held-forward';
+import { hasQueuedWork, payeeRefusedLast } from '../../account/consensus/held-forward';
 import type { AccountTx } from '../../types/account';
 import type { EntityState } from '../../entity/types';
 import type { AccountTxTarget } from '../../entity/tx/handlers/account/orderbook/queue';
@@ -24,7 +24,12 @@ export const demandSavingsRenewals = (
     const accountId = position.lenderEntityId;
     const account = state.accounts.get(accountId);
     if (!account) throw new Error(`LENDING_DEMAND_ACCOUNT_MISSING:${position.positionId}`);
-    if (account.status !== 'active' || account.pendingFrame || hasQueuedWork(account, stagedAccountTxs?.(accountId))) continue;
+    if (
+      account.status !== 'active'
+      || account.pendingFrame
+      || payeeRefusedLast(account)
+      || hasQueuedWork(account, stagedAccountTxs?.(accountId))
+    ) continue;
     const claim = demandSavingsClaim(position, account.state);
     const effectiveNow = Math.max(state.timestamp, account.currentFrame?.timestamp ?? 0);
     const terms = state.lending?.terms?.get(

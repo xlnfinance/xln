@@ -94,8 +94,11 @@ export const validateLendingPolicies = (lending: Record<string, unknown>): void 
     entityId(savings['lenderEntityId'], 'LENDING_SAVINGS_ENTITY_INVALID');
     requireBoundaryInteger(savings['tokenId'], 'LENDING_POLICY_TOKEN_INVALID', 1);
     const principalAmount = requireBigInt(savings['principalAmount'], 'LENDING_SAVINGS_AMOUNT_INVALID', 1n);
-    if (principalAmount > UINT256_MAX) throw new Error('LENDING_SAVINGS_AMOUNT_INVALID');
-    rate(savings['interestBps']);
+    const savingsInterestBps = rate(savings['interestBps']);
+    if (
+      principalAmount > UINT256_MAX
+      || principalAmount + computeLendingInterest(principalAmount, savingsInterestBps) > UINT256_MAX
+    ) throw new Error('LENDING_SAVINGS_AMOUNT_INVALID');
     const savingsTermId = term(savings['termId']);
     const termMs = requireBoundaryInteger(savings['termMs'], 'LENDING_WITHDRAWAL_CLOCK_INVALID', 1);
     if (termMs !== LENDING_TERM_MS[savingsTermId]) throw new Error('LENDING_SAVINGS_TERM_MS_INVALID');
@@ -159,10 +162,21 @@ export const validateLendingPolicies = (lending: Record<string, unknown>): void 
     assertLendingClock({ principal: loan['principalAmount'], interestBps: loan['interestBps'], openedAt: loan['openedAt'],
       accruedAt: loan['accruedAt'], accruedInterest: loan['accruedInterest'], interestRemainder: loan['interestRemainder'],
       termMs: loan['termMs'], lateMs: loan['lateMs'] });
+    if (
+      (loanStatus === 'opening' || loanStatus === 'active' || loanStatus === 'defaulted')
+      && loan['principalAmount'] === 0n
+    ) throw new Error('LENDING_LOAN_STATUS_AMOUNT_INVALID');
+    if (
+      loanStatus === 'repaid'
+      && (loan['principalAmount'] !== 0n || loan['accruedInterest'] !== 0n || loan['interestRemainder'] !== 0n)
+    ) throw new Error('LENDING_LOAN_STATUS_AMOUNT_INVALID');
     if (loan['dueAt'] !== Number(loan['openedAt']) + Number(loan['termMs'])) throw new Error('LENDING_LOAN_DUE_AT_INVALID');
     requireBoundaryInteger(loan['updatedAt'], 'LENDING_LOAN_CLOCK_INVALID', 0);
-    requireBigInt(loan['repaidAmount'], 'LENDING_LOAN_AMOUNT_INVALID', 0n);
-    requireBigInt(loan['repaymentAmount'], 'LENDING_LOAN_AMOUNT_INVALID', 0n);
+    const repaidAmount = requireBigInt(loan['repaidAmount'], 'LENDING_LOAN_AMOUNT_INVALID', 0n);
+    const repaymentAmount = requireBigInt(loan['repaymentAmount'], 'LENDING_LOAN_AMOUNT_INVALID', 0n);
+    if (repaidAmount > UINT256_MAX || repaymentAmount > UINT256_MAX || repaymentAmount < repaidAmount) {
+      throw new Error('LENDING_LOAN_AMOUNT_INVALID');
+    }
     if (loan['approval'] !== undefined) {
       const approval = decodeLendingFacility(loan['approval']);
       if (approval.borrowerEntityId !== loan['borrowerEntityId'] || approval.tokenId !== loan['tokenId'] || approval.termId !== loan['termId']) throw new Error('LENDING_LOAN_APPROVAL_BINDING');
@@ -194,6 +208,26 @@ export const approvedLendingDraw = (
   if (!terms || terms.expiresAt <= now) return { ok: false, reason: 'bank terms unavailable' };
   if (terms.loanInterestBps > request.maxInterestBps) return { ok: false, reason: 'bank rate exceeds requested maximum' };
   if (terms.loanLateMs > request.maxLateMs) return { ok: false, reason: 'bank late-interest window exceeds requested maximum' };
+  const termMs = LENDING_TERM_MS[request.termId];
+  if (!Number.isSafeInteger(now + termMs + terms.loanLateMs)) {
+    return { ok: false, reason: 'loan exceeds maximum protocol bounds' };
+  }
+  const maxRepayment = lendingMaximumAmount({
+    principal: request.amount,
+    interestBps: terms.loanInterestBps,
+    openedAt: now,
+    accruedAt: now,
+    accruedInterest: 0n,
+    interestRemainder: 0n,
+    termMs,
+    lateMs: terms.loanLateMs,
+  });
+  if (maxRepayment > UINT256_MAX) {
+    return { ok: false, reason: 'loan exceeds maximum protocol bounds' };
+  }
+  if (terms.loanInterestBps > 0 && computeLendingInterest(request.amount, terms.loanInterestBps) === 0n) {
+    return { ok: false, reason: 'loan amount below minimum interest threshold' };
+  }
   const approval = state.lending?.facilities?.get(lendingFacilityKey(borrower, request.tokenId, request.termId));
   if (!approval || approval.expiresAt <= now || approval.maxPrincipal === 0n) return { ok: false, reason: 'no active bank approval' };
   const domain = account.state.domain;
@@ -222,25 +256,5 @@ export const approvedLendingDraw = (
     }
   }
   if (reserved + request.amount > approval.maxPrincipal) return { ok: false, reason: 'approved facility exhausted' };
-  const termMs = LENDING_TERM_MS[request.termId];
-  if (!Number.isSafeInteger(now + termMs + terms.loanLateMs)) {
-    return { ok: false, reason: 'loan exceeds maximum protocol bounds' };
-  }
-  const maxRepayment = lendingMaximumAmount({
-    principal: request.amount,
-    interestBps: terms.loanInterestBps,
-    openedAt: now,
-    accruedAt: now,
-    accruedInterest: 0n,
-    interestRemainder: 0n,
-    termMs,
-    lateMs: terms.loanLateMs,
-  });
-  if (maxRepayment > UINT256_MAX) {
-    return { ok: false, reason: 'loan exceeds maximum protocol bounds' };
-  }
-  if (terms.loanInterestBps > 0 && computeLendingInterest(request.amount, terms.loanInterestBps) === 0n) {
-    return { ok: false, reason: 'loan amount below minimum interest threshold' };
-  }
   return { ok: true, approval, interestBps: terms.loanInterestBps, lateMs: terms.loanLateMs };
 };

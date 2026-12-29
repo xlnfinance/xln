@@ -1,7 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { applyAccountTxToMutableReplica } from '../../../account/tx/apply';
+import { installCommittedAccountFrameHead } from '../../../account/consensus/frame/committed-envelope';
+import { payeeRefusedLast } from '../../../account/consensus/held-forward';
 import { buildAccountProofBodyFromJurisdictions } from '../../../account/consensus/helpers';
 import { withdrawRefusedFrame } from '../../../account/consensus/incoming/refused-frame';
+import { accountLendingRisk } from '../../../account/validation/lending-risk';
 import { applyCommittedLendingFollowup } from '../../../books/lend/committed';
 import { buildDefaultBankTermsTxs } from '../../../books/lend/default-terms';
 import {
@@ -203,6 +206,22 @@ describe('Wave 5B lending audit P1/P2/P3 regressions', () => {
     putFacility(lending, domain, { termId: '1m', maxPrincipal: UINT256_MAX, expiresAt: Number.MAX_SAFE_INTEGER });
     const clockDraw = approvedLendingDraw(state, account, USER, { ...overflowingTx.data, amount: 10_000n, expiresAt: Number.MAX_SAFE_INTEGER }, lateNow);
     expect(clockDraw).toEqual({ ok: false, reason: 'loan exceeds maximum protocol bounds' });
+
+    // Without ANY facility, overflowing draw is still rejected before creating an 'open' request.
+    lending.facilities!.clear();
+    const noFacOverflow: Extract<AccountTx, { type: 'lending_borrow_request' }> = {
+      ...overflowingTx,
+      data: { ...overflowingTx.data, requestId: REQ_2, expiresAt: Number.MAX_SAFE_INTEGER },
+    };
+    applyCommittedLendingFollowup(
+      state,
+      USER,
+      noFacOverflow,
+      { height: 2, timestamp: 10_000, jHeight: 0, accountTxs: [noFacOverflow], prevFrameHash: '0x00', accountStateRoot: '0x00', stateHash: '0x00' },
+      true,
+      [],
+    );
+    expect(lending.requests!.size).toBe(0);
   });
 
   test('P1-2: dust zero-interest loans are declined with borrower-visible refusal; minimum interest threshold succeeds', () => {
@@ -242,6 +261,20 @@ describe('Wave 5B lending audit P1/P2/P3 regressions', () => {
 
     const okDraw = approvedLendingDraw(state, account, USER, { ...dustTx.data, requestId: REQ_2, amount: 10_000n }, 10_000);
     expect(okDraw.ok).toBe(true);
+
+    // Without ANY facility, dust draw is still refused (never parked as 'open' for bank approval).
+    lending.facilities!.clear();
+    lending.requests!.clear();
+    applyCommittedLendingFollowup(
+      state,
+      USER,
+      dustTx,
+      { height: 2, timestamp: 10_000, jHeight: 0, accountTxs: [dustTx], prevFrameHash: '0x00', accountStateRoot: '0x00', stateHash: '0x00' },
+      true,
+      [],
+    );
+    expect(lending.requests!.get(`${USER}:1:1h`)?.status).toBe('refused');
+    expect(lending.requests!.get(`${USER}:1:1h`)?.reason).toBe('loan amount below minimum interest threshold');
   });
 
   test('P2-3: collectLendingWithdrawals and demandSavingsRenewals quote at effectiveNow when account clock is ahead', async () => {
@@ -294,7 +327,7 @@ describe('Wave 5B lending audit P1/P2/P3 regressions', () => {
     });
     expect(demandSavingsRenewals(state)).toEqual([]);
 
-    // With non-expired terms, quote extra coupon capacity at effectiveNow.
+    // With non-expired terms, quote extra coupon capacity strictly at effectiveNow.
     putTerms(lending, account.state.domain, {
       termId: 'demand',
       savingsInterestBps: 600,
@@ -302,11 +335,31 @@ describe('Wave 5B lending audit P1/P2/P3 regressions', () => {
       loanLateMs: 0,
       expiresAt: skewedTime + LENDING_YEAR_MS * 2,
     });
-    const renewals = demandSavingsRenewals(state);
-    expect(renewals.length).toBeLessThanOrEqual(1);
-    if (renewals.length === 1) {
-      expect(lendingMaximumAmount(claim1)).toBeGreaterThan(0n);
-    }
+    const extraAtState = 10_000_000n * 100n / 10_000n;
+    const extraAtSkew = lendingExitAmount(claim1, skewedTime) - claim1.principal + (10_000_000n * 600n / 10_000n) - (lendingMaximumAmount(claim1) - claim1.principal);
+    expect(extraAtSkew).toBeGreaterThan(extraAtState);
+    const claim2 = account.state.subcontracts!.get(POS_2)!;
+    assertLendingCovenant(claim2);
+    const reservedMax = lendingMaximumAmount(claim1) + lendingMaximumAmount(claim2);
+    // Size Hub's coupon capacity so extra fits at state.timestamp but NOT at effectiveNow.
+    putTestAccountDelta(account, {
+      ...account.state.deltas.get(1)!,
+      collateral: 0n,
+      ondelta: 0n,
+      offdelta: -(reservedMax + extraAtState + 1n),
+      leftCreditLimit: 0n,
+      rightCreditLimit: 0n,
+    });
+    const tightCap = accountLendingRisk(account).get(1)!.rightCouponCapacity;
+    expect(tightCap).toBeGreaterThan(extraAtState);
+    expect(tightCap).toBeLessThan(extraAtSkew);
+    expect(demandSavingsRenewals(state)).toEqual([]);
+
+    putTestAccountDelta(account, {
+      ...account.state.deltas.get(1)!,
+      offdelta: -(reservedMax + extraAtSkew + 100_000n),
+    });
+    expect(demandSavingsRenewals(state)).toHaveLength(1);
   });
 
   test('P2-4: lending_close_request strips rolled-back lending_rate and second refusal evicts lending_rate', async () => {
@@ -330,21 +383,27 @@ describe('Wave 5B lending audit P1/P2/P3 regressions', () => {
         interestBps: 50,
       },
     };
-    account.mempool = [rateTx];
+    const unrelatedTx: AccountTx = {
+      type: 'direct_payment',
+      data: { fromEntityId: HUB, toEntityId: USER, tokenId: 1, amount: 1n, deliveryMode: 'direct' },
+    };
+    account.mempool = [rateTx, unrelatedTx];
 
     const closeTx: Extract<AccountTx, { type: 'lending_close_request' }> = {
       type: 'lending_close_request',
       data: { positionId: POS_2, hubEntityId: HUB, lenderEntityId: USER, tokenId: 1 },
     };
-    applyCommittedLendingFollowup(
-      state,
-      USER,
-      closeTx,
-      { height: 2, timestamp: 10_000, jHeight: 0, accountTxs: [closeTx], prevFrameHash: '0x00', accountStateRoot: '0x00', stateHash: '0x00' },
-      true,
-      [],
-    );
+    const closeFrame = { height: 2, timestamp: 10_000, jHeight: 0, accountTxs: [closeTx], prevFrameHash: '0x00', accountStateRoot: '0x00', stateHash: '0x00' };
+    // Prune at the Account commit boundary so inline, resident worker, and replay match.
+    installCommittedAccountFrameHead(account, closeFrame);
+    expect(account.mempool).toEqual([unrelatedTx]);
+
+    // Repeated close_request also prunes any newly queued lending_rate.
+    account.mempool = [rateTx];
+    installCommittedAccountFrameHead(account, { ...closeFrame, height: 3 });
     expect(account.mempool).toEqual([]);
+
+    applyCommittedLendingFollowup(state, USER, closeTx, closeFrame, true, []);
     const withdrawals = collectLendingWithdrawals(state);
     expect(withdrawals).toHaveLength(1);
     expect(withdrawals[0]!.tx).toMatchObject({ type: 'lending_close_payout', data: { positionId: POS_2 } });
@@ -378,6 +437,17 @@ describe('Wave 5B lending audit P1/P2/P3 regressions', () => {
     expect(second?.ok).toBe(true);
     expect(account.pendingFrame).toBeUndefined();
     expect(account.mempool).toEqual([]);
+
+    // Post-eviction: payeeRefusedLast stops demandSavingsRenewals from looping in the same frame.
+    putTerms(lending, domain, { termId: 'demand', savingsInterestBps: 50, loanInterestBps: 0, loanLateMs: 0, expiresAt: 100_000_000_000 });
+    account.currentDisputeProofBodyHash = '0x' + '22'.repeat(32);
+    expect(payeeRefusedLast(account)).toBe(true);
+    expect(demandSavingsRenewals(state)).toEqual([]);
+
+    // Once a bilateral commit re-syncs the proof body hashes, renewals resume.
+    account.currentDisputeProofBodyHash = account.counterpartyDisputeProofBodyHash;
+    expect(payeeRefusedLast(account)).toBe(false);
+    expect(demandSavingsRenewals(state)).toHaveLength(1);
   });
 
   test('P2-5: validateLendingPolicies and decodeLendingRequest reject corrupted open savings, loans, and refusal reasons', () => {
@@ -394,6 +464,7 @@ describe('Wave 5B lending audit P1/P2/P3 regressions', () => {
       ['wrong termMs', { savings: new Map([[POS_1, makeValidSavings(POS_1, { termMs: 123 })]]), loans: new Map() }],
       ['NaN createdAt', { savings: new Map([[POS_1, makeValidSavings(POS_1, { createdAt: Number.NaN })]]), loans: new Map() }],
       ['invalid status', { savings: new Map([[POS_1, makeValidSavings(POS_1, { status: 'bogus' as never })]]), loans: new Map() }],
+      ['savings overflow', { savings: new Map([[POS_1, makeValidSavings(POS_1, { principalAmount: UINT256_MAX, interestBps: 100 })]]), loans: new Map() }],
     ];
     for (const [label, book] of badSavingsCases) {
       expect(() => validateLendingPolicies(book), label).toThrow();
@@ -405,6 +476,11 @@ describe('Wave 5B lending audit P1/P2/P3 regressions', () => {
       ['wrong dueAt', { savings: new Map(), loans: new Map([['loan-aaaa1111bbbb2222', makeValidLoan('loan-aaaa1111bbbb2222', { dueAt: 1 })]]) }],
       ['negative repaidAmount', { savings: new Map(), loans: new Map([['loan-aaaa1111bbbb2222', makeValidLoan('loan-aaaa1111bbbb2222', { repaidAmount: -1n })]]) }],
       ['demand loan', { savings: new Map(), loans: new Map([['loan-aaaa1111bbbb2222', makeValidLoan('loan-aaaa1111bbbb2222', { termId: 'demand', termMs: LENDING_YEAR_MS })]]) }],
+      ['active zero principal', { savings: new Map(), loans: new Map([['loan-aaaa1111bbbb2222', makeValidLoan('loan-aaaa1111bbbb2222', { status: 'active', principalAmount: 0n })]]) }],
+      ['repaid nonzero principal', { savings: new Map(), loans: new Map([['loan-aaaa1111bbbb2222', makeValidLoan('loan-aaaa1111bbbb2222', { status: 'repaid', principalAmount: 1n })]]) }],
+      ['repaid nonzero interest', { savings: new Map(), loans: new Map([['loan-aaaa1111bbbb2222', makeValidLoan('loan-aaaa1111bbbb2222', { status: 'repaid', principalAmount: 0n, accruedInterest: 1n })]]) }],
+      ['repayment < repaid', { savings: new Map(), loans: new Map([['loan-aaaa1111bbbb2222', makeValidLoan('loan-aaaa1111bbbb2222', { repaidAmount: 10n, repaymentAmount: 9n })]]) }],
+      ['repayment > UINT256_MAX', { savings: new Map(), loans: new Map([['loan-aaaa1111bbbb2222', makeValidLoan('loan-aaaa1111bbbb2222', { repaymentAmount: UINT256_MAX + 1n })]]) }],
     ];
     for (const [label, book] of badLoanCases) {
       expect(() => validateLendingPolicies(book), label).toThrow();
