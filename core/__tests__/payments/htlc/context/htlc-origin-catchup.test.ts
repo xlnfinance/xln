@@ -30,7 +30,7 @@ import {
 } from '../../../../scenarios/harness/helpers';
 import { quoteHtlcPaymentRoute } from '../../../../pathfinding/htlc-quote';
 import { expect, test } from 'bun:test';
-import { getEffectiveHtlcFrameTxs, materializeHtlcPreparedInfraContext } from '../../../../books/pay/materialize-context';
+import { findHtlcFrameOwner, getEffectiveHtlcFrameTxs, materializeHtlcPreparedInfraContext } from '../../../../books/pay/materialize-context';
 import {
   hashRawHtlcPaymentTx,
   assertOriginatedHtlcPayments,
@@ -74,6 +74,8 @@ test('a payment belongs to the vote that first reaches quorum within one frame',
   }
   expect(getEffectiveHtlcFrameTxs(state, [voteB, voteB])).toEqual([]);
   expect(getEffectiveHtlcFrameTxs(state, [voteB, voteC])).toEqual([payment]);
+  const owner = () => findHtlcFrameOwner(state, [voteB, voteC], tx => tx.type === 'htlcPayment');
+  expect(owner()).toBe(voteC);
 
   // Missing profiles refuse this payment. Only the command crossing quorum should leave the queue.
   const prepare = () => materializeHtlcPreparedInfraContext({
@@ -85,6 +87,7 @@ test('a payment belongs to the vote that first reaches quorum within one frame',
   });
   await expect(prepare()).rejects.toMatchObject({ disposition: 'reject', txType: 'htlcPayment', frameTx: voteC });
   state.config.threshold = 2n;
+  expect(owner()).toBe(voteB);
   expect(getEffectiveHtlcFrameTxs(state, [voteB, voteC])).toEqual([payment]);
   await expect(prepare()).rejects.toMatchObject({ disposition: 'reject', txType: 'htlcPayment', frameTx: voteB });
   expect([...state.proposals.get(proposalId)!.votes]).toEqual([[a, 'yes']]);
@@ -296,6 +299,14 @@ test.each([2n, 3n])('WAL replays the votes reaching quorum %s and co-validators 
   expect(votes.replayed).toBe(true);
   expect(votes.txs).toEqual(frame.txs);
   expect(votes.entityContext.htlc).toEqual(replayed.entityContext.htlc);
+  // A complete quorum prefix with no deferred payment also replays as one frame.
+  if (threshold === 3n) {
+    const complete = await fitEntityProposalToWireBudget({
+      env: proposer.env, replica: { ...validator.replica, signerId: voterId }, proposalTxs: frame.txs,
+    });
+    expect(complete.replayed).toBe(true);
+    expect(complete.txs).toEqual(frame.txs);
+  }
   // The same prefix with an uncertified profile rejects the whole command that crossed quorum.
   const uncertified = structuredClone(advertisedProfiles);
   delete uncertified[0]!.metadata.profileHanko;

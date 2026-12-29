@@ -76,14 +76,17 @@ function externalAddress(value: string | null): string | null {
 const MOVE_TYPES = new Set(['e2r', 'r2c', 'r2r', 'r2e']);
 
 /** A deposit, withdrawal or reserve transfer with the fate of its batch; null for any other record. */
-export function reserveMove(movement: Movement, marks: BatchMarks, marksKnown = true): Movement | null {
+export function reserveMove(movement: Movement, marks: BatchMarks, known: 'all' | 'older' | 'none' = 'all'): Movement | null {
 	const rawType = movement.events[0]?.rawType ?? '';
 	const fromAccount = rawType === 'settle_propose' && movement.amount !== null;
 	if (!fromAccount && !MOVE_TYPES.has(rawType)) return null;
 	const address = externalAddress(movement.counterpartyId);
+	const read = (fromAccount ? refusal(movement, marks) : null) ?? outcome(movement.height, marks.filter(mark => !refused(mark)));
+	// Records that end below the newest frame prove a result, never that there is none yet.
+	const ended = read.tone === 'settled' || read.tone === 'failed';
 	return {
 		...movement,
-		...(marksKnown ? (fromAccount ? refusal(movement, marks) : null) ?? outcome(movement.height, marks.filter(mark => !refused(mark))) : UNKNOWN),
+		...(known === 'all' || (known === 'older' && ended) ? read : UNKNOWN),
 		technical: false,
 		...(fromAccount ? { title: address ? 'Withdrew' : movement.direction === 'out' ? 'Sent from account' : 'Moved out of account', kind: 'onchain' as const } : {}),
 		...(address ? { counterpartyId: null, address } : {}),

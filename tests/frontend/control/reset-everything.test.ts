@@ -54,10 +54,19 @@ test('reset deletes only named XLN stores and preserves other applications, cach
     'xln-deploy-version': 'old',
     'xln-remote-runtime-imports': 'secret',
     'xln-ui-plain-bars': 'false',
+    'xln-ui-copilot-threads:alice': '[]',
+    'xln-ui-signed-out-vaults': '[]',
+    'xln-ui-screen-locked-vault': 'alice',
+    'xln-ui-inactivity-lock-minutes': '5',
+    'xln-ui-tutorial': '{}',
     'other-app': 'keep',
     'xln-unrecognized': 'keep',
   });
-  const session = storage({ 'xln-runtime-adapter-key': 'secret', 'other-session': 'keep' });
+  const session = storage({
+    'xln-runtime-adapter-key': 'secret',
+    'xln-ui-copilot-key:anthropic': 'secret',
+    'other-session': 'keep',
+  });
   const deleted: string[] = [];
   const untouched: string[] = [];
   const restore = [

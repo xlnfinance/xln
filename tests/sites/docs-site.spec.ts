@@ -136,4 +136,25 @@ test.describe('Docs site', () => {
     await assertNoDocsFailures(failures);
     await context.close();
   });
+
+  test('a link to a section opens there, and an unknown document says so', { tag: '@functional' }, async ({ page }) => {
+    await page.goto('/docs?doc=core%2Fuft#3-comparison-with-prior-designs', { waitUntil: 'networkidle' });
+    await expect(page.locator('[id="3-comparison-with-prior-designs"]')).toBeInViewport();
+
+    await page.goto('/docs?doc=no-such-page', { waitUntil: 'networkidle' });
+    await expect(page.getByTestId('docs-unknown')).toContainText('no-such-page');
+    await expect(page.locator('.doc-title')).toHaveText('xln documentation');
+  });
+
+  test('a modified click opens a document in a new tab, and the search shows its focus', { tag: '@functional' }, async ({ page, context }) => {
+    await page.goto('/docs?doc=core%2Fqa', { waitUntil: 'networkidle' });
+    const before = page.url();
+    const opened = context.waitForEvent('page');
+    await page.locator('.markdown-body a[data-doc-link="1"]').first().click({ modifiers: ['ControlOrMeta'] });
+    await (await opened).close();
+    expect(page.url()).toBe(before);
+
+    await page.getByTestId('docs-search').focus();
+    await expect(page.locator('.search-field')).toHaveCSS('outline-style', 'solid');
+  });
 });

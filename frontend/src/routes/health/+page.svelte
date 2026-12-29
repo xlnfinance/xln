@@ -262,6 +262,7 @@
   let filteredEvents = $state<RuntimeProjectionEvent[]>([]);
   let loading = $state(true);
   let error = $state<string | null>(null);
+  let projectionError = $state<string | null>(null);
   let autoRefresh = $state(true);
   let activeSection = $state('bootstrap');
 
@@ -779,30 +780,49 @@
     entities = summaries.map(projectionEntityFromSummary);
   }
 
-  async function fetchHealth(): Promise<void> {
+  let readingHealth = false;
+  let readingProjections = false;
+
+  async function refreshHealth(): Promise<void> {
+    if (readingHealth) return;
+    readingHealth = true;
     try {
-      const [hRes] = await Promise.all([
-        fetch('/api/health'),
-        fetchRuntimeProjections(),
-      ]);
+      const response = await fetch('/api/health', { signal: AbortSignal.timeout(10_000) });
+      if (!response.ok) throw new Error(`health HTTP ${response.status}`);
+      health = normalizeHealthData(await response.json());
+      error = null;
+      await checkRpc();
+    } catch (err) {
+      logHealthDiagnostic('Server health read failed', err);
+      error = err instanceof Error ? err.message : 'Failed to fetch server health';
+    } finally {
+      loading = false;
+      readingHealth = false;
+    }
+  }
 
-      if (!hRes.ok) throw new Error(`health HTTP ${hRes.status}`);
-
-      health = normalizeHealthData(await hRes.json());
-
+  async function refreshProjections(): Promise<void> {
+    if (readingProjections) return;
+    readingProjections = true;
+    try {
+      await fetchRuntimeProjections();
       eventOptions = [...new Set(events.map((e) => e.event).filter(Boolean))].sort();
       msgTypeOptions = [...new Set(events.map((e) => e.msgType).filter(Boolean) as string[])].sort();
       statusOptions = [...new Set(events.map((e) => e.status).filter(Boolean) as string[])].sort();
-
-      await checkRpc();
       applyFilters();
-      error = null;
+      projectionError = null;
     } catch (err) {
       logHealthDiagnostic('Runtime projection health read failed', err);
-      error = err instanceof Error ? err.message : 'Failed to fetch health/runtime projection data';
+      projectionError = err instanceof Error ? err.message : 'Failed to fetch runtime projection data';
     } finally {
-      loading = false;
+      readingProjections = false;
     }
+  }
+
+  /** Two sources, read apart: the server answer does not wait for the local runtime or fail with it. */
+  function fetchHealth(): void {
+    void refreshHealth();
+    void refreshProjections();
   }
 
   onMount(() => {
@@ -879,15 +899,14 @@
     </section>
   {/if}
 
-  {#if loading && !health}
-    <div class="panel">Loading health console...</div>
-  {:else if error}
-    <div class="panel error">{error}</div>
-    <div class="admin-stack">
-      <HealthQaLinkPanel />
-      <RuntimeAdapterPanel />
-    </div>
-  {:else if health}
+  {#if error}
+    <div class="panel error" role="alert">Server health: {error}</div>
+  {/if}
+  {#if projectionError}
+    <div class="panel error" role="alert">Local runtime: {projectionError}</div>
+  {/if}
+
+  {#if health}
     <BootstrapLive
       {health}
       {rpcOk}
@@ -1245,6 +1264,13 @@
     <footer>
       Last updated: {new Date(health.timestamp).toLocaleString()}
     </footer>
+  {:else if loading}
+    <div class="panel">Loading health console...</div>
+  {:else}
+    <div class="admin-stack">
+      <HealthQaLinkPanel />
+      <RuntimeAdapterPanel />
+    </div>
   {/if}
 </div>
 

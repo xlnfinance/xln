@@ -979,6 +979,7 @@ const handleHttpRequest = async (
       // TCP peer is not operator identity. Privileged Runtime APIs require the
       // Runtime-bound admin capability even when the socket peer is local.
       const operatorAuthorized = hasDaemonControlAuth(req, session.env);
+      if (pathname.startsWith('/api/clause-lab/')) server.timeout(req, 60);
       return await handleApi(req, pathname, session.env, clientId, operatorAuthorized, server);
     } catch (error) {
       const message = getErrorMessage(error, 'API handler failed');

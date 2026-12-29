@@ -79,6 +79,10 @@ const STORAGE_KEYS = new Set([
   'xln-ui-copilot-width',
   'xln-ui-copilot-provider',
   'xln-ui-copilot-share-context',
+  'xln-ui-signed-out-vaults',
+  'xln-ui-screen-locked-vault',
+  'xln-ui-inactivity-lock-minutes',
+  'xln-ui-tutorial',
 ]);
 const FIRST_OPEN = 'xln-first-testnet-open:';
 export const firstTestnetOpenKey = (vaultId: string) => FIRST_OPEN + vaultId;

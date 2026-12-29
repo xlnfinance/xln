@@ -361,8 +361,8 @@ export function walletMovements(
 	events: RuntimeActivityEvent[],
 	entityId: string | null,
 	accountIds: readonly string[],
-	/** Batch records of the same Entity and the first height they cover, when `events` is a search, a time range or an older page. */
-	fates: { events: readonly RuntimeActivityEvent[]; fromHeight: number } = { events, fromHeight: 0 },
+	/** Batch records of the same Entity, the first height they cover and whether they reach the newest frame, when `events` is a search, a time range or an older page. */
+	fates: { events: readonly RuntimeActivityEvent[]; fromHeight: number; newest: boolean } = { events, fromHeight: 0, newest: true },
 ): Movement[] {
 	const self = normalizeId(entityId);
 	const accounts = new Set(accountIds.map(normalizeId));
@@ -400,7 +400,7 @@ export function walletMovements(
 			if ((kind !== 'onchain' && event.source !== 'runtime_input' && !logged) || PLUMBING_TYPES.has(rawType)) continue;
 			const key = recordKey(event);
 			const single = singleMovement(namedClose(event, orders), kind);
-			const move = event.status === 'refused' ? null : reserveMove(single, marks, event.height >= fates.fromHeight);
+			const move = event.status === 'refused' ? null : reserveMove(single, marks, event.height < fates.fromHeight ? 'none' : fates.newest ? 'all' : 'older');
 			singles.set(key, mergeRecord(singles.get(key), { ...(move ?? single), id: key }));
 			continue;
 		}

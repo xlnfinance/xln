@@ -1,10 +1,16 @@
 import type { CopilotDraftClauseAction, CopilotDraftTxAction } from './protocol';
+import { manageHref } from '../components/account/manage-parts';
+import type { TokenCatalogEntry } from '../runtime/token-meta';
 
 export type DraftRouteHandoff = Readonly<{
   path: string;
   label: string;
+  /** What the draft names and this network does not have, so the person fills it in. */
+  missing?: string;
   state?: Readonly<Record<string, unknown>>;
 }>;
+
+type Params = Readonly<Record<string, unknown>>;
 
 const safeString = (value: unknown, max = 200): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -13,65 +19,93 @@ const safeString = (value: unknown, max = 200): string | undefined => {
 };
 
 const safeDecimal = (value: unknown): string | undefined => {
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value) || value < 0) return undefined;
-    const str = value.toString();
-    return /^\d+(\.\d+)?$/.test(str) ? str : undefined;
-  }
-  const s = safeString(value, 64);
-  return s && /^\d+(\.\d+)?$/.test(s) ? s : undefined;
+  const text = typeof value === 'number' ? value.toString() : safeString(value, 64);
+  return text && /^\d+(\.\d+)?$/.test(text) ? text : undefined;
 };
 
-const sanitizeDraftParams = (params: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> => {
-  const out: Record<string, unknown> = {};
-  for (const key of ['to', 'recipient', 'counterpartyId', 'hubId', 'from', 'token', 'symbol', 'tokenSymbol', 'fromToken', 'toToken', 'memo', 'note']) {
-    const val = safeString(params[key], key === 'memo' || key === 'note' ? 280 : 128);
-    if (val !== undefined) out[key] = val;
-  }
-  for (const key of ['amount', 'limitPrice', 'rate', 'creditLimit', 'collateral']) {
-    const val = safeDecimal(params[key]);
-    if (val !== undefined) out[key] = val;
-  }
-  for (const key of ['tokenId', 'fromTokenId', 'toTokenId']) {
-    const val = params[key];
-    if (typeof val === 'number' && Number.isSafeInteger(val) && val > 0) out[key] = val;
-  }
-  return out;
+const first = (params: Params, keys: readonly string[]): unknown => keys.map(key => params[key]).find(value => value !== undefined);
+
+/** A token of this network by its number or its only symbol. A number and a symbol that disagree name none. */
+const draftToken = (params: Params, idKey: string, symbolKeys: readonly string[], catalog: readonly TokenCatalogEntry[]) => {
+  const named = first(params, symbolKeys);
+  const id = params[idKey] ?? (typeof named === 'number' ? named : undefined);
+  const symbol = safeString(named, 128);
+  if (id === undefined && symbol === undefined) return { known: null, asked: null };
+  const [match, another] = catalog.filter(token =>
+    (id === undefined || token.tokenId === id) && (symbol === undefined || token.symbol.toLowerCase() === symbol.toLowerCase()));
+  return { known: match && !another ? match.tokenId : null, asked: symbol ?? `number ${String(id)}` };
 };
 
-/** Maps a read-only Copilot draft to the canonical wallet screen for human review & signing. */
-export function resolveDraftHandoff(action: CopilotDraftTxAction): DraftRouteHandoff {
+const link = (path: string, query: Readonly<Record<string, string | number | null | undefined>>): string => {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) if (value !== null && value !== undefined) search.set(key, String(value));
+  return search.size > 0 ? `${path}?${search}` : path;
+};
+
+const entityIdOf = (value: unknown): string | undefined => {
+  const id = safeString(value)?.toLowerCase();
+  return id && /^0x[0-9a-f]{64}$/.test(id) ? id : undefined;
+};
+
+/**
+ * Maps a read-only Copilot draft to the link of the wallet screen where a person reviews and signs it. An amount goes
+ * along only with its token: 100 of one token must never stand in the form as 100 of another.
+ */
+export function resolveDraftHandoff(action: CopilotDraftTxAction, catalog: readonly TokenCatalogEntry[]): DraftRouteHandoff {
   const { kind, params } = action;
-  const safeParams = sanitizeDraftParams(params);
+  const token = draftToken(params, 'tokenId', ['token', 'symbol', 'tokenSymbol'], catalog);
+  const amount = safeDecimal(params['amount']);
+  const lacks = (...asked: Array<ReturnType<typeof draftToken>>): { missing?: string } => {
+    const names = asked.filter(entry => entry.asked !== null && entry.known === null).map(entry => entry.asked);
+    if (names.length > 0) return { missing: `This network has no single token ${names.join(' or ')}. Choose the token and the amount yourself.` };
+    return amount && asked[0]?.known === null ? { missing: 'The draft names no token. Choose the token and the amount yourself.' } : {};
+  };
   switch (kind) {
     case 'pay':
       return {
-        path: '/pay',
+        path: link('/pay', {
+          to: safeString(first(params, ['to', 'recipient', 'counterpartyId']), 128),
+          token: token.known,
+          amount: token.known === null ? null : amount,
+          desc: safeString(first(params, ['memo', 'note']), 280),
+        }),
         label: 'Open in Pay to review & sign',
-        state: { draft: safeParams },
+        ...lacks(token),
       };
-    case 'swap':
+    case 'swap': {
+      const give = draftToken(params, 'fromTokenId', ['fromToken'], catalog);
+      const want = draftToken(params, 'toTokenId', ['toToken'], catalog);
       return {
-        path: '/swap',
-        label: 'Open in Swap to review & sign',
-        state: { draft: safeParams },
+        path: link('/swap', {
+          hub: entityIdOf(first(params, ['hubId', 'counterpartyId'])),
+          give: give.known,
+          want: want.known,
+          amount: give.known === null ? null : amount,
+        }),
+        label: 'Open in Swap to set the price & sign',
+        ...lacks(give, want),
       };
+    }
     case 'move':
       return {
-        path: '/move',
+        path: link('/move', {
+          from: safeString(params['from'], 16),
+          to: safeString(params['to'], 16),
+          token: token.known,
+          amount: token.known === null ? null : amount,
+          account: entityIdOf(first(params, ['hubId', 'counterpartyId'])),
+        }),
         label: 'Open in Move to review & sign',
-        state: { draft: safeParams },
+        ...lacks(token),
       };
     case 'credit_limit':
     case 'collateral':
     case 'dispute_sim': {
-      const counterparty = typeof safeParams['counterpartyId'] === 'string' && safeParams['counterpartyId']
-        ? `/accounts/${encodeURIComponent(safeParams['counterpartyId'])}`
-        : '/manage';
+      const account = entityIdOf(first(params, ['counterpartyId', 'hubId']));
+      const part = kind === 'credit_limit' ? 'all' : kind === 'collateral' ? 'collateral' : 'dispute';
       return {
-        path: counterparty,
+        path: account ? manageHref(account, part, token.known ?? undefined) : '/manage',
         label: kind === 'dispute_sim' ? 'Open Account to simulate dispute' : 'Open Account to review & sign',
-        state: { draft: safeParams, kind },
       };
     }
   }

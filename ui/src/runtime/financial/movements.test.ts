@@ -167,9 +167,12 @@ test('a withdrawal is one money row that follows its batch to the chain transact
   expect(money([sent, withdraw]).map(row => row.state)).toEqual(['confirming']);
   expect(money([processed, sent, withdraw])).toMatchObject([{ title: 'Withdrew', address, counterpartyId: null, txHash: '0xfeed', tone: 'settled' }]);
   // A search or an older page holds the move alone: its fate comes from the batch records, and without them nobody says "not sent yet".
-  const alone = (fates: { events: RuntimeActivityEvent[]; fromHeight: number }) => walletMovements([withdraw], 'self', [], fates).map(row => row.state);
-  expect(alone({ events: [processed, sent], fromHeight: 0 })).toEqual(['done']);
-  expect(alone({ events: [], fromHeight: withdraw.height + 1 })).toEqual(['result not loaded']);
+  const alone = (fates: { events: RuntimeActivityEvent[]; fromHeight: number; newest: boolean }) => walletMovements([withdraw], 'self', [], fates).map(row => row.state);
+  expect(alone({ events: [processed, sent], fromHeight: 0, newest: true })).toEqual(['done']);
+  // Records that stop below the newest frame can prove the end of a move, never that it has none.
+  expect(alone({ events: [processed, sent], fromHeight: 0, newest: false })).toEqual(['done']);
+  expect(alone({ events: [sent], fromHeight: 0, newest: false })).toEqual(['result not loaded']);
+  expect(alone({ events: [], fromHeight: withdraw.height + 1, newest: true })).toEqual(['result not loaded']);
   // A fee bump and the end of a batch sent before this one prove nothing about it.
   const earlier = { ...sent, id: 'earlier', height: 5 };
   expect(money([processed, sent, withdraw, earlier]).map(row => row.state)).toEqual(['not sent yet']);
@@ -472,9 +475,9 @@ test('filtered or older activity pages resolve withdrawal fate from external bat
     ...r2e, id: 'p-9', height: 9, rawType: 'HankoBatchProcessed', status: 'confirmed', title: 'Batch mined', txHash: '0xabc',
   };
   // While external marks are still loading, show the neutral state instead of "not sent yet".
-  const pendingMarks = walletMovements([r2e], 'self', [], { events: [], fromHeight: Number.POSITIVE_INFINITY });
+  const pendingMarks = walletMovements([r2e], 'self', [], { events: [], fromHeight: Number.POSITIVE_INFINITY, newest: false });
   expect(pendingMarks[0]?.state).toBe('result not loaded');
   // Once unfiltered marks arrive, height-7 withdrawal resolves cleanly to "done".
-  const resolved = walletMovements([r2e], 'self', [], { events: [queued, processed], fromHeight: 0 });
+  const resolved = walletMovements([r2e], 'self', [], { events: [queued, processed], fromHeight: 0, newest: true });
   expect(resolved[0]).toMatchObject({ tone: 'settled', state: 'done', txHash: '0xabc' });
 });

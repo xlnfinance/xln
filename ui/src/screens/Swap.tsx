@@ -87,11 +87,11 @@ export function Swap() {
 
   // Until a person chooses, the first two tokens that the network lists.
   const listed = knownTokenIds(useApp(s => s.tokenCatalog));
-  const [pickedGive, setGiveTokenId] = useAnswer<number | null>('swap.giveTokenId', null);
-  const [pickedWant, setWantTokenId] = useAnswer<number | null>('swap.wantTokenId', null);
+  const [pickedGive, setGiveTokenId] = useAnswer<number | null>('swap.giveTokenId', Number(params.get('give')) || null);
+  const [pickedWant, setWantTokenId] = useAnswer<number | null>('swap.wantTokenId', Number(params.get('want')) || null);
   const giveTokenId: number = pickedGive ?? listed[0] ?? 0;
   const wantTokenId: number = pickedWant ?? listed[1] ?? 0;
-  const [giveText, setGiveText] = useAnswer('swap.giveText', '');
+  const [giveText, setGiveText] = useAnswer('swap.giveText', params.get('amount') ?? '');
   const [typedWantText, setWantTextState] = useAnswer('swap.typedWantText', '');
   // A typed or tapped limit price decides what is received; typing the received amount decides the price.
   const [limitText, setLimitText] = useAnswer<string | null>('swap.limitText', null);

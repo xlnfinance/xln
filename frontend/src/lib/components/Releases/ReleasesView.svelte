@@ -28,6 +28,7 @@
   let renderedMarkdown = $state('');
   let loading = $state(true);
   let error = $state('');
+  let documentError = $state('');
 
   let selectedRelease = $derived(manifest?.releases.find((release) => release.version === selectedVersion) ?? null);
   let selectedVerification = $derived(selectedRelease?.attestation && verifyReleaseManifestEntry(selectedRelease) ? 'verified' : 'invalid');
@@ -66,13 +67,21 @@
     return Math.round(value).toLocaleString('en-US');
   }
 
-  async function loadRelease(version: string): Promise<void> {
+  /** A missing document costs only the notes. Signature and manifest failures hide the page through `error`. */
+  async function selectRelease(version: string): Promise<void> {
     const release = manifest?.releases.find((entry) => entry.version === version);
     if (!release) throw new Error(`Unknown release: ${version}`);
     selectedVersion = version;
-    const response = await fetch(release.markdown, { cache: 'no-store' });
-    if (!response.ok) throw new Error(`Release document request failed: ${response.status}`);
-    renderedMarkdown = sanitizeRenderedHtml(await marked.parse(await response.text(), { gfm: true }) as string);
+    renderedMarkdown = '';
+    documentError = '';
+    try {
+      const response = await fetch(release.markdown, { cache: 'no-store' });
+      if (!response.ok) throw new Error(`Release document request failed: ${response.status}`);
+      const html = sanitizeRenderedHtml(await marked.parse(await response.text(), { gfm: true }) as string);
+      if (selectedVersion === version) renderedMarkdown = html;
+    } catch (cause) {
+      if (selectedVersion === version) documentError = cause instanceof Error ? cause.message : String(cause);
+    }
   }
 
   async function verifyReleaseSnapshot(release: ReleaseEntry): Promise<void> {
@@ -81,15 +90,6 @@
     const snapshot = decodeReleaseSnapshot(await readJsonUnknown(response));
     if (!verifyReleaseManifestSnapshotBinding(release, snapshot)) {
       throw new Error(`INVALID FOUNDATION HANKO: release ${release.version}`);
-    }
-  }
-
-  async function selectRelease(version: string): Promise<void> {
-    error = '';
-    try {
-      await loadRelease(version);
-    } catch (cause) {
-      error = cause instanceof Error ? cause.message : String(cause);
     }
   }
 
@@ -110,7 +110,7 @@
       // Every metric rendered by the chart must equal its Hanko-bound source snapshot.
       await Promise.all(loadedManifest.releases.map(verifyReleaseSnapshot));
       manifest = loadedManifest;
-      await loadRelease(manifest.latest);
+      await selectRelease(manifest.latest);
     } catch (cause) {
       error = cause instanceof Error ? cause.message : String(cause);
     } finally {
@@ -214,7 +214,11 @@
           <a href={selectedRelease.snapshot} target="_blank" rel="noreferrer"><Braces size={15} /> Raw JSON</a>
           <a href={selectedRelease.snapshot} download><Download size={15} /> Snapshot</a>
         </div>
-        <article class="markdown-body">{@html renderedMarkdown}</article>
+        {#if documentError}
+          <p class="document-error" role="alert">{documentError} <button type="button" onclick={() => selectRelease(selectedVersion)}>Retry</button></p>
+        {:else}
+          <article class="markdown-body">{@html renderedMarkdown}</article>
+        {/if}
       </main>
     </div>
   {/if}
@@ -262,7 +266,9 @@
   .document-actions a { color: #a9b4ad; text-decoration: none; }
   .document-actions a:hover { color: #71d59b; }
   .state-message { width: min(1100px, calc(100% - 40px)); margin: 80px auto; color: #859189; }
-  .state-message.error { color: #ff8585; }
+  .state-message.error, .document-error { color: #ff8585; }
+  .document-error { margin: 24px 0; }
+  .document-error button { margin-left: 8px; padding: 6px 12px; border: 1px solid #344239; border-radius: 4px; background: #101411; color: #e7ece9; cursor: pointer; }
   .markdown-body { max-width: 1120px; line-height: 1.7; color: #cbd3ce; }
   .markdown-body :global(h1), .markdown-body :global(h2), .markdown-body :global(h3) { color: #f0f4f1; letter-spacing: 0; }
   .markdown-body :global(h1) { font-size: 30px; margin: 34px 0 16px; }

@@ -24,7 +24,7 @@
   import { settingsOperations } from '#lib/stores/settingsStore.ts';
   import { networkMachineRuntimeOperations } from '#lib/stores/network/networkMachineRuntimeStore.ts';
   import { networkMachineDemo, networkMachinePresentation } from '#lib/stores/network/networkMachineDemoStore.ts';
-  import { decodeNetworkTrailFromHash, fetchDemoNetworkTrail } from '#lib/network3d/timeline/networkTimelineSource.ts';
+  import { decodeNetworkTrailFromHash, fetchDemoNetworkTrail, type NetworkTrail } from '#lib/network3d/timeline/networkTimelineSource.ts';
   import { getXLN } from '#lib/stores/bootstrap/xlnRuntimeLoader.ts';
   import { demoChapterHref, demoChapterPosition } from '#lib/network3d/timeline/demoStory.ts';
   import { isUnknownRecord } from '#lib/utils/boundary/index.ts';
@@ -52,6 +52,19 @@
     settingsOperations.initialize();
     const fail = (error: unknown): void => {
       scenarioError = error instanceof Error ? error.message : String(error || 'demo failed');
+    };
+    let loadSequence = 0;
+    /** The newest request wins: neither a slow earlier trail nor its failure replaces it. */
+    const showTrail = (reading: Promise<NetworkTrail>): void => {
+      const sequence = ++loadSequence;
+      scenarioError = '';
+      void reading
+        .then(async (trail) => {
+          if (sequence === loadSequence) await networkMachineRuntimeOperations.loadTrail(trail);
+        })
+        .catch((error: unknown) => {
+          if (sequence === loadSequence) fail(error);
+        });
     };
     const encodedTrail = trailFromHash(page.url.hash);
 
@@ -84,9 +97,7 @@
         if (!nextTrail) return;
         networkMachineDemo.set({ autoplay: rec['autoplay'] === true, speed });
         openPresentation(nextTrail, rec['compact'] === true);
-        void fetchDemoNetworkTrail(nextTrail)
-          .then((trail) => networkMachineRuntimeOperations.loadTrail(trail))
-          .catch(fail);
+        showTrail(fetchDemoNetworkTrail(nextTrail));
       }
     };
     window.addEventListener('message', handleHostMessage);
@@ -114,15 +125,11 @@
 
     // A recorded trail wins: it is exact, and it does not need a runtime to replay.
     if (encodedTrail) {
-      void decodeNetworkTrailFromHash(encodedTrail)
-        .then((trail) => networkMachineRuntimeOperations.loadTrail(trail))
-        .catch(fail);
+      showTrail(decodeNetworkTrailFromHash(encodedTrail));
       return;
     }
     if (trailName) {
-      void fetchDemoNetworkTrail(trailName)
-        .then((trail) => networkMachineRuntimeOperations.loadTrail(trail))
-        .catch(fail);
+      showTrail(fetchDemoNetworkTrail(trailName));
       return;
     }
     void networkMachineRuntimeOperations.loadScenario(scenario).catch(fail);

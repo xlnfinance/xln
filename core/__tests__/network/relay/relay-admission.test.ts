@@ -223,3 +223,36 @@ test('drain re-checks pool buffer after each wake and isolates throwing callback
   expect(() => first.drain(0)).toThrow('waiter-boom');
   expect([wokeFirst, wokeSecond, wokeThird]).toEqual([1, 1, 1]);
 });
+
+test('two partial drains count together within the current stall window', () => {
+  const { connect } = relay();
+  const slot = connect();
+  slot.bindSocket({ close() {} });
+  try {
+    slot.noteBuffered(64 * 1024, 1_000);
+    slot.drain(54 * 1024);
+    slot.drain(44 * 1024);
+    expect(slot.isStalled(16_500)).toBe(false);
+  } finally {
+    slot.release();
+  }
+});
+
+test('a throwing pool waiter cannot block an eligible sibling on release', () => {
+  const { connect } = relay();
+  const holder = connect();
+  const sibling = connect();
+  const unrelated = connect('203.0.113.53');
+  const full = Math.max(32 * MiB, resolveRuntimeWsMaxMessageBytes());
+  holder.noteBuffered(Math.max(32 * MiB, Math.floor(full / 2)));
+  unrelated.noteBuffered(full);
+  let resumed = 0;
+  const waiting = connect('203.0.113.54');
+  waiting.whenWritable(() => { throw new Error('pool-waiter-boom'); }, 1);
+  sibling.whenWritable(() => { resumed++; }, 1);
+  expect(() => holder.release()).toThrow('pool-waiter-boom');
+  expect(resumed).toBe(1);
+  unrelated.release();
+  waiting.release();
+  sibling.release();
+});

@@ -61,8 +61,8 @@ export function StackManager() {
   useEffect(() => {
     let active = true;
     const runtimeChanged = lastRuntimeIdRef.current !== runtimeId;
-    if (runtimeChanged) {
-      lastRuntimeIdRef.current = runtimeId;
+    if (lastRuntimeIdRef.current !== null && runtimeChanged) {
+      setDraft(INITIAL);
       setProbe(null);
       setResult(null);
       setConfirmed(false);
@@ -78,8 +78,9 @@ export function StackManager() {
         setSigners(response.signerIds);
         const signerId = response.signerIds[0];
         if (!signerId) throw new Error('No signer is unlocked there that could pay for this.');
-        // Preserve the operator's draft & deployment result across transient reconnects on the same runtime (ui-2-009).
+        // Record the runtime only after its draft initializes so StrictMode/reconnect retries still hydrate cleanly.
         if (runtimeChanged) {
+          lastRuntimeIdRef.current = runtimeId;
           setDraft({ ...INITIAL, signerId, foundationRecipient: signerId });
         }
       })
