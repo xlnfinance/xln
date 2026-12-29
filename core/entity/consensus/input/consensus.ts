@@ -40,6 +40,7 @@ import { finalizeCommitNotification } from '../commit/finalization';
 import { handleProposedFramePrecommit } from '../proposal/input';
 import { handleHashPrecommits } from '../proposal/precommit-input';
 import {
+  needsLeaderTransitionFrame,
   relayPreparedFrameIfReady,
   startEntityProposalIfReady,
 } from '../proposal/start';
@@ -154,6 +155,7 @@ const hasLocalConsensusWork = (
 ): boolean =>
   Boolean(trustedLocalEntityTxs?.length) ||
   replica.mempool.length > 0 ||
+  needsLeaderTransitionFrame(replica) ||
   hasProposableAccount(env, replica.state);
 
 const traceEntityProposal = (

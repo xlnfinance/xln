@@ -232,6 +232,12 @@ export const relayPreparedFrameIfReady = async (
   await advanceBftRound(context, relayed, candidate, candidate.state.config, boardHash);
 };
 
+/** A new leader may propose an empty frame. A prepared frame already carries its own J prefix. */
+export const needsLeaderTransitionFrame = (replica: EntityReplica): boolean => {
+  const certificate = replica.pendingLeaderCertificate;
+  return certificate?.targetHeight === replica.state.height + 1 && !certificate.preparedFrameHash;
+};
+
 const shouldStartProposal = (
   env: EntityRuntimeContext,
   replica: EntityReplica,
@@ -239,11 +245,6 @@ const shouldStartProposal = (
   localCanPropose: boolean,
 ): boolean => {
   const nextHeight = replica.state.height + 1;
-  const certifiedLeaderTransition = Boolean(
-    replica.pendingLeaderCertificate &&
-    replica.pendingLeaderCertificate.targetHeight === nextHeight &&
-    !replica.pendingLeaderCertificate.preparedFrameHash,
-  );
   // This seat led this view before it lost its replica, and another seat returned the vote. That seat also returns
   // the frame: a second frame in the same view would be equivocation.
   const voted = replica.bftVotedViews;
@@ -255,7 +256,7 @@ const shouldStartProposal = (
     (selection.proposalTxs.length > 0 ||
       selection.shouldRollFrozenBaseJPrefixRound ||
       (selection.proposalSelection.currentAuthorityReady &&
-        (selection.hasProposableAccountMempool || certifiedLeaderTransition))) &&
+        (selection.hasProposableAccountMempool || needsLeaderTransitionFrame(replica)))) &&
     !replica.proposal &&
     !replica.lockedFrame &&
     !replica.lockedQC &&

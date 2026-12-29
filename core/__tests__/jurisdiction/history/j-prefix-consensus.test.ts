@@ -19,6 +19,8 @@ import {
 import { generateLazyEntityId } from '../../../entity/factory';
 import { provisionTestEntityEncryptionKey } from '../../../qa/entity-creation-fixture';
 import { makeAccount } from '../../helpers/cross-j';
+import { createEntityProposalFixture, deliverBftOutputs } from '../../helpers/entity-proposal-fixture';
+import { createDueScheduledWakeInputs } from '../../../runtime/mempool/scheduled-wake';
 import { createTestJReplica } from '../../helpers/j-replica';
 import { hasEntityLeaderWork } from '../../../entity/consensus/leader';
 import {
@@ -1508,6 +1510,42 @@ describe('validator J-prefix consensus', () => {
     env.state.eReplicas.set(`${entityId}:${validatorId}`, idle.workingReplica);
     expect(hasEntityLeaderWork(idle.workingReplica)).toBe(false);
     expect(hasRuntimeWork(env)).toBe(false);
+  });
+
+  test('a certified leader change obtains the registered board prefix even without a queued command', async () => {
+    const board = createEntityProposalFixture('settlement-prefix-after-timeout', 3n, ['1', '2', '3', '4']);
+    entityId = board.entityId;
+    const peer = blockHash(77);
+    // The first seat is offline. The others have the same registered state and no new J event.
+    const seats = ['2', '3', '4'].map(label => board.createValidator(label));
+    const nodes = new Map(seats.map(seat => [seat.signerId, seat]));
+    const outputs = [];
+    for (const seat of seats) {
+      const { env, replica, signerId } = seat;
+      env.state.timestamp = 100_000;
+      const state = makeState(board.validators);
+      state.entityEncryptionPublicKey = replica.state.entityEncryptionPublicKey;
+      state.accounts = state.accounts.updated(peer, makeAccount(entityId, peer, { chainId: 31337, depositoryAddress }));
+      // The workspace went away. The signed intent still needs one frame to clear it.
+      state.settlementContinuations = new Map([[peer, { workspaceHash: blockHash(99), actions: [], broadcast: false }]]);
+      replica.state = state;
+      replica.jHistory = observedThrough(10, false);
+      env.state.eReplicas.set(`${entityId}:${signerId}`, replica);
+      const vote = createDueScheduledWakeInputs(env, env.state.timestamp).find(input => input.leaderTimeoutVote);
+      expect(vote?.leaderTimeoutVote?.nextLeaderId).toBe(seats[0]!.signerId);
+      const sent = await applyEntityInput(env, replica, vote!);
+      seat.replica = sent.workingReplica;
+      outputs.push(...sent.outputs);
+    }
+    const { allOutputs, results } = await deliverBftOutputs(nodes, outputs);
+    expect(results.some(result => result.workingReplica.pendingLeaderCertificate?.toView === 1)).toBe(true);
+    expect(allOutputs.some(output => output.jPrefixAttestations?.size)).toBe(true);
+    for (const { replica } of seats) {
+      expect(replica.state.height).toBe(1);
+      expect(replica.state.leaderState?.view).toBe(1);
+      expect(replica.state.lastFinalizedJHeight).toBe(10);
+      expect(replica.state.settlementContinuations?.size).toBe(0);
+    }
   });
 
   const accountWorkFixture = (seed: string, validators: number) => {
