@@ -249,7 +249,7 @@ const figuresOf = ({ shortAmount, tokenOf }: Amounts, left: Standee, right: Stan
 	const held = sumOf(parts, part => part.held);
 	const money = ([['left', left, right], ['right', right, left]] as const).flatMap(([side, owner, other]): Line[] => {
 		const [secured, owed] = (['collateral', 'owed'] as const).map(kind => sumOf(parts, part => part.side === side && part.kind === kind && !part.held)) as [bigint, bigint];
-		return [...(secured > 0n ? [{ text: `${owner.name} has ${shortAmount(secured, token)}`, tone: 'secured' as const }] : []), ...(owed > 0n ? [{ text: `${other.name} owes ${shortAmount(owed, token)}`, tone: 'owed' as const }] : [])];
+		return [...(secured > 0n ? [{ text: `${owner.name} has ${shortAmount(secured, token)}`, tone: 'secured' as const }] : []), ...(owed > 0n ? [{ text: `${other.name} owes ${owner.name} ${shortAmount(owed, token)}`, tone: 'owed' as const }] : [])];
 	});
 	const lines = [...money, ...(held > 0n ? [{ text: `${shortAmount(held, token)} on hold`, tone: 'hold' as const }] : [])];
 	return lines.length > 0 ? lines : [{ text: tokenOf(token).symbol, tone: 'quiet' }];
@@ -417,19 +417,28 @@ const drawAccounts = (scene: Scene, replicas: Replicas, isAbout: (id: string) =>
 	return { tubes, rails, words, owes, claims, collars };
 };
 
+/** Among so few people an empty reserve behind a debt is written too, even where nobody has one. */
+const FEW_WITHOUT = 4;
 const MARGIN = 23;
 /** Names stand beside the outer pieces. */
 const BESIDE = 27;
 /** Names stand under the lowest pieces, on the same ground. */
 const UNDER = 15;
-/** On a phone letters are larger beside everything else, and the group at the bottom of a fan has two lines. */
-const UNDER_ON_A_PHONE = 34;
+/** On a phone letters are larger beside everything else, and the group at the bottom of a fan has three lines. */
+const UNDER_ON_A_PHONE = 52;
+/** A ground on a phone is at least so much wider than deep: the screen has the room, and the words need it. */
+const WIDE_ON_A_PHONE = 1.46;
 /** And over the highest. */
 const OVER = 7;
 /** On a narrow screen a ground reaches further aside, for names of people at its edge: so many times. */
 const NARROW_BESIDE = 3;
 /** One network needs no ground of its own; two are told apart by it. */
-const platesOf = (standees: readonly Standee[], narrow: boolean, turned: boolean): Plate[] => [...new Set(standees.map(({ network }) => network))].map((name, _, all) => {
+const platesOf = (standees: readonly Standee[], narrow: boolean, turned: boolean): Plate[] => {
+	const grounds = groundsOf(standees, narrow, turned);
+	const wide = narrow ? Math.max(...grounds.map(({ width, depth }) => Math.max(width, depth * WIDE_ON_A_PHONE))) : 0;
+	return grounds.map(ground => ({ ...ground, width: Math.max(ground.width, wide) }));
+};
+const groundsOf = (standees: readonly Standee[], narrow: boolean, turned: boolean): Plate[] => [...new Set(standees.map(({ network }) => network))].map((name, _, all) => {
 	if (all.length === 1) return [];
 	// One under the other they are equally wide, with room for the names beside their people.
 	const widest = narrow ? Math.max(...all.map(other => { const theirs = standees.filter(({ network }) => network === other).map(({ spot }) => spot.x); return Math.max(...theirs) - Math.min(...theirs); })) + BESIDE * NARROW_BESIDE : 0;
@@ -443,7 +452,8 @@ const platesOf = (standees: readonly Standee[], narrow: boolean, turned: boolean
 	});
 	const [low, high] = [Math.min(...beside), Math.max(...beside)];
 	const under = narrow && standees.some(({ network, look, spot }) => network === name && look === 'crowd' && spot.y === low) && spots.length > 3 ? UNDER_ON_A_PHONE : UNDER;
-	return [{ name, x: (left + right) / 2, y: (low + high + OVER - under) / 2, width: Math.max(widest, right - left) + (MARGIN + BESIDE) * 2, depth: high - low + MARGIN * 2 + OVER + under }];
+	const depth = high - low + MARGIN * 2 + OVER + under;
+	return [{ name, x: (left + right) / 2, y: (low + high + OVER - under) / 2, width: Math.max(widest, right - left) + (MARGIN + BESIDE) * 2, depth }];
 }).flat();
 
 /** "Company (3 of 4 must sign)": what is in brackets has a quiet line of its own. */
@@ -481,6 +491,9 @@ export const drawScene = (scene: Scene, replicas: Replicas): Picture => {
 	const { tubes, rails, words, owes, claims, collars } = drawAccounts(scene, replicas, isAbout);
 	const ringOf = (id: string, look: Standee['look']): number => collars.get(id) ?? BALL_RADIUS[look] * (look === 'hub' ? HUB_RING : 1);
 	const grounds = platesOf(scene.standees, scene.narrow, scene.turned === true);
+	/** People in one row have their names on one line, with a ring around them or without. */
+	const inOneRow = scene.standees.length > 1 && new Set(scene.standees.map(({ spot }) => Math.round(spot.y))).size === 1;
+	const widestRing = Math.max(...scene.standees.map(({ id, look }) => ringOf(id, look)));
 	/** On a crowded table the balls show who holds how much; the sum is written once, by the name of the network. */
 	const reservesOn = (name: string): bigint => scene.standees.filter(({ network }) => network === name).reduce((sum, { id }) => sum + reserveOf(id), 0n);
 	/** How many other currencies lie in the reserves of a network. */
@@ -494,11 +507,13 @@ export const drawScene = (scene: Scene, replicas: Replicas): Picture => {
 	const debtOn = (network: string): Line[] => {
 		const owing = above ? scene.standees.filter(({ id, look, network: on }) => on === network && look === 'hub' && (owes.get(id) ?? 0n) > 0n) : [];
 		const sum = owing.reduce((total, { id }) => total + must(owes.get(id), 'owes'), 0n);
-		return owing[0] ? [{ text: `${owing.length === 1 ? `${owing[0].name} owes` : 'Hubs owe'} ${shortAmount(sum, scene.reserveToken)} unsecured`, tone: 'owed' }] : [];
+		return owing[0] ? [{ text: `${owing.length === 1 ? `${owing[0].name} owes` : 'Hubs owe'} ${shortAmount(sum, scene.reserveToken)} unsecured`, tone: 'owed' }, { text: `${owing.length === 1 ? `${owing[0].name} has` : 'They have'} ${shortAmount(owing.reduce((total, { id }) => total + reserveOf(id), 0n), scene.reserveToken)} in reserve`, tone: 'secured' }] : [];
 	};
+	/** The currencies there is money or debt in. One alone needs no word of its scale. */
+	const money = new Set(tubes.filter(({ debt, parts }) => debt || parts.some(({ kind, held }) => held || kind === 'owed' || kind === 'collateral')).map(({ id }) => Number(id.split(':').at(-1))));
 	return {
 		tubes, rails, plates: grounds,
-		scales: !words.some(({ lines }) => lines.some(({ text }) => text.includes(LARGER))) && ((tokens: ReadonlySet<number>) => tokens.size > 1 && [...tokens].some(token => scene.ownScale.has(token)))(new Set(tubes.filter(({ debt, parts }) => debt || parts.some(({ kind, held }) => held || kind === 'owed' || kind === 'collateral')).map(({ id }) => Number(id.split(':').at(-1))))),
+		scales: money.size > 1 && [...money].some(token => scene.ownScale.has(token)) && !words.some(({ lines }) => lines.some(({ text }) => text.includes(LARGER))),
 		balls: scene.standees.map(({ id, look, spot }) => ({
 			id, look, at: spot, radius: BALL_RADIUS[look], ring: BALL_RADIUS[look] * (look === 'hub' ? HUB_RING : 1), disc: collars.get(id) ?? 0, marks: scene.marks.get(id) ?? [], board: scene.boards.get(id) ?? [],
 			bars: scene.fullReserve > 0n ? Number((reserveOf(id) * 1000n) / barWorth(scene.fullReserve)) / 1000 : 0,
@@ -506,17 +521,18 @@ export const drawScene = (scene: Scene, replicas: Replicas): Picture => {
 		})),
 		words: [
 			...scene.standees.filter(({ id }) => scene.named.has(id)).map(({ id, name, look, spot }): Word => ({
-				id: `name:${id}`, at: spot, reach: ringOf(id, look) * (look !== 'hub' && scene.reserves === 'stick' ? 1.05 : 1), rank: look === 'hub' ? 0 : 1,
+				id: `name:${id}`, at: spot, reach: (inOneRow ? widestRing : ringOf(id, look)) * (!inOneRow && look !== 'hub' && scene.reserves === 'stick' ? 1.05 : 1), rank: look === 'hub' ? 0 : 1,
 				lines: [
 					...namedIn(name),
-					...((scene.tight || grounds.length > 1) && !scene.asked.has(id) ? [] : reserveOf(id) > 0n ? [{ text: `${scene.crowded ? '' : 'Reserve '}${shortAmount(reserveOf(id), scene.reserveToken)}`, tone: 'secured' as const }] : !scene.crowded && scene.fullReserve > 0n && look !== 'crowd' ? [{ text: `Reserve ${shortAmount(0n, scene.reserveToken)}`, tone: 'quiet' as const }] : []),
+					...((scene.tight || grounds.length > 1) && !scene.asked.has(id) ? [] : reserveOf(id) > 0n ? [{ text: `${scene.crowded ? '' : 'Reserve '}${shortAmount(reserveOf(id), scene.reserveToken)}`, tone: 'secured' as const }] : !scene.crowded && (scene.fullReserve > 0n || (owes.size > 0 && scene.standees.length <= FEW_WITHOUT)) && look !== 'crowd' ? [{ text: `Reserve ${shortAmount(0n, scene.reserveToken)}`, tone: 'quiet' as const }] : []),
 					...(othersOf(id)),
-					...(look === 'crowd' && !scene.tight && (claims.get(id) ?? 0n) > 0n ? [{ text: `${shortAmount(must(claims.get(id), 'claims'), scene.reserveToken)} unsecured`, tone: 'owed' as const }] : []),
+					...(look === 'crowd' && (claims.get(id) ?? 0n) > 0n ? [{ text: `${shortAmount(must(claims.get(id), 'claims'), scene.reserveToken)} unsecured`, tone: 'owed' as const }] : []),
 					...(scene.crowded && !above && look === 'hub' && (owes.get(id) ?? 0n) > 0n ? [{ text: `owes ${shortAmount(must(owes.get(id), 'owes'), scene.reserveToken)} unsecured`, tone: 'owed' as const }] : []),
 					...(scene.notes.has(id) ? [{ text: must(scene.notes.get(id), 'note'), tone: 'plain' as const }] : []),
 				],
 			})),
-			...words,
+			// Beside reserves in another currency even one alone needs it.
+			...(money.size > 1 || (money.size === 1 && !money.has(scene.reserveToken) && scene.fullReserve > 0n) ? words : words.map(word => ({ ...word, lines: word.lines.filter(({ text }) => !text.includes(LARGER)) }))),
 			...grounds.filter(({ name }) => name).map(({ name, x, y, width, depth }): Word => ({
 				id: `plate:${name}`, at: { x, y }, reach: 0, rank: -1, lines: [{ text: name, tone: 'quiet', strong: true }, ...(reservesOn(name) > 0n ? [{ text: `${shortAmount(reservesOn(name), scene.reserveToken)}${besides(name) > 0 ? ` and ${besides(name)} more ${besides(name) === 1 ? 'currency' : 'currencies'}` : ''} in reserves`, tone: 'secured' as const }] : []), ...debtOn(name)],
 				edges: [{ x, y: y + depth / 2 }, { x, y: y - depth / 2 }, { x: x - width / 2, y }, { x: x + width / 2, y },

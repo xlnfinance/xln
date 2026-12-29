@@ -393,6 +393,18 @@ test('a live recording keeps one frame per height, in order, and the scene can b
 	expect(scene.standees.length).toBe(composition.standees.length);
 });
 
+test('of two networks side by side each stands in the middle of its ground, whoever has come so far', () => {
+	const few = [{ network: 'left', spot: { x: 0, y: -80 } }, { network: 'left', spot: { x: 60, y: 80 } }, { network: 'right', spot: { x: 200, y: 40 } }, { network: 'right', spot: { x: 260, y: 70 } }];
+	const moves = besideFrom(0, few, false);
+	for (const name of ['left', 'right']) {
+		const ys = few.filter(({ network }) => network === name).map(({ spot }) => spot.y + moves.get(name)!.y);
+		expect(Math.min(...ys) + Math.max(...ys)).toBeCloseTo(0);
+		expect(moves.get(name)!.x).toBe(0);
+	}
+	// One under the other they already have a ground each of its own depth.
+	expect([...besideFrom(0, few, true).values()].every(({ x, y }) => x === 0 && y === 0)).toBe(true);
+});
+
 test('from every side of the table two networks stand beside each other, and none loses its shape', () => {
 	const standees = [[0, 0], [60, 0], [30, 80]].flatMap(([x = 0, y = 0]) => [{ network: 'left', spot: { x, y } }, { network: 'right', spot: { x: x + 200, y } }]);
 	for (let turns = 0; turns < 4; turns += 0.5) {

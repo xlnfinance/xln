@@ -17,7 +17,7 @@
 .nv-lead { position: absolute; top: 0; left: 0; height: 1px; transform-origin: 0 50%; background: color-mix(in srgb, var(--nv-ink) 55%, transparent); }
 /* Over a line the words stand on a slip of the room itself. */
 .nv-word.is-brief .is-secured, .nv-word.is-brief .is-quiet { display: none; }
-.nv-word.is-aside { opacity: 0.94; } .nv.is-dark .nv-word.is-aside { opacity: 0.86; } .nv-words.is-hushed .nv-word.is-aside { opacity: 0.62; } .nv-word.is-leading { font-size: 14px; } .nv-word.is-away { opacity: 0; transition: none; }
+.nv-word.is-leading { font-size: 14px; } .nv-word.is-away { opacity: 0; transition: none; }
 @media (min-width: 1100px) { .nv-words.is-large .nv-word { font-size: 16px; } .nv-words.is-large .is-name span:first-child { font-size: 20px; } }
 .nv-word.is-name span:first-child { font-size: 16px; letter-spacing: -0.01em; }
 .nv-word.is-plate { font-size: 16px; }
@@ -124,7 +124,8 @@
 .nv-text[aria-pressed='true'] { background: var(--nv-press); }
 .nv-mark { --nv-dot: var(--nv-quiet); position: absolute; top: 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: color-mix(in srgb, var(--nv-dot) 62%, var(--nv-paper)); }
 .is-dense .nv-mark { width: 6px; height: 6px; margin: 0; translate: -50% -50%; }
-.is-dense .nv-mark.is-money { width: 2px; border-radius: 0; opacity: 0.6; } .nv-mark.is-chain { --nv-dot: var(--nv-fill-secured); } .nv-mark.is-dispute { --nv-dot: var(--nv-fill-debt); } .nv-mark.is-money { --nv-dot: var(--nv-ink); }
+/* A dot is a step, a stroke is a step without a change, however many there are. */
+.is-dense .nv-mark.is-money { width: 4px; height: 4px; opacity: 0.7; } .nv-mark.is-chain { --nv-dot: var(--nv-fill-secured); } .nv-mark.is-dispute { --nv-dot: var(--nv-fill-debt); } .nv-mark.is-money { --nv-dot: var(--nv-ink); }
 .nv i.nv-mark { box-shadow: none; } .nv i.nv-mark.is-dispute { background: color-mix(in srgb, var(--nv-dot) 62%, var(--nv-paper)); }
 .nv i.nv-mark.is-past { background: var(--nv-dot); }
 .nv i.nv-mark.is-none { width: 2px; height: 6px; margin: 0; translate: -50% -50%; border-radius: 0; opacity: 0.7; }
@@ -144,6 +145,8 @@
 .nv-failure p { font-weight: 600; } .nv-failure code { display: block; margin: 8px 0 12px; font-size: 13px; color: var(--nv-quiet); overflow-wrap: anywhere; }
 .nv .nv-failure button { height: 38px; padding: 0 16px; border-radius: 16px; background: var(--nv-press); font-weight: 600; }
 
+/* What is on the table and what is in time have a line each, so the panel keeps its height from step to step. */
+@media (min-width: 861px) { .nv-legends { flex-direction: column; } .nv-count { align-self: end; } }
 @media (max-width: 860px) {
 	.nv-top { left: 8px; right: 8px; }
 	.nv-inspector { top: auto; left: 8px; right: 8px; width: auto; }

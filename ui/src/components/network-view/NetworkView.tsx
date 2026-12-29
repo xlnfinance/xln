@@ -14,7 +14,7 @@ import { fetchRecording, listRecordings, readRecording, type OpenRecording, type
 import { barWorth, type Amounts } from './money';
 import { readSettings, writeSettings, type ViewSettings } from './settings';
 import { NetworkStage, type CameraPreset, type Pointed } from './stage';
-import { Glyph, isDense, playbackKey, TimeMachine } from './TimeMachine';
+import { Glyph, playbackKey, TimeMachine } from './TimeMachine';
 import './network-view.css';
 import { must } from './must';
 
@@ -24,7 +24,7 @@ const STEP_MS = 1_300;
 const WHOLE_MS = 60_000;
 const LEAST_MS = 90;
 
-const LEGEND = [['reserve', 'Reserve'], ['hub', 'Hub'], ['member', 'Board member'], ['secured', 'Secured'], ['owed', 'Unsecured'], ['credit', 'Unused credit'], ['hold', 'On hold'], ['dispute', 'In dispute'], ['debt', 'Unpaid debt'], ['empty', 'No credit'], ['closed', 'Closed'], ['cut', 'Cut, not to scale'], ['link', 'Same person'], ['knob', 'Balance'], ['now', 'This step'], ['split', 'The gap holds no money'], ['scale', 'Each currency has its own scale']] as const satisfies ReadonlyArray<readonly [Kind, string]>;
+const LEGEND = [['reserve', 'Reserve'], ['hub', 'Hub'], ['member', 'Board member'], ['secured', 'Secured'], ['owed', 'Unsecured'], ['credit', 'Unused credit'], ['hold', 'On hold'], ['dispute', 'In dispute'], ['debt', 'Unpaid debt'], ['empty', 'No credit'], ['closed', 'Closed'], ['cut', 'Shortened to fit'], ['link', 'Same person'], ['knob', 'Balance'], ['now', 'This step'], ['split', 'The gap holds no money'], ['scale', 'Each currency has its own scale']] as const satisfies ReadonlyArray<readonly [Kind, string]>;
 /** The marks on the line of time. */
 const MARKS = [['chain', 'On-chain'], ['money', 'Signed'], ['dispute', 'Dispute'], ['none', 'No change']] as const;
 
@@ -188,6 +188,8 @@ function Table({ recording, playback, live, library, settings: { value: settings
 	const step = must(steps[at], 'step');
 	const moment = useMemo(() => playback.momentAt(step.position), [playback, step]);
 	const composition = useMemo(() => compose(playback, apart, !wide), [playback, apart, wide]);
+	/** The author of a recording may call its hubs banks. */
+	const onlyBanks = composition.standees.filter(({ look }) => look === 'hub').every(({ name }) => /^bank\b/i.test(name));
 	const caption = useMemo(() => captionAt(playback, composition, step, steps[at - 1]), [playback, composition, step, steps, at]);
 	const notes = useMemo(() => { const before = steps[at - 1]; return notesOf(step, before ? playback.momentAt(before.position) : null, moment, playback.people); }, [playback, step, steps, at, moment]);
 	const focus = useMemo(() => { const before = steps[at - 1]; return focusOf(step, before ? playback.momentAt(before.position) : null, moment); }, [playback, step, steps, at, moment]);
@@ -271,14 +273,15 @@ function Table({ recording, playback, live, library, settings: { value: settings
 						{LEGEND.filter(([kind]) => drawn.split(' ').includes(kind)).map(([kind, words]) => (
 							<li key={kind} className={`of-${kind}`}>
 								{kind !== 'scale' && <i className={`is-${kind}${kind === 'reserve' ? ` is-${settings.reserves}` : ''}`} />}
-								{words}
+								{kind === 'hub' && onlyBanks ? 'Bank' : words}
+								{kind === 'secured' && wide && ' by collateral'}
 								{kind === 'credit' && wide && drawn.split(' ').includes('short') && ', not to scale'}
 								{kind === 'reserve' && wide && measureOf(moment.amounts, composition.scale.fullReserve, composition.reserveToken, settings.reserves)}
 							</li>
 						))}
 					</ul>
 					<ul className="nv-legend" aria-label="What the marks in time mean">
-						{MARKS.filter(([kind]) => (wide || kind !== 'none') && steps.some(({ news }) => news === kind)).map(([kind, words]) => <li key={kind}><i className={`nv-dot is-${kind}${kind === 'none' || (kind === 'money' && isDense(steps)) ? ' is-tick' : ''}`} />{words}</li>)}
+						{MARKS.filter(([kind]) => steps.some(({ news }) => news === kind)).map(([kind, words]) => <li key={kind}><i className={`nv-dot is-${kind}${kind === 'none' ? ' is-tick' : ''}`} />{words}</li>)}
 					</ul>
 				</div>
 			</footer>

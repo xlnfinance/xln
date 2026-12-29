@@ -115,7 +115,7 @@ export class NetworkStage {
 		if (grown) { this.byHand = false; this.direction = null; this.directed = null; this.quarter = 0; this.moves = null; }
 		this.money = glideMs > 0 && !grown && this.shown.size > 0 ? { from: this.shown, startMs: performance.now(), durationMs: glideMs } : null;
 		this.shown = this.money ? this.shown : scene.replicas;
-		this.settle(false);
+		this.settle(!grown);
 		const landed = this.landed(scene);
 		// A few people have the whole table: their words are larger.
 		this.words.element.classList.toggle('is-large', scene.standees.length <= FEW_PEOPLE);
@@ -190,7 +190,9 @@ export class NetworkStage {
 		const window = this.window();
 		if (pillar) window.right -= WORDS_OF_A_COLUMN;
 		aimAtWindow(this.camera, this.size(), window);
-		const room = width < 700 ? { left: pillar ? 84 : 14, top: plates.length > 0 ? 72 : 24, right: pillar ? 84 : 14, bottom: plates.length > 0 ? 12 : 36 } : { left: 56, top: plates.length === 0 ? 44 : words.some(({ rank, lines }) => rank < 0 && lines.length > 2) ? 84 : 64, right: 56, bottom: plates.length > 0 ? 44 : 104 };
+		// The most lines over a ground.
+		const over = Math.max(0, ...words.filter(({ rank }) => rank < 0).map(({ lines }) => lines.length));
+		const room = width < 700 ? { left: pillar ? 84 : 14, top: plates.length === 0 ? 24 : over > 3 ? 92 : 72, right: pillar ? 84 : 14, bottom: plates.length > 0 ? 12 : 36 } : { left: 56, top: plates.length === 0 ? 44 : over > 3 ? 108 : over > 2 ? 84 : 64, right: 56, bottom: plates.length > 0 ? 44 : 128 };
 		const outline = [
 			...balls.flatMap(({ at, ring: radius }) => [-1, 1].flatMap(x => [-1, 1].flatMap(y => [-1, 1].map(z => new THREE.Vector3(at.x + x * radius, at.y + y * radius, z * radius))))),
 			...(tubes.length === 0 ? [] : tubes.map(({ from, to }) => new THREE.Vector3((from.x + to.x) / 2, (from.y + to.y) / 2, 0))),
@@ -236,7 +238,7 @@ export class NetworkStage {
 		const off = ((((quarters - this.quarter + 2) % 4) + 4) % 4) - 2;
 		if (Math.abs(off) > 0.3) this.quarter = (((this.quarter + Math.round(off * 2) / 2) % 4) + 4) % 4;
 		const to = besideFrom(this.quarter, this.target.standees, this.target.narrow);
-		if (JSON.stringify([...to]) === JSON.stringify([...(this.moves?.to ?? besideFrom(0, this.target.standees, this.target.narrow))])) return;
+		if (JSON.stringify([...to]) === JSON.stringify([...(this.moves?.to ?? [])])) return;
 		this.moves = { from: glide ? this.offsets() : to, to, startMs: performance.now() };
 	}
 

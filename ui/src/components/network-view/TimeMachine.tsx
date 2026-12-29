@@ -12,9 +12,9 @@ export const playbackKey = (event: Shortcut): string =>
 
 /** Marks closer than this many pixels would run into one another: a denser stretch of time becomes one mark. */
 const MARK_EVERY = 16;
-/** More steps than this are a rhythm: a signed step is a tick, and only what reaches the chain or a dispute is a dot. */
+/** Long recordings use smaller dots and tighter spacing so more steps fit on the timeline. */
 const MOST_DOTS = 60;
-export const isDense = (steps: readonly Step[]): boolean => steps.length > MOST_DOTS;
+const isDense = (steps: readonly Step[]): boolean => steps.length > MOST_DOTS;
 const RANK: Record<NewsKind, number> = { none: 0, money: 1, chain: 2, dispute: 3 };
 
 type Mark = { at: number; kind: NewsKind };

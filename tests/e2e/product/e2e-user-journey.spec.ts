@@ -149,7 +149,7 @@ test.describe('E2E User Journey', () => {
       }
       await flowStep('Open Swap.');
       await page.getByTestId('home-swap').click();
-      await expect(page.getByRole('button', { name: 'Same network', exact: true })).toHaveClass('active');
+      await expect(page.getByRole('button', { name: 'Same Jurisdiction', exact: true })).toHaveClass('active');
       await expect(page.getByTestId('swap-cross-mode')).toHaveAttribute('aria-pressed', 'false');
       await expect(page.getByTestId('swap-give')).toBeVisible();
       await expect(page.getByTestId('swap-want')).toBeVisible();

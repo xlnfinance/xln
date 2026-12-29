@@ -140,9 +140,9 @@ async function captureOnboardingScreens(
   await expect(sheet.getByTestId('open-account-credit')).toHaveValue('50000');
   await expect(sheet.getByTestId('open-multi-asset-defaults')).toBeChecked();
   await expect(sheet.getByTestId('open-auto-collateral')).toBeChecked();
-  const soft = sheet.getByPlaceholder('Soft limit', { exact: true });
-  const hard = sheet.getByPlaceholder('Hard limit', { exact: true });
-  const fee = sheet.getByPlaceholder('Max fee', { exact: true });
+  const soft = sheet.getByLabel(/^Soft limit \([^)]+\)$/);
+  const hard = sheet.getByLabel(/^Hard limit \([^)]+\)$/);
+  const fee = sheet.getByLabel(/^Max fee \([^)]+\)$/);
   await expect(soft).toBeVisible();
   await expect(hard).toBeVisible();
   await expect(fee).toBeVisible();
