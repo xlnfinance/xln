@@ -16,7 +16,7 @@ import { formatExactMoney, formatFee, formatMoment } from '../runtime/format';
 import { catalogForDepository, getTokenMeta, type TokenCatalogEntry } from '../runtime/token-meta';
 import { buildPendingBatchState, canBroadcastPendingBatch, countBatchOps } from '@xln/frontend/lib/components/Entity/move/pending-batch';
 import { accountSafety, formatDuration } from '../runtime/financial/sovereignty';
-import { nativeGasAsset, reservePreview, reserveWarning } from '../runtime/financial/move';
+import { nativeGasAsset, reserveDebtNotice, reservePreview, reserveWarning } from '../runtime/financial/move';
 import { displayEntityName, type WalletView } from '../runtime/views';
 import { releaseFundingDrafts } from '../runtime/financial/funding-submission';
 import { normalizeId } from '../runtime/financial/movement-projection';
@@ -408,6 +408,8 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 		: feeReserveWarning(sentFee, currentReserveIssue(gasNow?.sentFoundationFee, wallet.entityId, height));
 	const feeWarning = feeReserveWarning(foundation, currentReserveIssue(gasNow?.foundationFee, wallet.entityId, height));
 	const warning = mode === 'draft' ? reserveWarning(reservePreview(wallet)) ?? feeWarning : feeWarning;
+	const firstTransfer = [sentBatch?.batch, ...signed, draft].find(batch => batch?.reserveToReserve?.length)?.reserveToReserve[0];
+	const debtNotice = !warning && !sentWarning && reserveDebtNotice(wallet, firstTransfer?.tokenId);
 	const fee = price && gasFee(price, pick);
 	const canSign = commandReady && foundation !== 'pending' && canBroadcastPendingBatch(pending, warning) && !(price && gasPickIssue(price, pick));
 	const { counterDisputes = [], revealSecrets = [], hashLadderRegistrations = [] } = sentBatch?.batch ?? {};
@@ -526,6 +528,9 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 	return (
 		<div className="batches" data-testid="pending-batch" data-mode={mode}>
 			{confirmed}
+			{debtNotice ? (
+				<p className="note" role="status" data-testid="batch-debt-estimate">{debtNotice} <Link to="/assets">Review debts in Assets</Link></p>
+			) : null}
 			{sentCount > 0 && sentBatch ? (
 				<BatchCard batch={sentBatch.batch} wallet={wallet}
 					title={replaced ? 'Another J-batch went out instead' : refused ? `The Jurisdiction refused ${sentCount === 1 ? 'this operation' : `these ${sentCount} operations`}` : held ? `${operations(sentCount)} ${held.title}` : `${operations(sentCount)} sent`}
@@ -611,7 +616,8 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 								Estimated Foundation fees at the current rate · {coverage.signedAmount ? batchAmount(coverage.tokenId, coverage.signedAmount, feeCatalog) : '0'} signed
 								{' + '}{coverage.draftAmount ? batchAmount(coverage.tokenId, coverage.draftAmount, feeCatalog) : '0'} for this draft.
 								{coverage.covered === null ? ' Check the queued transfers. A reserve operation may fail before fees.'
-									: coverage.covered ? ' Your Reserve covers the estimated fees.' : ' Your Reserve may fall short before all transfers and fees are paid.'}
+									: !coverage.covered ? ' Your Reserve may fall short before all transfers and fees are paid.'
+									: debtNotice ? ' Fee coverage assumes the transfer succeeds.' : ' Your Reserve covers the estimated fees.'}
 								{coverage.changesAtMs ? ` The rate changes at ${new Date(coverage.changesAtMs).toISOString().slice(0, 19).replace('T', ' ')} UTC.` : null}
 							</> : 'The Foundation estimate below covers this draft only. Earlier transfers and fees can change your available Reserve.'}
 							{sentCount === 0 ? ' The network price applies only to the next transaction. Later fees and payers may differ.' : null}

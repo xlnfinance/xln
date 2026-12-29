@@ -1,4 +1,5 @@
 import { useApp } from '../store';
+import { DEBT_ENFORCEMENT_CHUNK } from '@xln/core/jurisdiction/machine/batch/reserve-simulation';
 import { appendCandidate } from '@xln/core/jurisdiction/machine/batch/reserve-candidate';
 import { ordinaryCalls } from '@xln/core/jurisdiction/machine/batch/partition';
 import { chargeable, mayChargeMove } from '@xln/core/jurisdiction/machine/batch/fee';
@@ -82,6 +83,26 @@ function moveFee(wallet: Pick<WalletView, 'entityId' | 'frame'>, batch: JBatch, 
 	return quote.unit ?? null;
 }
 
+/**
+ * A transfer can clear the debts of one token in one sweep. After slot zero closes the scan
+ * starts at least at 1 and at most at the first open debt. A partial payment pins it there.
+ * Empty slots also use a step, but crossing them emits no event for this wallet.
+ */
+export function reserveDebtNotice(wallet: Pick<WalletView, 'entityId' | 'frame'>, tokenId: number | undefined): string | null {
+	const core = wallet.frame?.activeEntity?.core;
+	if (tokenId === undefined || !core || core.entityId?.toLowerCase() !== wallet.entityId) return null;
+	const bucket = core.outDebtsByToken?.get(tokenId);
+	if (!bucket?.size || core.debtTotals?.outgoing.size !== 1) return null;
+	const rows = [...bucket.values()].sort((a, b) => a.currentDebtIndex - b.currentDebtIndex);
+	const first = rows[0];
+	const last = rows.at(-1);
+	if (!first || !last || first.currentDebtIndex <= 1 || first.paidAmount > 0n) return null;
+	if (rows.reduce((sum, row) => sum + row.remainingAmount, 0n) !== core.debtTotals.outgoing.get(tokenId)) return null;
+	// Warn only if the last debt fits from the latest possible start but might miss from the earliest.
+	if (last.currentDebtIndex <= DEBT_ENFORCEMENT_CHUNK || last.currentDebtIndex - first.currentDebtIndex >= DEBT_ENFORCEMENT_CHUNK) return null;
+	return 'The transfer may fail if the Jurisdiction needs more than one step to clear your debts.';
+}
+
 export function reservePreview(
 	wallet: Pick<WalletView, 'entityId' | 'frame'>,
 	batch = wallet.frame?.activeEntity?.core?.jBatchState?.batch,
@@ -97,7 +118,8 @@ export function reservePreview(
 		outDebtsByToken: core.outDebtsByToken,
 	});
 	const fee = move && batch ? moveFee(wallet, batch, move) : null;
-	return { ...preview, fee, feeForToken: move?.tokenId };
+	const debtNotice = move?.to === 'reserve' && !preview.issue ? reserveDebtNotice(wallet, move.tokenId) : null;
+	return { ...preview, fee, feeForToken: move?.tokenId, debtNotice };
 }
 
 export function reserveWarning(preview: ReturnType<typeof reservePreview>): string | null {

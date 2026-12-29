@@ -414,12 +414,15 @@ export function Move() {
 						<div className="field-head">
 							<label htmlFor={amountId}>{t('move.amount')}</label>
 							<button type="button" className="more" disabled={Boolean(funding) || fee === 'unavailable'} onClick={() => setAmountText(amountInputText(available, meta.decimals))}>
-								{fee === 'unavailable' ? 'Before fees' : 'up to'} {formatExactMoney(available, meta.decimals)} {meta.symbol}
+								{fee === 'unavailable' ? 'Before fees' : preview?.debtNotice ? 'Estimated maximum' : 'up to'} {formatExactMoney(available, meta.decimals)} {meta.symbol}
 							</button>
 						</div>
 						<input id={amountId} className="input big" placeholder="0.00" inputMode="decimal" readOnly={Boolean(funding)} value={amountText} onChange={event => setAmountText(event.target.value)} data-testid="move-amount" />
 					</div>
 
+					{preview?.debtNotice ? (
+						<p className="note" role="status" data-testid="move-debt-estimate">{preview.debtNotice} <Link to="/assets">Review debts in Assets</Link></p>
+					) : null}
 					{fee === 'unavailable' ? (
 						<p className="note" role="status">The maximum after fees is unconfirmed. Review the J-batch before signing.</p>
 					) : fee ? (
