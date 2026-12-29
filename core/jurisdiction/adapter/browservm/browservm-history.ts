@@ -174,8 +174,9 @@ const buildObservedInputs = (
  * - every mined block is read, also one mined while a scan runs;
  * - a full Runtime delays a scan and never fails the transaction whose event asked for it;
  * - a start reads what a stop left unread, and nothing enters a Runtime after its stop;
- * - an Entity imported during a scan is read from its own first block;
- * - a scenario drives its scans by hand: there no timer and no wake starts one.
+ * - an Entity imported during a scan is read from its own first block, and one whose import commits after a scan
+ *   gets the events of that scan again;
+ * - a scenario drives its scans by hand: there no timer and no wake starts one, and a full Runtime is an error.
  */
 export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) => {
   let watcherUnsubscribe: (() => void) | null = null;
@@ -276,7 +277,10 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
         } while (wakePending);
       } catch (error) {
         // Any other fault reaches the caller; from a wake it surfaces as an unhandled rejection.
-        if (!watcherEnv || watcherEnv.scenarioMode || !isRuntimeMempoolCapacityError(error)) throw error;
+        const queue = watcherEnv?.runtimeMempool;
+        // A range that an empty queue refuses would be refused forever.
+        const mayFitLater = queue && queue.runtimeTxs.length + queue.entityInputs.length > 0;
+        if (!mayFitLater || watcherEnv?.scenarioMode || !isRuntimeMempoolCapacityError(error)) throw error;
         // Full for now. The blocks stay on the chain, and the range is read again.
         if (retry) clearTimeout(retry);
         retry = setTimeout(wake, RETRY_WHEN_FULL_MS);
@@ -291,6 +295,8 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
 
   const wake = (): void => {
     if (!watcherEnv || watcherEnv.scenarioMode) return;
+    // Somebody new may need events that were read before it came.
+    delete txCounter._seenLogs;
     wakePending = true;
     void pollSerialized();
   };
@@ -308,6 +314,7 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
     startWatching(env: RuntimeReplica): void {
       if (watcherUnsubscribe) return;
       watcherEnv = env;
+      delete txCounter._seenLogs;
       watcherUnsubscribe = options.browserVM.onAny(async () => {
         if (!watcherEnv) return;
         // A scan under way may end before this block.

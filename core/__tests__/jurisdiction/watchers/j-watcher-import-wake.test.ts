@@ -193,6 +193,8 @@ const importInProcess = async (seed: string) => {
     return commitRuntimeInput(runtime, { runtimeTxs: [tx], entityInputs: [] });
   };
   const ranges = (): number => (runtime.runtimeMempool?.runtimeTxs ?? []).filter(tx => tx.type === 'observeJRange').length;
+  /** Blocks with events of the Entity that wait in the queue. */
+  const eventBlocks = (): number => (runtime.runtimeMempool?.runtimeTxs ?? []).reduce((sum, tx) => sum + (tx.type === 'observeJRange' && tx.data.entityId === entityId ? tx.data.blocks.length : 0), 0);
   const browserVM = jadapter.getBrowserVM();
   if (!browserVM) throw new Error('IN_PROCESS_CHAIN_MISSING');
   const head = (): number => Number(browserVM.getBlockNumber());
@@ -217,7 +219,7 @@ const importInProcess = async (seed: string) => {
     queued.push(...Array.from({ length: LIMITS.MAX_RUNTIME_MEMPOOL_RUNTIME_TXS - queued.length }, () => importTx));
     return () => { queued.length = 0; };
   };
-  return { runtime, jadapter, commitImport, commitSecondImport, ranges, head, scanned, mine, reads, holdReads, fillQueue };
+  return { runtime, jadapter, commitImport, commitSecondImport, ranges, eventBlocks, head, scanned, mine, reads, holdReads, fillQueue };
 };
 
 test('the in-process chain, which scans on its events alone, scans for an imported Entity too', async () => {
@@ -273,6 +275,31 @@ test('the in-process chain starts with the first block of an Entity imported dur
   expect(ranges()).toBeGreaterThan(0);
   expect(reads).toHaveLength(first + 2);
   expect(reads[first + 1]!).toBeLessThan(reads[first]!);
+}, 30_000);
+
+test('the in-process chain delivers events again to an Entity whose import committed after their scan', async () => {
+  const { runtime, commitImport, mine, eventBlocks } = await importInProcess(`${SEED}-seen`);
+  await mine(); // Read for nobody: the Entity is in a frame that has not committed.
+  runtime.scenarioMode = false;
+  const scanned = runtime.runtimeMempool?.runtimeTxs.splice(0) ?? [];
+  await commitImport();
+  runtime.runtimeMempool?.runtimeTxs.push(...scanned);
+  await until(() => eventBlocks() > 0, 'its reserve');
+}, 30_000);
+
+test('the in-process chain delivers events again to a Runtime that starts after another one read them', async () => {
+  const first = await importInProcess(`${SEED}-swap`);
+  await first.commitImport();
+  await first.mine();
+  expect(first.eventBlocks()).toBeGreaterThan(0);
+  await first.jadapter.stopWatchingAndWait();
+  // The first Runtime ends with its queue. The second is as it was before the block.
+  const { runtime } = first;
+  runtime.runtimeMempool!.runtimeTxs.length = 0;
+  runtime.infrastructure?.carriedJScanTips?.clear();
+  runtime.scenarioMode = false;
+  first.jadapter.startWatching(runtime);
+  await until(() => first.eventBlocks() > 0, 'the events of the block');
 }, 30_000);
 
 test('a full Runtime fails no transaction of the in-process chain, which is read again when there is room', async () => {
