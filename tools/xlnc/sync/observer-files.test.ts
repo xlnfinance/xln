@@ -5,7 +5,7 @@ import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { join } from 'node:path';
 import { id } from 'ethers';
-import { observerArgs, observerDeadline, observerExitCode, requireObserverBlock, waitForNode } from '../full-node';
+import { observerArgs, observerDeadline, observerExitCode, observerSyncing, requireObserverBlock, waitForNode } from '../full-node';
 import { RpcTransportUnavailableError } from '../../../core/protocol/errors/j-adapter-failure';
 import { localRpc, nativeNetwork } from '../network';
 import { safeStringify } from '../../../core/protocol/serialization';
@@ -97,6 +97,16 @@ test('a missing observer block may catch up but inconsistent checkpoint evidence
     expect(observerExitCode(new Error('XLNC_' + reason))).toBe(65);
   }
   expect(observerExitCode(new Error('XLNC_OBSERVER_EXIT:1'))).toBe(1);
+});
+
+test('the local observer waits only for complete Besu sync progress', () => {
+  const progress = { startingBlock: '0x0', currentBlock: '0x12', highestBlock: '0x1f' };
+  expect(observerSyncing(false)).toBe(false);
+  expect(observerSyncing(progress)).toBe(true);
+  expect(observerSyncing({ ...progress, pulledStates: '0x2a' })).toBe(true);
+  for (const raw of [true, null, {}, [], { ...progress, currentBlock: 18 }, { ...progress, highestBlock: '0x' }]) {
+    expect(() => observerSyncing(raw)).toThrow();
+  }
 });
 
 test('cancelling an unfinished sync does not report a timeout or a ready height', async () => {
