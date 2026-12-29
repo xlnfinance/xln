@@ -35,6 +35,7 @@ import type { EntityInfraContext } from '../../types/entity/infra-context';
 import { canonicalConsensusValuesEqual } from '../../protocol/serialization/binary-codec';
 import { validateHtlcPreparedInfraContext, validatePreparedHtlcBinding } from './prepared-context-validation';
 import { getEffectiveEntityInputTxs } from '../../entity/consensus/output/envelope';
+import { createEntityCommandRunReader } from '../../entity/command';
 import { resolveCanonicalEntityBoardShares } from '../../entity/auth/authorization';
 import { normalizeAccountStateDomain } from '../../account/commitment/state-root';
 import { cryptoPoolEnabled, decryptOnionLayersBatch, type OnionJobItem } from '../../protocol/crypto/crypto-pool';
@@ -71,9 +72,10 @@ export type AssertHtlcPreparedInfraContextInput = Readonly<{
 export const createHtlcTxExpander = (state: EntityState) => {
   const shares = resolveCanonicalEntityBoardShares(state.config);
   const tallies = new Map<string, { voters: Set<string>; yes: bigint }>();
+  const runs = createEntityCommandRunReader(state);
   const expand = (tx: EntityTx): EntityTx[] => {
     if (tx.type === 'runtimeOutput') return getEffectiveEntityInputTxs({ entityTxs: [tx] }).flatMap(expand);
-    if (tx.type === 'entityCommand') return tx.data.txs.flatMap(expand);
+    if (tx.type === 'entityCommand') return runs(tx.data) ? tx.data.txs.flatMap(expand) : [];
     if (tx.type === 'propose' && tx.data.action.type === 'entity_transaction') {
       const proposerShare = shares.bySigner.get(tx.data.proposer.trim().toLowerCase()) ?? 0n;
       return proposerShare >= state.config.threshold ? tx.data.action.data.txs.flatMap(expand) : [];

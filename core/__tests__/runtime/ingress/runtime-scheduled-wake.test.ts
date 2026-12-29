@@ -37,6 +37,7 @@ import { buildLocalEntityProfile } from '../../../node/network/p2p/gossip/helper
 import { computeProfileHash } from '../../../entity/profile/profile-signing';
 import { makeAccount, openWritableEntityAccounts } from '../../helpers/cross-j';
 import { PersistentEntityAccountMap } from '../../../entity/state/persistent-account-map';
+import { requirePersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { computeEntityAccountValueHash } from '../../../entity/consensus/state-root';
 import { hubRebalanceTaskAlreadyRanAtTimestamp } from '../../../entity/tx/handlers/account/committed-input';
 
@@ -418,6 +419,37 @@ describe('runtime scheduled wake', () => {
     const blocked = { ...queued, pendingFrame: { ...queued.currentFrame, height: 1, timestamp: 1, stateHash: entityId('55') } };
     state.accounts = accountsWith(state, other, blocked);
     expect(votesAgainstLeader(waiting)).toBe(0);
+
+    // Waiting for an ACK cannot hide a leader-only deadline after a view change.
+    const hookAt = (triggerAt: number) => scheduleHook(state.crontabState!, {
+      id: 'watchdog:due', triggerAt, type: 'watchdog', data: {},
+    });
+    hookAt(now - 1);
+    expect(votesAgainstLeader(waiting)).toBe(0);
+    hookAt(1);
+    expect(votesAgainstLeader(waiting)).toBe(1);
+
+    const idle = board([leader, follower, third], follower);
+    idle.mempool = [];
+    expect(votesAgainstLeader(idle)).toBe(0);
+    scheduleHook(idle.state.crontabState!, { id: 'watchdog:due', triggerAt: 1, type: 'watchdog', data: {} });
+    expect(votesAgainstLeader(idle)).toBe(1);
+    idle.lastConsensusProgressAt = now - 1;
+    expect(votesAgainstLeader(idle)).toBe(0);
+
+    // A lock deadline is derived from the Account. There is no hook in this replica.
+    const expiring = board([leader, follower, third], follower);
+    expiring.mempool = [];
+    const locked = makeAccount(self, peer);
+    const lockId = entityId('56');
+    locked.state.deltas = requirePersistentAccountStateMap(locked.state.deltas, 'deltas')
+      .updated(1, { ...locked.state.deltas.get(1)!, rightHold: 1n });
+    locked.state.locks = requirePersistentAccountStateMap(locked.state.locks, 'locks').updated(lockId, {
+      lockId, hashlock: lockId, timelock: 10_000n, revealBeforeHeight: 100,
+      amount: 1n, tokenId: 1, senderIsLeft: false, createdHeight: 1, createdTimestamp: 1,
+    });
+    expiring.state.accounts = accountsWith(expiring.state, peer, locked);
+    expect(votesAgainstLeader(expiring)).toBe(1);
   });
 
   test('rejects a scheduled wake forged through external ingress', () => {
