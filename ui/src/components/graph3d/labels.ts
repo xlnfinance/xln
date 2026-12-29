@@ -1,5 +1,6 @@
 import type { Label } from './state';
 import type { Insets } from './camera';
+import { must } from '../network-view/must';
 
 export type LabelRequest = {
 	id: string;
@@ -89,7 +90,7 @@ export const placeLabels = (
 			break;
 		}
 		if (!chosen && req.label.always) {
-			const first = slots[0]!;
+			const first = must(slots[0], 'label slot');
 			const cx = Math.max(bounds.x1 + w * 0.5, Math.min(bounds.x2 - w * 0.5, first.cx));
 			const cy = Math.max(bounds.y1 + h * 0.5, Math.min(bounds.y2 - h * 0.5, first.cy));
 			chosen = {

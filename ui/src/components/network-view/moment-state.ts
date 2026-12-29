@@ -18,6 +18,7 @@ import { boardsOf, disagreement, linksOf, shownAccount, shownAs, type Compositio
 import { deriveShown, oneRowEach, pileUp } from './crowd';
 import { BALL_RADIUS, CLEARANCE, HUB_RING, fitRow } from './lengths';
 import type { Focus } from './movement';
+import { must } from './must';
 import type { Moment, Step } from './playback';
 import type { ViewSettings } from './settings';
 import { collectGraphDebtEdges, debtsOf, reservesOf, sumNetwork } from './sums';
@@ -299,7 +300,7 @@ export const momentToGraphState = (input: {
 			const allDebts = debtsOf(info?.state);
 			const primaryDebtToken = allDebts.some(d => d.tokenId === composition.reserveToken)
 				? composition.reserveToken
-				: allDebts[0]!.tokenId;
+				: must(allDebts[0], 'debt').tokenId;
 			const totalDebt = allDebts
 				.filter(d => d.tokenId === primaryDebtToken)
 				.reduce((sum, d) => sum + d.remaining, 0n);

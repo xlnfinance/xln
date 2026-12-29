@@ -22,6 +22,7 @@ import {
 	type ProjectedPoint,
 } from './camera';
 import { placeLabels, type LabelRequest, type Rect } from './labels';
+import { must } from '../network-view/must';
 import { mixHex, PALETTES, type Palette, type Polarity } from './palette';
 import {
 	MARKER_AT,
@@ -537,8 +538,8 @@ export class GraphCanvas {
 						if (style.dashed) c.setLineDash([4, 3]);
 						c.beginPath();
 						for (const [i, j] of BOX_EDGES) {
-							const pi = pts[i]!;
-							const pj = pts[j]!;
+							const pi = must(pts[i], 'corner');
+							const pj = must(pts[j], 'corner');
 							c.moveTo(pi.x, pi.y);
 							c.lineTo(pj.x, pj.y);
 						}
@@ -552,17 +553,17 @@ export class GraphCanvas {
 						return {
 							f,
 							dot: vDot(worldN, viewVec),
-							faceDepth: f.idxs.reduce((s, idx) => s + pts[idx]!.depth, 0) / 4,
+							faceDepth: f.idxs.reduce((s, idx) => s + must(pts[idx], 'corner').depth, 0) / 4,
 						};
 					})
 						.filter(entry => entry.dot > -0.05)
 						.sort((a, b) => b.faceDepth - a.faceDepth);
 
 					for (const { f } of visibleFaces) {
-						const a = pts[f.idxs[0]]!;
-						const b = pts[f.idxs[1]]!;
-						const d = pts[f.idxs[2]]!;
-						const e = pts[f.idxs[3]]!;
+						const a = must(pts[f.idxs[0]], 'corner');
+						const b = must(pts[f.idxs[1]], 'corner');
+						const d = must(pts[f.idxs[2]], 'corner');
+						const e = must(pts[f.idxs[3]], 'corner');
 						c.beginPath();
 						c.moveTo(a.x, a.y);
 						c.lineTo(b.x, b.y);
@@ -1133,8 +1134,8 @@ export class GraphCanvas {
 	private resetPinch(): void {
 		if (this.pointers.size >= 2) {
 			const [a, b] = [...this.pointers.values()];
-			this.pinchDist = Math.max(10, Math.hypot(b!.x - a!.x, b!.y - a!.y));
-			this.pinchAngle = Math.atan2(b!.y - a!.y, b!.x - a!.x);
+			this.pinchDist = Math.max(10, Math.hypot(must(b, 'finger').x - must(a, 'finger').x, must(b, 'finger').y - must(a, 'finger').y));
+			this.pinchAngle = Math.atan2(must(b, 'finger').y - must(a, 'finger').y, must(b, 'finger').x - must(a, 'finger').x);
 		} else {
 			this.pinchDist = null;
 			this.pinchAngle = null;
@@ -1185,10 +1186,10 @@ export class GraphCanvas {
 		}
 		if (this.pointers.size === 2 && this.pinchDist !== null) {
 			const [a, b] = [...this.pointers.values()];
-			const dist = Math.max(10, Math.hypot(b!.x - a!.x, b!.y - a!.y));
+			const dist = Math.max(10, Math.hypot(must(b, 'finger').x - must(a, 'finger').x, must(b, 'finger').y - must(a, 'finger').y));
 			const factor = this.pinchDist / dist;
 			this.pinchDist = dist;
-			const angle = Math.atan2(b!.y - a!.y, b!.x - a!.x);
+			const angle = Math.atan2(must(b, 'finger').y - must(a, 'finger').y, must(b, 'finger').x - must(a, 'finger').x);
 			if (this.pinchAngle !== null) {
 				const dRoll = wrapPi(angle - this.pinchAngle);
 				if (Math.abs(dRoll) > 1e-4) this.applyLocalRotation({ x: 0, y: 0, z: 1 }, dRoll);

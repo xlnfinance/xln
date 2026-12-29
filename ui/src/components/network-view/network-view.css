@@ -146,11 +146,11 @@
 /* Architectural monochrome palette & compact HUD matching graph3d.css */
 .nv { --nv-paper: #f2f0eb; --nv-ink: #161719; --nv-quiet: #66635c; --nv-fill-secured: #2fa26f; --nv-fill-owed: #6d6a62; --nv-fill-hold: #a8a49c; --nv-fill-debt: #bf3f28; --nv-card: #fffefb; --nv-glass: rgba(242, 240, 235, 0.88); --nv-rim: rgba(22, 23, 25, 0.14); }
 .nv.is-dark { --nv-paper: #0a0a0b; --nv-ink: #f5f5f3; --nv-quiet: #9b9b96; --nv-fill-secured: #2fa26f; --nv-fill-owed: #a8a49c; --nv-fill-hold: #8d8980; --nv-fill-debt: #bf3f28; --nv-card: #121214; --nv-glass: rgba(14, 14, 16, 0.88); --nv-rim: rgba(245, 245, 243, 0.14); }
-.nv-hud { position: absolute; z-index: 1; top: calc(70px + env(safe-area-inset-top)); left: 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; max-width: calc(100vw - 360px); padding: 8px 14px; border-radius: 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; font-variant-numeric: tabular-nums; pointer-events: none; }
+.nv-hud { position: absolute; z-index: 1; top: calc(70px + env(safe-area-inset-top)); left: 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; max-width: calc(100vw - 360px); padding: 8px 12px; border-radius: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; font-variant-numeric: tabular-nums; pointer-events: none; }
 .nv-hud > div { display: flex; flex-direction: column; line-height: 1.25; }
-.nv-hud span { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--nv-quiet); }
+.nv-hud span { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--nv-quiet); }
 .nv-hud b { font-size: 12px; font-weight: 600; color: var(--nv-ink); }
 .nv-hud .nv-hud-more { color: var(--nv-quiet); align-self: center; font-size: 11px; }
 @media (max-width: 860px) {
-	.nv-hud { top: calc(66px + env(safe-area-inset-top)); left: 8px; right: 8px; max-width: none; gap: 4px 10px; padding: 6px 10px; }
+	.nv-hud { top: calc(66px + env(safe-area-inset-top)); left: 8px; right: 8px; max-width: none; gap: 4px 8px; padding: 6px 8px; }
 }
