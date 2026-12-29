@@ -29,16 +29,30 @@ type UnsafeFrameOutcome = {
 
 const persistDisputeEvidenceSecrets = (context: UnsafeFrameContext): void => {
   const { state, account, counterpartyId, dispute, effects, bookIntentSlot } = context;
+  const localIsLeft = account.state.leftEntity.toLowerCase() === state.entityId.toLowerCase();
   for (const { hashlock, secret } of dispute.evidenceSecrets) {
     if (!bookIntentSlot) throw new Error('ACCOUNT_INPUT_BOOK_INTENT_SLOT_REQUIRED');
     const lock = [...account.state.locks.values()].find(
       candidate => candidate.hashlock.toLowerCase() === hashlock.toLowerCase(),
     );
     if (!lock) throw new Error(`HTLC_DISPUTE_EVIDENCE_LOCK_MISSING:${hashlock}`);
-    const route = persistVerifiedPaymentSecret(state, counterpartyId, lock, secret, bookIntentSlot);
-    const localIsLeft = account.state.leftEntity.toLowerCase() === state.entityId.toLowerCase();
+    const existing = bookIntentSlot.getPaybookEntry(state, lock.hashlock);
     const localSentLock = lock.senderIsLeft === localIsLeft;
-    if (!localSentLock || !hasInboundPayment(route)) continue;
+    const existingEndpoint = localSentLock ? existing?.outboundEntity : existing?.inboundEntity;
+    // Skip conflicting stale/reused paybook entries so evidence persistence never aborts dispute start.
+    if (existing && (
+      (existing.secret && existing.secret.toLowerCase() !== secret.toLowerCase())
+      || (existing.tokenId !== undefined && existing.tokenId !== lock.tokenId)
+      || (!localSentLock && existing.amount !== undefined && existing.amount !== lock.amount)
+      || (existingEndpoint !== undefined && existingEndpoint.toLowerCase() !== counterpartyId.toLowerCase())
+    )) continue;
+    const hadSecret = Boolean(existing?.secret);
+    const route = persistVerifiedPaymentSecret(state, counterpartyId, lock, secret, bookIntentSlot);
+    if (!hadSecret && route.pendingFee) {
+      bookIntentSlot.addPaybookFees(state, route.pendingFee);
+      delete route.pendingFee;
+    }
+    if (!localSentLock || !hasInboundPayment(route) || route.inboundSettled) continue;
     effects.accountTxs.push({
       accountId: route.inboundEntity,
       tx: {

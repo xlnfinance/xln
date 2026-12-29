@@ -1,11 +1,17 @@
 import { hashHtlcSecret } from '../../../../protocol/htlc/utils';
+import { rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
 import type { EntityInput, EntityState } from '../../../types';
 import type { EntityTx } from '../../../../types/entity-tx';
 import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
 import { findAccountKey } from '../../account-key';
 import type { AccountTxTarget } from '../account';
-import { persistVerifiedPaymentSecret, paymentTimeoutHoldReason } from '../../../../books/pay/lifecycle';
+import {
+  armPaymentSecretAckTimeout,
+  paymentTimeoutHoldReason,
+  persistVerifiedPaymentSecret,
+} from '../../../../books/pay/lifecycle';
+import { hasInboundPayment } from '../../../../books/pay/views';
 import type { BookIntentSlotWriter } from '../../../books/book-intents';
 
 type EntityTxOf<T extends EntityTx['type']> = Extract<EntityTx, { type: T }>;
@@ -31,39 +37,69 @@ export const handleResolveHtlcLockEntityTx = (
 ): HtlcEntityTxResult => {
   if (!bookIntentSlot) throw new Error('HTLC_RESOLVE_BOOK_INTENT_SLOT_REQUIRED');
   const { counterpartyEntityId, lockId } = entityTx.data;
+  if (typeof counterpartyEntityId !== 'string' || counterpartyEntityId.trim().length === 0) {
+    throw rejectFailure('HTLC_RESOLVE_ACCOUNT_MISSING', `HTLC_RESOLVE_ACCOUNT_MISSING:${String(counterpartyEntityId)}`);
+  }
+  if (typeof lockId !== 'string' || !HEX_32_RE.test(lockId)) {
+    throw rejectFailure('HTLC_RESOLVE_LOCK_ID_INVALID', `HTLC_RESOLVE_LOCK_ID_INVALID:${String(lockId)}`);
+  }
+  if (typeof entityTx.data.secret !== 'string') {
+    throw rejectFailure('HTLC_RESOLVE_SECRET_INVALID', 'HTLC_RESOLVE_SECRET_INVALID');
+  }
   const secret = entityTx.data.secret.toLowerCase();
+  const normalizedLockId = lockId.toLowerCase();
   const normalizedCounterparty = findAccountKey(entityState, counterpartyEntityId);
   if (!normalizedCounterparty) {
-    throw new Error(`HTLC_RESOLVE_ACCOUNT_MISSING:${counterpartyEntityId}`);
-  }
-  if (!HEX_32_RE.test(lockId)) {
-    throw new Error(`HTLC_RESOLVE_LOCK_ID_INVALID:${lockId}`);
+    throw rejectFailure('HTLC_RESOLVE_ACCOUNT_MISSING', `HTLC_RESOLVE_ACCOUNT_MISSING:${counterpartyEntityId}`);
   }
   let expectedHashlock: string;
   try {
     expectedHashlock = hashHtlcSecret(secret);
-  } catch (error) {
-    throw new Error('HTLC_RESOLVE_SECRET_INVALID', { cause: error });
+  } catch {
+    throw rejectFailure('HTLC_RESOLVE_SECRET_INVALID', 'HTLC_RESOLVE_SECRET_INVALID');
   }
   const account = entityState.accounts.get(normalizedCounterparty);
-  const lock = account?.state.locks?.get(lockId);
-  if (!lock) {
-    throw new Error(`HTLC_RESOLVE_LOCK_MISSING:${normalizedCounterparty}:${lockId}`);
+  const lock = account?.state.locks?.get(normalizedLockId);
+  if (!account || !lock) {
+    throw rejectFailure('HTLC_RESOLVE_LOCK_MISSING', `HTLC_RESOLVE_LOCK_MISSING:${normalizedCounterparty}:${normalizedLockId}`);
   }
   if (lock.hashlock !== expectedHashlock) {
-    throw new Error(`HTLC_RESOLVE_HASHLOCK_MISMATCH:${lockId}`);
+    throw rejectFailure('HTLC_RESOLVE_HASHLOCK_MISMATCH', `HTLC_RESOLVE_HASHLOCK_MISMATCH:${normalizedLockId}`);
   }
 
   const newState = prepareEntityTxState(entityState, mutableFrameState);
   const outputs: EntityInput[] = [];
   const accountTxs: AccountTxTarget[] = [];
-  persistVerifiedPaymentSecret(newState, normalizedCounterparty, lock, secret, bookIntentSlot);
+  const localSentLock = lock.senderIsLeft === (account.state.leftEntity.toLowerCase() === entityState.entityId.toLowerCase());
+  const entry = persistVerifiedPaymentSecret(newState, normalizedCounterparty, lock, secret, bookIntentSlot);
+  if (!localSentLock) {
+    armPaymentSecretAckTimeout(newState, entry);
+  } else if (hasInboundPayment(entry)) {
+    if (entry.pendingFee) {
+      bookIntentSlot.addPaybookFees(newState, entry.pendingFee);
+      delete entry.pendingFee;
+    }
+    if (!entry.inboundSettled) {
+      accountTxs.push({
+        accountId: entry.inboundEntity,
+        tx: {
+          type: 'htlc_resolve',
+          data: {
+            lockId: entry.hashlock,
+            outcome: 'secret',
+            secret,
+          },
+        },
+      });
+      armPaymentSecretAckTimeout(newState, entry);
+    }
+  }
   accountTxs.push({
     accountId: normalizedCounterparty,
     tx: {
       type: 'htlc_resolve',
       data: {
-        lockId,
+        lockId: normalizedLockId,
         outcome: 'secret',
         secret,
       },
@@ -80,11 +116,27 @@ export const handleProcessHtlcTimeoutsEntityTx = (
   mutableFrameState = false,
   bookIntentSlot?: BookIntentSlotWriter,
 ): HtlcEntityTxResult => {
+  const rawExpired = entityTx.data.expiredLocks ?? [];
+  if (!Array.isArray(rawExpired)) {
+    throw rejectFailure('HTLC_TIMEOUT_ITEM_INVALID', 'HTLC_TIMEOUT_ITEM_INVALID:not_array');
+  }
   const newState = prepareEntityTxState(entityState, mutableFrameState);
   const outputs: EntityInput[] = [];
   const accountTxs: AccountTxTarget[] = [];
 
-  for (const { accountId, lockId } of entityTx.data.expiredLocks || []) {
+  for (const item of rawExpired) {
+    if (
+      !item
+      || typeof item !== 'object'
+      || typeof item.accountId !== 'string'
+      || item.accountId.trim().length === 0
+      || typeof item.lockId !== 'string'
+      || !HEX_32_RE.test(item.lockId)
+    ) {
+      throw rejectFailure('HTLC_TIMEOUT_ITEM_INVALID', 'HTLC_TIMEOUT_ITEM_INVALID');
+    }
+    const accountId = findAccountKey(newState, item.accountId) ?? item.accountId.trim().toLowerCase();
+    const lockId = item.lockId.toLowerCase();
     if (paymentTimeoutHoldReason(newState, accountId, lockId, bookIntentSlot)) continue;
     accountTxs.push({
       accountId,

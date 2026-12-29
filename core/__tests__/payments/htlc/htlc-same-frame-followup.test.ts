@@ -13,7 +13,7 @@ import { isLeftEntity } from '../../../protocol/identity/entity-id';
 import { hashHtlcSecret } from '../../../protocol/htlc/utils';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { beginAccountCollectionOverlay } from '../../../account/state/account-overlay-map';
-import { addr, makeAccount, makeJurisdiction, makeState } from '../../helpers/cross-j';
+import { addr, makeAccount, makeJurisdiction, makeState, openWritableEntityAccounts } from '../../helpers/cross-j';
 
 const id = (byte: string): string => `0x${byte.repeat(64)}`;
 const domain = { chainId: 31337, depositoryAddress: `0x${'11'.repeat(20)}` };
@@ -45,6 +45,11 @@ const setup = (kind: 'forward' | 'reject' | 'final', overrides: {
       : { kind: 'reject' as const, reason: 'insufficient_capacity' as const };
   const preparedEntry = { binding, outcome };
   const state = overrides.state ?? paymentState();
+  if (kind === 'forward' && !state.accounts.has(next)) {
+    const accounts = openWritableEntityAccounts(state);
+    accounts.set(next, makeAccount(to, next, domain));
+    state.accounts = accounts;
+  }
   const program = overrides.program ?? createBookIntentProgram();
   const accountTxs: Array<{ accountId: string; tx: unknown }> = [];
   const context = {

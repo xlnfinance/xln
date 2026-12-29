@@ -17,6 +17,7 @@ import {
   programPaymentTermination,
 } from '../../../../books/pay/lifecycle';
 import { buildHtlcFinalizedEventPayload } from '../../../../protocol/htlc/events';
+import { hashHtlcSecret } from '../../../../protocol/htlc/utils';
 import { createStructuredLogger } from '../../../../support/logger';
 import type { AccountTxTarget } from './orderbook/queue';
 import { MalformedEntityFrameInputError } from '../../processing/invariant-errors';
@@ -56,7 +57,9 @@ type DirectPaymentForward = Extract<AccountOutput, { kind: 'directPaymentForward
 type HtlcSecretFollowupContext = Pick<
   HtlcFollowupContext,
   'env' | 'state' | 'newState' | 'accountTxs' | 'candidateEffects' | 'bookIntentSlot'
->;
+> & {
+  input?: Pick<AccountInput, 'fromEntityId'>;
+};
 
 const getJurisdictionId = (state: EntityState, env: EntityRuntimeContext): string =>
   String(state.config?.jurisdiction?.name || env.activeJurisdiction || '').trim();
@@ -124,6 +127,9 @@ const applyPreparedHtlcOutcome = (
     return;
   }
   if (prepared.outcome.kind === 'final') {
+    if (hashHtlcSecret(prepared.outcome.secret).toLowerCase() !== lock.hashlock.toLowerCase()) {
+      throw new MalformedEntityFrameInputError('htlc_lock', `HTLC_PREPARED_FINAL_SECRET_MISMATCH:${lock.hashlock}`);
+    }
     const route: PaybookEntry | undefined = closesOriginatedSelfCycle
       ? bookIntentSlot.getPaybookEntryForWrite(ctx.newState, lock.hashlock)
       : {
@@ -151,10 +157,12 @@ const applyPreparedHtlcOutcome = (
     ctx.newState.config.jurisdiction?.chainId,
   );
   if (outboundTimelock <= 0n || outboundRevealBeforeHeight <= 0n) {
-    throw new MalformedEntityFrameInputError(
-      'htlc_lock',
-      `HTLC_FORWARD_TIMELOCK_EXHAUSTED:${lock.hashlock}:${outboundTimelock}:${outboundRevealBeforeHeight}`,
-    );
+    ctx.accountTxs.push({
+      accountId: inboundEntity,
+      tx: { type: 'htlc_resolve', data: { lockId: lock.lockId, outcome: 'error', reason: 'deadline_unsafe' } },
+    });
+    countOp('htlc.inbound.reject.deadline_unsafe');
+    return;
   }
   const nextHopAccount = ctx.newState.accounts.get(prepared.outcome.nextHopEntityId);
   // Work staged by this Account frame enters a mempool only after its last tx; overflowing there rejects the whole
@@ -163,7 +171,7 @@ const applyPreparedHtlcOutcome = (
     (ctx.env.accountAuthorityEntityStage?.stagedAccountTxs(prepared.outcome.nextHopEntityId).length ?? 0) +
     (nextHopAccount?.mempool.length ?? 0) + (nextHopAccount?.pendingFrame?.accountTxs.length ?? 0);
   // The context saw the next hop before this frame, and a dispute may have closed it since.
-  const refusal = nextHopAccount && !canProcessAccountTxForDisputeStatus(nextHopAccount.status) ? 'next_hop_account_missing'
+  const refusal = !nextHopAccount || !canProcessAccountTxForDisputeStatus(nextHopAccount.status) ? 'next_hop_account_missing'
     : nextHopOutstanding >= LIMITS.ACCOUNT_MEMPOOL_SIZE ? 'next_hop_busy' : undefined;
   if (refusal) {
     ctx.accountTxs.push({
@@ -310,6 +318,15 @@ export function applyHtlcTimeoutFollowups(
   for (const { hashlock: timedOutHashlock, reason: written } of timedOutHashlocks) {
     const route = bookIntentSlot.getPaybookEntry(newState, timedOutHashlock);
     if (!route || route.outboundEntity?.toLowerCase() !== counterparty) continue;
+    if (hasInboundPayment(route) && (route.secret || route.inboundSettled)) {
+      if (route.inboundSettled) {
+        programPaymentTermination(newState, timedOutHashlock, bookIntentSlot);
+      } else {
+        const writable = bookIntentSlot.getPaybookEntryForWrite(newState, timedOutHashlock);
+        if (writable) writable.outboundSettled = true;
+      }
+      continue;
+    }
     // The peer can write any text into its release, so only a known refusal is repeated. `timeout` never goes
     // upstream: there it would claim that the upstream lock, which lives longer, has expired as well.
     const repeated = isHtlcRefusalReason(written) || (written === 'timeout' && !hasInboundPayment(route));
@@ -346,9 +363,11 @@ export function applyHtlcSecretFollowups(ctx: HtlcSecretFollowupContext, reveale
   if (!bookIntentSlot) throw new Error('ACCOUNT_INPUT_BOOK_INTENT_SLOT_REQUIRED');
   if (HEAVY_LOGS) accountFollowupLog.debug('htlc.secret_check', { secrets: revealedSecrets.length });
 
+  const counterparty = ctx.input?.fromEntityId.toLowerCase();
   for (const { secret, hashlock } of revealedSecrets) {
     const route = bookIntentSlot.getPaybookEntryForWrite(newState, hashlock);
     if (!route || route.secret) continue;
+    if (!hasInboundPayment(route) && (!counterparty || route.outboundEntity?.toLowerCase() !== counterparty)) continue;
     const eventAmount = route.amount;
     const eventTokenId = route.tokenId;
     route.secret = secret;

@@ -1,4 +1,5 @@
 import { hashHtlcSecret } from '../../protocol/htlc/utils';
+import { keccakBytesHash } from '../../protocol/crypto/keccak-text';
 import { paymentRevealHeightDeltaBlocks } from '../../types/finance/payment';
 import { maxHtlcHorizonMs, maxInstantWindowMs } from '../../account/htlc-deadline';
 
@@ -21,9 +22,10 @@ import {
   HtlcCiphertextAuthenticationError,
   isDecryptedOpaqueHtlcLayerPrimed,
   primeDecryptedOpaqueHtlcLayer,
+  registerHtlcSecretCacheCleaner,
 } from '../../protocol/htlc/multi-recipient';
 import { encryptedHtlcLayer, hashEncryptedHtlcLayer } from '../../protocol/htlc/codec/onion-layer';
-import type { EntityState } from '../../entity/types';
+import type { EntityState, ProposalAction } from '../../entity/types';
 import { findAccountKey } from '../../entity/tx/account-key';
 import { FINANCIAL, resolveHtlcTimingProfile } from '../../config/constants';
 import { requiredHubFee } from '../../pathfinding/fees';
@@ -33,14 +35,18 @@ import type { EntityInfraContext } from '../../types/entity/infra-context';
 import { canonicalConsensusValuesEqual } from '../../protocol/serialization/binary-codec';
 import { validateHtlcPreparedInfraContext, validatePreparedHtlcBinding } from './prepared-context-validation';
 import { getEffectiveEntityInputTxs } from '../../entity/consensus/output/envelope';
-import { resolveCanonicalEntityBoardShares } from '../../entity/auth/authorization';
+import {
+  hashEntityProposalAction,
+  resolveCanonicalEntityBoardShares,
+} from '../../entity/auth/authorization';
+import { createHash } from '../../support/platform-crypto';
 import { normalizeAccountStateDomain } from '../../account/commitment/state-root';
 import { cryptoPoolEnabled, decryptOnionLayersBatch, type OnionJobItem } from '../../protocol/crypto/crypto-pool';
 import { countOp, OP_COUNTERS_ENABLED } from '../../support/performance/op-counters';
 import { getPerfMs } from '../../support/time';
 import { RecencyMemo } from '../../support/collections/recency-memo';
 import { timePerfPhase } from '../../support/performance/profile';
-import { compareStableText } from '../../protocol/serialization';
+import { compareStableText, safeStringify } from '../../protocol/serialization';
 import { canProcessAccountTxForDisputeStatus } from '../../account/consensus/dispute/policy';
 import { UINT256_MAX } from '../../protocol/boundary/integer-ranges';
 import { directPaymentDebit, requireTrustedPaymentGateway } from '../../protocol/payments/delivery';
@@ -86,21 +92,84 @@ export const expandEffectiveHtlcFrameTxsWithOwners = (
 ): ExpandedHtlcFrameTx[] => {
   const shares = resolveCanonicalEntityBoardShares(state.config);
   const totalShares = [...shares.bySigner.values()].reduce((sum, power) => sum + power, 0n);
+  const nextNonceBySigner = new Map<string, bigint>();
+  const stagedProposalsById = new Map<
+    string,
+    { proposer: string; action: ProposalAction; votes: Map<string, 'yes' | 'no' | 'abstain'> }
+  >();
   const stagedVotesByProposal = new Map<string, Map<string, 'yes' | 'no' | 'abstain'>>();
   const closedInFrame = new Set<string>();
 
-  const expand = (tx: EntityTx, owner: EntityTx): ExpandedHtlcFrameTx[] => {
-    if (tx.type === 'entityCommand') return tx.data.txs.flatMap(child => expand(child, owner));
+  type CommandCtx = { boardHash: string; boardEpoch: number; commandNonce: bigint };
+
+  const expand = (tx: EntityTx, owner: EntityTx, cmdCtx?: CommandCtx): ExpandedHtlcFrameTx[] => {
+    if (tx.type === 'entityCommand') {
+      const data = tx.data;
+      if (
+        typeof data.authorSignerId !== 'string'
+        || typeof data.boardHash !== 'string'
+        || typeof data.boardEpoch !== 'number'
+        || typeof data.nonce !== 'bigint'
+      ) {
+        return data.txs.flatMap(child => expand(child, owner));
+      }
+      const signer = data.authorSignerId.trim().toLowerCase();
+      const boardHash = data.boardHash.toLowerCase();
+      const boardEpoch = data.boardEpoch;
+      const nonce = data.nonce;
+      const nonceKey = `${boardHash}:${boardEpoch}:${signer}`;
+      const storedNonces = state.entityCommandNonces;
+      const expected = nextNonceBySigner.get(nonceKey) ?? (
+        storedNonces
+        && storedNonces.boardHash.toLowerCase() === boardHash
+        && storedNonces.boardEpoch === boardEpoch
+          ? (storedNonces.bySigner.get(signer)?.nonce ?? 0n) + 1n
+          : 1n
+      );
+      if (nonce < expected) return [];
+      if (nonce === expected) {
+        nextNonceBySigner.set(nonceKey, expected + 1n);
+        const nextCtx: CommandCtx = { boardHash, boardEpoch, commandNonce: nonce };
+        return data.txs.flatMap(child => expand(child, owner, nextCtx));
+      }
+      return data.txs.flatMap(child => expand(child, owner));
+    }
     if (tx.type === 'propose' && tx.data.action.type === 'entity_transaction') {
-      const proposerShare = shares.bySigner.get(tx.data.proposer.trim().toLowerCase()) ?? 0n;
-      return proposerShare >= state.config.threshold
-        ? tx.data.action.data.txs.flatMap(child => expand(child, owner))
-        : [];
+      const proposer = tx.data.proposer.trim().toLowerCase();
+      const proposerShare = shares.bySigner.get(proposer) ?? 0n;
+      if (proposerShare >= state.config.threshold) {
+        return tx.data.action.data.txs.flatMap(child => expand(child, owner));
+      }
+      if (cmdCtx && proposerShare > 0n) {
+        let actionHash: string;
+        try {
+          actionHash = hashEntityProposalAction(tx.data.action);
+        } catch {
+          return [];
+        }
+        const proposalData = safeStringify({
+          actionHash,
+          proposer,
+          boardHash: cmdCtx.boardHash,
+          boardEpoch: cmdCtx.boardEpoch,
+          commandNonce: cmdCtx.commandNonce,
+        });
+        const proposalId = `prop_${createHash('sha256').update(proposalData).digest('hex')}`;
+        if (!state.proposals.has(proposalId) && !stagedProposalsById.has(proposalId)) {
+          stagedProposalsById.set(proposalId, {
+            proposer,
+            action: tx.data.action,
+            votes: new Map([[proposer, 'yes']]),
+          });
+        }
+      }
+      return [];
     }
     if (tx.type === 'vote') {
       const proposalId = tx.data.proposalId;
-      const proposal = state.proposals.get(proposalId);
-      if (!proposal || proposal.refused !== undefined || closedInFrame.has(proposalId)) return [];
+      const committedProposal = state.proposals.get(proposalId);
+      const proposal = committedProposal ?? stagedProposalsById.get(proposalId);
+      if (!proposal || (committedProposal && committedProposal.refused !== undefined) || closedInFrame.has(proposalId)) return [];
       const voterId = tx.data.voter.trim().toLowerCase();
       let stagedVotes = stagedVotesByProposal.get(proposalId);
       if (!stagedVotes) {
@@ -189,11 +258,12 @@ const inboundBindingWithContext = (
     // Every entry owns its binding (see buildInboundBinding on shared references).
     return { binding: { ...hit.binding, domain: { ...hit.binding.domain } }, contextHash: hit.contextHash };
   }
-  const binding = buildInboundBinding(tx, proposal, accountTx);
   // Peer-controlled terms are prepared before Account signature/semantic checks.
   // Attribute invalid bindings to their exact input so they cannot poison an
   // honest sibling transaction; cryptographic and storage failures still halt.
+  let binding: PreparedHtlcEntry['binding'];
   try {
+    binding = buildInboundBinding(tx, proposal, accountTx);
     validatePreparedHtlcBinding(binding);
   } catch (error) {
     const rejected = new MalformedEntityFrameInputError(
@@ -251,7 +321,24 @@ const buildInboundBinding = (
 // round is pure in (ciphertext, AAD, keys), so memoize by content.
 type DecryptedInboundEnvelope = PreparedEnvelope | { rejectReason: 'decrypt_failed' | 'ciphertext_invalid' };
 const decryptedInboundEnvelopes = new Map<string, DecryptedInboundEnvelope>();
+const privateKeyFingerprints = new Map<string, string>();
 const DECRYPTED_ENVELOPE_MEMO_MAX = 65_536;
+const PRIVATE_KEY_FINGERPRINT_MEMO_MAX = 256;
+
+registerHtlcSecretCacheCleaner(() => {
+  decryptedInboundEnvelopes.clear();
+  privateKeyFingerprints.clear();
+});
+
+const getPrivateKeyFingerprint = (privateKey: string): string => {
+  let fingerprint = privateKeyFingerprints.get(privateKey);
+  if (fingerprint === undefined) {
+    fingerprint = keccakBytesHash(new TextEncoder().encode(privateKey));
+    if (privateKeyFingerprints.size >= PRIVATE_KEY_FINGERPRINT_MEMO_MAX) privateKeyFingerprints.clear();
+    privateKeyFingerprints.set(privateKey, fingerprint);
+  }
+  return fingerprint;
+};
 
 const decryptInboundEnvelope = (
   input: MaterializeHtlcPreparedContextInput,
@@ -259,7 +346,8 @@ const decryptInboundEnvelope = (
   binding: PreparedHtlcEntry['binding'],
   contextHash: string,
 ): PreparedEnvelope | PreparedHtlcEntry => {
-  const key = `${input.entityEncryptionPublicKey}|${binding.envelopeHash}|${contextHash}`;
+  const privateKeyFingerprint = getPrivateKeyFingerprint(input.entityEncryptionPrivateKey);
+  const key = `${input.entityEncryptionPublicKey}|${privateKeyFingerprint}|${binding.envelopeHash}|${contextHash}`;
   let result = decryptedInboundEnvelopes.get(key);
   if (result === undefined) {
     result = decryptInboundEnvelopeUncached(input, accountTx, contextHash);
@@ -303,9 +391,9 @@ const decryptInboundEnvelopeUncached = (
  * recipient reveals at timelock - reserve - 1ms, the payer reads the secret 1ms
  * later and must dispute an Account that both sides were settling.
  */
-const revealTooLate = (state: EntityState, timelock: bigint): boolean => {
-  const { enforcementReserveMs, minTimelockDeltaMs } = resolveHtlcTimingProfile(state.config.jurisdiction?.chainId);
-  return timelock <= BigInt(state.timestamp + enforcementReserveMs + minTimelockDeltaMs);
+const revealTooLate = (nowMs: number, timelock: bigint, chainId?: number): boolean => {
+  const { enforcementReserveMs, minTimelockDeltaMs } = resolveHtlcTimingProfile(chainId);
+  return timelock <= BigInt(nowMs + enforcementReserveMs + minTimelockDeltaMs);
 };
 
 type InboundPass = MaterializeHtlcPreparedContextInput & {
@@ -318,6 +406,8 @@ const materializeForwardOutcome = (
   envelope: Exclude<PreparedEnvelope, { finalRecipient: unknown }>,
   batchReservedByHopToken: Map<string, bigint>,
   extraReservedByHopTokenHashlock: Map<string, bigint>,
+  jHeight: number,
+  proposalTimestamp: number,
 ): PreparedHtlcEntry => {
   const nextHopEntityId = envelope.nextHop.toLowerCase();
   const accountKey = findAccountKey(input.state, nextHopEntityId);
@@ -349,11 +439,15 @@ const materializeForwardOutcome = (
   const requiredFee = requiredHubFee(input.state.hubRebalanceConfig, binding.amount, capacity);
   if (binding.amount - forwardAmount < requiredFee) return reject(binding, 'fee_below_policy');
   const jurisdiction = input.state.config.jurisdiction;
+  const effectiveNow = Math.max(input.state.timestamp, proposalTimestamp, account.currentFrame?.timestamp ?? 0);
+  const { minTimelockDeltaMs } = resolveHtlcTimingProfile(jurisdiction?.chainId);
+  const outboundTimelock = binding.timelock - BigInt(minTimelockDeltaMs);
   if (
-    binding.timelock > BigInt(input.state.timestamp) + BigInt(maxHtlcHorizonMs(jurisdiction?.chainId))
-    || revealTooLate(input.state, binding.timelock)
+    binding.timelock > BigInt(effectiveNow) + BigInt(maxHtlcHorizonMs(jurisdiction?.chainId))
+    || outboundTimelock <= 0n
+    || revealTooLate(effectiveNow, outboundTimelock, jurisdiction?.chainId)
     || binding.revealBeforeHeight - paymentRevealHeightDeltaBlocks(jurisdiction?.blockTimeMs, jurisdiction?.chainId)
-      <= input.state.lastFinalizedJHeight
+      <= jHeight
   ) return reject(binding, 'deadline_unsafe');
   const newExtra = forwardAmount > existingObligation ? forwardAmount - existingObligation : 0n;
   if (newExtra > priorExtra) {
@@ -381,15 +475,23 @@ const materializeInboundEntry = (
   contextHash: string,
   batchReservedByHopToken: Map<string, bigint>,
   extraReservedByHopTokenHashlock: Map<string, bigint>,
+  jHeight: number,
+  proposalTimestamp: number,
 ): PreparedHtlcEntry => {
   const envelope = decryptInboundEnvelope(input, accountTx, binding, contextHash);
   if ('binding' in envelope) return envelope;
   if ('finalRecipient' in envelope) {
     // Ciphertext authentication proves its sender, not that its preimage pays this lock.
     if (hashHtlcSecret(envelope.secret) !== binding.hashlock) return reject(binding, 'ciphertext_invalid');
+    const jurisdiction = input.state.config.jurisdiction;
+    const effectiveNow = Math.max(input.state.timestamp, proposalTimestamp);
     // A late lock is already committed. Keep its secret: the payer gets the
     // cancel, its upstream is refunded, and no reveal can land out of time.
-    if (revealTooLate(input.state, binding.timelock) || binding.revealBeforeHeight <= input.state.lastFinalizedJHeight) {
+    if (
+      binding.timelock > BigInt(effectiveNow) + BigInt(maxHtlcHorizonMs(jurisdiction?.chainId))
+      || revealTooLate(effectiveNow, binding.timelock, jurisdiction?.chainId)
+      || binding.revealBeforeHeight <= jHeight
+    ) {
       return reject(binding, 'deadline_unsafe');
     }
     return {
@@ -401,7 +503,15 @@ const materializeInboundEntry = (
       },
     };
   }
-  return materializeForwardOutcome(input, binding, envelope, batchReservedByHopToken, extraReservedByHopTokenHashlock);
+  return materializeForwardOutcome(
+    input,
+    binding,
+    envelope,
+    batchReservedByHopToken,
+    extraReservedByHopTokenHashlock,
+    jHeight,
+    proposalTimestamp,
+  );
 };
 
 type OwnedInboundEntry = { entry: PreparedHtlcEntry; ownerTx: EntityTx };
@@ -462,7 +572,16 @@ const collectInboundEntries = (
   const extraReservedByHopTokenHashlock = new Map<string, bigint>();
   const decidedByBindingKey = new Map<string, PreparedHtlcEntry>();
   const entries: OwnedInboundEntry[] = [];
+  let jHeight = input.state.lastFinalizedJHeight;
   for (const tx of input.proposalTxs) {
+    if (tx.type === 'j_event') {
+      jHeight = Math.max(jHeight, tx.data.scannedThroughHeight);
+      continue;
+    }
+    if (tx.type === 'j_anchor') {
+      jHeight = Math.max(jHeight, tx.data.anchorHeight);
+      continue;
+    }
     if (tx.type === 'htlcPayment') {
       const origin = originatedByTxHash.get(hashRawHtlcPaymentTx(tx));
       if (!origin) continue;
@@ -500,7 +619,16 @@ const collectInboundEntries = (
       }
       const reservedView = existing ? new Map(batchReservedByHopToken) : batchReservedByHopToken;
       const extraView = existing ? new Map(extraReservedByHopTokenHashlock) : extraReservedByHopTokenHashlock;
-      const entry = materializeInboundEntry(input, accountTx, binding, contextHash, reservedView, extraView);
+      const entry = materializeInboundEntry(
+        input,
+        accountTx,
+        binding,
+        contextHash,
+        reservedView,
+        extraView,
+        jHeight,
+        proposal.frame.timestamp,
+      );
       if (!existing) decidedByBindingKey.set(frameHashlockKey, entry);
       entries.push({ entry, ownerTx: tx });
     }

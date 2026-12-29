@@ -51,8 +51,9 @@ type HtlcPaymentTx = Extract<EntityTx, { type: 'htlcPayment' }>;
 function* originatedPaymentInputs(state: EntityState, txs: readonly EntityTx[]) {
   let jHeight = state.lastFinalizedJHeight;
   for (const tx of txs) {
-    if (tx.type === 'j_event') jHeight = tx.data.scannedThroughHeight;
-    if (tx.type === 'htlcPayment') yield { tx, jHeight };
+    if (tx.type === 'j_event') jHeight = Math.max(jHeight, tx.data.scannedThroughHeight);
+    else if (tx.type === 'j_anchor') jHeight = Math.max(jHeight, tx.data.anchorHeight);
+    else if (tx.type === 'htlcPayment') yield { tx, jHeight };
   }
 }
 
@@ -157,7 +158,7 @@ const assertHubIntermediates = (
   for (let index = 1; index < route.length - 1; index += 1) {
     const hop = route[index];
     if (!hop) rejectHtlcPayment('HTLC_PAYMENT_ROUTE_INVALID');
-    const profile = lookupUniqueRoutingProfile(profileIndex, hop);
+    const profile = uniqueProfile(profileIndex, hop);
     if (profile.metadata?.isHub !== true) {
       rejectHtlcPayment(`HTLC_PAYMENT_ROUTE_NON_HUB_INTERMEDIATE:${hop}`);
     }

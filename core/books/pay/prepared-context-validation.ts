@@ -5,6 +5,8 @@ import { assertOpaqueHtlcCiphertext } from '../../protocol/htlc/multi-recipient'
 import { cloneIsolatedProtocolValue } from '../../protocol/state/isolated-value-clone';
 import { LIMITS, TOKENS } from '../../config/constants';
 import { normalizeAccountStateDomain } from '../../account/commitment/state-root';
+import { UINT256_MAX } from '../../protocol/boundary/integer-ranges';
+import { hashHtlcSecret } from '../../protocol/htlc/utils';
 
 const bytes32 = (value: unknown, code: string): string => {
   const normalized = String(value || '').trim().toLowerCase();
@@ -33,8 +35,12 @@ export const validatePreparedHtlcBinding = (binding: PreparedHtlcEntry['binding'
   if (!Number.isSafeInteger(binding.tokenId) || binding.tokenId < 0 || binding.tokenId > TOKENS.MAX_TOKEN_ID) {
     throw new Error('HTLC_PREPARED_TOKEN_INVALID');
   }
-  if (typeof binding.amount !== 'bigint' || binding.amount <= 0n) throw new Error('HTLC_PREPARED_AMOUNT_INVALID');
-  if (typeof binding.timelock !== 'bigint' || binding.timelock <= 0n) throw new Error('HTLC_PREPARED_TIMELOCK_INVALID');
+  if (typeof binding.amount !== 'bigint' || binding.amount <= 0n || binding.amount > UINT256_MAX) {
+    throw new Error('HTLC_PREPARED_AMOUNT_INVALID');
+  }
+  if (typeof binding.timelock !== 'bigint' || binding.timelock <= 0n || binding.timelock > UINT256_MAX) {
+    throw new Error('HTLC_PREPARED_TIMELOCK_INVALID');
+  }
   if (!Number.isSafeInteger(binding.revealBeforeHeight) || binding.revealBeforeHeight < 1) {
     throw new Error('HTLC_PREPARED_REVEAL_HEIGHT_INVALID');
   }
@@ -70,6 +76,9 @@ const validatePreparedEntries = (context: HtlcPreparedInfraContext): void => {
       const allowed = new Set(['kind', 'secret', 'description', 'startedAtMs']);
       if (Object.keys(entry.outcome).some(keyName => !allowed.has(keyName))) throw new Error('HTLC_PREPARED_FINAL_FIELDS_INVALID');
       bytes32(entry.outcome.secret, 'HTLC_PREPARED_FINAL_SECRET_INVALID');
+      if (hashHtlcSecret(entry.outcome.secret).toLowerCase() !== binding.hashlock) {
+        throw new Error('HTLC_PREPARED_FINAL_SECRET_MISMATCH');
+      }
       if (entry.outcome.description !== undefined && (
         typeof entry.outcome.description !== 'string' ||
         new TextEncoder().encode(entry.outcome.description).byteLength > LIMITS.MAX_ENTITY_HTLC_NOTE_LENGTH
@@ -111,11 +120,11 @@ const validateOriginEconomics = (origin: HtlcPreparedInfraContext['originated'][
     throw new Error('HTLC_PREPARED_ORIGIN_TOKEN_INVALID');
   }
   if (
-    typeof origin.recipientAmount !== 'bigint' || origin.recipientAmount <= 0n
-    || typeof origin.senderLockAmount !== 'bigint' || origin.senderLockAmount < origin.recipientAmount
-    || typeof origin.maxSenderDebit !== 'bigint' || origin.maxSenderDebit < origin.senderLockAmount
+    typeof origin.recipientAmount !== 'bigint' || origin.recipientAmount <= 0n || origin.recipientAmount > UINT256_MAX
+    || typeof origin.senderLockAmount !== 'bigint' || origin.senderLockAmount < origin.recipientAmount || origin.senderLockAmount > UINT256_MAX
+    || typeof origin.maxSenderDebit !== 'bigint' || origin.maxSenderDebit < origin.senderLockAmount || origin.maxSenderDebit > UINT256_MAX
     || typeof origin.totalFee !== 'bigint' || origin.totalFee !== origin.senderLockAmount - origin.recipientAmount
-    || typeof origin.timelock !== 'bigint' || origin.timelock <= 0n
+    || typeof origin.timelock !== 'bigint' || origin.timelock <= 0n || origin.timelock > UINT256_MAX
   ) throw new Error('HTLC_PREPARED_ORIGIN_ECONOMICS_INVALID');
   if (origin.deliveryMode !== 'instant' && origin.deliveryMode !== 'async') throw new Error('HTLC_PREPARED_ORIGIN_MODE_INVALID');
   if (!Number.isSafeInteger(origin.startedAtMs) || origin.startedAtMs <= 0) throw new Error('HTLC_PREPARED_ORIGIN_STARTED_AT_INVALID');

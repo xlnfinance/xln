@@ -1,7 +1,8 @@
-import type { HtlcLock } from '../../types/account';
+import type { AccountTx, HtlcLock } from '../../types/account';
 import type { EntityCandidateEffect, EntityState, PaybookEntry } from '../../entity/types';
 import { hasInboundPayment } from './views';
 import type { BookIntentSlotWriter } from '../../entity/books/book-intents';
+import { canProcessAccountTxForDisputeStatus } from '../../account/consensus/dispute/policy';
 
 export const HTLC_SECRET_ACK_TIMEOUT_MS = 120_000;
 
@@ -40,7 +41,10 @@ export function inboundPaymentTimeoutError(
   // L1's registry cutoff is a timestamp; the certified J head has only height.
   // Height alone cannot exclude a timely reveal on a faster-than-planned chain.
   // Resolve the downstream obligation first instead of guessing chain time.
-  return outbound?.state.locks.has(hashlock) || pendingLock ? `HTLC_INBOUND_TIMEOUT_AWAITING_DOWNSTREAM_RESOLUTION:${hashlock}` : undefined;
+  const disputeOpen = Boolean(outbound?.activeDispute) || outbound?.status === 'dispute_preparing';
+  return outbound?.state.locks.has(hashlock) || pendingLock || disputeOpen
+    ? `HTLC_INBOUND_TIMEOUT_AWAITING_DOWNSTREAM_RESOLUTION:${hashlock}`
+    : undefined;
 }
 
 /**
@@ -167,4 +171,84 @@ export function failOriginatedPayment(
   candidateEffects.push(htlcFailedEvent(state.entityId, entry, reason));
   terminatePayment(state, hashlock);
   return true;
+}
+
+const compareHashlocks = (a: PaybookEntry, b: PaybookEntry): number =>
+  a.hashlock < b.hashlock ? -1 : a.hashlock > b.hashlock ? 1 : 0;
+
+/**
+ * Retire or unwind paybook entries touching a counterparty whose dispute just
+ * finalized on chain (after Account finality has cleared `account.state.locks`).
+ */
+export function retireDisputedPaybookEntries(
+  state: EntityState,
+  counterpartyId: string,
+  accountTxs: Array<{ accountId: string; tx: AccountTx }>,
+  bookIntentSlot?: BookIntentSlotWriter,
+): void {
+  const counterparty = counterpartyId.toLowerCase();
+  const entries = (bookIntentSlot ? [...bookIntentSlot.entriesOverlay(state)] : [...state.paybook.entries.values()])
+    .sort(compareHashlocks);
+  const remove = (hashlock: string): void => {
+    if (bookIntentSlot) programPaymentTermination(state, hashlock, bookIntentSlot);
+    else terminatePayment(state, hashlock);
+  };
+  const getWritable = (hashlock: string): PaybookEntry | undefined =>
+    bookIntentSlot ? bookIntentSlot.getPaybookEntryForWrite(state, hashlock) : state.paybook.entries.get(hashlock);
+
+  for (const entry of entries) {
+    const matchesInbound = entry.inboundEntity?.toLowerCase() === counterparty;
+    const matchesOutbound = entry.outboundEntity?.toLowerCase() === counterparty;
+    if (!matchesInbound && !matchesOutbound) continue;
+    if (matchesInbound && !matchesOutbound) {
+      const outboundAccount = entry.outboundEntity ? state.accounts.get(entry.outboundEntity) : undefined;
+      const outboundLive = Boolean(
+        entry.outboundEntity
+        && entry.outboundSettled !== true
+        && outboundAccount
+        && (
+          outboundAccount.state.locks.has(entry.hashlock)
+          || Boolean(outboundAccount.activeDispute)
+          || outboundAccount.status === 'dispute_preparing'
+        ),
+      );
+      if (outboundLive) {
+        const w = getWritable(entry.hashlock);
+        if (w) {
+          w.inboundSettled = true;
+          delete w.secretAckPending;
+          delete w.secretAckStartedAt;
+          delete w.secretAckDeadlineAt;
+        }
+      } else {
+        remove(entry.hashlock);
+      }
+      continue;
+    }
+    if (matchesOutbound) {
+      if (entry.secret) {
+        if (!hasInboundPayment(entry) || entry.inboundSettled || matchesInbound) {
+          remove(entry.hashlock);
+        } else {
+          const w = getWritable(entry.hashlock);
+          if (w) w.outboundSettled = true;
+        }
+      } else {
+        if (hasInboundPayment(entry) && !entry.inboundSettled && !matchesInbound) {
+          const inboundAcc = state.accounts.get(entry.inboundEntity);
+          if (
+            inboundAcc
+            && canProcessAccountTxForDisputeStatus(inboundAcc.status)
+            && inboundAcc.state.locks.has(entry.hashlock)
+          ) {
+            accountTxs.push({
+              accountId: entry.inboundEntity,
+              tx: { type: 'htlc_resolve', data: { lockId: entry.hashlock, outcome: 'error', reason: 'downstream_error' } },
+            });
+          }
+        }
+        remove(entry.hashlock);
+      }
+    }
+  }
 }

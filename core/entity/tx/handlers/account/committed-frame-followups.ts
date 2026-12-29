@@ -96,9 +96,12 @@ const applyCommittedHtlcResolveFollowup = (
       }),
     });
   }
-  // Propagation still needs the inbound lock reference; the secret followup
-  // terminates this route after it queues the upstream resolve.
-  if (resolvesForwardedOutbound) return;
+  // Propagation still needs the inbound lock reference; if inbound already
+  // settled (e.g. after on-chain reveal), retiring the outbound leg closes it.
+  if (resolvesForwardedOutbound) {
+    if (route.inboundSettled) programPaymentTermination(newState, hashlock, bookIntentSlot);
+    return;
+  }
   // Both self-cycle legs share the canonical hashlock. Only the committed
   // outbound leg authorizes origin finalization; inbound commits emit receive.
   if (resolvesOriginatedOutbound) {
@@ -110,6 +113,19 @@ const applyCommittedHtlcResolveFollowup = (
     if (resolvesInbound) writableRoute.inboundSettled = true;
     if (resolvesOriginatedOutbound) writableRoute.outboundSettled = true;
     if (!writableRoute.inboundSettled || !writableRoute.outboundSettled) return;
+  }
+  if (resolvesInbound && isForwardingPayment(route) && !route.originated) {
+    const outboundAccount = route.outboundEntity ? newState.accounts.get(route.outboundEntity) : undefined;
+    const outboundLockOpen = route.outboundSettled !== true && Boolean(outboundAccount?.state.locks.has(hashlock));
+    if (outboundLockOpen) {
+      const writableRoute = bookIntentSlot.getPaybookEntryForWrite(newState, hashlock);
+      if (!writableRoute) throw new Error(`PAYBOOK_ENTRY_WRITE_MISSING:${hashlock}`);
+      writableRoute.inboundSettled = true;
+      delete writableRoute.secretAckPending;
+      delete writableRoute.secretAckStartedAt;
+      delete writableRoute.secretAckDeadlineAt;
+      return;
+    }
   }
   programPaymentTermination(newState, hashlock, bookIntentSlot);
 };

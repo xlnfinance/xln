@@ -104,6 +104,7 @@ import {
 import { proofBodyRevealDeadline } from './handlers/dispute/start-admission';
 import type { BookIntentSlotWriter } from '../books/book-intents';
 import { retireDisputedLendingClaims } from '../../books/lend/lifecycle';
+import { retireDisputedPaybookEntries } from '../../books/pay/lifecycle';
 
 const jEventLog = createStructuredLogger('j.event');
 
@@ -1413,6 +1414,7 @@ const applyResolvedDisputeFinality = async (
   if (!accountFinality) {
     throw new Error(`ACCOUNT_DISPUTE_FINALITY_RESULT_MISSING:${counterpartyId}`);
   }
+  retireDisputedPaybookEntries(newState, counterpartyId, context.accountTxs, context.bookIntentSlot);
   invalidateSettlementIntentAfterDisputeFinality(newState, counterpartyId, accountFinality);
   if (accountFinality.hadActiveDispute) {
     addMessage(

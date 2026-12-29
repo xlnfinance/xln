@@ -23,7 +23,7 @@ import { hashOpaqueHtlcCiphertext } from '../../../protocol/htlc/multi-recipient
 import { hashHtlcSecret } from '../../../protocol/htlc/utils';
 import { isLeftEntity } from '../../../protocol/identity/entity-id';
 import type { AccountFrame, AccountReplica, AccountTx } from '../../../types/account';
-import { addr, makeAccount as makeCanonicalAccount, makeJurisdiction, makeState } from '../../helpers/cross-j';
+import { addr, makeAccount as makeCanonicalAccount, makeJurisdiction, makeState, openWritableEntityAccounts } from '../../helpers/cross-j';
 
 const SLA_MAX_MS = 500;
 const TOKEN_ID = 1;
@@ -142,6 +142,9 @@ const runHubRoutedHtlcPayment = async (seed: number): Promise<number> => {
   const hubBob = await makeSeededAccount(HUB, BOB);
   const hubState: EntityState = makeState(HUB, addr('22'), makeJurisdiction('Ethereum', 31337, '44', '55'));
   hubState.timestamp = NOW_MS;
+  const hubAccounts = openWritableEntityAccounts(hubState);
+  hubAccounts.set(BOB, hubBob);
+  hubState.accounts = hubAccounts;
 
   const lockTx: Extract<AccountTx, { type: 'htlc_lock' }> = {
     type: 'htlc_lock',

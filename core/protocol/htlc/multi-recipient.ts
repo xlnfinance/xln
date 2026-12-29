@@ -264,6 +264,12 @@ const decryptOpaqueHtlcBytesUncached = (
   return plaintext;
 };
 
+const secretCacheCleaners: Array<() => void> = [];
+
+export const registerHtlcSecretCacheCleaner = (cleaner: () => void): void => {
+  secretCacheCleaners.push(cleaner);
+};
+
 /** Zero cached decrypted HTLC layer plaintexts and clear key derivation caches on lock. */
 export const clearHtlcSecrets = (): void => {
   for (const plaintext of decryptedLayerMemo.values()) {
@@ -272,4 +278,5 @@ export const clearHtlcSecrets = (): void => {
   decryptedLayerMemo.clear();
   derivedPublicKeyHexByPrivateKey.clear();
   verifiedKeypair = undefined;
+  for (const cleaner of secretCacheCleaners) cleaner();
 };

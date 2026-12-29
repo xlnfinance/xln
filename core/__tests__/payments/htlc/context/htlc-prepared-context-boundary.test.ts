@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { validateHtlcPreparedInfraContext } from '../../../../books/pay/prepared-context-validation';
 import { getEffectiveHtlcFrameTxs } from '../../../../books/pay/materialize-context';
+import { hashHtlcSecret } from '../../../../protocol/htlc/utils';
 import type { EntityTx } from '../../../../types/entity-tx';
 import type { EntityState } from '../../../../entity/types';
 
@@ -101,7 +102,7 @@ describe('HTLC prepared Entity context boundary', () => {
       fromEntityId: id('1'), toEntityId: id('2'),
       domain: { chainId: 31337, depositoryAddress: `0x${'11'.repeat(20)}` },
       accountFrameHash: id('3'), accountHeight: 1, envelopeHash: id('5'),
-      hashlock: id('6'), tokenId: 1, amount: 10n, timelock: 100n, revealBeforeHeight: 9,
+      hashlock: hashHtlcSecret(id('7')), tokenId: 1, amount: 10n, timelock: 100n, revealBeforeHeight: 9,
     };
     const context = {
       version: 1, originated: [],
