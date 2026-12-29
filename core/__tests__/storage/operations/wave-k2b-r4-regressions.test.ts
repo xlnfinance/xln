@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { Level } from 'level';
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey } from '../../../account/crypto';
 import { generateLazyEntityId } from '../../../entity/factory';
 import {
@@ -14,6 +15,7 @@ import {
   withStorageConsistentRead,
   writeStorageRestoreCleanupMarker,
 } from '../../../node/storage/runtime-dbs';
+import { resolveDbPath } from '../../../node/storage/runtime-db-path';
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
 import {
   buildPersistedRuntimeRecording,
@@ -400,3 +402,27 @@ test('concurrent archive readers never recreate a ghost epoch directory during c
     await cleanup(namespace);
   }
 });
+
+test('a cutoff measures an archive while readers open it and LevelDB replaces its files', async () => {
+  const { cutOffRuntimeHistoryUnlocked, formatArchivedWalEpochPath, withArchivedWalEpochDb } = await import(
+    '../../../node/storage/database/epoch-archive'
+  );
+  // One round in five hit a file that was gone, before the measurement allowed for it.
+  for (let round = 0; round < 60; round += 1) {
+    const env = createEmptyEnv(`archive-measured-while-read-${process.pid}-${round}`);
+    const path = formatArchivedWalEpochPath(`${resolveDbPath(env, 'core')}-wal`, 1, 5);
+    try {
+      const db = new Level<Buffer, Buffer>(path, { valueEncoding: 'buffer', keyEncoding: 'binary' });
+      await db.open();
+      await db.put(KEY_HEAD, Buffer.from('head'));
+      await db.close();
+      const read = () => withArchivedWalEpochDb(path, async archived => archived.get(KEY_HEAD));
+      const [cut] = await Promise.allSettled([cutOffRuntimeHistoryUnlocked(env, { retainArchivedEpochs: 0 }), read(), read()]);
+      if (cut.status === 'rejected') throw cut.reason;
+      expect(cut.value.deletedEpochs).toHaveLength(1);
+      expect(existsSync(path)).toBe(false);
+    } finally {
+      rmSync(path, { recursive: true, force: true });
+    }
+  }
+}, 30_000);

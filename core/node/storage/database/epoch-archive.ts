@@ -50,16 +50,26 @@ const parseArchivedEpochDirName = (
   return { startHeight, endHeight };
 };
 
+/** A reader that opens the archive makes LevelDB replace files: one gone since it was listed takes no space. */
+const unlessGone = async <T>(read: Promise<T>, gone: T): Promise<T> => {
+  try {
+    return await read;
+  } catch (error) {
+    if ((error as { code?: unknown })?.code === 'ENOENT') return gone;
+    throw error;
+  }
+};
+
 const measureDirectoryBytes = async (dirPath: string): Promise<number> => {
   const fs = await import('fs/promises');
   let total = 0;
-  const entries = await fs.readdir(dirPath, { withFileTypes: true });
+  const entries = await unlessGone(fs.readdir(dirPath, { withFileTypes: true }), []);
   for (const entry of entries) {
     const fullPath = join(dirPath, entry.name);
     if (entry.isDirectory()) {
       total += await measureDirectoryBytes(fullPath);
     } else if (entry.isFile()) {
-      total += (await fs.stat(fullPath)).size;
+      total += await unlessGone(fs.stat(fullPath).then(({ size }) => size), 0);
     }
   }
   return total;
