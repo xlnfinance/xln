@@ -58,12 +58,16 @@ export const updateBookOrderRemovalsAndReductions = (
   return true;
 };
 
-/** Materialize a resting remainder after all removals and reductions in the pass have freed capacity. */
+/**
+ * Materialize a resting remainder after all removals and reductions in the pass have freed capacity.
+ * Returns `true` when materialized (or `qtyLots <= 0n`), and `false` when book capacity or page
+ * sequence exhaustion prevents resting the remainder (after transitioning the route to `clear_requested`).
+ */
 export const materializePendingBookOrderRemainder = (
   state: EntityState,
   route: CrossJurisdictionSwapRoute,
   storageChanges: RuntimeOverlayRecord[],
-): void => {
+): boolean => {
   const market = buildCrossJurisdictionMarketOffer(
     normalizeSwapOfferForOrderbook(crossJurisdictionRouteOffer(route), route.source.entityId),
     state.entityId,
@@ -77,7 +81,7 @@ export const materializePendingBookOrderRemainder = (
     market.quoteAmount,
     market.priceTicks,
   );
-  if (qtyLots <= 0n) return;
+  if (qtyLots <= 0n) return true;
   let materialized: boolean;
   try {
     materialized = materializeCrossJurisdictionBookRemainder(state, route, {
@@ -89,12 +93,16 @@ export const materializePendingBookOrderRemainder = (
     }, storageChanges);
   } catch (error) {
     if (error instanceof BookPageSequenceExhaustedError || error instanceof OrderbookCapacityError) {
-      addMessage(state, `⚠️ Cross-j remainder skipped (${error.name}) for ${route.orderId}`);
-      return;
+      if (route.status === 'resting' || route.status === 'partially_filled') {
+        transitionCrossJurisdictionRouteStatus(route, 'clear_requested', state.timestamp);
+      }
+      addMessage(state, `⚠️ Cross-j remainder cancelled (${error.name}) for ${route.orderId}`);
+      return false;
     }
     throw error;
   }
   if (!materialized) throw haltRuntimeFailure("CROSS_J_BOOK_PROGRESS_ORDER_MISSING", `CROSS_J_BOOK_PROGRESS_ORDER_MISSING: order=${route.orderId}`);
+  return true;
 };
 
 /** The book row rests at the route's own remainder, or leaves with the order. */

@@ -125,14 +125,16 @@ export const applyCrossJurisdictionOrderbookFills = (
     }
   }
   const applied = [...appliedByOrder.values()];
-  const toMaterialize: CrossJurisdictionSwapRoute[] = [];
-  for (const { route } of applied) {
-    if (updateBookOrderRemovalsAndReductions(state, route, storageChanges)) {
-      toMaterialize.push(route);
+  const toMaterialize: Array<{ route: CrossJurisdictionSwapRoute; cancelRemainder: boolean }> = [];
+  for (const entry of applied) {
+    if (updateBookOrderRemovalsAndReductions(state, entry.route, storageChanges)) {
+      toMaterialize.push(entry);
     }
   }
-  for (const route of toMaterialize) {
-    materializePendingBookOrderRemainder(state, route, storageChanges);
+  for (const entry of toMaterialize) {
+    if (!materializePendingBookOrderRemainder(state, entry.route, storageChanges)) {
+      entry.cancelRemainder = true;
+    }
   }
   for (const { route, cancelRemainder } of applied) {
     emitCrossJurisdictionFillOutput(state, route, cancelRemainder, outputs);

@@ -38,6 +38,8 @@ import {
   outboundDebit,
 } from '../../../entity/tx/handlers/account/orderbook/same/pass';
 import { updateBookOrderForProgress } from '../../../entity/tx/handlers/cross-j/book-order';
+import { applyCrossJurisdictionOrderbookFills } from '../../../entity/tx/handlers/cross-j/fill';
+import type { EntityOutput } from '../../../entity/types';
 import { FailureDispositionError } from '../../../protocol/errors/failure-taxonomy';
 import { buildPersistentBookOrderMap } from '../../../books/swap/book-overlay';
 import {
@@ -63,7 +65,11 @@ import {
   crossJurisdictionRouteOffer,
 } from '../../../extensions/cross-j/orderbook';
 import { normalizeSwapOfferForOrderbook } from '../../../books/swap/swap-execution';
-import { PersistentEntityCollectionMap } from '../../../entity/state/persistent-collection-map';
+import {
+  EntityCollectionCandidateMap,
+  PersistentEntityCollectionMap,
+} from '../../../entity/state/persistent-collection-map';
+import { cloneCrossJurisdictionRoute } from '../../../extensions/cross-j';
 
 const HUB = entity('22');
 const ALICE = entity('11');
@@ -253,18 +259,19 @@ describe('Wave 5D Same-J Orderbook & Swap audit regressions', () => {
     // mempool lending_rate reserves coupon expansion against projectedRisk in sameMatchCapacity.
     aliceAcc.pendingFrame = undefined;
     aliceAcc.mempool = [rateTx];
-    // Size Hub's token 1 capacity to cover principal + old 1% interest + small slack,
+    // Size Hub's token 1 capacity (Right side => ondelta: 0n) to cover principal + old 1% interest + small slack,
     // NOT principal + 100% new coupon jump.
     putTestAccountDelta(aliceAcc, {
       ...createDefaultDelta(1),
       collateral: 105n * QUOTE,
-      ondelta: 105n * QUOTE,
+      ondelta: 0n,
       leftCreditLimit: 0n,
       rightCreditLimit: 0n,
     });
     const askOffer = makeOffer(aliceAcc, 'ask-1', 2, 1, BASE, QUOTE, PRICE);
     const bidOffer = makeOffer(bobAcc, 'bid-1', 1, 2, QUOTE, BASE, PRICE);
-    storeOffer(aliceAcc, askOffer);
+    // Leave askOffer outside aliceAcc.state.swapOffers (like an unstored/new offer) so subDelta > 0n
+    // directly exercises the queued lending_rate coupon reservation rather than shrinking an existing obligation.
     storeOffer(bobAcc, bidOffer);
     const book = seedBookWithOrder(ext, '1/2', aliceAcc, ALICE, askOffer);
     const maker = getBookOrder(book, swapKey(ALICE, askOffer.offerId))!;
@@ -273,6 +280,23 @@ describe('Wave 5D Same-J Orderbook & Swap audit regressions', () => {
     pass.orderbookOfferMeta.set(swapKey(BOB, bidOffer.offerId), { ...bidOffer, accountId: BOB });
     const admit = sameMatchCapacity(pass);
     expect(admit(maker, swapKey(BOB, bidOffer.offerId), PRICE, 1n, false)).toBe('cancel-maker');
+
+    // Malformed / out-of-range interestBps values must neither throw RangeError nor over-reserve capacity.
+    for (const badBps of [Number.NaN, 1.5, 20_000, -1]) {
+      const badRateTx: AccountTx = {
+        type: 'lending_rate',
+        data: {
+          ...rateTx.data,
+          interestBps: badBps,
+        },
+      };
+      aliceAcc.mempool = [badRateTx];
+      const badPass = makePass(state, ext);
+      badPass.orderbookOfferMeta.set(swapKey(ALICE, askOffer.offerId), { ...askOffer, accountId: ALICE });
+      badPass.orderbookOfferMeta.set(swapKey(BOB, bidOffer.offerId), { ...bidOffer, accountId: BOB });
+      expect(() => sameMatchCapacity(badPass)(maker, swapKey(BOB, bidOffer.offerId), PRICE, 1n, false)).not.toThrow();
+      expect(sameMatchCapacity(badPass)(maker, swapKey(BOB, bidOffer.offerId), PRICE, 1n, false)).toBe('fill');
+    }
   });
 
   test('P1-2: syncPassQueuedDebits falls back to pass.orderbookOfferMeta for accountOutputVerified offers', () => {
@@ -516,8 +540,116 @@ describe('Wave 5D Same-J Orderbook & Swap audit regressions', () => {
     state.crossJurisdictionSwaps = PersistentEntityCollectionMap.empty();
     const rootBefore = ext.books.get(cjPairId)!.askPages.rootHash();
     expect(() => updateBookOrderForProgress(state, route, [])).not.toThrow();
+    expect(route.status).toBe('clear_requested');
     expect(ext.books.get(cjPairId)!.askPages.rootHash()).toBe(rootBefore);
     expect(getBookOrder(ext.books.get(cjPairId)!, `${ALICE}:${route.orderId}`)).toBeNull();
+
+    // Source Hub as book owner: partial fill into an exhausted book transitions route to clear_requested
+    // and emits requestCrossJurisdictionClear with cancelRemainder: true.
+    const sourceHubRoute: CrossJurisdictionSwapRoute = { ...routeBase, orderId: 'cj-exhausted-src', status: 'resting', fillSeq: 0, fillRatio: 0 };
+    state.crossJurisdictionSwaps = new EntityCollectionCandidateMap(
+      PersistentEntityCollectionMap.from(new Map([[sourceHubRoute.orderId, sourceHubRoute]])),
+      cloneCrossJurisdictionRoute,
+    );
+    const srcOutputs: EntityOutput[] = [];
+    applyCrossJurisdictionOrderbookFills(
+      state,
+      [{
+        accountId: ALICE,
+        offerId: sourceHubRoute.orderId,
+        orderId: swapKey(ALICE, sourceHubRoute.orderId),
+        route: sourceHubRoute,
+        fillSeq: 1,
+        cancelRemainder: false,
+        executionSourceAmount: 10_000_000n,
+        executionTargetAmount: 10_000_000n,
+      }],
+      srcOutputs,
+      [],
+    );
+    expect(state.crossJurisdictionSwaps.get(sourceHubRoute.orderId)?.status).toBe('clear_requested');
+    expect(srcOutputs).toHaveLength(1);
+    expect(srcOutputs[0]!.entityId.toLowerCase()).toBe(HUB.toLowerCase());
+    expect(srcOutputs[0]!.entityTxs).toEqual([
+      { type: 'requestCrossJurisdictionClear', data: { orderId: sourceHubRoute.orderId, cancelRemainder: true } },
+    ]);
+
+    // Remote Hub as book owner: HUB owns target leg on lower stack (srcJ), OTHER_HUB owns source leg on dstJ.
+    // Partial fill into an exhausted book transitions route to clear_requested
+    // and emits crossJurisdictionFillNotice to source Hub with cancelRemainder: true.
+    const OTHER_HUB = entity('55');
+    const remoteRouteBase = buildPreparedCrossJurisdictionRoute({
+      orderId: 'cj-exhausted-remote',
+      sourceSignerId: addr('a1'),
+      targetSignerId: addr('b1'),
+      sourceHubSignerId: addr('66'),
+      targetHubSignerId: addr('44'),
+      source: { jurisdiction: dstJ, entityId: ALICE, counterpartyEntityId: OTHER_HUB, tokenId: 1, amount: 1_000_000_000n },
+      target: { jurisdiction: srcJ, entityId: HUB, counterpartyEntityId: BOB, tokenId: 1, amount: 1_000_000_000n },
+      status: 'intent',
+      createdAt: 100_000,
+      updatedAt: 100_000,
+    }, { runtimeSeed: 'seed-5d-remote', now: 100_000 });
+    const remoteRoute: CrossJurisdictionSwapRoute = { ...remoteRouteBase, status: 'resting', fillSeq: 0, fillRatio: 0 };
+    const remoteMarket = buildCrossJurisdictionMarketOffer(
+      normalizeSwapOfferForOrderbook(crossJurisdictionRouteOffer(remoteRoute), remoteRoute.source.entityId),
+      state.entityId,
+    )!;
+    const remotePages = createBookPricePageTree().updated(
+      { priceTicks: remoteMarket.priceTicks, pageSequence: MAX_BOOK_PRICE_PAGE_SEQUENCE },
+      {
+        headSlot: 0,
+        nextSlot: BOOK_PRICE_PAGE_CAPACITY,
+        liveCount: BOOK_PRICE_PAGE_CAPACITY,
+        totalQtyLots: BigInt(BOOK_PRICE_PAGE_CAPACITY),
+        slots: slots.map((slot, i) => ({ ...slot, orderId: swapKey(BOB, `rfill-${i}`), ownerId: BOB })),
+      },
+    );
+    const remoteOrders = buildPersistentBookOrderMap(
+      slots.map((slot, i) => {
+        const oid = swapKey(BOB, `rfill-${i}`);
+        return [oid, { orderId: oid, ownerId: BOB, side: remoteMarket.side, priceTicks: remoteMarket.priceTicks, qtyLots: 1n, seq: slot.seq }];
+      }),
+    );
+    const remoteExt = makeExt();
+    const remoteState: EntityState = { ...state, orderbookExt: remoteExt };
+    replaceOrderbookPair(remoteExt, remoteMarket.pairId, {
+      ...fullBook,
+      orders: remoteOrders,
+      bidPages: remoteMarket.side === 0 ? remotePages : createBookPricePageTree(),
+      askPages: remoteMarket.side === 1 ? remotePages : createBookPricePageTree(),
+    });
+    remoteState.crossJurisdictionSwaps = new EntityCollectionCandidateMap(
+      PersistentEntityCollectionMap.from(new Map([[remoteRoute.orderId, remoteRoute]])),
+      cloneCrossJurisdictionRoute,
+    );
+    const remoteOutputs: EntityOutput[] = [];
+    applyCrossJurisdictionOrderbookFills(
+      remoteState,
+      [{
+        accountId: BOB,
+        offerId: remoteRoute.orderId,
+        orderId: swapKey(BOB, remoteRoute.orderId),
+        route: remoteRoute,
+        fillSeq: 1,
+        cancelRemainder: false,
+        executionSourceAmount: 10_000_000n,
+        executionTargetAmount: 10_000_000n,
+      }],
+      remoteOutputs,
+      [],
+    );
+    expect(remoteState.crossJurisdictionSwaps.get(remoteRoute.orderId)?.status).toBe('clear_requested');
+    expect(remoteOutputs).toHaveLength(1);
+    expect(remoteOutputs[0]!.entityId.toLowerCase()).toBe(OTHER_HUB.toLowerCase());
+    expect(remoteOutputs[0]!.entityTxs[0]).toMatchObject({
+      type: 'crossJurisdictionFillNotice',
+      data: {
+        orderId: remoteRoute.orderId,
+        fillSeq: 1,
+        cancelRemainder: true,
+      },
+    });
 
     // P3-1: applyCommittedSwapCancelsToOrderbook canonicalizes mixed-case accountId via swapKey.
     const ask = makeOffer(aliceAcc, 'ask-case', 2, 1, BASE, QUOTE, PRICE);

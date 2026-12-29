@@ -66,6 +66,9 @@ const initSubcontractObligations = (
           && claim.tokenId === tokenId
           && claim.creditorIsLeft !== payerIsLeft
           && tx.data.claimHash === lendingCovenantHash(claim)
+          && Number.isSafeInteger(tx.data.interestBps)
+          && tx.data.interestBps >= 0
+          && tx.data.interestBps <= 10_000
         ) {
           const extra = tx.data.interestBps <= 0
             ? 0n
