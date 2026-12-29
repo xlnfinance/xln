@@ -179,6 +179,8 @@ type Session = {
   progress: BrowserVmWatcherProgress;
   /** Something may have changed since the scan under way looked, or no scan has looked yet. */
   wakePending: boolean;
+  /** A wake joined the scan under way. It has no caller who would hear of a fault. */
+  wakeJoined: boolean;
   reading: Promise<void> | null;
   retry: ReturnType<typeof setTimeout> | null;
 };
@@ -294,6 +296,7 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
     try {
       do {
         current.wakePending = false;
+        current.wakeJoined = false;
         if (current.retry) clearTimeout(current.retry);
         current.retry = null;
         if (await readChain(options, current, isCurrent)) current.wakePending = true;
@@ -307,7 +310,7 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
       // What an empty queue refuses would be refused forever. Every mined block asks for a scan, so it never comes to that.
       const isFull = isRuntimeMempoolCapacityError(error) && (queue?.runtimeTxs.length ?? 0) + (queue?.entityInputs.length ?? 0) > 0;
       // Full for now: the blocks stay on the chain and are read again. After any other fault a wake gets a scan of its own.
-      if (isFull || current.wakePending) wakeSoon(current);
+      if (isFull || current.wakeJoined) wakeSoon(current);
       if (!isFull) throw error;
     }
   };
@@ -324,7 +327,8 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
     if (session !== current || current.env.scenarioMode) return;
     current.wakePending = true;
     // A scan under way sees the flag. Its fault belongs to its own caller.
-    if (!current.reading) void poll(current);
+    if (current.reading) current.wakeJoined = true;
+    else void poll(current);
   };
 
   const wake = (): void => {
@@ -353,7 +357,7 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
   return {
     startWatching(env: RuntimeReplica): void {
       if (watcherUnsubscribe) return;
-      session = { env, txCounter: { value: 0 }, progress: { scannedThroughHeight: 0 }, wakePending: false, reading: null, retry: null };
+      session = { env, txCounter: { value: 0 }, progress: { scannedThroughHeight: 0 }, wakePending: false, wakeJoined: false, reading: null, retry: null };
       watcherUnsubscribe = options.browserVM.onAny(pollNow);
       wake();
     },
@@ -361,8 +365,11 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
     isWatching: (): boolean => watcherUnsubscribe !== null,
     stopWatching,
     async stopWatchingAndWait(): Promise<void> {
+      const own = session?.reading;
       stopWatching();
-      await Promise.all(underWay);
+      await Promise.allSettled(underWay);
+      // The fault of an earlier session went to whoever asked for its scan.
+      await own;
     },
     pollNow,
     getProgress: (): BrowserVmWatcherProgress => session?.progress ?? lastProgress,
