@@ -17,7 +17,10 @@ import { encodeCanonicalConsensusBytes } from '../../../protocol/serialization/b
 import { keccakBytesHash } from '../../../protocol/crypto/keccak-text';
 import { decryptPayload, deriveEncryptionKeyPair, encryptPayload, hexToPubKey } from '../../../protocol/crypto/p2p-crypto';
 import { signDigest, verifyAccountSignature } from '../../../account/crypto';
-import { getObservedBoards } from '../../../entity/consensus/authority/board-activation';
+import {
+  getObservedBoards,
+  getUnfinalizedBoardActivationCount,
+} from '../../../entity/consensus/authority/board-activation';
 import { isObserver } from '../../../entity/consensus/authority/board-seats';
 import { buildEntityFrameAuthority, computeEntityFrameAuthorityRoot } from '../../../entity/consensus/state-root';
 import { encodeBoard, hashBoard } from '../../../entity/factory';
@@ -120,33 +123,30 @@ export const createBoardInvitation = (env: RuntimeReplica, boardId: string, seat
   if (observed.length === 0) {
     throw refuse('BOARD_UNAVAILABLE', 'This organization currently has no representable active board.');
   }
-  if (observed.length > BOARDS_ON_CHAIN) {
+  const unfinalizedActivations = getUnfinalizedBoardActivationCount(env, replica);
+  const observedHashes = observed.map(board => hashBoard(encodeBoard(board, env)).toLowerCase());
+  if (
+    observed.length > BOARDS_ON_CHAIN ||
+    unfinalizedActivations >= BOARDS_ON_CHAIN ||
+    observed.length !== unfinalizedActivations + 1 ||
+    new Set(observedHashes).size !== observedHashes.length
+  ) {
     throw refuse('BOARD_ROTATIONS_UNFINALIZED', 'Certify a frame on the active board before inviting a new device.');
   }
   const config = observed.at(-1);
   if (!config?.jurisdiction?.chainId) throw refuse('NETWORK_MISSING', 'This organization has no registered network.');
-  const configHash = hashBoard(encodeBoard(config, env)).toLowerCase();
-  const stateConfigHash = hashBoard(encodeBoard(replica.state.config, env)).toLowerCase();
-  if (configHash !== stateConfigHash) {
-    throw refuse('BOARD_ROTATIONS_UNFINALIZED', 'Certify a frame on the active board before inviting a new device.');
-  }
   const stackKey = getCertifiedBoardStackKey(config.jurisdiction);
-  if (observed.length > 1) {
-    const evidence = env.infrastructure?.certifiedRegistrationEvidence?.get(registrationEvidenceKey(stackKey, entityId));
-    if (evidence) {
-      const inviterChain = getChainBoardHashes(env, entityId, evidence, config.jurisdiction);
-      const observedHashes = observed.map(board => hashBoard(encodeBoard(board, env)).toLowerCase());
-      const isPrefix = observedHashes.length <= inviterChain.length
-        && observedHashes.every((hash, index) => inviterChain[index] === hash);
-      if (!isPrefix) {
-        throw refuse('BOARD_ROTATIONS_UNFINALIZED', 'Certify a frame on the active board before inviting a new device.');
-      }
+  const evidence = env.infrastructure?.certifiedRegistrationEvidence?.get(registrationEvidenceKey(stackKey, entityId));
+  if (evidence) {
+    const inviterChain = getChainBoardHashes(env, entityId, evidence, config.jurisdiction);
+    if (inviterChain[0] && !observedHashes.includes(inviterChain[0])) {
+      throw refuse('BOARD_ROTATIONS_UNFINALIZED', 'Certify a frame on the active board before inviting a new device.');
     }
   }
   if (height === 0 && config.validators[0]?.toLowerCase() !== signerId) {
     throw refuse('CREATOR_ONLY', 'Until the board has signed together, only the device that created this organization can invite.');
   }
-  if (height === 0 && replica.memberSync !== undefined) {
+  if (height === 0 && replica.memberSync !== undefined && (observed.length > 1 || replica.memberSync.signsFrom > 0)) {
     throw refuse('SYNC_INCOMPLETE', 'Wait until this device finishes syncing with the earlier board before inviting.');
   }
   if (!listInvitableSigners(env, entityId).includes(seat)) {

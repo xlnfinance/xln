@@ -178,6 +178,10 @@ export const getObservedBoards = (env: EntityRuntimeContext, replica: EntityRepl
   return [replica.state.config, ...activated.flatMap(board => typeof board === 'string' ? [] : [board])].reverse();
 };
 
+/** Count of open `BoardActivated` events strictly after this replica's last finalized frame (including unrepresentable boards). */
+export const getUnfinalizedBoardActivationCount = (env: EntityRuntimeContext, replica: EntityReplica): number =>
+  getActivationsAfterFrame(env, replica).length;
+
 /** Is this seat on the board that the chain names last? Only that board signs. */
 export const isOnLatestBoard = (env: EntityRuntimeContext, replica: EntityReplica, seat: string): boolean =>
   getObservedBoards(env, replica)[0]?.validators.some(validator => normalizeEntityRef(validator) === normalizeEntityRef(seat)) ?? false;

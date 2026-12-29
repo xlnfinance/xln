@@ -80,10 +80,10 @@ export const getChainBoardHashes = (
 ): string[] => {
   const record = resolveStackCertifiedRegisteredBoardRecord(env, entityId, jurisdiction);
   if (!record) return [evidence.boardHash.toLowerCase()];
-  const hashes = [record.boardHash, record.previousBoardHash]
-    .map(hash => hash.toLowerCase())
-    .filter(hash => hash !== ZERO_BYTES32);
-  return [...new Set(hashes)];
+  const active = record.boardHash.toLowerCase();
+  if (active === ZERO_BYTES32) return [evidence.boardHash.toLowerCase()];
+  const previous = record.previousBoardHash.toLowerCase();
+  return previous !== ZERO_BYTES32 && previous !== active ? [active, previous] : [active];
 };
 
 const buildRegistrationEvidenceRawLogDigest = (

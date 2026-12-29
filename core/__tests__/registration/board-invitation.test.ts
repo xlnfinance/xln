@@ -278,9 +278,10 @@ const installBoardChain = (
       logIndex: 0,
     })),
   ];
+  const eventsForBoardState = target ? events.slice(0, 2) : events;
   let boardState = target?.state.certifiedBoardState;
   const store = getCertifiedBoardNodeStore(device.env);
-  for (const event of events) {
+  for (const event of eventsForBoardState) {
     const applied = applyCertifiedBoardRegistryEvent(boardState, store, {
       ...jurisdiction,
       entityRegistryDeploymentBlock: 1,
@@ -329,10 +330,10 @@ test('single unfinalized rotation B0 -> B1 produces an accepted 2-board invitati
   const b1Encoded = encodeBoard(boardConfig(desktop, [desktop, phone], 7), desktop.env);
   const b1Hash = hashBoard(b1Encoded);
   const rotation = { previousHash: b0Hash, encodedBoard: b1Encoded, boardHash: b1Hash, blockNumber: 8, boardEpoch: 1 };
+  // Inviter's certifiedBoardState stays at block 7 (real Runtime state before B1 certifies a frame).
   installBoardChain(desktop, company, [desktop], [rotation]);
   observeRegistration(phone, company, [desktop]);
   installBoardChain(phone, company, [desktop], [rotation]);
-  // Put certifiedBoardState onto phone's personal wallet replica AND verify reviewBoardInvitation accepts [B1, B0].
   const text = createBoardInvitation(desktop.env, company, phone.signer);
   const parsed = JSON.parse(text);
   expect(parsed.boards).toHaveLength(2);
@@ -344,10 +345,25 @@ test('single unfinalized rotation B0 -> B1 produces an accepted 2-board invitati
   expect(replica(phone, company).memberSync).toMatchObject({ signsFrom: 1 });
 });
 
-test('held height-0 seat refuses to invite before syncing with earlier board', async () => {
+test('backup-restored creator at height 0 on B0 can invite peer; held rotated seat fails closed', async () => {
   const company = await register(desktop, [desktop, phone], 42);
+  replica(desktop, company).memberSync = { signsFrom: 0, answers: new Map() };
+  const text = createBoardInvitation(desktop.env, company, phone.signer);
+  observeRegistration(phone, company, [desktop, phone]);
+  expect(reviewBoardInvitation(phone.env, text).entityId).toBe(company);
+
   replica(desktop, company).memberSync = { signsFrom: 1, answers: new Map() };
   expect(() => createBoardInvitation(desktop.env, company, phone.signer)).toThrow('BOARD_INVITATION_SYNC_INCOMPLETE');
+
+  // Rotated seat at height 0 with signsFrom === 0 must still fail closed.
+  const rotatedCompany = await register(desktop, [desktop], 45);
+  const b0Hash = hashBoard(encodeBoard(boardConfig(desktop, [desktop], 7), desktop.env));
+  const b1Encoded = encodeBoard(boardConfig(desktop, [desktop, phone], 7), desktop.env);
+  installBoardChain(desktop, rotatedCompany, [desktop], [
+    { previousHash: b0Hash, encodedBoard: b1Encoded, boardHash: hashBoard(b1Encoded), blockNumber: 8, boardEpoch: 1 },
+  ]);
+  replica(desktop, rotatedCompany).memberSync = { signsFrom: 0, answers: new Map() };
+  expect(() => createBoardInvitation(desktop.env, rotatedCompany, phone.signer)).toThrow('BOARD_INVITATION_SYNC_INCOMPLETE');
 });
 
 test('two unfinalized rotations B0 -> B1 -> B2 fail closed at height 0 and height > 0', async () => {
@@ -367,7 +383,7 @@ test('two unfinalized rotations B0 -> B1 -> B2 fail closed at height 0 and heigh
   }
 });
 
-test('unrepresentable intermediate board B0 -> B_foreign -> B2 fails closed while unfinalized and succeeds after B2 certifies', async () => {
+test('unrepresentable intermediate board B0 -> B_foreign -> B2 fails closed even without evidence and succeeds after B2 certifies', async () => {
   const company = await register(desktop, [desktop], 44);
   replica(desktop, company).state.height = 2;
   const b0Hash = hashBoard(encodeBoard(boardConfig(desktop, [desktop], 7), desktop.env));
@@ -381,10 +397,44 @@ test('unrepresentable intermediate board B0 -> B_foreign -> B2 fails closed whil
   ];
   installBoardChain(desktop, company, [desktop], rotations);
   expect(() => createBoardInvitation(desktop.env, company, phone.signer)).toThrow('BOARD_INVITATION_BOARD_ROTATIONS_UNFINALIZED');
+  // Must stay fail-closed even if certifiedRegistrationEvidence is absent on the inviter.
+  const evidenceKey = registrationEvidenceKey(getCertifiedBoardStackKey(boardNetwork), company);
+  const savedEvidence = desktop.env.infrastructure!.certifiedRegistrationEvidence!.get(evidenceKey);
+  desktop.env.infrastructure!.certifiedRegistrationEvidence!.delete(evidenceKey);
+  expect(() => createBoardInvitation(desktop.env, company, phone.signer)).toThrow('BOARD_INVITATION_BOARD_ROTATIONS_UNFINALIZED');
+  desktop.env.infrastructure!.certifiedRegistrationEvidence!.set(evidenceKey, savedEvidence!);
 
-  // Once B2 certifies a frame, lastFinalizedJHeight advances past block 9 and state.config is B2.
+  // Once B2 certifies a frame, lastFinalizedJHeight, state.config, and certifiedBoardState all advance to block 9.
   const target = replica(desktop, company);
   target.state.config = boardConfig(desktop, [desktop, phone], 7);
+  const jurisdiction = requireRuntimeJurisdictionConfigByName(desktop.env, boardNetwork.name);
+  const store = getCertifiedBoardNodeStore(desktop.env);
+  let certified = target.state.certifiedBoardState;
+  const blockHashAt = (height: number): string => `0x${height.toString(16).padStart(64, '0')}`;
+  const fullEvents: JurisdictionEvent[] = rotations.map((rotation, idx) => ({
+    type: 'BoardActivated' as const,
+    data: {
+      entityId: company,
+      previousBoardHash: rotation.previousHash,
+      newBoardHash: rotation.boardHash,
+      previousBoardValidUntil: String(1_700_604_800 + idx * 7 * 86_400),
+      boardEpoch: String(rotation.boardEpoch),
+      encodedBoard: rotation.encodedBoard,
+    },
+    blockNumber: rotation.blockNumber,
+    blockHash: blockHashAt(rotation.blockNumber),
+    transactionHash: blockHashAt(100 + rotation.blockNumber),
+    logIndex: 0,
+  }));
+  for (const event of fullEvents) {
+    const applied = applyCertifiedBoardRegistryEvent(certified, store, {
+      ...jurisdiction,
+      entityRegistryDeploymentBlock: 1,
+    }, event);
+    cacheCertifiedBoardNodes(desktop.env, applied.newNodes);
+    certified = applied.state;
+  }
+  target.state.certifiedBoardState = certified;
   target.state.lastFinalizedJHeight = 9;
   observeRegistration(phone, company, [desktop]);
   installBoardChain(phone, company, [desktop], rotations);
@@ -392,4 +442,18 @@ test('unrepresentable intermediate board B0 -> B_foreign -> B2 fails closed whil
   expect(JSON.parse(text).boards).toHaveLength(1);
   const review = reviewBoardInvitation(phone.env, text);
   expect(review.members.map(member => member.name)).toEqual([desktop.signer, phone.signer]);
+});
+
+test('B0 -> B_foreign -> B0 loop fails closed while unfinalized', async () => {
+  const company = await register(desktop, [desktop, phone], 46);
+  replica(desktop, company).state.height = 2;
+  const b0Encoded = encodeBoard(boardConfig(desktop, [desktop, phone], 7), desktop.env);
+  const b0Hash = hashBoard(b0Encoded);
+  const foreignEncoded = '0xdeadbeef';
+  const foreignHash = hashBoard(foreignEncoded);
+  installBoardChain(desktop, company, [desktop, phone], [
+    { previousHash: b0Hash, encodedBoard: foreignEncoded, boardHash: foreignHash, blockNumber: 8, boardEpoch: 1 },
+    { previousHash: foreignHash, encodedBoard: b0Encoded, boardHash: b0Hash, blockNumber: 9, boardEpoch: 2 },
+  ]);
+  expect(() => createBoardInvitation(desktop.env, company, phone.signer)).toThrow('BOARD_INVITATION_BOARD_ROTATIONS_UNFINALIZED');
 });
