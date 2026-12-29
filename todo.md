@@ -9,6 +9,8 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
 - [ ] Align `core/hanko/signing.ts` `isPreviousBoardGraceAllowed` with `EntityRegistryOps.sol` `retiredBoardValidUntil` for 3+ board rotations within 7 days (Cycle 1/7).
 - [ ] A proposal whose author alone has the quorum is evicted when its payment cannot be prepared. Prepare it like a proposal that waits for votes (`core/books/pay/materialize-context.ts`).
 - [ ] After one leader rotation, replace a dead leader whose only work is a pending peer frame without waiting for other work or a deadline (`core/entity/consensus/leader/index.ts`).
+- [ ] In-process chain: a scan can see the head of a block whose receipt or receipts root is not stored yet. Publish the head after both (`browservm-provider.ts`, `createBlock`, `recordTransactionReceipt`).
+- [ ] In-process watcher: a scan refused while persistence quiesces is not asked for again if the watcher was never stopped, and a start that joins the failing scan of an ended session rejects unhandled (`browservm-history.ts`). No production path found.
 - [ ] Before upgrading a store in place, replay its WAL with the new build: frames recorded before `4adc691fd` can read differently.
 - [ ] Check in a React test that a second tab takes the wallet over after the first one closes.
 - [ ] Bring Rust to parity in local admission before its runtimes go online again, each with a shared vector:

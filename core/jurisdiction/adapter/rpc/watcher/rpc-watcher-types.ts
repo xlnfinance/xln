@@ -60,6 +60,8 @@ export type RpcWatcherSession = {
   wakePending: boolean;
   /** Whether the last poll read further, for the watcher or for an Entity imported late. */
   advanced: boolean;
+  /** How far every Entity here had read when the last poll ended. */
+  localScan: number;
   confirmationDepth: number;
   pollMs: number;
   lastSyncedBlock: number;

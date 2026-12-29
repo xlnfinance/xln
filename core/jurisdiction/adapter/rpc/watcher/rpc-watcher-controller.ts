@@ -68,6 +68,7 @@ const createWatcherSession = (
     manualPolling: env.scenarioMode === true,
     wakePending: false,
     advanced: false,
+    localScan: localScan ?? 0,
     confirmationDepth: services.resolveFinalityDepth(env.scenarioMode === true),
     pollMs: resolveRpcWatcherPollMs(services.watchPollMs),
     // Reuse the common authenticated suffix after restore; the first poll
@@ -246,7 +247,6 @@ const pollOnce = (state: RpcWatcherControllerState, services: RpcWatcherServices
       if (isCancelled()) return;
       session.wakePending = false;
       const before = session.lastSyncedBlock;
-      const scannedBefore = scannedThrough(session.env, services, 'before-poll');
       const watchStartedUs = nowMicros();
       try {
         await runWatcherPoll({
@@ -262,9 +262,10 @@ const pollOnce = (state: RpcWatcherControllerState, services: RpcWatcherServices
       const height = session.scanProgress.scannedThroughHeight;
       if (height > session.readHead.height) session.readHead = { height, movedAtMs: Date.now() };
       if (isCancelled()) return;
-      // Of an Entity imported late only its own scan moves: the cursor stays at the head.
-      session.advanced = session.lastSyncedBlock > before
-        || (scannedThrough(session.env, services, 'after-poll') ?? 0) > (scannedBefore ?? 0);
+      // Of an Entity imported late only its own scan moves, often between two polls: a range counts once it has committed.
+      const localScan = scannedThrough(session.env, services, 'after-poll') ?? 0;
+      session.advanced = session.lastSyncedBlock > before || localScan > session.localScan;
+      session.localScan = localScan;
       if (session.advanced) {
         session.rpcCooldown.backoffMs = nextWatcherRpcBackoffMs(session.rpcCooldown.backoffMs, true);
       }

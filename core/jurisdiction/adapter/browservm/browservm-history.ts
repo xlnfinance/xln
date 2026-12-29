@@ -169,11 +169,18 @@ const buildObservedInputs = (
   return inputs;
 };
 
-/** From one start to its stop. Nothing of it is carried into the next, which may serve another Runtime. */
+/**
+ * From one start to its stop. Nothing of it is shared with the next, which may serve another Runtime: neither what it
+ * read, nor its scan, nor the fault of that scan.
+ */
 type Session = {
   env: RuntimeReplica;
   txCounter: EventBatchCounter;
   progress: BrowserVmWatcherProgress;
+  /** Something may have changed since the scan under way looked, or no scan has looked yet. */
+  wakePending: boolean;
+  reading: Promise<void> | null;
+  retry: ReturnType<typeof setTimeout> | null;
 };
 
 /** Reads up to the head for one session, unless that has ended. True: an Entity came that needs earlier blocks, so read again. */
@@ -265,6 +272,7 @@ const readChain = async (options: BrowserVmHistoryOptions, current: Session, isC
  * - every mined block is read, also one mined while a scan runs;
  * - a full Runtime delays a scan and never fails the transaction whose event asked for it;
  * - a start reads what a stop left unread, and nothing enters a Runtime after its stop;
+ * - a fault reaches whoever asked for that scan in the same session; a wake that only joined it is read again by itself;
  * - an Entity imported during a scan is read from its own first block, and one whose import commits after a scan
  *   gets the events of that scan again;
  * - a scenario drives its scans by hand: there no timer and no wake starts one, and a full Runtime is an error.
@@ -272,81 +280,81 @@ const readChain = async (options: BrowserVmHistoryOptions, current: Session, isC
 export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) => {
   let watcherUnsubscribe: (() => void) | null = null;
   let session: Session | null = null;
-  let pollInFlight: Promise<void> | null = null;
-  let wakePending = false;
-  let retry: ReturnType<typeof setTimeout> | null = null;
   let lastProgress: BrowserVmWatcherProgress = { scannedThroughHeight: 0 };
+  /** Also of ended sessions: whoever closes the chain waits for them all. */
+  const underWay = new Set<Promise<void>>();
 
-  const wakeSoon = (): void => {
-    if (retry) clearTimeout(retry);
-    retry = setTimeout(scan, RETRY_WHEN_FULL_MS);
+  const wakeSoon = (current: Session): void => {
+    if (current.retry) clearTimeout(current.retry);
+    current.retry = setTimeout(() => scan(current), RETRY_WHEN_FULL_MS);
   };
 
-  const pollSerialized = async (): Promise<void> => {
-    if (pollInFlight) return await pollInFlight;
-    // Without a session nothing is awaited below, and the finished scan would stay the one in flight for good.
-    if (!session) return;
-    const currentPoll = (async () => {
-      let reader = session;
-      try {
-        do {
-          wakePending = false;
-          reader = session;
-          if (retry) clearTimeout(retry);
-          retry = null;
-          if (reader && await readChain(options, reader, () => session === reader)) wakePending = true;
-        } while (wakePending);
-      } catch (error) {
-        // Any other fault reaches the caller; from a wake it surfaces as an unhandled rejection.
-        // The fault of an ended session does not cost the next one its first scan.
-        if (session && session !== reader) wakeSoon();
-        if (!session || session !== reader || session.env.scenarioMode || !isRuntimeMempoolCapacityError(error)) throw error;
-        const queue = session.env.runtimeMempool;
-        // What an empty queue refuses would be refused forever. Every mined block asks for a scan, so it never comes to that.
-        if ((queue?.runtimeTxs.length ?? 0) + (queue?.entityInputs.length ?? 0) === 0) throw error;
-        // Full for now. The blocks stay on the chain and are read again.
-        wakeSoon();
-      } finally {
-        // At once after the last look at the flag: a wake a moment later must start a scan of its own.
-        pollInFlight = null;
-      }
-    })();
-    pollInFlight = currentPoll;
-    await currentPoll;
+  const readAll = async (current: Session): Promise<void> => {
+    const isCurrent = (): boolean => session === current;
+    try {
+      do {
+        current.wakePending = false;
+        if (current.retry) clearTimeout(current.retry);
+        current.retry = null;
+        if (await readChain(options, current, isCurrent)) current.wakePending = true;
+      } while (current.wakePending && isCurrent());
+      // In the same turn as the last look at the flag: a wake a moment later must start a scan of its own.
+      current.reading = null;
+    } catch (error) {
+      current.reading = null;
+      if (!isCurrent() || current.env.scenarioMode) throw error;
+      const queue = current.env.runtimeMempool;
+      // What an empty queue refuses would be refused forever. Every mined block asks for a scan, so it never comes to that.
+      const isFull = isRuntimeMempoolCapacityError(error) && (queue?.runtimeTxs.length ?? 0) + (queue?.entityInputs.length ?? 0) > 0;
+      // Full for now: the blocks stay on the chain and are read again. After any other fault a wake gets a scan of its own.
+      if (isFull || current.wakePending) wakeSoon(current);
+      if (!isFull) throw error;
+    }
   };
 
-  const scan = (): void => {
-    if (!session || session.env.scenarioMode) return;
-    wakePending = true;
-    void pollSerialized();
+  const poll = (current: Session): Promise<void> => {
+    if (current.reading) return current.reading;
+    const reading = readAll(current).finally(() => { underWay.delete(reading); });
+    underWay.add(reading);
+    current.reading = reading;
+    return reading;
+  };
+
+  const scan = (current: Session): void => {
+    if (session !== current || current.env.scenarioMode) return;
+    current.wakePending = true;
+    // A scan under way sees the flag. Its fault belongs to its own caller.
+    if (!current.reading) void poll(current);
   };
 
   const wake = (): void => {
+    if (!session) return;
     // Somebody new may need events that were read before it came, also where a scenario asks for the scan.
-    if (session) delete session.txCounter._seenLogs;
-    scan();
+    delete session.txCounter._seenLogs;
+    scan(session);
+  };
+
+  /** Reads to the head as it is now: a scan under way may have looked before the caller's last change. */
+  const pollNow = async (): Promise<void> => {
+    if (!session) return;
+    session.wakePending = true;
+    await poll(session);
   };
 
   const stopWatching = (): void => {
     watcherUnsubscribe?.();
     watcherUnsubscribe = null;
-    if (session) lastProgress = session.progress;
+    if (!session) return;
+    lastProgress = session.progress;
+    if (session.retry) clearTimeout(session.retry);
     session = null;
-    wakePending = false;
-    if (retry) clearTimeout(retry);
-    retry = null;
   };
 
   return {
     startWatching(env: RuntimeReplica): void {
       if (watcherUnsubscribe) return;
-      session = { env, txCounter: { value: 0 }, progress: { scannedThroughHeight: 0 } };
-      watcherUnsubscribe = options.browserVM.onAny(async () => {
-        if (!session) return;
-        // A scan under way may end before this block.
-        wakePending = true;
-        await pollSerialized();
-      });
+      session = { env, txCounter: { value: 0 }, progress: { scannedThroughHeight: 0 }, wakePending: false, reading: null, retry: null };
+      watcherUnsubscribe = options.browserVM.onAny(pollNow);
       wake();
     },
     wakeWatcher: wake,
@@ -354,13 +362,9 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
     stopWatching,
     async stopWatchingAndWait(): Promise<void> {
       stopWatching();
-      if (pollInFlight) await pollInFlight;
+      await Promise.all(underWay);
     },
-    /** Reads to the head as it is now: a scan under way may have looked before the caller's last change. */
-    pollNow: (): Promise<void> => {
-      wakePending = session !== null;
-      return pollSerialized();
-    },
+    pollNow,
     getProgress: (): BrowserVmWatcherProgress => session?.progress ?? lastProgress,
   };
 };

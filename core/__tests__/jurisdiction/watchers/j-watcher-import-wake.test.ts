@@ -359,13 +359,29 @@ test('a read that fails after its session ended costs the next session nothing',
   const scan = jadapter.pollNow!();
   jadapter.stopWatching();
   browserVM.getAuthenticatedLogsForRange = read;
-  // The new session joins the scan under way. Its own caller hears of the fault, and it still reads the chain.
-  runtime.scenarioMode = true;
+  // Only its own caller hears of the fault. Neither the start nor a caller of the new session does.
   jadapter.startWatching(runtime);
-  runtime.scenarioMode = false;
+  const next = jadapter.pollNow!();
   held.reject(new Error('TEST_READ_FAILED'));
   await expect(scan).rejects.toThrow('TEST_READ_FAILED');
+  await next;
   await until(() => scanned() === head(), 'scan of the new session');
+}, 30_000);
+
+test('a wake during a scan that fails for its caller is answered by a scan of its own', async () => {
+  const { runtime, jadapter, commitImport, scanned, head } = await importInProcess(`${SEED}-joined`);
+  await commitImport();
+  runtime.scenarioMode = false;
+  const browserVM = jadapter.getBrowserVM()!;
+  const read = browserVM.getAuthenticatedLogsForRange;
+  const held = Promise.withResolvers<never>();
+  browserVM.getAuthenticatedLogsForRange = () => held.promise;
+  const scan = jadapter.pollNow!();
+  jadapter.wakeWatcher();
+  browserVM.getAuthenticatedLogsForRange = read;
+  held.reject(new Error('TEST_READ_FAILED'));
+  await expect(scan).rejects.toThrow('TEST_READ_FAILED');
+  await until(() => scanned() === head(), 'scan of the wake');
 }, 30_000);
 
 test('the in-process chain delivers events again to a Runtime that starts after another one read them', async () => {
@@ -378,6 +394,7 @@ test('the in-process chain delivers events again to a Runtime that starts after 
   const { runtime } = first;
   runtime.runtimeMempool!.runtimeTxs.length = 0;
   runtime.infrastructure?.carriedJScanTips?.clear();
+  for (const replica of runtime.state.jReplicas.values()) replica.blockNumber = 0n;
   runtime.scenarioMode = false;
   first.jadapter.startWatching(runtime);
   await until(() => first.eventBlocks() > 0, 'the events of the block');
