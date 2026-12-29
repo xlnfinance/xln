@@ -54,8 +54,9 @@ import { expectUiPaymentNoRoute } from '../../utils/runtime/e2e-pay-ui';
 import { getTokenInfo } from '../../../core/account/utils';
 import { closeRuntimeContext } from '../../utils/runtime/e2e-runtime-shutdown.mts';
 
-import { createWalletIdentity, readWalletIdentity, LOCAL_PASSWORD } from '../../../ui/tests/wallet-ui';
+import { createWalletIdentity, readWalletIdentity } from '../../../ui/tests/wallet-ui';
 import type { RuntimeReplica, XLNModule } from '../../../core/node/api/public/runtime-module';
+import { waitForResumedWallet } from '../../utils/browser/resumed-wallet';
 
 type CurrentRuntimeWindow = Window & {
   __xln?: { env(): RuntimeReplica | null; xln(): Promise<XLNModule> };
@@ -973,7 +974,7 @@ test.describe('E2E Multi-Route Load: 6 users x 3 hubs x 18 test cases', () => {
     // ═══════════════════════════════════════════════════════════════
     console.log('\n[E2E] === PHASE K: PERSISTENCE CHECK ===');
 
-    await flowStep('Everyone reloads and unlocks: the balances are the same.');
+    await flowStep('Everyone reloads: the balances are the same.');
     // Record balances before reload
     const balancesBefore: Record<string, bigint> = {};
     for (const name of userNames) {
@@ -991,9 +992,7 @@ test.describe('E2E Multi-Route Load: 6 users x 3 hubs x 18 test cases', () => {
         const deadline = Date.now() + INIT_TIMEOUT;
         const remaining = () => Math.max(1, deadline - Date.now());
         await userPage.reload({ waitUntil: 'domcontentloaded', timeout: remaining() });
-        await userPage.getByRole('button', { name: 'Continue', exact: true }).click({ timeout: remaining() });
-        await userPage.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD, { timeout: remaining() });
-        await userPage.getByRole('button', { name: 'Unlock', exact: true }).click({ timeout: remaining() });
+        await waitForResumedWallet(userPage, remaining());
         // One existing initialization budget covers real UI readiness, not just the shell.
         await userPage
           .locator('[data-testid="nav-home"]:visible, [role="alert"]')
@@ -1010,7 +1009,7 @@ test.describe('E2E Multi-Route Load: 6 users x 3 hubs x 18 test cases', () => {
         if (viewErrors.length > 0) throw new Error(`WALLET_RESTORE_FAILED:${viewErrors.join('\n')}`);
       });
       const restored = await readWalletIdentity(userPage);
-      expect(restored, `${name}: unlock restores the original identity without reimport`).toEqual({
+      expect(restored, `${name}: the reload restores the original identity without reimport`).toEqual({
         runtimeId: users[name].runtimeId,
         entityId: users[name].entityId,
         signerId: users[name].signerId,

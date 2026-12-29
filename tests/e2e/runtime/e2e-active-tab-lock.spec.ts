@@ -247,8 +247,9 @@ test(
       await projection.close();
       phase = "open-second";
       await flowStep('Open the wallet in a second tab with a wrong password: the first tab keeps it.');
-      await gotoApp(second);
-      await second.getByRole("button", { name: /Continue/ }).click();
+      // A normal visit resumes with the saved device key. Exercise the explicit password flow here.
+      await openApp(second, "/ui/?gate=1");
+      await second.getByRole("button", { name: "Continue", exact: true }).click();
       await second
         .getByLabel("Password", { exact: true })
         .fill("wrong-password");

@@ -5,8 +5,8 @@ import { formatUnits, parseUnits } from 'ethers';
 import { quoteAmountAtPriceForDecimals } from '../../../core/books/swap/types';
 import { safeStringify } from '../../../core/protocol/serialization';
 import { readAccount, readOrders, expectDeliveryDrained, type DebugWindow, ticketAtBestLevel } from '../../../ui/tests/swap-evidence';
-import { LOCAL_PASSWORD } from '../../../ui/tests/wallet-ui';
 import { capturePageScreenshot } from '../e2e-screenshots';
+import { waitForResumedWallet } from './resumed-wallet';
 
 /** Bind the edited limit to a real signed unfilled obligation, then release exactly that hold. */
 export async function verifyRestingLimit(
@@ -109,16 +109,14 @@ export async function verifyRestingLimit(
   await expect(workingBid).toHaveCount(1);
   expect(parseUnits((await workingBid.locator('.bk-price').innerText()).replaceAll(',', ''), 4)).toBe(editedPrice);
   expect(parseUnits((await workingBid.locator('.bk-size').innerText()).replaceAll(',', ''), 18)).toBe(baseAmount);
-  await flowStep('Reload and unlock: the order still waits.');
+  await flowStep('Reload: the wallet opens by itself and the order still waits.');
   // Recovery must preserve the exact signed obligation and its published limit.
   // Drain accepted work before closing the browser; never recreate or resubmit it.
   await page.getByTestId('back').click();
   await expect(page.getByTestId('home-total')).toBeVisible();
   await expectDeliveryDrained(page, expect);
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.getByRole('button', { name: 'Continue', exact: true }).click();
-  await page.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);
-  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await waitForResumedWallet(page);
   await page.getByTestId('nav-home').locator('visible=true').first().click();
   await expect(page.getByTestId('home-entity-id')).toHaveText(entityId);
   expect(

@@ -14,7 +14,7 @@
 import { flowStep } from '../../utils/flow/recorder.mts';
 import { allowBrowserIssue, allowDebugIncident, test, expect, type Browser, type BrowserContext, type Page } from '../../global-setup.mts';
 import { safeStringify } from '../../../core/protocol/serialization';
-import { createWalletIdentity, LOCAL_PASSWORD } from '../../../ui/tests/wallet-ui';
+import { createWalletIdentity } from '../../../ui/tests/wallet-ui';
 import type { RuntimeReplica, XLNModule } from '../../../core/node/api/public/runtime-module';
 import { deriveDelta, getTokenInfo } from '../../../core/account/utils';
 import { computeBatchHankoHash, decodeJBatch } from '../../../core/jurisdiction/machine/batch';
@@ -41,6 +41,7 @@ import {
 import { prepareUiPayment, submitUiPayment } from '../../utils/runtime/e2e-pay-ui';
 import { readCommittedPayment } from '../../../ui/tests/payment-evidence';
 import { enqueueEntityTxs } from '../../utils/runtime/e2e-runtime-input';
+import { waitForResumedWallet } from '../../utils/browser/resumed-wallet';
 
 /**
  * REBALANCE INVARIANT (do not "simplify" this in future edits):
@@ -1253,9 +1254,7 @@ async function reloadRuntimeAndWaitReady(page: Page, timingLabel: string): Promi
   });
   await timedStep(timingLabel, async () => {
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: 'Continue', exact: true }).click();
-    await page.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);
-    await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+    await waitForResumedWallet(page);
     await expect(page.getByTestId('nav-home').locator('visible=true').first()).toBeVisible();
     await expect
       .poll(

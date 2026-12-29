@@ -67,6 +67,12 @@ const observeRemoteProjection = (page: import('@playwright/test').Page, wsUrl: s
   return { responses, reads, errors };
 };
 
+const signOutRemote = async (page: import('@playwright/test').Page): Promise<void> => {
+  await openSection(page, 'settings');
+  await page.getByTestId('settings-lock').click();
+  await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeVisible();
+};
+
 const openReactRemoteWorkspace = async (
   page: import('@playwright/test').Page,
   endpoint: { wsUrl: string; runtimeId: string },
@@ -445,8 +451,7 @@ test(
       };
     });
     expect(before).toMatchObject({ runtimeId: endpoint.runtimeId, mode: 'remote', authLevel: 'admin' });
-    await page.locator('[data-testid="nav-settings"]:visible').click();
-    await page.getByRole('button', { name: 'Lock', exact: true }).click();
+    await signOutRemote(page);
     await expect(page.getByTestId('gate-advanced')).toBeVisible({ timeout: REMOTE_E2E_WAIT_MS });
     expect(await page.evaluate(() => (window as any).__xln.adapter())).toBeNull();
     const created = await createWalletIdentity(
@@ -511,11 +516,7 @@ test('context dropdown groups H1 H2 H3 remote runtimes', { tag: '@functional' },
   const baseline = await ensureE2EBaseline(page, { requireHubMesh: true, minHubCount: 3 });
   const hubs = await waitForNamedHubs(page, ['h1', 'h2', 'h3'], { apiBaseUrl: API_BASE_URL });
   const entries: Array<{ name: string; entityId: string; runtimeId: string; wsUrl: string; token: string }> = [];
-  const lock = async (): Promise<void> => {
-    await page.locator('[data-testid="nav-settings"]:visible').click();
-    await page.getByRole('button', { name: 'Lock', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeVisible();
-  };
+  const choice = (id: string) => page.getByRole('button', { name: new RegExp(id.slice(0, 18), 'i') });
   const state = () =>
     page.evaluate(() => {
       const adapter = (window as Window & { __xln?: { adapter: () => RuntimeAdapter | null } }).__xln?.adapter();
@@ -543,7 +544,7 @@ test('context dropdown groups H1 H2 H3 remote runtimes', { tag: '@functional' },
       ),
     ).toBeNull();
     await page.getByRole('button', { name: 'Connect', exact: true }).click();
-    await expect(page.getByText('That runtime serves more than one entity. Pick the one to open.')).toBeVisible();
+    await expect(choice(entityId)).toBeVisible({ timeout: REMOTE_E2E_WAIT_MS });
     const entities = await page.evaluate(async () => {
       const adapter = (window as Window & { __xln?: { adapter: () => RuntimeAdapter | null } }).__xln?.adapter();
       if (!adapter) throw new Error('CONTEXT_REMOTE_ADAPTER_MISSING');
@@ -558,21 +559,27 @@ test('context dropdown groups H1 H2 H3 remote runtimes', { tag: '@functional' },
     if (typeof target.jurisdiction.address !== 'string') throw new Error('CONTEXT_RPC_URL_MISSING');
     expect(['http:', 'https:']).toContain(new URL(target.jurisdiction.address).protocol);
     expect(target.jurisdiction.depositoryAddress).toMatch(/^0x[0-9a-fA-F]{40}$/);
+    // The adapter includes gossip profiles. Only this runtime's signing replicas are choices.
+    const owned = new Set(entities.filter(entity => entity.signerId?.trim() && entity.runtimeId?.toLowerCase() === endpoint.runtimeId));
+    expect(owned.has(target)).toBe(true);
+    const prompt = page.getByText('That runtime serves more than one entity. Pick the one to open.');
+    expect(owned.size).toBeGreaterThan(1);
+    await expect(prompt).toBeVisible();
     for (const entity of entities) {
-      await expect(page.getByRole('button', { name: new RegExp(entity.entityId.slice(0, 18)) })).toBeVisible();
+      if (owned.has(entity)) await expect(choice(entity.entityId)).toBeVisible();
+      else await expect(choice(entity.entityId)).toHaveCount(0);
     }
-    await page.getByRole('button', { name: new RegExp(entityId.slice(0, 18)) }).click();
+    await choice(entityId).click();
     await expect(page.getByTestId('home-entity-id')).toHaveText(entityId.toLowerCase());
     const current = await state();
     expect(current).toMatchObject({ runtimeId: endpoint.runtimeId, authLevel: 'admin', mode: 'remote' });
     expect(current.height).toBeGreaterThan(0);
-    // The number of the network stands under "Network details", the last row of the list of networks.
     await page.getByTestId('jurisdiction-banner').locator('visible=true').click();
-    await page.getByTestId('jurisdiction-stack').getByText('Network details', { exact: true }).click();
+    await page.getByTestId('jurisdiction-stack').locator('summary').click();
     await expect(page.getByTestId('jurisdiction-chain')).toHaveText(String(target.jurisdiction.chainId));
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('jurisdiction-stack')).toHaveCount(0);
-    await lock();
+    await signOutRemote(page);
   }
 
   // Saved choices contain endpoint/Entity identity only. A different Runtime's
@@ -601,8 +608,7 @@ test('context dropdown groups H1 H2 H3 remote runtimes', { tag: '@functional' },
   ).toBeNull();
   await page.getByLabel('Access key · optional', { exact: true }).fill(h2.token);
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
-  await expect(page.getByText('That runtime serves more than one entity. Pick the one to open.')).toBeVisible();
-  await page.getByRole('button', { name: new RegExp(h2.entityId.slice(0, 18)) }).click();
+  await choice(h2.entityId).click({ timeout: REMOTE_E2E_WAIT_MS });
   await page.locator('[data-testid="nav-home"]:visible').click();
   await expect(page.getByTestId('home-entity-id')).toHaveText(h2.entityId.toLowerCase());
   expect(await state()).toMatchObject({ runtimeId: h2.runtimeId, authLevel: 'admin', mode: 'remote' });

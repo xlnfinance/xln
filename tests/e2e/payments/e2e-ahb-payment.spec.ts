@@ -12,7 +12,7 @@ import { flowStep } from '../../utils/flow/recorder.mts';
 import { test, expect, type Page } from '../../global-setup.mts';
 import { ethers } from 'ethers';
 import type { RuntimeReplica } from '../../../core/runtime/types';
-import { createWalletIdentity, LOCAL_PASSWORD } from '../../../ui/tests/wallet-ui';
+import { createWalletIdentity } from '../../../ui/tests/wallet-ui';
 import { deriveDelta } from '../../../core/account/utils';
 import { APP_BASE_URL, API_BASE_URL, resetProdServer, waitForNamedHubs } from '../../utils/e2e-baseline';
 import {
@@ -28,6 +28,7 @@ import {
   waitForPersistedFrameEventMatch,
 } from '../../utils/e2e-runtime-receipts';
 import { timedStep } from '../../utils/e2e-timing.mts';
+import { waitForResumedWallet } from '../../utils/browser/resumed-wallet';
 
 const INIT_TIMEOUT = 30_000;
 const LONG_E2E = process.env.E2E_LONG === '1';
@@ -1214,16 +1215,14 @@ test.describe('E2E: Alice ↔ Hub ↔ Bob', () => {
         expect(debugCheck.ok, `Debug endpoint must be reachable: ${JSON.stringify(debugCheck)}`).toBe(true);
         expect(debugCheck.count, 'Debug timeline should contain events').toBeGreaterThan(0);
 
-        await flowStep('Both reload and unlock: the balances are the same.');
+        await flowStep('Both reload: the wallets open by themselves with the same balances.');
         // Reload hard-assert: payment balances must survive runtime restore.
         const aliceBeforeReload = await outCap(alicePage, alice.entityId, hubId);
         await waitForActiveRuntime(bobPage, bobRuntimeId, 'switch-bob-before-reload');
         await assertP2PSingletonAndWsHealth(bobPage, 'switch-bob-before-reload');
         const bobBeforeReload = await outCap(bobPage, bob.entityId, hubId);
         await bobPage.reload({ waitUntil: 'domcontentloaded' });
-        await bobPage.getByRole('button', { name: 'Continue', exact: true }).click();
-        await bobPage.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);
-        await bobPage.getByRole('button', { name: 'Unlock', exact: true }).click();
+        await waitForResumedWallet(bobPage);
         await bobPage.waitForFunction(
           () => {
             const env = (window as CurrentRuntimeWindow).__xln?.env();
@@ -1234,9 +1233,7 @@ test.describe('E2E: Alice ↔ Hub ↔ Bob', () => {
         );
 
         await alicePage.reload({ waitUntil: 'domcontentloaded' });
-        await alicePage.getByRole('button', { name: 'Continue', exact: true }).click();
-        await alicePage.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);
-        await alicePage.getByRole('button', { name: 'Unlock', exact: true }).click();
+        await waitForResumedWallet(alicePage);
         await alicePage.waitForFunction(
           () => {
             const env = (window as CurrentRuntimeWindow).__xln?.env();

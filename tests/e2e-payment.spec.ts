@@ -6,7 +6,7 @@
  * 2. Import a browser wallet and connect it to a hub through the live React UI.
  * 3. Fund the sender offchain, open the pay form, and submit an HTLC payment.
  * 4. Verify success from rendered account state, not hidden internals.
- * 5. Reload and unlock the same wallet; verify durable state and no duplicate receipt.
+ * 5. Reload: the same wallet opens by itself; verify durable state and no duplicate receipt.
  *
  * This test exists to prove that the visible wallet payment flow is sound for a real user:
  * discover recipient, find a route, pay, and observe the balance delta on screen.
@@ -15,7 +15,7 @@
 import { flowStep } from './utils/flow/recorder.mts';
 import type { Page } from '@playwright/test';
 import type { RuntimeReplica } from '../core/runtime/types';
-import { createWalletIdentity, LOCAL_PASSWORD } from '../ui/tests/wallet-ui';
+import { createWalletIdentity } from '../ui/tests/wallet-ui';
 import { test, expect } from './global-setup.mts';
 import { ensureE2EBaseline, APP_BASE_URL } from './utils/e2e-baseline';
 import { connectRuntimeToHub } from './utils/e2e-connect';
@@ -24,6 +24,7 @@ import { getRenderedOutboundForAccount } from './utils/runtime/e2e-account-ui';
 import { getPersistedReceiptCursor, waitForPersistedFrameEventMatch } from './utils/e2e-runtime-receipts';
 import { timedStep } from './utils/e2e-timing.mts';
 import { prepareUiPayment } from './utils/runtime/e2e-pay-ui';
+import { waitForResumedWallet } from './utils/browser/resumed-wallet';
 
 const CONSENSUS_TIMEOUT = 30_000;
 const LONG_E2E = process.env.E2E_LONG === '1';
@@ -38,11 +39,9 @@ type CurrentWalletWindow = Window & {
 };
 
 async function reloadWallet(page: Page, identity: { entityId: string; runtimeId: string }): Promise<void> {
-  await flowStep('Reload and unlock the wallet.');
+  await flowStep('Reload: the wallet opens by itself.');
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.getByRole('button', { name: 'Continue', exact: true }).click();
-  await page.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);
-  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await waitForResumedWallet(page);
   await page.waitForFunction(
     ({ entityId, runtimeId }) => {
       const debug = (window as CurrentWalletWindow).__xln;
@@ -84,7 +83,7 @@ test.describe('E2E HTLC Payment Flow', () => {
     const alice = await timedStep('payment.import_wallet', () =>
       createWalletIdentity(page, 'alice', selectDemoMnemonic('alice')),
     );
-    // Unlock the same encrypted wallet before funding, then again after payment.
+    // The same wallet comes back before funding, then again after payment.
     await timedStep('payment.initial_reload', () => reloadWallet(page, alice));
     process.stdout.write('  Runtime initialized.\n');
 

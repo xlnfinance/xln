@@ -2,7 +2,8 @@ import { devices, expect, test, type Browser, type Page, type TestInfo } from '.
 import { Wallet } from 'ethers';
 import { APP_BASE_URL } from '../utils/e2e-baseline';
 import { gotoApp as gotoSharedApp } from '../utils/e2e-demo-users';
-import { importStackPhraseUi, LOCAL_PASSWORD, openSection } from '../../ui/tests/wallet-ui';
+import { importStackPhraseUi, openSection } from '../../ui/tests/wallet-ui';
+import { waitForResumedWallet } from '../utils/browser/resumed-wallet';
 
 type BrowserIssue = Readonly<{ type: string; text: string }>;
 const REAL_AI = process.env['XLN_REAL_AI_E2E'] === '1';
@@ -44,9 +45,7 @@ async function reloadWallet(page: Page): Promise<void> {
   const entityId = await page.getByTestId('home-entity-id').textContent();
   if (!entityId) throw new Error('WALLET_ENTITY_ID_MISSING');
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.getByRole('button', { name: 'Continue', exact: true }).click();
-  await page.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);
-  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await waitForResumedWallet(page);
   await page.getByTestId('nav-home').locator('visible=true').first().click();
   await expect(page.getByTestId('home-entity-id')).toHaveText(entityId);
 }

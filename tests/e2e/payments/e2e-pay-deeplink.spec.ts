@@ -1,6 +1,6 @@
 import { flowStep } from '../../utils/flow/recorder.mts';
 import type { RuntimeReplica } from '../../../core/node/api/public/runtime-module';
-import { createWalletIdentity, LOCAL_PASSWORD } from '../../../ui/tests/wallet-ui';
+import { createWalletIdentity } from '../../../ui/tests/wallet-ui';
 import { chooseVisibleRoute } from '../../utils/runtime/e2e-pay-ui';
 import { waitForRenderedOutboundForAccountDelta } from '../../utils/runtime/e2e-account-ui';
 import { expect, test, type BrowserContext, type Page } from '../../global-setup.mts';
@@ -8,6 +8,7 @@ import { APP_BASE_URL, ensureE2EBaseline, waitForNamedHubs } from '../../utils/e
 import { connectRuntimeToHub, waitForReceiveReadyGossipProfiles } from '../../utils/e2e-connect';
 import { gotoApp, selectDemoMnemonic } from '../../utils/e2e-demo-users';
 import { getPersistedReceiptCursor, waitForPersistedFrameEventMatch } from '../../utils/e2e-runtime-receipts';
+import { waitForResumedWallet } from '../../utils/browser/resumed-wallet';
 
 const TEST_TIMEOUT_MS = process.env.E2E_LONG === '1' ? 240_000 : 210_000;
 
@@ -67,7 +68,7 @@ test.describe('Payment link at the retired /app address', () => {
       await connectRuntimeToHub(bobPage, bob, hubId);
       await aliceSetupPage.close();
 
-      await flowStep('The payer opens the payment link in a new tab and unlocks the wallet.');
+      await flowStep('The payer opens the payment link in a new tab.');
       const payPage = await aliceContext.newPage();
       const invoiceParams = new URLSearchParams({
         token: '1',
@@ -77,10 +78,8 @@ test.describe('Payment link at the retired /app address', () => {
       const payUrl = `${APP_BASE_URL}/app#pay/${encodeURIComponent(`${bob.entityId}?${invoiceParams.toString()}`)}`;
       await payPage.goto(payUrl, { waitUntil: 'domcontentloaded' });
 
-      await payPage.getByRole('button', { name: 'Continue', exact: true }).click();
-      await payPage.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);
-      await payPage.getByRole('button', { name: 'Unlock', exact: true }).click();
-      // Unlock starts checkpoint/WAL restore and authenticated chain sync. The
+      await waitForResumedWallet(payPage);
+      // The wallet opens by itself: checkpoint/WAL restore and authenticated chain sync. The
       // navigation shell appears only after both finish; preserve the invoice route.
       await payPage.getByTestId('nav-home').locator('visible=true').waitFor({ state: 'visible', timeout: 30_000 });
       await expect(payPage.getByTestId('pay-to')).toHaveValue(bob.entityId);
