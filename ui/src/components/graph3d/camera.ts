@@ -149,7 +149,7 @@ export const trackballPoint = (
 	return { x: nx / len, y: ny / len, z: nz / len };
 };
 
-/** Camera-local rotation axis & angle that rolls the scene directly under the pointer (`v1 × v0`). */
+/** Camera-local rotation axis & angle that rolls the scene with the pointer (`v1 × v0`). */
 export const trackballDelta = (
 	v0: Vec3,
 	v1: Vec3,
@@ -235,6 +235,16 @@ export const presetAngles = (preset: CameraPresetName): Pick<Camera3D, 'yaw' | '
 	}
 };
 
+export const freeRect = (
+	width: number,
+	height: number,
+	insets: Insets,
+): { freeW: number; freeH: number; cx: number; cy: number } => {
+	const freeW = Math.max(120, width - insets.left - insets.right);
+	const freeH = Math.max(120, height - insets.top - insets.bottom);
+	return { freeW, freeH, cx: insets.left + freeW * 0.5, cy: insets.top + freeH * 0.5 };
+};
+
 export const fitCameraDistance = (
 	bounds: Bounds,
 	angles: Pick<Camera3D, 'yaw' | 'pitch' | 'q'>,
@@ -243,8 +253,7 @@ export const fitCameraDistance = (
 	insets: Insets,
 	pad = 36,
 ): number => {
-	const freeW = Math.max(120, width - insets.left - insets.right);
-	const freeH = Math.max(120, height - insets.top - insets.bottom);
+	const { freeW, freeH } = freeRect(width, height, insets);
 	const halfW = Math.max(40, freeW * 0.5 - pad);
 	const halfH = Math.max(40, freeH * 0.5 - pad);
 	const fov = Math.min(freeW, freeH) * 0.96;
@@ -275,10 +284,9 @@ export const projectPoint = (
 	insets: Insets,
 	pan: { x: number; y: number } = { x: 0, y: 0 },
 ): ProjectedPoint => {
-	const freeW = Math.max(120, width - insets.left - insets.right);
-	const freeH = Math.max(120, height - insets.top - insets.bottom);
-	const cx = insets.left + freeW * 0.5 + pan.x;
-	const cy = insets.top + freeH * 0.5 + pan.y;
+	const { freeW, freeH, cx: baseCx, cy: baseCy } = freeRect(width, height, insets);
+	const cx = baseCx + pan.x;
+	const cy = baseCy + pan.y;
 	const fov = Math.min(freeW, freeH) * 0.96;
 	const { right, up, back } = quatBasis(cameraQuat(camera));
 

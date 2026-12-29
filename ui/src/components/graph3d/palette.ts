@@ -9,7 +9,6 @@ export type Palette = {
 	rail: string;
 	railMuted: string;
 	credit: string;
-	creditFill: string;
 	creditMuted: string;
 	secured: string;
 	securedTop: string;
@@ -29,10 +28,8 @@ export type Palette = {
 	nodeFill: string;
 	nodeFillHub: string;
 	nodeStroke: string;
-	nodeCore: string;
 	ink: string;
 	muted: string;
-	ring: string;
 	labelBg: string;
 	tickEmpty: string;
 };
@@ -70,7 +67,6 @@ export const PALETTES: Record<Polarity, Palette> = {
 		rail: '#4a4a4e',
 		railMuted: '#252528',
 		credit: '#a8a49c',
-		creditFill: '#1a1a1d',
 		creditMuted: mixHex('#a8a49c', DARK_BG, 0.58),
 		secured: '#2fa26f',
 		securedTop: '#4ec08d',
@@ -90,10 +86,8 @@ export const PALETTES: Record<Polarity, Palette> = {
 		nodeFill: '#141416',
 		nodeFillHub: '#f5f5f3',
 		nodeStroke: '#f5f5f3',
-		nodeCore: DARK_BG,
 		ink: '#f5f5f3',
 		muted: '#9b9b96',
-		ring: '#d6d6d0',
 		labelBg: 'rgba(10,10,11,0.82)',
 		tickEmpty: '#505056',
 	},
@@ -106,7 +100,6 @@ export const PALETTES: Record<Polarity, Palette> = {
 		rail: '#9a968e',
 		railMuted: '#c8c4bc',
 		credit: '#6d6a62',
-		creditFill: '#fbfaf7',
 		creditMuted: mixHex('#6d6a62', LIGHT_BG, 0.58),
 		secured: '#2fa26f',
 		securedTop: '#52c491',
@@ -126,10 +119,8 @@ export const PALETTES: Record<Polarity, Palette> = {
 		nodeFill: '#fffefb',
 		nodeFillHub: '#161719',
 		nodeStroke: '#161719',
-		nodeCore: '#fffefb',
 		ink: '#161719',
 		muted: '#66635c',
-		ring: '#2a2b2e',
 		labelBg: 'rgba(242,240,235,0.86)',
 		tickEmpty: '#b5b1a8',
 	},

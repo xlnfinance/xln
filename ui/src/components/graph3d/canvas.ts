@@ -3,6 +3,7 @@ import {
 	cameraQuat,
 	computeBounds,
 	fitCameraDistance,
+	freeRect,
 	presetAngles,
 	projectPoint,
 	quatAngle,
@@ -130,7 +131,7 @@ export class GraphCanvas {
 	private pan = { x: 0, y: 0 };
 	private angVel: { axis: Vec3; speed: number } = { axis: { x: 0, y: 1, z: 0 }, speed: 0 };
 	private activePreset: CameraPresetName = 'fit';
-	private drag: { startX: number; startY: number; x: number; y: number; button: number; moved: boolean; panMode: boolean; rollMode: boolean } | null = null;
+	private drag: { pointerId: number; startX: number; startY: number; x: number; y: number; button: number; moved: boolean; panMode: boolean; rollMode: boolean } | null = null;
 	private pinchDist: number | null = null;
 	private pinchAngle: number | null = null;
 	private lastKey = '';
@@ -1099,13 +1100,12 @@ export class GraphCanvas {
 
 	private canvasViewMetrics(): { left: number; top: number; cx: number; cy: number; radius: number } {
 		const rect = this.canvas.getBoundingClientRect();
-		const freeW = Math.max(120, this.width - this.opts.free.left - this.opts.free.right);
-		const freeH = Math.max(120, this.height - this.opts.free.top - this.opts.free.bottom);
+		const { freeW, freeH, cx, cy } = freeRect(this.width, this.height, this.opts.free);
 		return {
 			left: rect.left,
 			top: rect.top,
-			cx: this.opts.free.left + freeW * 0.5,
-			cy: this.opts.free.top + freeH * 0.5,
+			cx,
+			cy,
 			radius: Math.max(60, Math.min(freeW, freeH) * 0.42),
 		};
 	}
@@ -1154,6 +1154,7 @@ export class GraphCanvas {
 		const panMode = event.shiftKey || event.button === 1 || event.button === 2;
 		this.lastMoveAt = performance.now();
 		this.drag = {
+			pointerId: event.pointerId,
 			startX: event.clientX,
 			startY: event.clientY,
 			x: event.clientX,
@@ -1166,7 +1167,13 @@ export class GraphCanvas {
 	}
 
 	private handlePointerMove(event: PointerEvent): void {
-		if (this.drag && event.pointerType === 'mouse' && typeof event.buttons === 'number' && event.buttons === 0) {
+		if (
+			this.drag &&
+			event.pointerId === this.drag.pointerId &&
+			event.pointerType === 'mouse' &&
+			typeof event.buttons === 'number' &&
+			event.buttons === 0
+		) {
 			this.pointers.delete(event.pointerId);
 			this.drag = null;
 			this.angVel = { axis: { x: 0, y: 1, z: 0 }, speed: 0 };
@@ -1197,7 +1204,7 @@ export class GraphCanvas {
 			return;
 		}
 		if (this.pointers.size >= 2) return;
-		if (this.drag) {
+		if (this.drag && event.pointerId === this.drag.pointerId) {
 			const prevX = this.drag.x;
 			const prevY = this.drag.y;
 			const dx = event.clientX - prevX;
@@ -1211,7 +1218,11 @@ export class GraphCanvas {
 			this.drag.x = event.clientX;
 			this.drag.y = event.clientY;
 			const now = performance.now();
-			const moveDt = Math.max(0.004, Math.min(0.05, (now - this.lastMoveAt) / 1000));
+			const elapsedMs = now - this.lastMoveAt;
+			if (elapsedMs > 80) {
+				this.angVel = { axis: { x: 0, y: 1, z: 0 }, speed: 0 };
+			}
+			const moveDt = Math.max(0.004, Math.min(0.05, elapsedMs / 1000));
 			this.lastMoveAt = now;
 			if (this.drag.panMode) {
 				this.pan = { x: this.pan.x + dx, y: this.pan.y + dy };

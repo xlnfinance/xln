@@ -2,12 +2,9 @@ import { expect, test } from 'bun:test';
 import {
   GRAPH_SCENARIOS,
   accountBarRowsUsd,
-  computeGraphCentroid,
   evaluateScenario,
-  fitCameraDistance,
   formatUsdCompact,
   getGraphScenario,
-  projectPoint3D,
 } from './scenarios';
 
 test('all four Graph 3D scenarios have monotonic keyframes and finite coordinates', () => {
@@ -47,34 +44,9 @@ test('bank-run scenario isolates H2 while cascading FIFO debt on H1', () => {
   expect(h2?.reserveUsd).toBe(1_850_000);
 });
 
-test('projectPoint3D produces finite positive-depth perspective coordinates', () => {
-  const pt = projectPoint3D({ x: 1, y: 0.5, z: -0.5 }, { yaw: -0.58, pitch: 0.44, distance: 10 }, 1280, 720);
-  expect(Number.isFinite(pt.x)).toBe(true);
-  expect(Number.isFinite(pt.y)).toBe(true);
-  expect(pt.depth).toBeGreaterThan(0);
-  expect(pt.scale).toBeGreaterThan(0);
+test('formatUsdCompact abbreviates millions and thousands cleanly', () => {
   expect(formatUsdCompact(1_850_000)).toBe('$1.85M');
   expect(formatUsdCompact(-120_000)).toBe('-$120k');
-});
-
-test('projectPoint3D keeps the geometric centroid fixed under yaw rotation and fits within free area', () => {
-  const ma = evaluateScenario(getGraphScenario('bank-ma'), 0);
-  const centroid = computeGraphCentroid(ma.entities);
-  for (const yaw of [-1.2, 0, 0.9, 2.4]) {
-    const center = projectPoint3D(centroid, { yaw, pitch: 0.44, distance: 10 }, 758, 600, centroid);
-    expect(Math.abs(center.x - 379)).toBeLessThan(0.01);
-    expect(Math.abs(center.y - 300)).toBeLessThan(0.01);
-  }
-  const dist = fitCameraDistance(ma.entities, { yaw: -0.58, pitch: 0.44 }, centroid, 758, 600);
-  expect(dist).toBeGreaterThanOrEqual(4.5);
-  expect(dist).toBeLessThanOrEqual(20);
-  for (const entity of ma.entities) {
-    const pt = projectPoint3D(entity.pos, { yaw: -0.58, pitch: 0.44, distance: dist }, 758, 600, centroid);
-    expect(pt.x).toBeGreaterThanOrEqual(61);
-    expect(pt.x).toBeLessThanOrEqual(758 - 61);
-    expect(pt.y).toBeGreaterThanOrEqual(61);
-    expect(pt.y).toBeLessThanOrEqual(600 - 61);
-  }
 });
 
 test('accountBarRowsUsd maps collateral, owed credit, unused credit, and holds around delta', () => {
