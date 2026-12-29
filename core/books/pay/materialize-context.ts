@@ -88,7 +88,7 @@ type AskedProposal = Parameters<typeof deriveProposalIdentity>[0];
  * - a command that the frame drops by its number (an old or repeated one) executes nothing
  * - a proposal that the same frame asks for is open for the votes behind it
  * - an approved `entity_transaction` appears once, on the vote that approves it
- * The caller confirms with `keep` each transaction that the frame takes; votes of the others count for nothing.
+ * The caller confirms with `keep` each transaction that the frame takes; only its command numbers and votes count.
  * A command that the reducer would refuse needs no care here: it takes the whole attempt down.
  */
 export const createEffectiveFrameReader = (state: EntityState): Readonly<{
@@ -96,7 +96,7 @@ export const createEffectiveFrameReader = (state: EntityState): Readonly<{
   keep(): void;
 }> => {
   const shares = resolveCanonicalEntityBoardShares(state.config);
-  const runs = createEntityCommandRunReader(state);
+  const commands = createEntityCommandRunReader(state);
   /** Null: closed by a vote of this frame. */
   const staged = new Map<string, StagedProposal | null>();
   const pending = new Map<string, StagedProposal | null>();
@@ -129,7 +129,7 @@ export const createEffectiveFrameReader = (state: EntityState): Readonly<{
 
   const expand = (tx: EntityTx, owner: EntityTx, command?: SignedEntityCommandV1): ExpandedHtlcFrameTx[] => {
     if (tx.type === 'entityCommand') {
-      return runs(tx.data) ? tx.data.txs.flatMap(child => expand(child, owner, tx.data)) : [];
+      return commands.runs(tx.data) ? tx.data.txs.flatMap(child => expand(child, owner, tx.data)) : [];
     }
     if (tx.type === 'vote') return readVote(tx, owner);
     if (tx.type !== 'propose') return [{ tx, owner }];
@@ -147,12 +147,14 @@ export const createEffectiveFrameReader = (state: EntityState): Readonly<{
 
   return {
     read(owner) {
+      commands.begin();
       pending.clear();
       pendingAsked.length = 0;
       // Preserve each top-level transaction (including runtimeOutput wrappers) as owner before unwrapping.
       return getEffectiveEntityInputTxs({ entityTxs: [owner] }).flatMap(tx => expand(tx, owner));
     },
     keep() {
+      commands.keep();
       for (const [proposalId, proposal] of pending) staged.set(proposalId, proposal);
       asked.push(...pendingAsked);
       pending.clear();

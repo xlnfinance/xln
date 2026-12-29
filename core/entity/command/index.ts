@@ -253,14 +253,24 @@ export const assertSignedEntityCommand = (
  * Which commands of one frame are not dropped by their number, asked in frame order: the rule of
  * `getEntityCommandDisposition` for a reader that applies nothing. A gap is no drop: such a frame is refused as a whole.
  */
-export const createEntityCommandRunReader = (state: EntityState): ((command: SignedEntityCommandV1) => boolean) => {
-  const latest = new Map<string, bigint>();
-  return ({ boardHash, boardEpoch, authorSignerId, nonce }) => {
-    const committed = latest.get(authorSignerId)
-      ?? canonicalCommandNonceState(state, boardHash, boardEpoch).bySigner.get(authorSignerId)?.nonce ?? 0n;
-    if (nonce <= committed) return false;
-    latest.set(authorSignerId, nonce);
-    return true;
+export const createEntityCommandRunReader = (state: EntityState) => {
+  const kept = new Map<string, bigint>();
+  const pending = new Map<string, bigint>();
+  return {
+    begin() {
+      pending.clear();
+    },
+    runs({ boardHash, boardEpoch, authorSignerId, nonce }: SignedEntityCommandV1) {
+      const latest = pending.get(authorSignerId) ?? kept.get(authorSignerId)
+        ?? canonicalCommandNonceState(state, boardHash, boardEpoch).bySigner.get(authorSignerId)?.nonce ?? 0n;
+      if (nonce <= latest) return false;
+      pending.set(authorSignerId, nonce);
+      return true;
+    },
+    keep() {
+      for (const [author, nonce] of pending) kept.set(author, nonce);
+      pending.clear();
+    },
   };
 };
 
