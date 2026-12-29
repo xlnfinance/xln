@@ -130,6 +130,52 @@ test(
   },
 );
 
+test(
+  'only the issuer is restricted after the first DIVIDEND transfer, and CONTROL stays independent',
+  { tag: '@functional' },
+  async ({ page, browser, baseURL }) => {
+    test.setTimeout(180_000);
+    if (!baseURL) throw new Error('COMPANY_SHARES_URL_MISSING');
+    const { entityId, share } = await companyWithShares(page);
+    const dividend = `DIVIDEND-${BigInt(entityId)}`;
+    const context = await browser.newContext({ baseURL });
+    const holder = await context.newPage();
+    try {
+      await enterStack(holder);
+      await goHome(holder);
+      const holderId = (await holder.getByTestId('home-entity-id').textContent())?.trim() ?? '';
+      expect(holderId).toMatch(/^0x[0-9a-f]{64}$/i);
+      const prepare = async (wallet: Page, recipient: string) => {
+        await openMove(wallet, dividend, 'reserve', 'reserve');
+        await wallet.getByTestId('move-amount').fill(SHARES);
+        await wallet.getByTestId('move-recipient-summary').click();
+        await wallet.getByTestId('move-recipient-entity').fill(recipient);
+      };
+
+      await flowStep('Send the first dividend shares to the holder.');
+      await prepare(page, holderId);
+      await page.getByTestId('move-draft').click();
+      await page.getByTestId('withdraw-confirm').click();
+      await signBatch(page);
+      await expect(holder.getByTestId(`token-net-${dividend}`)).toHaveText('500,000', { timeout: 45_000 });
+
+      await flowStep('The company cannot send more dividend shares, but can still send control shares.');
+      await prepare(page, holderId);
+      await expect(page.getByTestId('move-dividend-stays')).toContainText('only to its reserve or to its treasury');
+      await expect(page.getByTestId('move-draft')).toBeDisabled();
+      await choose(page.getByTestId('move-token'), new RegExp(`^${share}\\b`));
+      await expect(page.getByTestId('move-draft')).toBeEnabled();
+
+      await flowStep('The holder can send those dividend shares back.');
+      await prepare(holder, entityId);
+      await expect(holder.getByTestId('move-draft')).toBeEnabled();
+      await expect(holder.getByTestId('move-dividend-stays')).toHaveCount(0);
+    } finally {
+      await context.close();
+    }
+  },
+);
+
 /** The contract lets a company hand out its own control shares only while none of them is in other hands. */
 test(
   'whoever holds most of the control shares of a company can replace its board',

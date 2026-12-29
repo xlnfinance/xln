@@ -79,6 +79,25 @@ describe('DGCL §160(c) / Irish CA s.109 Cap Table & circulating majority', () =
 		]) expect(stays(taken)).toBe(false);
 	});
 
+	test('the first DIVIDEND transfer is allowed, then only that class of the issuer is restricted', () => {
+		const self = `0x${'7'.padStart(64, '0')}`;
+		const holder = `0x${'8'.padStart(64, '0')}`;
+		const treasury = `0x${'aB'.repeat(20)}`;
+		const move = { from: 'reserve', to: 'reserve', tokenId: 5, reserveRecipientId: holder, externalRecipient: '' } as const;
+		const company = {
+			treasury, controlTokenId: 4, dividendTokenId: 5,
+			controlCapTable: computeCapTable(TOTAL, 0n, TOTAL),
+			dividendCapTable: computeCapTable(TOTAL, 0n, TOTAL),
+		};
+		expect(ownControlStays(company, self, move)).toBe(false);
+		company.dividendCapTable = computeCapTable(TOTAL, 0n, TOTAL - 500_000n);
+		expect(ownControlStays(company, self, move)).toBe(true);
+		expect(ownControlStays(company, self, { ...move, to: 'account' })).toBe(true);
+		expect(ownControlStays(company, self, { ...move, to: 'external', externalRecipient: treasury.toLowerCase() })).toBe(false);
+		expect(ownControlStays(company, self, { ...move, tokenId: 4 })).toBe(false);
+		expect(ownControlStays(company, self, { ...move, tokenId: 6 })).toBe(false);
+	});
+
 	test('the board that already stands is refused before it is sent', () => {
 		const alice = `0x${'11'.repeat(20)}`;
 		const bob = `0x${'22'.repeat(20)}`;
