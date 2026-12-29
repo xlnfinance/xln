@@ -351,6 +351,7 @@ describe('manual J-event ingress source binding', () => {
       const funded = entityId('73');
       env.state.eReplicas.set(`${funded}:1`, entityReplica(funded, '1', chain));
       adapter.startWatching(env);
+      await adapter.pollNow?.(); // The scan of the start is over: the next one is that of the deposit.
 
       let failNext = true;
       const restore = setJHistoryRangeIngressTransform(ingress => {

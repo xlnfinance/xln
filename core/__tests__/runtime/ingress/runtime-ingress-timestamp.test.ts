@@ -116,6 +116,8 @@ const addTestJurisdiction = (env: RuntimeReplica, name = TEST_JURISDICTION.name,
     },
     rpcs: ['http://localhost:8545'],
     chainId: TEST_JURISDICTION.chainId,
+    // A started watcher reads what is already on the chain, as with every registered jurisdiction.
+    watcherConfirmationDepth: 0,
   });
   if (jadapter) attachLiveJAdapter(env, name, jadapter);
 };

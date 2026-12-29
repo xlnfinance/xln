@@ -16,13 +16,17 @@ const FRAMES = 60;
 /** The current one, the one before, and what the collector still sees on the stack. */
 const FEW = 10;
 
-/** How many objects something still holds after a full collection. A `WeakRef` keeps its target until the turn ends. */
+/**
+ * How many objects something still holds once collections free nothing more that matters. A `WeakRef` keeps its target
+ * until the turn ends, and in a long process a single collection can miss what the stack still seems to point at.
+ */
 const countAlive = async (refs: readonly WeakRef<object>[]): Promise<number> => {
-  for (let round = 0; round < 3; round += 1) {
+  const alive = (): number => refs.filter(ref => ref.deref() !== undefined).length;
+  for (let round = 0; round < 3 || (round < 20 && alive() > FEW); round += 1) {
     await new Promise(resolve => setTimeout(resolve, 0));
     Bun.gc(true);
   }
-  return refs.filter(ref => ref.deref() !== undefined).length;
+  return alive();
 };
 
 test('an Entity that commits frames keeps no past state or frame alive', async () => {
