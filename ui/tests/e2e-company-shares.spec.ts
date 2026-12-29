@@ -163,8 +163,24 @@ test(
       await prepare(page, holderId);
       await expect(page.getByTestId('move-dividend-stays')).toContainText('only to its reserve or to its treasury');
       await expect(page.getByTestId('move-draft')).toBeDisabled();
+      const title = await page.getByTestId('move-dividend-stays').getByRole('button').getAttribute('title');
+      const treasury = title?.split(' ')[0];
+      if (!treasury || !/^0x[0-9a-f]{40}$/i.test(treasury)) throw new Error('COMPANY_TREASURY_ADDRESS_MISSING');
       await choose(page.getByTestId('move-token'), new RegExp(`^${share}\\b`));
       await expect(page.getByTestId('move-draft')).toBeEnabled();
+
+      await flowStep('The board cannot reissue DIVIDEND shares returned to the treasury while the holder keeps theirs.');
+      await choose(page.getByTestId('move-token'), new RegExp(`^${dividend}\\b`));
+      await page.getByTestId('move-to-external').click();
+      await page.getByTestId('move-external-recipient').fill(treasury);
+      await page.getByTestId('move-amount').fill(SHARES);
+      await page.getByTestId('move-draft').click();
+      await page.getByTestId('withdraw-confirm').click();
+      await signBatch(page);
+      await openOwnership(page);
+      await expect(page.getByTestId('shares-dividend')).toHaveText('99,999,000,000', { timeout: 45_000 });
+      await expect(page.getByTestId('release-shares')).toContainText('more than half the CONTROL shares');
+      await expect(page.getByTestId('release-shares')).toBeDisabled();
 
       await flowStep('The holder can send those dividend shares back.');
       await prepare(holder, entityId);
@@ -232,7 +248,6 @@ test(
       await page.getByTestId('move-recipient-summary').click();
       await page.getByTestId('move-recipient-entity').fill(holderId);
       await expect(page.getByTestId('move-control-stays')).toContainText('only to its reserve or to its treasury');
-      await expect(page.getByTestId('move-draft')).toBeDisabled();
       await expect(page.getByTestId('move-draft')).toBeDisabled();
       await shot(page, '15-shares-stay');
     } finally {

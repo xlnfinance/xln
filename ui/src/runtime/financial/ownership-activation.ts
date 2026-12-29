@@ -44,11 +44,22 @@ export type CapTableBreakdown = {
 	inTreasury: bigint;
 	ownReserve: bigint;
 	externalCirculating: bigint;
-	antiDilutionLocked: boolean;
 	treasuryBps: number;
 	ownReserveBps: number;
 	circulatingBps: number;
 };
+
+type TreasuryClass = { inTreasury: bigint; antiDilutionLocked: boolean };
+
+/** The board releases both remaining amounts together. A class left out of the release cannot block it. */
+export function shareReleaseIssue(control: TreasuryClass, dividend: TreasuryClass): string | null {
+	if (control.inTreasury === 0n && dividend.inTreasury === 0n) return 'No shares left in the treasury';
+	if ((control.inTreasury > 0n && control.antiDilutionLocked) ||
+		(dividend.inTreasury > 0n && dividend.antiDilutionLocked)) {
+		return 'Holders of more than half the CONTROL shares must agree';
+	}
+	return null;
+}
 
 export type CorporatePassport = {
 	entityNumber: bigint;
@@ -65,8 +76,8 @@ export type CorporatePassport = {
 	/** Number of the CONTROL token in the Depository, if registered there. */
 	controlTokenId: number | null;
 	treasury: string;
-	controlCapTable: CapTableBreakdown;
-	dividendCapTable: CapTableBreakdown;
+	controlCapTable: CapTableBreakdown & TreasuryClass;
+	dividendCapTable: CapTableBreakdown & TreasuryClass;
 };
 
 const toBps = (part: bigint, total: bigint): number =>
@@ -89,7 +100,6 @@ export function computeCapTable(
 		inTreasury,
 		ownReserve,
 		externalCirculating,
-		antiDilutionLocked: externalCirculating > 0n,
 		treasuryBps: toBps(inTreasury, totalSupply),
 		ownReserveBps: toBps(ownReserve, totalSupply),
 		circulatingBps: toBps(externalCirculating, totalSupply),

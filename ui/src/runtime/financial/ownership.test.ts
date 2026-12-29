@@ -11,6 +11,7 @@ import {
 	formatDelaySeconds,
 	formatVotingShare,
 	ownShareStays,
+	shareReleaseIssue,
 	SCHEDULE_13D_ACTIVIST_BPS,
 } from './ownership-activation';
 
@@ -20,7 +21,7 @@ describe('DGCL §160(c) / Irish CA s.109 Cap Table & circulating majority', () =
 	test('excludes both entityTreasury and issuer own Depository reserve from circulating supply', () => {
 		const cap = computeCapTable(TOTAL, 60_000_000_000n, 10_000_000_000n);
 		expect(cap.externalCirculating).toBe(30_000_000_000n);
-		expect(cap.antiDilutionLocked).toBe(true);
+		expect(shareReleaseIssue({ ...cap, antiDilutionLocked: true }, { inTreasury: 0n, antiDilutionLocked: false })).toContain('CONTROL');
 		expect(cap.treasuryBps).toBe(6000);
 		expect(cap.ownReserveBps).toBe(1000);
 		expect(cap.circulatingBps).toBe(3000);
@@ -62,11 +63,34 @@ describe('DGCL §160(c) / Irish CA s.109 Cap Table & circulating majority', () =
 	test('keeps anti-dilution open and rejects voting when zero shares circulate externally', () => {
 		const cap = computeCapTable(TOTAL, 50_000_000_000n, 50_000_000_000n);
 		expect(cap.externalCirculating).toBe(0n);
-		expect(cap.antiDilutionLocked).toBe(false);
+		expect(shareReleaseIssue({ ...cap, antiDilutionLocked: false }, { inTreasury: 0n, antiDilutionLocked: false })).toBeNull();
 		expect(computeCirculatingMajority(50_000_000_000n, cap.externalCirculating)).toEqual({
 			controlMajority: false,
 			votingShareBps: 0,
 		});
+	});
+
+	test('a treasury release checks the registry lock of every included class and ignores empty classes', () => {
+		const empty = { inTreasury: 0n, antiDilutionLocked: true };
+		const available = { inTreasury: 20n, antiDilutionLocked: false };
+		const restricted = { inTreasury: 1n, antiDilutionLocked: true };
+		expect(shareReleaseIssue(empty, empty)).toBe('No shares left in the treasury');
+		expect(shareReleaseIssue(empty, available)).toBeNull();
+		expect(shareReleaseIssue(available, empty)).toBeNull();
+		expect(shareReleaseIssue(available, available)).toBeNull();
+		expect(shareReleaseIssue(restricted, empty)).toContain('CONTROL');
+		expect(shareReleaseIssue(empty, restricted)).toContain('CONTROL');
+		expect(shareReleaseIssue(available, restricted)).toContain('CONTROL');
+		expect(shareReleaseIssue(restricted, available)).toContain('CONTROL');
+		expect(shareReleaseIssue(restricted, restricted)).toContain('CONTROL');
+	});
+
+	test('the prior second can still lock DIVIDEND issuance after every share has returned', () => {
+		const control = { inTreasury: 0n, antiDilutionLocked: false };
+		const dividend = computeCapTable(TOTAL, 1n, TOTAL - 1n);
+		expect(dividend.externalCirculating).toBe(0n);
+		expect(shareReleaseIssue(control, { ...dividend, antiDilutionLocked: true })).toContain('CONTROL');
+		expect(shareReleaseIssue(control, { ...dividend, antiDilutionLocked: false })).toBeNull();
 	});
 
 	test('own CONTROL shares leave the reserve only for the treasury while others hold any', () => {

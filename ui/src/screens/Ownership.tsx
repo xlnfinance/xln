@@ -40,6 +40,7 @@ import {
 	classifyShareholderRole,
 	formatBps,
 	formatVotingShare,
+	shareReleaseIssue,
 	SCHEDULE_13D_ACTIVIST_BPS,
 } from '../runtime/financial/ownership-activation';
 
@@ -138,6 +139,7 @@ export function Ownership() {
 	const [shares, setShares] = useState<readonly EntityShareTokenProjection[]>([]);
 	const [lastPassport, setPassport] = useState<CorporatePassport | null>(null);
 	const passport = numbered && lastPassport?.entityNumber === BigInt(wallet.entityId) ? lastPassport : null;
+	const releaseIssue = passport ? shareReleaseIssue(passport.controlCapTable, passport.dividendCapTable) : 'Reading the treasury…';
 	const [sharesError, setSharesError] = useState('');
 	const [busy, setBusy] = useState<string | null>(null);
 	const [targetId, setTargetId] = useState('');
@@ -347,9 +349,7 @@ export function Ownership() {
 									!commandReady ||
 									release.anyPending ||
 									!depository ||
-									!boardReady || !passport ||
-									Boolean(passport?.controlCapTable.antiDilutionLocked && passport.controlCapTable.inTreasury > 0n) ||
-									Boolean(passport && passport.controlCapTable.inTreasury === 0n && passport.dividendCapTable.inTreasury === 0n)
+									!boardReady || releaseIssue !== null
 								}
 								onClick={() => passport && void run('release', 'Sent to the board', () => releaseShares(wallet.entityId, wallet.signerId, depository, passport))}
 								data-testid="release-shares"
@@ -358,14 +358,9 @@ export function Ownership() {
 									? 'Reading the board from the network…'
 									: busy === 'release'
 										? 'Sending…'
-										: !passport ? 'Reading the treasury…'
-										: passport.controlCapTable.antiDilutionLocked && passport.controlCapTable.inTreasury > 0n
-											? 'Blocked: holders of most of the CONTROL shares must agree'
-											: passport && passport.controlCapTable.inTreasury === 0n && passport.dividendCapTable.inTreasury === 0n
-												? 'No shares left in the treasury'
-												: release.anyPending
-													? 'Waiting for an earlier step…'
-													: 'Move the shares to the reserve'}
+										: release.anyPending
+											? 'Waiting for an earlier step…'
+											: releaseIssue ?? 'Move the shares to the reserve'}
 							</button>
 							<p className="note" style={{ marginTop: 8 }}>
 								This moves the CONTROL and DIVIDEND shares that are left in the treasury to the reserve of the organization: 100 billion of each the first time. The board gives them out from there.

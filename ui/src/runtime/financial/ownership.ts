@@ -4,7 +4,7 @@ import { sendRuntimeInput } from '../commands';
  * treasury release, and the replacement of a board by the holders of CONTROL.
  * Same builders as the SvelteKit ownership workspace.
  */
-import type { RuntimeAdapterViewFrame, RuntimeInput } from '@xln/core/node/api/public/runtime-module';
+import type { EntityId, JAdapter, RuntimeAdapterViewFrame, RuntimeInput } from '@xln/core/node/api/public/runtime-module';
 import { entityTreasuryAddress } from '@xln/core/entity/factory';
 import {
 	ENTITY_SHARE_SUPPLY,
@@ -25,6 +25,7 @@ import {
 	companiesOfControlShares,
 	computeCapTable,
 	computeCirculatingMajority,
+	shareReleaseIssue,
 	type CorporatePassport,
 	type OwnShareLock,
 	type TakeoverStatus,
@@ -93,13 +94,39 @@ export async function readOwnShareLock(entityId: string, signerId: string, token
 	return { issuer, tokenId, shareClass, treasury: entityTreasuryAddress(entityNumber), locked };
 }
 
+/** Read balances and both release restrictions at one block. The registry checks all depositories and the prior second. */
+async function readTreasury(adapter: JAdapter, issuer: EntityId, blockTag: number) {
+	const { entityRegistry } = adapter;
+	const ids = getEntityShareExternalTokenIds(issuer);
+	const treasury = entityTreasuryAddress(ids.control);
+	const [control, dividend, controlLocked, dividendLocked] = await Promise.all([
+		entityRegistry.balanceOf(treasury, ids.control, { blockTag }),
+		entityRegistry.balanceOf(treasury, ids.dividend, { blockTag }),
+		entityRegistry.hasExternalCirculatingControl(ids.control, { blockTag }),
+		entityRegistry.hasExternalCirculatingDividend(ids.control, { blockTag }),
+	]);
+	return {
+		control: { inTreasury: control, antiDilutionLocked: controlLocked },
+		dividend: { inTreasury: dividend, antiDilutionLocked: dividendLocked },
+	};
+}
+
 export async function releaseShares(entityId: string, signerId: string, depositoryAddress: string, passport: CorporatePassport): Promise<void> {
 	const xln = await getXLN();
 	if (passport.entityNumber !== BigInt(entityId)) throw new Error('Refresh the current organization first.');
+	const issuer = xln.toEntityId(entityId);
+	const adapter = await hostedJAdapter(entityId, signerId);
+	const block = await adapter.provider.getBlock('latest');
+	if (!block) throw new Error('CORPORATE_PASSPORT_LATEST_BLOCK_MISSING');
+	const { control, dividend } = await readTreasury(adapter, issuer, block.number);
+	const issue = shareReleaseIssue(control, dividend);
+	if (issue) throw new Error(issue);
 	const controlAmount = passport.controlCapTable.inTreasury;
 	const dividendAmount = passport.dividendCapTable.inTreasury;
-	if (controlAmount > 0n && passport.controlCapTable.antiDilutionLocked) throw new Error('CONTROL majority required.');
-	const input = buildEntityShareReleaseInput({ entityId: xln.toEntityId(entityId), signerId, depositoryAddress, controlAmount, dividendAmount });
+	if (control.inTreasury !== controlAmount || dividend.inTreasury !== dividendAmount) {
+		throw new Error('The treasury balance changed. Refresh the organization before releasing shares.');
+	}
+	const input = buildEntityShareReleaseInput({ entityId: issuer, signerId, depositoryAddress, controlAmount, dividendAmount });
 	await sendRuntimeInput({ runtimeTxs: [], entityInputs: [input] } as RuntimeInput);
 }
 
@@ -148,26 +175,25 @@ export async function readCorporatePassport(entityId: string, signerId: string):
 	const entityNumber = BigInt(canonicalId);
 	const treasury = entityTreasuryAddress(entityNumber);
 	const jadapter = await hostedJAdapter(entityId, signerId);
-	const [entity, boardEpoch, pendingBoard, tokenIds, latestBlock, registry] = await Promise.all([
+	const [entity, boardEpoch, pendingBoard, latestBlock, registry] = await Promise.all([
 		jadapter.entityRegistry.entities(canonicalId),
 		jadapter.entityRegistry.boardEpochs(canonicalId),
 		readPendingBoard(jadapter, canonicalId),
-		jadapter.entityRegistry.getTokenIds(entityNumber),
 		jadapter.provider.getBlock('latest'),
 		jadapter.getTokenRegistry(),
 	]);
 	if (!latestBlock) throw new Error('CORPORATE_PASSPORT_LATEST_BLOCK_MISSING');
-	const [ctrlTokenId, divTokenId] = tokenIds;
-	const [ctrlInTreasury, divInTreasury] = await Promise.all([
-		jadapter.entityRegistry.balanceOf(treasury, ctrlTokenId),
-		jadapter.entityRegistry.balanceOf(treasury, divTokenId),
-	]);
+	const ids = getEntityShareExternalTokenIds(canonicalId);
 	const registryAddress = normalize(jadapter.addresses.entityRegistry);
 	const shareToken = (externalId: bigint): number | null =>
 		registry.find(t => t.tokenType === 2 && normalize(t.address) === registryAddress && t.externalTokenId === externalId)?.tokenId ?? null;
-	const controlTokenId = shareToken(BigInt(ctrlTokenId));
+	const controlTokenId = shareToken(ids.control);
 	const reserveOf = (tokenId: number | null) => tokenId === null ? 0n : jadapter.getReserves(canonicalId, tokenId);
-	const [ownCtrlReserve, ownDivReserve] = await Promise.all([reserveOf(controlTokenId), reserveOf(shareToken(BigInt(divTokenId)))]);
+	const [{ control, dividend }, ownCtrlReserve, ownDivReserve] = await Promise.all([
+		readTreasury(jadapter, canonicalId, latestBlock.number),
+		reserveOf(controlTokenId),
+		reserveOf(shareToken(ids.dividend)),
+	]);
 	return {
 		entityNumber,
 		isFoundation: entityNumber === 1n,
@@ -182,8 +208,8 @@ export async function readCorporatePassport(entityId: string, signerId: string):
 		currentUnix: BigInt(latestBlock.timestamp),
 		controlTokenId,
 		treasury,
-		controlCapTable: computeCapTable(ENTITY_SHARE_SUPPLY, BigInt(ctrlInTreasury), ownCtrlReserve),
-		dividendCapTable: computeCapTable(ENTITY_SHARE_SUPPLY, BigInt(divInTreasury), ownDivReserve),
+		controlCapTable: { ...computeCapTable(ENTITY_SHARE_SUPPLY, control.inTreasury, ownCtrlReserve), ...control },
+		dividendCapTable: { ...computeCapTable(ENTITY_SHARE_SUPPLY, dividend.inTreasury, ownDivReserve), ...dividend },
 	};
 }
 
