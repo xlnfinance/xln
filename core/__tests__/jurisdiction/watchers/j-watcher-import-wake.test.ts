@@ -55,7 +55,7 @@ test('an Entity imported after the first scan is caught up, page after page, wit
   env = runtime;
   runtime.quietRuntimeLogs = true;
   setScenarioStorageEnabled(runtime, false);
-  ensureSignerKeysFromSeed(runtime, ['2'], SEED);
+  ensureSignerKeysFromSeed(runtime, ['2', '3'], SEED);
   const { depository, entityRegistry } = live.addresses;
   const replica = createJReplica(runtime, 'Late', depository);
   Object.assign(replica, { chainId: CHAIN_ID, watcherConfirmationDepth: 0, watcherReads: 'every-block', rpcs: [local.rpcUrl], contracts: { ...live.addresses } });
@@ -67,18 +67,24 @@ test('an Entity imported after the first scan is caught up, page after page, wit
   await until(() => isJWatcherDrainComplete(status()), 'first scan');
   await Bun.sleep(300); // A scan that advanced is followed by another at once. After that one the watcher sleeps.
 
-  const signerId = deriveSignerAddressSync(SEED, '2').toLowerCase();
-  const signer = new ethers.Wallet(ethers.hexlify(getSignerPrivateKey(runtime, signerId))).address;
-  const entityId = generateLazyEntityId([signer], 1n).toLowerCase();
   const jurisdiction = createJurisdictionConfig('Late', depository, entityRegistry, local.rpcUrl, CHAIN_ID);
-  const config = { mode: 'proposer-based' as const, threshold: 1n, validators: [signerId], shares: { [signerId]: 1n }, jurisdiction };
-  enqueueRuntimeInput(runtime, {
-    runtimeTxs: [createTestEntityImportRuntimeTx(runtime, { entityId, signerId, data: { isProposer: true, config } })],
-    entityInputs: [],
-  });
-  await until(() => runtime.state.eReplicas.has(`${entityId}:${signerId}`), 'import');
-  await until(() => isJWatcherDrainComplete(status()), 'catch-up of the imported Entity');
-  expect(status().replicas).toHaveLength(1);
+  const importAndCatchUp = async (key: string): Promise<void> => {
+    const signerId = deriveSignerAddressSync(SEED, key).toLowerCase();
+    const signer = new ethers.Wallet(ethers.hexlify(getSignerPrivateKey(runtime, signerId))).address;
+    const entityId = generateLazyEntityId([signer], 1n).toLowerCase();
+    const config = { mode: 'proposer-based' as const, threshold: 1n, validators: [signerId], shares: { [signerId]: 1n }, jurisdiction };
+    enqueueRuntimeInput(runtime, {
+      runtimeTxs: [createTestEntityImportRuntimeTx(runtime, { entityId, signerId, data: { isProposer: true, config } })],
+      entityInputs: [],
+    });
+    await until(() => runtime.state.eReplicas.has(`${entityId}:${signerId}`), `import ${key}`);
+    await until(() => isJWatcherDrainComplete(status()), `catch-up of the imported Entity ${key}`);
+  };
+  await importAndCatchUp('2');
+  await Bun.sleep(300);
+  // The first one is at the head by now: the second starts behind what the watcher has read.
+  await importAndCatchUp('3');
+  expect(status().replicas).toHaveLength(2);
 }, 30_000);
 
 /** The real controller over a chain without a confirmed block: a poll ends at its first read, which the test holds. */
@@ -366,6 +372,49 @@ test('a read that fails after its session ended costs the next session nothing',
   await expect(scan).rejects.toThrow('TEST_READ_FAILED');
   await next;
   await until(() => scanned() === head(), 'scan of the new session');
+}, 30_000);
+
+test('a stop waits for every read under way and fails only with the fault of its own session', async () => {
+  const { runtime, jadapter, commitImport } = await importInProcess(`${SEED}-stops`);
+  await commitImport();
+  runtime.scenarioMode = false;
+  const browserVM = jadapter.getBrowserVM()!;
+  const read = browserVM.getAuthenticatedLogsForRange;
+  const [ended, current] = [Promise.withResolvers<never>(), Promise.withResolvers<[]>()];
+  browserVM.getAuthenticatedLogsForRange = () => ended.promise;
+  const scan = jadapter.pollNow!();
+  jadapter.stopWatching();
+  const started = Promise.withResolvers<void>();
+  browserVM.getAuthenticatedLogsForRange = () => {
+    started.resolve();
+    return current.promise;
+  };
+  jadapter.startWatching(runtime);
+  await started.promise;
+  let stopped = false;
+  const stop = jadapter.stopWatchingAndWait().then(() => { stopped = true; });
+  ended.reject(new Error('TEST_READ_FAILED'));
+  await expect(scan).rejects.toThrow('TEST_READ_FAILED');
+  await Bun.sleep(20);
+  expect(stopped).toBe(false);
+  current.resolve([]);
+  await stop;
+  browserVM.getAuthenticatedLogsForRange = read;
+}, 30_000);
+
+test('two callers of one failing scan both hear of it, and no scan follows that nobody asked for', async () => {
+  const { runtime, jadapter, commitImport } = await importInProcess(`${SEED}-shared`);
+  await commitImport();
+  runtime.scenarioMode = false;
+  const browserVM = jadapter.getBrowserVM()!;
+  const read = browserVM.getAuthenticatedLogsForRange;
+  let reads = 0;
+  browserVM.getAuthenticatedLogsForRange = async () => { reads += 1; await Bun.sleep(5); throw new Error('TEST_READ_FAILED'); };
+  const results = await Promise.allSettled([jadapter.pollNow!(), jadapter.pollNow!()]);
+  expect(results.map(({ status }) => status)).toEqual(['rejected', 'rejected']);
+  await Bun.sleep(250);
+  expect(reads).toBe(1);
+  browserVM.getAuthenticatedLogsForRange = read;
 }, 30_000);
 
 test('a wake during a scan that fails for its caller is answered by a scan of its own', async () => {

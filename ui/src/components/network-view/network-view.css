@@ -17,7 +17,7 @@
 .nv-lead { position: absolute; top: 0; left: 0; height: 1px; transform-origin: 0 50%; background: color-mix(in srgb, var(--nv-ink) 55%, transparent); }
 /* Over a line the words stand on a slip of the room itself. */
 .nv-word.is-brief .is-secured, .nv-word.is-brief .is-quiet { display: none; }
-.nv-word.is-aside { opacity: 0.94; } .nv-word.is-away { opacity: 0; transition: none; }
+.nv-word.is-aside { opacity: 0.94; } .nv.is-dark .nv-word.is-aside { opacity: 0.86; } .nv-words.is-hushed .nv-word.is-aside { opacity: 0.62; } .nv-word.is-leading { font-size: 14px; } .nv-word.is-away { opacity: 0; transition: none; }
 @media (min-width: 1100px) { .nv-words.is-large .nv-word { font-size: 16px; } .nv-words.is-large .is-name span:first-child { font-size: 20px; } }
 .nv-word.is-name span:first-child { font-size: 16px; letter-spacing: -0.01em; }
 .nv-word.is-plate { font-size: 16px; }
@@ -87,7 +87,7 @@
 .nv i.is-dispute { background: color-mix(in srgb, var(--nv-fill-debt) 22%, transparent); box-shadow: inset 0 0 0 1.5px var(--nv-fill-debt); }
 .nv i.is-cut { background: linear-gradient(115deg, var(--nv-quiet) 42%, transparent 42% 47%, var(--nv-quiet) 47% 53%, transparent 53% 58%, var(--nv-quiet) 58%); }
 .nv i.is-hold { background: repeating-linear-gradient(115deg, var(--nv-fill-hold) 0 3px, color-mix(in srgb, var(--nv-fill-hold) 45%, #fff) 3px 5px); }
-.nv i.is-link { height: 1px; border-radius: 0; background: var(--nv-ink); vertical-align: 4px; }
+.nv i.is-link { height: 2px; border-radius: 0; background: var(--nv-ink); vertical-align: 4px; }
 .nv .nv-note { color: var(--nv-quiet); white-space: nowrap; }
 .nv i.is-empty { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nv-quiet) 60%, transparent); }
 .nv i.is-closed { height: 3px; border-radius: 0; background: repeating-linear-gradient(90deg, var(--nv-quiet) 0 6px, transparent 6px 10px); vertical-align: 3px; }
@@ -152,7 +152,7 @@
 	.nv-title { padding: 0 8px 0 4px; }
 	.nv-count { justify-self: start; padding: 0; }
 	.nv-legends { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; gap: 0 8px; white-space: nowrap; } .nv-legend { display: contents; } .nv-legend .of-scale { grid-column: 1 / -1; } .nv-legend li { display: grid; grid-template-columns: 16px auto; align-items: center; gap: 6px; } .nv-legend i, .nv-legend .nv-dot.is-tick { margin: 0; justify-self: center; } .nv-legend .of-scale { display: block; }
-	.nv-word { font-size: 12px; } .nv-word.is-name span:first-child { font-size: 14px; }
+	.nv-word { font-size: 12px; } .nv-word.is-name span:first-child, .nv-word.is-plate { font-size: 14px; }
 	.nv-word.is-account { max-width: 156px; white-space: normal; } .nv-word.is-left { text-align: right; }
 	.nv-word.is-name { max-width: 152px; text-align: center; white-space: normal; } .nv-word.is-name.is-right { text-align: left; } .nv-word.is-name.is-left { text-align: right; } .nv-word.is-name span:not(:first-child) { white-space: nowrap; }
 	.nv-title { text-align: left; } .nv-title span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 13px; line-height: 1.25; white-space: normal; }

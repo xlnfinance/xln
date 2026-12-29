@@ -62,7 +62,14 @@ const measureDirectoryBytes = async (dirPath: string): Promise<number> => {
     if (entry.isDirectory()) {
       total += await measureDirectoryBytes(fullPath);
     } else if (entry.isFile()) {
-      total += (await fs.stat(fullPath)).size;
+      try {
+        total += (await fs.stat(fullPath)).size;
+      } catch (error) {
+        // LevelDB can replace a listed file when a reader opens the archive.
+        // The missing file contributes zero bytes. Losing its directory is still an error.
+        if ((error as { code?: unknown })?.code !== 'ENOENT') throw error;
+        if (!(await fs.stat(dirPath)).isDirectory()) throw error;
+      }
     }
   }
   return total;

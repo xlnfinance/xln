@@ -263,9 +263,10 @@ const pollOnce = (state: RpcWatcherControllerState, services: RpcWatcherServices
       const height = session.scanProgress.scannedThroughHeight;
       if (height > session.readHead.height) session.readHead = { height, movedAtMs: Date.now() };
       if (isCancelled()) return;
-      // Of an Entity imported late only its own scan moves: the cursor stays at the head.
+      // A late import starts below the shared cursor. Its page may commit only between polls.
+      const scannedAfter = scannedThrough(session.env, services, 'after-poll') ?? 0;
       session.advanced = session.lastSyncedBlock > before
-        || (scannedThrough(session.env, services, 'after-poll') ?? 0) > (scannedBefore ?? Infinity);
+        || Math.max(admittedThrough ?? 0, scannedAfter) > (scannedBefore ?? Infinity);
       // A late Entity can admit a page without moving the shared cursor. Count that
       // success once, even if the Runtime commits between polls. An idle poll earns no credit.
       if (admittedThrough !== undefined || session.lastSyncedBlock > before) {

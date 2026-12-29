@@ -223,6 +223,8 @@ type Session = {
   progress: BrowserVmWatcherProgress;
   /** Something may have changed since the scan under way looked, or no scan has looked yet. */
   wakePending: boolean;
+  /** A wake joined the scan under way. It has no caller who would hear of a fault. */
+  wakeJoined: boolean;
   reading: Promise<void> | null;
   retry: ReturnType<typeof setTimeout> | null;
 };
@@ -327,6 +329,7 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
     try {
       do {
         current.wakePending = false;
+        current.wakeJoined = false;
         if (current.retry) clearTimeout(current.retry);
         current.retry = null;
         const result = await readChain(options, current, isCurrent);
@@ -337,7 +340,7 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
         if (result === 'restart') current.wakePending = true;
       } while (current.wakePending && isCurrent());
     } catch (error) {
-      if (isCurrent() && !current.env.scenarioMode && current.wakePending) wakeSoon(current);
+      if (isCurrent() && !current.env.scenarioMode && current.wakeJoined) wakeSoon(current);
       throw error;
     } finally {
       // Clear the slot in the same turn as the last check so the next wake starts a new scan.
@@ -359,7 +362,8 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
     if (session !== current || current.env.scenarioMode) return;
     current.wakePending = true;
     // A scan under way sees the flag. Its fault belongs to its own caller.
-    if (!current.reading) void poll(current);
+    if (current.reading) current.wakeJoined = true;
+    else void poll(current);
   };
 
   const wake = (): void => {
@@ -390,7 +394,7 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
       if (watcherUnsubscribe) return;
       session = {
         env, txCounter: { value: 0 }, progress: { scannedThroughHeight: 0 },
-        wakePending: false, reading: null, retry: null,
+        wakePending: false, wakeJoined: false, reading: null, retry: null,
       };
       watcherUnsubscribe = options.browserVM.onAny(pollNow);
       if (!env.scenarioMode) void poll(session, true);
@@ -399,11 +403,11 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
     isWatching: (): boolean => watcherUnsubscribe !== null,
     stopWatching,
     async stopWatchingAndWait(): Promise<void> {
+      const own = session?.reading;
       stopWatching();
-      const results = await Promise.allSettled(underWay);
-      for (const result of results) {
-        if (result.status === 'rejected') throw result.reason;
-      }
+      await Promise.allSettled(underWay);
+      // The fault of an earlier session went to whoever asked for its scan.
+      await own;
     },
     pollNow,
     getProgress: (): BrowserVmWatcherProgress => session?.progress ?? lastProgress,

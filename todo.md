@@ -10,6 +10,8 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
 - [ ] After one leader rotation, replace a dead leader whose only work is a pending peer frame without waiting for other work or a deadline (`core/entity/consensus/leader/index.ts`).
 - [ ] In-process chain: a scan can see the head of a block whose receipt or receipts root is not stored yet. Publish the head after both (`browservm-provider.ts`, `createBlock`, `recordTransactionReceipt`).
 - [ ] In-process watcher: a scan refused while persistence quiesces is not asked for again if the watcher was never stopped, and a start that joins the failing scan of an ended session rejects unhandled (`browservm-history.ts`). No production path found.
+- [x] `node/storage/database/epoch-archive.ts`: a missing epoch directory itself must stay a loud ENOENT; only a file inside it may vanish under a reader. No production path removes one today. (review of 2466f3738)
+- [ ] `j-watcher-import-wake.test.ts`: also prove that a stop rejects with the fault of its own session. (review of 2466f3738)
 - [ ] Before upgrading a store in place, replay its WAL with the new build: frames recorded before `4adc691fd` can read differently.
 - [ ] Check in a React test that a second tab takes the wallet over after the first one closes.
 - [ ] Bring Rust to parity in local admission before its runtimes go online again, each with a shared vector:
