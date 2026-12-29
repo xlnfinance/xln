@@ -251,6 +251,14 @@ const inboundBindingWithContext = (
   proposal: NonNullable<ReturnType<typeof accountInputProposal>>,
   accountTx: HtlcLockTx,
 ): InboundBindingMemo => {
+  if (!Number.isSafeInteger(proposal.frame.timestamp) || proposal.frame.timestamp < 0) {
+    const rejected = new MalformedEntityFrameInputError(
+      tx.type,
+      'HTLC_PREPARED_FRAME_TIMESTAMP_INVALID',
+    );
+    rejected.frameTx = tx;
+    throw rejected;
+  }
   const hit = inboundBindingMemos.get(accountTx);
   if (
     hit &&
@@ -265,9 +273,6 @@ const inboundBindingWithContext = (
   // honest sibling transaction; cryptographic and storage failures still halt.
   let binding: PreparedHtlcEntry['binding'];
   try {
-    if (!Number.isSafeInteger(proposal.frame.timestamp) || proposal.frame.timestamp < 0) {
-      throw new Error('HTLC_PREPARED_FRAME_TIMESTAMP_INVALID');
-    }
     binding = buildInboundBinding(tx, proposal, accountTx);
     validatePreparedHtlcBinding(binding);
   } catch (error) {

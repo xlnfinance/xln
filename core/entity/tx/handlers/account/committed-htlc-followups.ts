@@ -381,7 +381,9 @@ export function applyHtlcSecretFollowups(ctx: HtlcSecretFollowupContext, reveale
 
     if (hasInboundPayment(route)) {
       if (route.inboundSettled) {
-        programPaymentTermination(newState, hashlock, bookIntentSlot);
+        if (!counterparty || route.outboundEntity?.toLowerCase() === counterparty) {
+          programPaymentTermination(newState, hashlock, bookIntentSlot);
+        }
         continue;
       }
       accountTxs.push({

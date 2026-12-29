@@ -336,7 +336,7 @@ export function applyKnownHtlcSecret(
     delete writableRoute.pendingFee;
   }
 
-  if (hasInboundPayment(writableRoute)) {
+  if (hasInboundPayment(writableRoute) && !writableRoute.inboundSettled) {
     accountTxs.push({
       accountId: writableRoute.inboundEntity,
       tx: {

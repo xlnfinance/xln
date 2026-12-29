@@ -478,6 +478,10 @@ const applyRefusedAccountIntentFollowups = (
   for (const failure of result.failedHtlcLocks ?? []) {
     const followup = failedProposalHtlcFollowup(state, failure);
     if (followup.kind === 'absent') continue;
+    if (followup.kind === 'inbound_settled') {
+      terminatePayment(state, failure.hashlock);
+      continue;
+    }
     if (followup.kind === 'originated') {
       failOriginatedPayment(state, effects.candidateEffects, failure.hashlock, failure.reason);
       continue;

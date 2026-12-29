@@ -12,6 +12,8 @@ import {
 import { assertOriginatedHtlcPayments } from '../../../books/pay/payment-admission';
 import { validateHtlcPreparedInfraContext } from '../../../books/pay/prepared-context-validation';
 import { applyBookIntentProgram, createBookIntentProgram } from '../../../entity/books/book-intents';
+import { failedProposalHtlcFollowup } from '../../../entity/consensus/account/failed-proposal-followups';
+import { applyKnownHtlcSecret } from '../../../entity/tx/j-events-htlc';
 import { validateEntityState } from '../../../entity/state/state-validation';
 import { applyCommittedAccountFrameFollowups } from '../../../entity/tx/handlers/account/committed-frame-followups';
 import {
@@ -649,13 +651,38 @@ describe('Wave 5C HTLC Paybook audit P0/P1/P2 regressions', () => {
     applyBookIntentProgram(state, pOutFirst);
     expect(state.paybook.entries.get(HASHLOCK_1)?.outboundSettled).toBe(true);
 
-    // applyHtlcSecretFollowups on an inboundSettled entry retires without pushing to finalized inbound.
+    // applyHtlcSecretFollowups on an inboundSettled entry from a non-outbound Account keeps entry open;
+    // from outbound it retires cleanly without pushing to finalized inbound.
     const SECRET_5 = `0x${'e5'.repeat(32)}`;
     const HASHLOCK_5 = hashHtlcSecret(SECRET_5);
     putPaybook(state, {
       hashlock: HASHLOCK_5, tokenId: 1, amount: 100n, inboundEntity: ALICE, outboundEntity: BOB,
       inboundSettled: true, createdTimestamp: state.timestamp,
     });
+    const pMallory = createBookIntentProgram();
+    const malloryTxs: Array<{ accountId: string; tx: AccountTx }> = [];
+    applyHtlcSecretFollowups(
+      { env: {} as never, state, newState: state, input: { fromEntityId: MALLORY }, accountTxs: malloryTxs, candidateEffects: [], bookIntentSlot: pMallory.openSlot() },
+      [{ hashlock: HASHLOCK_5, secret: SECRET_5 }],
+    );
+    applyBookIntentProgram(state, pMallory);
+    expect(malloryTxs).toEqual([]);
+    expect(state.paybook.entries.has(HASHLOCK_5)).toBe(true);
+
+    // P2-1: failedProposalHtlcFollowup returns inbound_settled when route.inboundSettled or inboundAccount is disputed.
+    expect(failedProposalHtlcFollowup(state, { hashlock: HASHLOCK_5, reason: 'capacity' }))
+      .toEqual({ kind: 'inbound_settled', hashlock: HASHLOCK_5, reason: 'capacity' });
+
+    // P2-2: applyKnownHtlcSecret skips pushing htlc_resolve and ACK timer on inboundSettled entry.
+    const jSecretProgram = createBookIntentProgram();
+    const jSecretTxs: Array<{ accountId: string; tx: AccountTx }> = [];
+    applyKnownHtlcSecret(state, jSecretTxs, HASHLOCK_5, SECRET_5, 100, jSecretProgram.openSlot());
+    applyBookIntentProgram(state, jSecretProgram);
+    expect(jSecretTxs).toEqual([]);
+    expect(state.paybook.entries.get(HASHLOCK_5)?.secretAckPending).toBeUndefined();
+
+    // Reset secret for outbound finalize test.
+    delete state.paybook.entries.get(HASHLOCK_5)!.secret;
     const pSettled = createBookIntentProgram();
     const settledTxs: Array<{ accountId: string; tx: AccountTx }> = [];
     applyHtlcSecretFollowups(
@@ -665,6 +692,17 @@ describe('Wave 5C HTLC Paybook audit P0/P1/P2 regressions', () => {
     applyBookIntentProgram(state, pSettled);
     expect(settledTxs).toEqual([]);
     expect(state.paybook.entries.has(HASHLOCK_5)).toBe(false);
+
+    // Also verify disputed inboundAccount returns inbound_settled even when route.inboundSettled is absent.
+    const SECRET_6 = `0x${'f6'.repeat(32)}`;
+    const HASHLOCK_6 = hashHtlcSecret(SECRET_6);
+    putPaybook(state, {
+      hashlock: HASHLOCK_6, tokenId: 1, amount: 100n, inboundEntity: ALICE, outboundEntity: BOB,
+      createdTimestamp: state.timestamp,
+    });
+    state.accounts.get(ALICE)!.status = 'disputed';
+    expect(failedProposalHtlcFollowup(state, { hashlock: HASHLOCK_6, reason: 'capacity' }))
+      .toEqual({ kind: 'inbound_settled', hashlock: HASHLOCK_6, reason: 'capacity' });
 
     // Conflicting tokenId in paybook does NOT throw inside handleUnsafeAccountFrame.
     bobAcc.state.locks = bobAcc.state.locks.updated(HASHLOCK_2, makeLock(hubSentBob, { lockId: HASHLOCK_2, hashlock: HASHLOCK_2, tokenId: 1 }));

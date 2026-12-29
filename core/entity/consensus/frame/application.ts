@@ -889,6 +889,10 @@ const proposeAccountFrameCandidate = async (
   for (const { hashlock, reason } of ('failedHtlcLocks' in proposal ? proposal.failedHtlcLocks : undefined) ?? []) {
     const followup = failedProposalHtlcFollowup(state, { hashlock, reason });
     if (followup.kind === 'absent') continue;
+    if (followup.kind === 'inbound_settled') {
+      terminatePayment(state, hashlock);
+      continue;
+    }
     if (followup.kind === 'originated') {
       if (!failOriginatedPayment(state, context.candidateEffects, hashlock, reason)) {
         throw haltRuntimeFailure(
