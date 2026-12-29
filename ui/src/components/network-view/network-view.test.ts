@@ -8,7 +8,7 @@ import { captionAt, compose, disagreement, sceneAt } from './composition';
 import { CROWDED, deriveShown, gatherCrowd, membersOf, pileUp } from './crowd';
 import { participantAccounts } from './Inspector';
 import { growRecording } from './live';
-import { notesOf } from './movement';
+import { notesOf, sayMovement } from './movement';
 import { createPlayback, cursorAt, locateCursor } from './playback';
 import { parseRecordingList, readRecording } from './recordings';
 import { BALL_RADIUS, CLEARANCE, HUB_RING, drawScene, FAN, fitRow } from './scene';
@@ -164,11 +164,42 @@ test('nobody stands on anybody', () => {
 });
 
 test('a swap between networks is told as one swap', async () => {
-	const playback = createPlayback(await open('swap-between-networks'));
+	const recording = await open('swap-between-networks');
+	const playback = createPlayback(recording);
 	const composition = compose(playback, new Set(), false);
 	const titles = playback.beats.map((step, index) => captionAt(playback, composition, step, playback.beats[index - 1]));
-	expect(titles.map(({ title }) => title)).toContain('Wallet swaps 25,505.10 USDC for 10.20 WETH');
+	const index = titles.findIndex(({ title }) => title === 'Wallet swaps 25,505.10 USDC for 10.20 WETH');
+	expect(index).toBeGreaterThanOrEqual(0);
 	expect(composition.crowded).toBe(composition.names.size - composition.crowd.piles.length > CROWDED);
+
+	// The same account changes without a shared registry establish no exchange between those networks.
+	const { catalog, ...file } = recording;
+	expect(catalog).toBeDefined();
+	const raw = createPlayback(file);
+	const caption = captionAt(raw, compose(raw, new Set(), false), raw.beats[index]!, raw.beats[index - 1]);
+	expect(caption.title).toMatch(/^\d+ balances change$/);
+	expect(caption.subtitle).toContain('Figures');
+});
+
+test('unknown reserve units remain visible for one entity and never add across the recorded networks', async () => {
+	const { catalog, ...file } = await open('swap-between-networks');
+	expect(catalog).toBeDefined();
+	const playback = createPlayback(file);
+	const step = playback.steps.at(-1)!;
+	const now = playback.momentAt(step.position);
+	const entities = sumNetwork(now.replicas, now.amounts)
+		.filter(({ token, sums }) => token === 1 && sums.reserves > 0n)
+		.map(({ source }) => source);
+	expect(new Set(entities).size).toBe(6);
+	// Project the recorded final reserves once as a group and once for just one Entity.
+	const describe = (ids: string[]) => sayMovement(
+		{ ...step, news: 'chain', accounts: [], entities: ids }, null, now, new Map(), playback.people, [], id => id,
+	);
+	const group = describe(entities);
+	expect(group?.title).toBe('6 reserves change');
+	expect(group?.subtitle).toContain('Figures');
+	const single = describe(entities.slice(0, 1));
+	expect(`${single?.title} ${single?.subtitle}`).toContain('2,000,000,000,000 base units (#1)');
 });
 
 test('no public recording speaks in frame numbers', async () => {

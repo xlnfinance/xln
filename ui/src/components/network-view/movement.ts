@@ -46,6 +46,9 @@ const totals = ({ spokenAmount }: Amounts, parts: ReadonlyArray<{ token: number;
 };
 const accountsIn = (changes: readonly Change[]): number => new Set(changes.map(({ left, right }) => `${left}:${right}`)).size;
 
+// Matching local token numbers alone cannot establish a payment or a shared total.
+const separateAmounts = 'Token units are unconfirmed. See individual amounts in Figures.';
+
 /** One person or two, and everything they gained and paid in this step. */
 const sayPeople = (amounts: Amounts, gains: readonly Gain[], name: (id: string) => string, network: (id: string) => string): SaidOf | null => {
 	const { spokenAmount } = amounts;
@@ -134,13 +137,17 @@ const sayReserves = (step: Step, before: Moment | null, now: Moment, name: (id: 
 	const { amounts } = now;
 	const { spokenAmount } = amounts;
 	const changes = reserveChanges(step, before, now);
+	const participants = new Set(changes.map(({ id }) => id)).size;
+	if (participants > 1 && changes.some(({ token }) => !amounts.hasUnit(token))) {
+		return { title: `${participants} reserves change`, subtitle: separateAmounts };
+	}
 	const [paid, got] = [changes.filter(({ amount }) => amount < 0n), changes.filter(({ amount }) => amount > 0n)];
 	const [from, to] = [paid[0], got[0]];
 	if (paid.length === 1 && got.length === 1 && from && to && from.token === to.token && size(from.amount) === to.amount) return { title: `${name(from.id)} pays ${name(to.id)} ${spokenAmount(to.amount, to.token)}`, subtitle: 'On-chain, from reserve to reserve' };
 	const [only] = changes;
 	if (only && changes.length === 1) return { title: `${name(only.id)} ${only.amount > 0n ? 'receives' : 'pays'} ${spokenAmount(size(only.amount), only.token)}`, subtitle: only.amount > 0n ? 'On-chain, into its reserve; it comes from outside this picture' : 'On-chain, out of its reserve' };
 	if (got.length > 0 && paid.length === 0) return { title: `${count(new Set(got.map(({ id }) => id)).size, 'reserve grows', 'reserves grow')}`, subtitle: `On-chain: ${totals(amounts, got)}` };
-	return changes.length > 0 ? { title: `${count(new Set(changes.map(({ id }) => id)).size, 'reserve changes', 'reserves change')}`, subtitle: 'On-chain' } : null;
+	return changes.length > 0 ? { title: count(participants, 'reserve changes', 'reserves change'), subtitle: 'On-chain' } : null;
 };
 
 export const sayMovement = (step: Step, before: Moment | null, now: Moment, names: ReadonlyMap<string, string>, people: ReadonlySet<string>, activity: readonly RuntimeActivityEvent[], shown: (account: string) => string): SaidOf | null => {
@@ -153,9 +160,14 @@ export const sayMovement = (step: Step, before: Moment | null, now: Moment, name
 	const network = (id: string): string => now.graph.nodes.find(({ entityId }) => entityId === id)?.selected.jurisdiction ?? '';
 	const changes = changesOf(step.accounts, before, now);
 	const moved = changes.filter(({ toLeft }) => toLeft !== 0n);
-	const lent = sayLending(now.amounts, gainsOf(changes, people), activity, name);
+	const affected = moved.length ? moved : changes.filter(({ hold }) => hold !== 0n);
+	if (affected.some(({ token }) => !now.amounts.hasUnit(token)) && accountsIn(affected) > 1) {
+		return { who: [], title: `${accountsIn(affected)} ${moved.length ? 'balances' : 'holds'} change`, subtitle: separateAmounts };
+	}
+	const gains = gainsOf(moved, people);
+	const lent = sayLending(now.amounts, gains, activity, name);
 	if (lent) return { ...lent, who: [] };
-	const said = sayPeople(now.amounts, gainsOf(changes, people), name, network);
+	const said = sayPeople(now.amounts, gains, name, network);
 	if (said) return said;
 	if (moved.length > 0) return { who: [], title: `${count(accountsIn(moved), 'balance changes', 'balances change')}`, subtitle: totals(now.amounts, moved.map(({ token, toLeft }) => ({ token, amount: toLeft }))) };
 	const [first] = changes;
