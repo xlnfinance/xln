@@ -308,7 +308,7 @@ export function Picker<Id extends string | number>({
                 onKeyDown={onSearchKey}
                 data-testid="picker-search"
               />
-              <button type="button" className="picker-close" aria-label="Close" onClick={close}>
+              <button type="button" className="picker-close" aria-label="Close" onClick={close} data-testid="picker-close">
                 <Icon name="close" size={16} />
               </button>
             </div>

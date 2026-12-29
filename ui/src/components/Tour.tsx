@@ -80,8 +80,14 @@ function Step({ tutorial, step, place, note, wallet }: { tutorial: Tutorial; ste
   const { mark } = place;
   // Forms and sheets live outside React's view of the tutorial.
   useEffect(() => {
-    const timer = setInterval(() => tick(count => count + 1), TICK_MS);
-    return () => clearInterval(timer);
+    const again = (): void => tick(count => count + 1);
+    const timer = setInterval(again, TICK_MS);
+    // A list or a sheet that opens or closes changes the advice at once.
+    document.addEventListener('toggle', again, { capture: true });
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('toggle', again, { capture: true });
+    };
   }, []);
   const loaded = Boolean(wallet.frame) && !wallet.loading;
   useEffect(() => {
@@ -142,8 +148,18 @@ function backupOf(vault: VaultMeta, height: number): NonNullable<TourContext['va
   return { kind: vault.kind, towers: towers.length, backsUp: mode === 'tower', safeAt: towerWithState(vault.id, height), hasFile: hasBackupFile(vault.id) };
 }
 
-/** A sheet that belongs to another step covers the control: the way there is to close it. */
+/** On a phone an open list covers the screen like a sheet does. The list of the tutorial itself and the list that the step asks for do not count. */
+function listInTheWay(target: string): boolean {
+  const close = nodeFor('picker-close');
+  const list = close?.closest<HTMLElement>('[popover]');
+  if (!list || list.closest('.tour')) return false;
+  const node = target ? nodeFor(target) : null;
+  return !list.contains(node) && (node as HTMLButtonElement | null)?.popoverTargetElement !== list;
+}
+
+/** A sheet or a list that belongs to another step covers the control: the way there is to close it. */
 function reachable(guidance: Guidance): Guidance {
+  if (listInTheWay(guidance.target)) return { target: 'picker-close', text: 'Close this list to go on.', waiting: guidance.waiting || 'Waiting for you to close the list' };
   return guidance.target && !nodeFor(guidance.target) && topSheet()
     ? { ...guidance, target: 'sheet-close', text: 'Close this window to go on.' }
     : guidance;

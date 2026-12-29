@@ -66,9 +66,10 @@ for (const { name, ...viewport } of SIZES)
     let approved = 0;
     let voter: Promise<void> | undefined;
     const approveAll = async (): Promise<void> => {
-      const yes = other.getByTestId('vote-yes').first();
+      // Only this press ends the request, and it closes the button at once: an open button stays until it is pressed.
+      const yes = other.locator('[data-testid="vote-yes"]:visible:enabled').first();
       while (present) {
-        if (await yes.isVisible() && await yes.isEnabled()) { await yes.click(); approved += 1; }
+        if (await yes.count() > 0) { await yes.click(); approved += 1; }
         await other.waitForTimeout(250);
       }
     };

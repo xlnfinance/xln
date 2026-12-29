@@ -117,6 +117,14 @@ test('every step fits on small phones with all its buttons, and closing keeps th
   await page.setViewportSize({ width: 390, height: 844 });
   await enterStack(page);
   await startTutorial(page, 'basic');
+  // A list that the step did not ask for covers the whole phone, so the tutorial first shows how to close it.
+  const tour = page.getByTestId('tour');
+  const asked = (await tour.getAttribute('data-target')) ?? '';
+  await page.getByTestId('entity-switcher-trigger').click();
+  await expect(tour).toHaveAttribute('data-target', 'picker-close');
+  await expect.poll(() => bubbleFits(page)).toBe('');
+  await page.getByTestId('picker-close').locator('visible=true').click();
+  await expect(tour).toHaveAttribute('data-target', asked);
   const steps = page.getByTestId('tour-steps');
   for (const tutorial of ['basic', 'advanced']) {
     if (tutorial === 'advanced') {

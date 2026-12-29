@@ -52,6 +52,13 @@ export const bubbleFits = (page: Page): Promise<string> => page.evaluate(() => {
 /** Does to the highlighted control what the words say, and knows nothing else about the wallet. */
 async function obey(page: Page, { target, text }: Seen, secrets: Secrets): Promise<void> {
   const control = page.locator(selectorOf(target)).locator('visible=true').first();
+  // A page that still loads moves its controls, and a person presses what stands still.
+  let stood = '';
+  await expect.poll(async () => {
+    const before = stood;
+    stood = JSON.stringify(await control.boundingBox());
+    return stood === before;
+  }, { message: `${target} keeps moving`, intervals: [POLL_MS] }).toBe(true);
   // The bubble moves to a new control within two frames.
   await expect.poll(() => apart(page, control), { message: `the bubble covers ${target}` }).toBe(true);
   const own = secrets[target];
