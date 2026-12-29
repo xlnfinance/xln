@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
+import { acquireLocalHltLaneLease } from '../../../scripts/e2e/harness/local-test-port-lease';
 import {
   assertE2ECodeFingerprintStable,
   assertE2EShardPortsIsolated,
@@ -21,6 +22,18 @@ import {
   LOCAL_TEST_STACK_BASES,
   parsePlaywrightFilesFlag,
 } from '../../../scripts/e2e/runners/run-e2e-parallel-isolated';
+
+// Keep the outer reservation while releasing and reclaiming individual slots.
+// Otherwise a parallel run can take the very lane whose reuse we are testing.
+const withIsolatedSlots = (count: number, run: (bases: readonly number[]) => Promise<void>) => async () => {
+  const block = await acquireLocalHltLaneLease(4_096, 0);
+  try {
+    assertE2EShardPortsIsolated(block.basePort, count);
+    await run(Array.from({ length: count }, (_, index) => deriveE2EShardPorts(block.basePort, index).rpc));
+  } finally {
+    block.release();
+  }
+};
 
 const createE2EBuildCacheFixture = (root: string, codeHash: string) => {
   const artifacts = deriveE2EBuildArtifacts(root);
@@ -92,32 +105,36 @@ describe('isolated E2E runner resources', () => {
     expect(() => assertE2EShardPortsIsolated(8_090, 1)).toThrow('E2E_DEV_PORT_OVERLAP');
   });
 
-  test('leases machine-wide stack lanes without colliding across worktrees', async () => {
-    const slotBases = [50_000, 50_020];
+  test('leases machine-wide stack lanes without colliding across worktrees', withIsolatedSlots(2, async slotBases => {
     const first = await acquireLocalTestPortLease({ slotBases, timeoutMs: 0 });
-    const second = await acquireLocalTestPortLease({ slotBases, timeoutMs: 0 });
     try {
-      expect(first.basePort).toBe(50_000);
-      expect(second.basePort).toBe(50_020);
-      await expect(acquireLocalTestPortLease({ slotBases, timeoutMs: 0 }))
-        .rejects.toThrow('LOCAL_TEST_PORT_SLOTS_EXHAUSTED');
-      expect(LOCAL_TEST_STACK_BASES).toHaveLength(16);
+      expect(first.basePort).toBe(slotBases[0]!);
+      const second = await acquireLocalTestPortLease({ slotBases, timeoutMs: 0 });
+      try {
+        expect(second.basePort).toBe(slotBases[1]!);
+        await expect(acquireLocalTestPortLease({ slotBases, timeoutMs: 0 }))
+          .rejects.toThrow('LOCAL_TEST_PORT_SLOTS_EXHAUSTED');
+        expect(LOCAL_TEST_STACK_BASES).toHaveLength(16);
+      } finally {
+        second.release();
+      }
     } finally {
       first.release();
-      second.release();
     }
     const reused = await acquireLocalTestPortLease({ slotBases, timeoutMs: 0 });
-    expect(reused.basePort).toBe(50_000);
-    reused.release();
-  });
+    try {
+      expect(reused.basePort).toBe(first.basePort);
+    } finally {
+      reused.release();
+    }
+  }));
 
-  test('reserves only available worker lanes and reuses them without lease starvation', async () => {
-    const slotBases = [50_100, 50_120, 50_140];
+  test('reserves only available worker lanes and reuses them without lease starvation', withIsolatedSlots(3, async slotBases => {
     const occupied = await acquireLocalTestPortLease({ slotBases: [slotBases[0]!], timeoutMs: 0 });
     try {
       const workerLeases = await acquireAvailableE2EWorkerPortLeases(3, { slotBases });
       try {
-        expect(workerLeases.map(lease => lease.basePort)).toEqual([50_120, 50_140]);
+        expect(workerLeases.map(lease => lease.basePort)).toEqual(slotBases.slice(1));
         await expect(acquireLocalTestPortLease({ slotBases, timeoutMs: 0 }))
           .rejects.toThrow('LOCAL_TEST_PORT_SLOTS_EXHAUSTED');
       } finally {
@@ -126,7 +143,7 @@ describe('isolated E2E runner resources', () => {
     } finally {
       occupied.release();
     }
-  });
+  }));
 
   test('keeps sibling worker guards held until abort cleanup settles', async () => {
     let finishSibling!: () => void;
