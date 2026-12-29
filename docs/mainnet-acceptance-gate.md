@@ -243,6 +243,32 @@ Report format:
    - PASS requires zero P0/P1, signed-off P2 list and green evidence.
    - FAIL produces the next loop's first blocker and exact repro command.
 
+## Operator diagnostics
+
+Run the local diagnostic from a checkout with the contract artifacts built.
+It reads local files and makes no service requests.
+
+```sh
+bun run env:build
+bun --no-env-file tools/launch/global-launch-readiness.ts --local-only --json
+```
+
+To inspect the configured services, request live checks explicitly. Supply the
+tower endpoint to include it. Use `--live` to run both local and live checks.
+
+```sh
+bun --no-env-file tools/launch/global-launch-readiness.ts --live-only \
+  --watchtower-url=https://xln.finance/api/tower/healthz --fail-on-warn --json
+```
+
+Read the scope before interpreting the result. A skipped check provides no
+evidence. Exit 0 means the selected checks passed under the warning policy.
+Exit 1 indicates a failed check or a warning under `--fail-on-warn`. Exit 2
+indicates invalid arguments. The report leaves `releaseDecision` set to
+`not-evaluated`. It cannot establish which Git revision is running or certify
+the hub topology required for launch. Use the evidence inventory below to
+check the candidate and retain the separate approval record.
+
 ## Offline evidence inventory
 
 From the clean candidate checkout, inspect a retained full `gate:mainnet` report,

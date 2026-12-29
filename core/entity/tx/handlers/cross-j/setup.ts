@@ -305,12 +305,7 @@ const requirePreparedRoute = (
 
 /** A valid order can exceed a book limit. Invalid inputs instead cost the command alone. */
 const localCapRefusal = (state: EntityState, route: CrossJurisdictionSwapRoute): string | null => {
-  let reason: string | null;
-  try {
-    reason = getCrossJurisdictionLocalUsdCapError(state, route);
-  } catch (error) {
-    throw refuse('CROSS_J_BOOK_USD_CAP_ERROR', route.orderId, error instanceof Error ? error.message : String(error));
-  }
+  const reason = getCrossJurisdictionLocalUsdCapError(state, route);
   if (reason && !isCrossJurisdictionBookRiskRejection(reason)) {
     throw refuse('CROSS_J_BOOK_USD_CAP_ERROR', route.orderId, reason);
   }

@@ -81,7 +81,7 @@ export const getCrossJurisdictionLegUsdCapError = (
   return null;
 };
 
-export const getCrossJurisdictionLocalUsdCapError = (
+const localUsdCapError = (
   state: EntityState,
   route: CrossJurisdictionSwapRoute,
 ): string | null => {
@@ -101,6 +101,19 @@ export const getCrossJurisdictionLocalUsdCapError = (
     return getCrossJurisdictionLegUsdCapError(state, route, soleRole);
   }
   return `CROSS_J_BOOK_USD_VALIDATOR_LEG_INVALID:order=${route.orderId}:entity=${entityId}:stack=${localStack}:matches=${roles.length}`;
+};
+
+/** The proposer skips an invalid quote. The reducer reports the same reason to the owner of the order. */
+export const getCrossJurisdictionLocalUsdCapError = (
+  state: EntityState,
+  route: CrossJurisdictionSwapRoute,
+): string | null => {
+  try {
+    return localUsdCapError(state, route);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return `CROSS_J_BOOK_USD_QUOTE_INVALID:order=${route.orderId}:${detail}`;
+  }
 };
 
 /** Expected Hub business rejection, never a deterministic Runtime fault. */

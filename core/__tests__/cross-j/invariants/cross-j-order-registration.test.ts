@@ -14,6 +14,7 @@ import {
   buildPreparedCrossJurisdictionRoute,
   withCanonicalCrossJurisdictionRouteHash,
 } from '../../../extensions/cross-j';
+import { getCrossJurisdictionLocalUsdCapError } from '../../../extensions/cross-j/orderbook';
 import { getTestAccountForWrite, jref, putTestAccountDelta } from '../../helpers/cross-j';
 import { CREATED_AT, buildFixture, expectReject, optionsFor } from './cross-j-order-fixture';
 
@@ -82,6 +83,10 @@ test('the proposer skips oversized orders and invalid routes leave no orders or 
     target: { jurisdiction: jref(f.targetJ), entityId: f.targetHubId, counterpartyEntityId: f.targetUserId, tokenId: 1, amount: 2_500_000_000n },
   }));
   storeCrossJurisdictionRoute(f.sourceHub, badCapIntent);
+  expect(getCrossJurisdictionLocalUsdCapError(f.sourceHub, badCapIntent)).toContain('CROSS_J_BOOK_USD_REFERENCE_INVALID');
+  const remaining = appendDefaultProposerCrossJMaterializations(f.env, replica, []);
+  expect(remaining.flatMap(tx => tx.type === 'materializeCrossJurisdictionSwap' ? [tx.data.route.orderId] : []))
+    .toEqual(['zzzz-ok']);
   const badCapPrepared = buildPreparedCrossJurisdictionRoute(badCapIntent, { runtimeSeed: f.env.runtimeSeed!, now: CREATED_AT });
   await expectReject(() => handleMaterializeCrossJurisdictionSwapEntityTx(f.sourceHub, {
     type: 'materializeCrossJurisdictionSwap',

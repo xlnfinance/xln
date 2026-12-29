@@ -445,13 +445,7 @@ export const appendDefaultProposerCrossJMaterializations = (
       isCrossJOpeningLate(route, env.state.timestamp) ||
       !room.fits(route)
     ) continue;
-    let capError: string | null;
-    try {
-      capError = getCrossJurisdictionLocalUsdCapError(replica.state, route);
-    } catch {
-      continue;
-    }
-    if (capError) continue;
+    if (getCrossJurisdictionLocalUsdCapError(replica.state, route)) continue;
     room.reserve(route);
     const preparedRoute = buildPreparedCrossJurisdictionRoute(route, {
       runtimeSeed: env.runtimeSeed,
