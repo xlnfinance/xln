@@ -161,7 +161,7 @@ const cases = (): Case[] => {
     { name: 'register-other-pull', initial: targetHub(resting()), tx: register(otherPull(resting())) },
     { name: 'admit-live-account', initial: sourceHub(resting()), tx: admit() },
     { name: 'admit-frozen-account', initial: frozen(sourceHub(resting()), SOURCE_USER), tx: admit() },
-    // The gate knows the user by the source id only, so another id on the target chain is booked.
+    // The target Hub must check its own counterparty even when the user has another id on the source chain.
     { name: 'admit-frozen-target-account', initial: frozen(targetHub(remote), TARGET_USER), tx: admit() },
     { name: 'admit-unknown-order', initial: targetHub(), tx: admit() },
     { name: 'admit-expired', initial: afterOpening(sourceHub(resting())), tx: admit() },
