@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import QRCode from 'qrcode';
-import { readQrPicture } from './ScanSheet';
+import { readPicture, readQrPicture } from './ScanSheet';
 
 type Gray = { side: number; at: (x: number, y: number) => number };
 
@@ -52,4 +52,25 @@ test('the invitation of a device is read from a screenshot of an ordinary screen
 		const picture = screenshot(invitation);
 		expect(readQrPicture(picture.side, scale => drawn(picture, scale)) === invitation).toBe(true);
 	}
+});
+
+test('a picture our own reader reads never reaches the reader of the system', async () => {
+	const picture = screenshot('a board request');
+	const own = () => readQrPicture(picture.side, scale => drawn(picture, scale));
+	let asked = 0;
+	expect(await readPicture(own, async () => { asked++; return 'read by the system'; })).toBe('a board request');
+	expect(asked).toBe(0);
+});
+
+test('a picture our own reader cannot read or draw goes to the reader of the system', async () => {
+	const tooLarge = () => { throw new RangeError('out of memory'); };
+	for (const own of [() => null, tooLarge]) expect(await readPicture(own, async () => 'read by the system')).toBe('read by the system');
+	expect(await readPicture(() => null, async () => null)).toBeNull();
+	await expect(readPicture(tooLarge, async () => null)).rejects.toThrow('out of memory');
+});
+
+test('a picture larger than a canvas may be is tried smaller first, then at its own size', () => {
+	const tried: number[] = [];
+	readQrPicture(8192, scale => { tried.push(scale); return { data: new Uint8ClampedArray(64 * 64 * 4), width: 64, height: 64 }; });
+	expect(tried).toEqual([0.5, 1]);
 });

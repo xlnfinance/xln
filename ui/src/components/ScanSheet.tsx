@@ -15,10 +15,12 @@ type Pixels = Pick<ImageData, 'data' | 'width' | 'height'>;
 
 /**
  * A device invitation has about 930 characters. On a screen of normal density one of its squares is under three
- * pixels wide, which jsQR often misses. The same picture at double size is read.
+ * pixels wide, which jsQR often misses. The same picture at double size is read. A picture larger than a canvas may be
+ * is tried smaller first, and at its own size only when that did not help.
  */
 export function readQrPicture(longSide: number, pixelsAt: (scale: number) => Pixels): string | null {
-	for (const scale of longSide * 2 <= MAX_CANVAS_SIDE ? [1, 2] : [1]) {
+	const scales = longSide > MAX_CANVAS_SIDE ? [MAX_CANVAS_SIDE / longSide, 1] : longSide * 2 <= MAX_CANVAS_SIDE ? [1, 2] : [1];
+	for (const scale of scales) {
 		const { data, width, height } = pixelsAt(scale);
 		const text = jsQR(data, width, height, { inversionAttempts: 'attemptBoth' })?.data?.trim();
 		if (text) return text;
@@ -26,25 +28,44 @@ export function readQrPicture(longSide: number, pixelsAt: (scale: number) => Pix
 	return null;
 }
 
-/** Read a QR out of an image file, the same two-step detection the camera uses. */
+/**
+ * Read a QR out of an image file. Our own reader goes first: it never leaves this page. The reader of the system is a
+ * service that can take seconds, so it gets only the pictures ours cannot read or cannot even draw.
+ */
+export async function readPicture(own: () => string | null, system: () => Promise<string | null>): Promise<string | null> {
+	let failure: unknown;
+	try {
+		const text = own();
+		if (text) return text;
+	} catch (error) {
+		failure = error;
+	}
+	const text = await system();
+	if (!text && failure) throw failure;
+	return text;
+}
+
 async function decodeImageFile(file: File): Promise<string | null> {
 	const bitmap = await createImageBitmap(file);
-	try {
-		const Detector = getBarcodeDetector();
-		if (Detector) {
-			const results = await new Detector({ formats: ['qr_code'] }).detect(bitmap);
-			const raw = String(results[0]?.rawValue || '').trim();
-			if (raw) return raw;
-		}
+	const own = (): string | null => {
 		const canvas = document.createElement('canvas');
 		const context = canvas.getContext('2d', { willReadFrequently: true });
 		if (!context) return null;
 		return readQrPicture(Math.max(bitmap.width, bitmap.height), scale => {
-			canvas.width = bitmap.width * scale;
-			canvas.height = bitmap.height * scale;
+			canvas.width = Math.round(bitmap.width * scale);
+			canvas.height = Math.round(bitmap.height * scale);
 			context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
 			return context.getImageData(0, 0, canvas.width, canvas.height);
 		});
+	};
+	const system = async (): Promise<string | null> => {
+		const Detector = getBarcodeDetector();
+		if (!Detector) return null;
+		const results = await new Detector({ formats: ['qr_code'] }).detect(bitmap);
+		return String(results[0]?.rawValue || '').trim() || null;
+	};
+	try {
+		return await readPicture(own, system);
 	} finally {
 		bitmap.close();
 	}
@@ -52,8 +73,7 @@ async function decodeImageFile(file: File): Promise<string | null> {
 
 /**
  * Camera QR scanner for invoices. Native BarcodeDetector where the platform has
- * one, jsQR over canvas frames otherwise. Same two-step detection the SvelteKit
- * PaymentPanel uses.
+ * one, jsQR over canvas frames otherwise.
  *
  * A desktop without a camera, or a person who declined it, still has to be able
  * to pay: the picture of the invoice is the second way in, as it is in the
