@@ -2582,7 +2582,21 @@ export class BrowserVMProvider {
       let result: Awaited<ReturnType<EthereumVm['evm']['runCall']>> | undefined;
       let primaryError: unknown;
       try {
-        result = await this.vm.evm.runCall(request);
+        // Supply the current simulated block header on read-only calls so `block.number`
+        // and `block.timestamp` match state transitions (preventing `timestamp - 1` underflow).
+        const block = request.block ?? this.activeBlock ?? (this.blockHeight > 0
+          ? createBlock(
+              {
+                header: {
+                  number: BigInt(this.blockHeight),
+                  timestamp: BigInt(Math.floor(this.blockTimestamp / 1000)),
+                  gasLimit: BLOCK_GAS_LIMIT,
+                },
+              },
+              { common: this.common },
+            )
+          : undefined);
+        result = await this.vm.evm.runCall(block ? { ...request, block } : request);
       } catch (error) {
         primaryError = error;
       }

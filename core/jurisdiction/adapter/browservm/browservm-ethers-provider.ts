@@ -165,7 +165,11 @@ export class BrowserVMEthersProvider extends ethers.AbstractProvider {
         });
 
         if (result.execResult.exceptionError) {
-          throw new Error(`Call failed: ${result.execResult.exceptionError}`);
+          const returnData = ethers.hexlify(result.execResult.returnValue);
+          throw Object.assign(
+            new Error(`Call failed: ${result.execResult.exceptionError}:returnData=${returnData}`),
+            { code: 'CALL_EXCEPTION', data: returnData },
+          );
         }
 
         return asResponse(ethers.hexlify(result.execResult.returnValue));

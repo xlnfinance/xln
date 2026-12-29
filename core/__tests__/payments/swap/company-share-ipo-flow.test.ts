@@ -270,34 +270,68 @@ test('numbered company auto-registers shares, runs a partial IPO via own R2C col
     expect(selfVote.success).toBe(false);
     expect(selfVote.error).toContain('TreasuryCannotVote');
 
-    // 4c. Issuer proposeBoardWithCollateral against Account(Company, Hub) reverts on-chain and leaves proposedBoardHash empty.
+    // 4c. Sign valid HUB_COLLATERAL_VOTE_DOMAIN hubHanko digests (EntityRegistryOps.sol:195-204)
+    // and assert exact decoded custom errors for both issuer self-voting and misattributed IPO shares.
     const hubKey = getSignerPrivateKey(env, hub.signer);
-    let collateralSelfVoteReverted = false;
-    try {
-      const tx = await registry.proposeBoardWithCollateral(
-        company.id,
-        newBoard,
-        1,
-        [buildSingleSignerHanko(buyer.id, proposalHash, buyerKey)],
-        [
-          {
-            hubEntityId: hub.id,
-            expiresAt: BigInt(blockAfterPartial.timestamp + 3600),
-            hubHanko: buildSingleSignerHanko(hub.id, proposalHash, hubKey),
-            allocations: [{ voterEntityId: company.id, amount: unsoldShares }],
-          },
-        ],
-        {
-          gasLimit: 3_000_000n,
-          nonce: await jadapter.provider.getTransactionCount(await jadapter.signer.getAddress()),
-        },
+    const abiCoder = ethers.AbiCoder.defaultAbiCoder();
+    const HUB_COLLATERAL_VOTE_DOMAIN = ethers.keccak256(ethers.toUtf8Bytes('XLN_HUB_COLLATERAL_VOTE_V1'));
+    const expiresAt = BigInt(blockAfterPartial.timestamp + 3600);
+    const callWithHubAttestation = async (voterEntityId: string): Promise<string> => {
+      const allocations = [{ voterEntityId, amount: unsoldShares }];
+      const allocationsHash = ethers.keccak256(
+        abiCoder.encode(['tuple(bytes32 voterEntityId, uint256 amount)[]'], [allocations]),
       );
-      const receipt = await tx.wait();
-      collateralSelfVoteReverted = receipt?.status === 0;
-    } catch {
-      collateralSelfVoteReverted = true;
-    }
-    expect(collateralSelfVoteReverted).toBe(true);
+      const hubDigest = ethers.keccak256(
+        abiCoder.encode(
+          ['bytes32', 'uint256', 'address', 'bytes32', 'bytes32', 'bytes32', 'uint48', 'bytes32'],
+          [
+            HUB_COLLATERAL_VOTE_DOMAIN,
+            BigInt(jadapter.chainId),
+            entityRegistry,
+            company.id,
+            proposalHash,
+            hub.id,
+            expiresAt,
+            allocationsHash,
+          ],
+        ),
+      );
+      try {
+        await registry.proposeBoardWithCollateral.staticCall(
+          company.id,
+          newBoard,
+          1,
+          [buildSingleSignerHanko(buyer.id, proposalHash, buyerKey)],
+          [
+            {
+              hubEntityId: hub.id,
+              expiresAt,
+              hubHanko: buildSingleSignerHanko(hub.id, hubDigest, hubKey),
+              allocations,
+            },
+          ],
+          { gasLimit: 3_000_000n },
+        );
+        return 'NO_REVERT';
+      } catch (error) {
+        const raw = (error as { data?: unknown; cause?: { data?: unknown } })?.data
+          ?? (error as { cause?: { data?: unknown } })?.cause?.data;
+        if (typeof raw === 'string' && raw.startsWith('0x') && raw !== '0x') {
+          const parsed = registry.interface.parseError(raw);
+          return parsed ? `${parsed.name}${parsed.args.length ? `(${parsed.args.join(',')})` : ''}` : raw;
+        }
+        const msg = error instanceof Error ? error.message : String(error);
+        const match = msg.match(/returnData=(0x[0-9a-fA-F]+)/);
+        if (match?.[1] && match[1] !== '0x') {
+          const parsed = registry.interface.parseError(match[1]);
+          return parsed ? `${parsed.name}${parsed.args.length ? `(${parsed.args.join(',')})` : ''}` : match[1];
+        }
+        return msg;
+      }
+    };
+    expect(await callWithHubAttestation(company.id)).toBe('InvalidShareSupportSignature');
+    // Passing buyer.id proves hubHanko cleared signature verification and fails on insufficient collateralized support.
+    expect(await callWithHubAttestation(buyer.id)).toBe('InsufficientShareSupport');
     expect((await registry.entities(company.id)).proposedBoardHash).toBe(ethers.ZeroHash);
 
     // 5. Cancel remaining 600-share ask and return unsold 600 via C2R inflow back to Company ownReserve.
