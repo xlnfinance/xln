@@ -7,7 +7,7 @@ const SPEEDS = [0.5, 1, 2, 4] as const;
 const MARK_EVERY = 16;
 /** More steps than this are a rhythm: a signed step is a tick, and only what reaches the chain or a dispute is a dot. */
 const MOST_DOTS = 60;
-export const isDense = (steps: readonly Step[]): boolean => steps.length > MOST_DOTS;
+const isDense = (steps: readonly Step[]): boolean => steps.length > MOST_DOTS;
 const RANK: Record<NewsKind, number> = { none: 0, money: 1, chain: 2, dispute: 3 };
 
 type Mark = { at: number; kind: NewsKind };

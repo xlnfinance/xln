@@ -174,7 +174,7 @@ export class WordLayer {
 				const crammed = taken.filter(other => other.right - other.left > 4 && overlap(near, other) > 0).length;
 				// Words stand on the ground of their network: off it is worse, across its edge the worst.
 				const corners = grounds.map(ground => cornersOf(box).filter(corner => within(corner, ground)).length);
-				const offGround = grounds.length === 0 || word.rank < 0 || word.id.startsWith('account:link:') || corners.includes(4) ? 0 : corners.some(inside => inside > 0) ? 600 : size.width < 700 ? 400 : 110;
+				const offGround = grounds.length === 0 || word.rank < 0 || word.id.startsWith('account:link:') || corners.includes(4) ? 0 : corners.some(inside => inside > 0) ? 1200 : size.width < 700 ? 400 : 110;
 				return { box, from, over, foreign: foreign > 0, cost: over + offGround + extra + crossed * 1200 + astray + foreign * (word.along ? 400 : 700) + crammed * (word.along ? 190 : 60) + (titles.some(title => overlap(near, title) > 0) ? 400 : 0) };
 			};
 			const nearFor = (shown: Size): Place[] => line !== null && !word.edges ? [{ box: { left: line, right: line + shown.width, top: middle.y - shown.height / 2, bottom: middle.y + shown.height / 2 }, extra: 0, from: null }] : this.places(word, middle, reach, shown, window, project, centre);

@@ -190,7 +190,9 @@ export class NetworkStage {
 		const window = this.window();
 		if (pillar) window.right -= WORDS_OF_A_COLUMN;
 		aimAtWindow(this.camera, this.size(), window);
-		const room = width < 700 ? { left: pillar ? 84 : 14, top: plates.length > 0 ? 72 : 24, right: pillar ? 84 : 14, bottom: plates.length > 0 ? 12 : 36 } : { left: 56, top: plates.length === 0 ? 44 : words.some(({ rank, lines }) => rank < 0 && lines.length > 2) ? 84 : 64, right: 56, bottom: plates.length > 0 ? 44 : 128 };
+		// The most lines over a ground.
+		const over = Math.max(0, ...words.filter(({ rank }) => rank < 0).map(({ lines }) => lines.length));
+		const room = width < 700 ? { left: pillar ? 84 : 14, top: plates.length === 0 ? 24 : over > 3 ? 92 : 72, right: pillar ? 84 : 14, bottom: plates.length > 0 ? 12 : 36 } : { left: 56, top: plates.length === 0 ? 44 : over > 3 ? 108 : over > 2 ? 84 : 64, right: 56, bottom: plates.length > 0 ? 44 : 128 };
 		const outline = [
 			...balls.flatMap(({ at, ring: radius }) => [-1, 1].flatMap(x => [-1, 1].flatMap(y => [-1, 1].map(z => new THREE.Vector3(at.x + x * radius, at.y + y * radius, z * radius))))),
 			...(tubes.length === 0 ? [] : tubes.map(({ from, to }) => new THREE.Vector3((from.x + to.x) / 2, (from.y + to.y) / 2, 0))),

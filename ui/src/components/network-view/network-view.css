@@ -124,7 +124,8 @@
 .nv-text[aria-pressed='true'] { background: var(--nv-press); }
 .nv-mark { --nv-dot: var(--nv-quiet); position: absolute; top: 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: color-mix(in srgb, var(--nv-dot) 62%, var(--nv-paper)); }
 .is-dense .nv-mark { width: 6px; height: 6px; margin: 0; translate: -50% -50%; }
-.is-dense .nv-mark.is-money { width: 2px; border-radius: 0; opacity: 0.6; } .nv-mark.is-chain { --nv-dot: var(--nv-fill-secured); } .nv-mark.is-dispute { --nv-dot: var(--nv-fill-debt); } .nv-mark.is-money { --nv-dot: var(--nv-ink); }
+/* A dot is a step, a stroke is a step without a change, however many there are. */
+.is-dense .nv-mark.is-money { width: 4px; height: 4px; opacity: 0.7; } .nv-mark.is-chain { --nv-dot: var(--nv-fill-secured); } .nv-mark.is-dispute { --nv-dot: var(--nv-fill-debt); } .nv-mark.is-money { --nv-dot: var(--nv-ink); }
 .nv i.nv-mark { box-shadow: none; } .nv i.nv-mark.is-dispute { background: color-mix(in srgb, var(--nv-dot) 62%, var(--nv-paper)); }
 .nv i.nv-mark.is-past { background: var(--nv-dot); }
 .nv i.nv-mark.is-none { width: 2px; height: 6px; margin: 0; translate: -50% -50%; border-radius: 0; opacity: 0.7; }

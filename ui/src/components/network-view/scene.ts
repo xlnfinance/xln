@@ -248,7 +248,7 @@ const figuresOf = (left: Standee, right: Standee, token: number, parts: readonly
 	const held = sumOf(parts, part => part.held);
 	const money = ([['left', left, right], ['right', right, left]] as const).flatMap(([side, owner, other]): Line[] => {
 		const [secured, owed] = (['collateral', 'owed'] as const).map(kind => sumOf(parts, part => part.side === side && part.kind === kind && !part.held)) as [bigint, bigint];
-		return [...(secured > 0n ? [{ text: `${owner.name} has ${shortAmount(secured, token)}`, tone: 'secured' as const }] : []), ...(owed > 0n ? [{ text: `${other.name} owes ${shortAmount(owed, token)}`, tone: 'owed' as const }] : [])];
+		return [...(secured > 0n ? [{ text: `${owner.name} has ${shortAmount(secured, token)}`, tone: 'secured' as const }] : []), ...(owed > 0n ? [{ text: `${other.name} owes ${owner.name} ${shortAmount(owed, token)}`, tone: 'owed' as const }] : [])];
 	});
 	const lines = [...money, ...(held > 0n ? [{ text: `${shortAmount(held, token)} on hold`, tone: 'hold' as const }] : [])];
 	return lines.length > 0 ? lines : [{ text: tokenOf(token).symbol, tone: 'quiet' }];
@@ -423,7 +423,7 @@ const UNDER = 15;
 /** On a phone letters are larger beside everything else, and the group at the bottom of a fan has three lines. */
 const UNDER_ON_A_PHONE = 52;
 /** A ground on a phone is at least so much wider than deep: the screen has the room, and the words need it. */
-const WIDE_ON_A_PHONE = 1.36;
+const WIDE_ON_A_PHONE = 1.56;
 /** And over the highest. */
 const OVER = 7;
 /** On a narrow screen a ground reaches further aside, for names of people at its edge: so many times. */
@@ -502,7 +502,7 @@ export const drawScene = (scene: Scene, replicas: Replicas): Picture => {
 	const debtOn = (network: string): Line[] => {
 		const owing = above ? scene.standees.filter(({ id, look, network: on }) => on === network && look === 'hub' && (owes.get(id) ?? 0n) > 0n) : [];
 		const sum = owing.reduce((total, { id }) => total + must(owes.get(id), 'owes'), 0n);
-		return owing[0] ? [{ text: `${owing.length === 1 ? `${owing[0].name} owes` : 'Hubs owe'} ${shortAmount(sum, scene.reserveToken)} unsecured`, tone: 'owed' }] : [];
+		return owing[0] ? [{ text: `${owing.length === 1 ? `${owing[0].name} owes` : 'Hubs owe'} ${shortAmount(sum, scene.reserveToken)} unsecured`, tone: 'owed' }, { text: `${owing.length === 1 ? `${owing[0].name} has` : 'They have'} ${shortAmount(owing.reduce((total, { id }) => total + reserveOf(id), 0n), scene.reserveToken)} in reserve`, tone: 'secured' }] : [];
 	};
 	/** The currencies there is money or debt in. One alone needs no word of its scale. */
 	const money = new Set(tubes.filter(({ debt, parts }) => debt || parts.some(({ kind, held }) => held || kind === 'owed' || kind === 'collateral')).map(({ id }) => Number(id.split(':').at(-1))));
@@ -516,7 +516,7 @@ export const drawScene = (scene: Scene, replicas: Replicas): Picture => {
 		})),
 		words: [
 			...scene.standees.filter(({ id }) => scene.named.has(id)).map(({ id, name, look, spot }): Word => ({
-				id: `name:${id}`, at: spot, reach: (inOneRow ? widestRing : ringOf(id, look)) * (look !== 'hub' && scene.reserves === 'stick' ? 1.05 : 1), rank: look === 'hub' ? 0 : 1,
+				id: `name:${id}`, at: spot, reach: (inOneRow ? widestRing : ringOf(id, look)) * (!inOneRow && look !== 'hub' && scene.reserves === 'stick' ? 1.05 : 1), rank: look === 'hub' ? 0 : 1,
 				lines: [
 					...namedIn(name),
 					...((scene.tight || grounds.length > 1) && !scene.asked.has(id) ? [] : reserveOf(id) > 0n ? [{ text: `${scene.crowded ? '' : 'Reserve '}${shortAmount(reserveOf(id), scene.reserveToken)}`, tone: 'secured' as const }] : !scene.crowded && scene.fullReserve > 0n && look !== 'crowd' ? [{ text: `Reserve ${shortAmount(0n, scene.reserveToken)}`, tone: 'quiet' as const }] : []),

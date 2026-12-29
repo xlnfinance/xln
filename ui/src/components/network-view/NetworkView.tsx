@@ -14,7 +14,7 @@ import { fetchRecording, listRecordings, readRecording, type OpenRecording, type
 import { barWorth, shortAmount } from './money';
 import { readSettings, writeSettings, type ViewSettings } from './settings';
 import { NetworkStage, type CameraPreset, type Pointed } from './stage';
-import { Glyph, isDense, TimeMachine } from './TimeMachine';
+import { Glyph, TimeMachine } from './TimeMachine';
 import './network-view.css';
 import { must } from './must';
 
@@ -215,7 +215,7 @@ function Table({ recording, playback, live, library, settings: { value: settings
 						{LEGEND.filter(([kind]) => drawn.split(' ').includes(kind)).map(([kind, words]) => <li key={kind} className={`of-${kind}`}>{kind !== 'scale' && <i className={`is-${kind}${kind === 'reserve' ? ` is-${settings.reserves}` : ''}`} />}{words}{kind === 'credit' && wide && drawn.split(' ').includes('short') && ', not to scale'}{kind === 'reserve' && wide && measureOf(composition.scale.fullReserve, composition.reserveToken, settings.reserves)}</li>)}
 					</ul>
 					<ul className="nv-legend" aria-label="What the marks in time mean">
-						{MARKS.filter(([kind]) => steps.some(({ news }) => news === kind)).map(([kind, words]) => <li key={kind}><i className={`nv-dot is-${kind}${kind === 'none' || (kind === 'money' && isDense(steps)) ? ' is-tick' : ''}`} />{words}</li>)}
+						{MARKS.filter(([kind]) => steps.some(({ news }) => news === kind)).map(([kind, words]) => <li key={kind}><i className={`nv-dot is-${kind}${kind === 'none' ? ' is-tick' : ''}`} />{words}</li>)}
 					</ul>
 				</div>
 			</footer>
