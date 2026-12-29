@@ -35,6 +35,27 @@ describe('DGCL §160(c) / Irish CA s.109 Cap Table & circulating majority', () =
 		expect(formatBps(tie.votingShareBps)).toBe('50.00%');
 	});
 
+	test('one vote over half gives a majority even when both percentages display as 50.00%', () => {
+		const tie = computeCirculatingMajority(50_000n, 100_000n);
+		const winner = computeCirculatingMajority(50_001n, 100_000n);
+		expect(tie.votingShareBps).toBe(5_000);
+		expect(winner.votingShareBps).toBe(tie.votingShareBps);
+		expect(tie.hasMajority).toBe(false);
+		expect(winner.hasMajority).toBe(true);
+		expect(classifyShareholderRole(tie.votingShareBps, false)).toBe('activist');
+		expect(classifyShareholderRole(winner.votingShareBps, false)).toBe('majority');
+	});
+
+	test('unsold IPO collateral stays in circulation until the issuer returns it to the reserve', () => {
+		const treasury = TOTAL - 1_500n;
+		const before = computeCapTable(TOTAL, treasury, 500n);
+		const after = computeCapTable(TOTAL, treasury, 500n + 600n);
+		expect(before.externalCirculating).toBe(1_000n);
+		expect(after.externalCirculating).toBe(400n);
+		expect(computeCirculatingMajority(400n, before.externalCirculating)).toEqual({ hasMajority: false, votingShareBps: 4_000 });
+		expect(computeCirculatingMajority(400n, after.externalCirculating)).toEqual({ hasMajority: true, votingShareBps: 10_000 });
+	});
+
 	test('keeps anti-dilution open and rejects voting when zero shares circulate externally', () => {
 		const cap = computeCapTable(TOTAL, 50_000_000_000n, 50_000_000_000n);
 		expect(cap.externalCirculating).toBe(0n);
