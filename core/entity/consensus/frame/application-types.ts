@@ -43,6 +43,8 @@ export type ApplyEntityTxsInOrderContext = EntityFrameQueues & {
   accountConsensusContext: AccountConsensusContext;
   /** Unmodified pre-frame accounts map shared across inline and worker execution paths. */
   entityFrameStartAccounts: EntityState['accounts'];
+  /** The state from before this frame. */
+  frameStart: Pick<EntityState, 'crossJurisdictionAuthorizations'>;
   /** Savings deposits of this frame that the bank never countersigns, judged on the state from before it. */
   refusedFrames: ReadonlyMap<AccountInput, string>;
   entityTxs: EntityTx[];

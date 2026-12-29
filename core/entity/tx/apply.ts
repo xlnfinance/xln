@@ -133,6 +133,8 @@ export interface ApplyEntityTxOptions {
   preparedHtlcEntriesByBinding?: ReadonlyMap<string, PreparedHtlcEntry>;
   /** Unmodified pre-frame accounts map so duplicate-frame replay guards match across worker modes. */
   entityFrameStartAccounts?: EntityState['accounts'];
+  /** The state from before this frame. */
+  frameStart?: Pick<EntityState, 'crossJurisdictionAuthorizations'>;
   /** Fixed positional output slot owned by this Entity transaction. */
   bookIntentSlot: BookIntentSlotWriter;
   /** Savings deposits of this frame that the bank never countersigns, with the reason. */

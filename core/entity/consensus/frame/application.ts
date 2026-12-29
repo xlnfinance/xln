@@ -377,6 +377,7 @@ const executeEntityTx = async (
     manualBroadcastInInput,
     accountConsensusContext: context.accountConsensusContext,
     entityFrameStartAccounts: context.entityFrameStartAccounts,
+    frameStart: context.frameStart,
     refusedFrames: context.refusedFrames,
     bookIntentSlot: context.bookIntents.openSlot(),
     acknowledgedBookFrames: context.acknowledgedBookFrames,
@@ -1290,7 +1291,7 @@ const createEntityFrameApplyContext = (
   entityContext: EntityInfraContext,
   entityTxs: EntityTx[],
   currentEntityState: EntityState,
-  entityFrameStartAccounts: EntityState['accounts'],
+  frameStart: EntityState,
   frame: Pick<ApplyEntityTxsInOrderContext, 'activatedBoard' | 'plainTxErrorPolicy' | 'profile'>,
 ): ApplyEntityTxsInOrderContext => {
   return {
@@ -1304,7 +1305,8 @@ const createEntityFrameApplyContext = (
       entityContext.htlc.entries.map(entry => [preparedHtlcBindingKey(entry.binding), entry]),
     ),
     accountConsensusContext: createAccountConsensusContext(env, currentEntityState),
-    entityFrameStartAccounts,
+    entityFrameStartAccounts: frameStart.accounts,
+    frameStart,
     refusedFrames: refusedAccountFrames(
       currentEntityState,
       entityTxs.flatMap(tx => tx.type === 'accountInput' ? [tx.data] : []),
@@ -1385,7 +1387,7 @@ const prepareEntityFrameWorkingSet = async (
   const state = initializeEntityFrameState(env, normalized, frameTimestamp);
   markFrameProfile(profile, 'clone');
   markEntityPhase(env, 'apply.entity.frame.prepare.context');
-  const context = createEntityFrameApplyContext(env, entityContext, entityTxs, state, normalized.accounts, {
+  const context = createEntityFrameApplyContext(env, entityContext, entityTxs, state, normalized, {
     ...(activatedBoard ? { activatedBoard } : {}),
     plainTxErrorPolicy,
     profile,

@@ -1,4 +1,5 @@
-import { accountInputProposal } from '../../account/consensus/flush';
+import { accountInputOpeningRefusal, accountInputProposal } from '../../account/consensus/flush';
+import { isCrossJOpeningAccountTx } from '../../account/consensus/dispute/deadline-policy';
 import { acceptsExternalAccountInput } from '../../account/consensus/dispute/policy';
 import { heldForwardRoom, isTrustedPayerLeg } from '../../account/consensus/held-forward';
 import { deriveDelta } from '../../account/utils';
@@ -6,15 +7,43 @@ import { requiredHubFee } from '../../pathfinding/fees';
 import { isLeftEntity } from '../../protocol/identity/entity-id';
 import { bankSavingsAdmissionError } from '../../books/lend/policy';
 import { inboundPaymentTimeoutError } from '../../books/pay/lifecycle';
+import { normalizeEntityRef } from '../tx/account-key';
 import type { EntityState } from '../types';
 import type { AccountInput, AccountTx, AccountReplica, HtlcLock } from '../../types/account';
+
+type Permissions = Pick<EntityState, 'crossJurisdictionAuthorizations'>;
+
+/**
+ * The peer may lock an order across two networks only when this Entity permitted that exact order: then it is the user
+ * and the peer is the Hub that made the ladder. Nobody permits an order for a Hub, so a Hub never signs a lock of a peer.
+ * Counterexample: a user answers an honest opening and adds two locks with a ladder of its own, one small for the Hub
+ * and one large against it. With the Hub's signature it takes the large one in a dispute. When the user names itself
+ * the Hub of that order, the missing permission is found after the commit and stops the Runtime.
+ * A half that the wallet has already refused carries its reason and gets a signed refusal instead.
+ *
+ * The Account workers judge a frame before its first transaction runs, so a permission of the same frame does not count
+ * yet. Otherwise a Runtime without workers would commit a frame that one with workers refuses.
+ */
+const unpermittedOpeningError = (
+  state: Permissions,
+  input: AccountInput,
+  frameStart: Permissions,
+): string | undefined => {
+  if (accountInputOpeningRefusal(input)) return undefined;
+  const lock = accountInputProposal(input)?.frame.accountTxs.filter(isCrossJOpeningAccountTx).find(({ data: { route } }) =>
+    [frameStart, state].some(({ crossJurisdictionAuthorizations }) => {
+      const permitted = crossJurisdictionAuthorizations?.get(route.orderId)?.routeHash;
+      return !permitted || normalizeEntityRef(permitted) !== normalizeEntityRef(route.routeHash || '');
+    }));
+  return lock && `CROSS_J_OPENING_NOT_PERMITTED:${lock.data.route.orderId}`;
+};
 
 /**
  * Single pure pre-rejection gate for inbound Account proposals.
  *
  * Shared between inline Account consensus (`input-phases.ts`) and worker-stage
  * execution (`execution-stage.ts`) so both execution paths reject the exact same
- * HTLC timeout inputs before entering `applyAccountInput`.
+ * HTLC timeout and cross-network opening inputs before entering `applyAccountInput`.
  */
 export const getInboundAccountProposalPreRejectError = (
   entityState: EntityState,
@@ -23,6 +52,7 @@ export const getInboundAccountProposalPreRejectError = (
   locks: ReadonlyMap<string, HtlcLock> = account.state.locks,
   currentHeight: number = account.currentHeight,
   bookIntentSlot?: Parameters<typeof inboundPaymentTimeoutError>[3],
+  frameStart: Permissions = entityState,
 ): string | undefined => {
   const incomingProposal = accountInputProposal(input);
   if (!incomingProposal || incomingProposal.frame.height <= currentHeight) return undefined;
@@ -41,7 +71,7 @@ export const getInboundAccountProposalPreRejectError = (
       }
     }
   }
-  return undefined;
+  return unpermittedOpeningError(entityState, input, frameStart);
 };
 
 /** Why this hub does not take a Trusted payment: its fee is higher now, or it would owe the payee money that it cannot pass on. */

@@ -420,6 +420,10 @@ class AccountAuthorityEntityStage implements AccountAuthorityEntityStageCapabili
       }
       refused.judge(input, () => {
         const created = this.createArrivalAccount(request, accountId, arrival);
+        if (getInboundAccountProposalPreRejectError(request.entityState, created.account, input)) {
+          refused.inputs.add(input);
+          return;
+        }
         newAccounts.set(accountId, created.account);
         addRow(accountId, created.account, arrival, { genesisPolicy: inboundGenesisPolicy(created) });
       });

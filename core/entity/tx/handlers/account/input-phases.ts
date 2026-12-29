@@ -30,6 +30,7 @@ export const accountInputSecurityContext = (
     preState?.locks ?? account.state.locks,
     preState?.currentHeight ?? account.currentHeight,
     options.bookIntentSlot,
+    options.frameStart,
   );
   if (preRejectError) throw new AccountFrameRejectionError(preRejectError);
   // Outside an Entity frame the input stands alone and is judged on the state it meets.
