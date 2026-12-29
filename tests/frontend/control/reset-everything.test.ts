@@ -59,6 +59,8 @@ test('reset deletes only named XLN stores and preserves other applications, cach
     'xln-ui-screen-locked-vault': 'alice',
     'xln-ui-inactivity-lock-minutes': '5',
     'xln-ui-tutorial': '{}',
+    'xln-brainvault-ms-per-shard': '3000',
+    'xln-wallet-tutorial-alice': 'done',
     'other-app': 'keep',
     'xln-unrecognized': 'keep',
   });
