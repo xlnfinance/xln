@@ -127,6 +127,8 @@ export const buildFixtureRuntimes = (twoOrderCredit?: bigint, shapeHubs?: HubSha
   const userEnv = createEmptyEnv(`${seed}-user`);
   for (const env of [hubEnv, userEnv]) {
     env.scenarioMode = true;
+    // Each case reuses the same Runtime IDs. Keep its gossip profiles in memory with its frame state.
+    env.runtimeConfig.storage = { ...env.runtimeConfig.storage, enabled: false };
     env.quietRuntimeLogs = true;
     env.state.timestamp = TIMESTAMP;
   }
