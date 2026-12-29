@@ -138,6 +138,8 @@ function Table({ recording, playback, live, library, settings: { value: settings
 	const step = must(steps[Math.min(at, steps.length - 1)], 'step');
 	const moment = useMemo(() => playback.momentAt(step.position), [playback, step]);
 	const composition = useMemo(() => compose(playback, apart, !wide), [playback, apart, wide]);
+	/** The author of a recording may call its hubs banks. */
+	const onlyBanks = composition.standees.filter(({ look }) => look === 'hub').every(({ name }) => /^bank\b/i.test(name));
 	const caption = useMemo(() => captionAt(playback, composition, step, steps[at - 1]), [playback, composition, step, steps, at]);
 	const notes = useMemo(() => { const before = steps[at - 1]; return notesOf(step, before ? playback.momentAt(before.position) : null, moment, playback.people); }, [playback, step, steps, at, moment]);
 	const focus = useMemo(() => { const before = steps[at - 1]; return focusOf(step, before ? playback.momentAt(before.position) : null, moment); }, [playback, step, steps, at, moment]);
@@ -212,7 +214,7 @@ function Table({ recording, playback, live, library, settings: { value: settings
 				<TimeMachine steps={steps} at={Math.min(at, steps.length - 1)} playing={playing} speed={speed} width={window.innerWidth - 64} titleOf={titleOf} onAt={setAt} onPlaying={play} onSpeed={setSpeed} />
 				<div className="nv-legends">
 					<ul className="nv-legend" aria-label="What the colours mean">
-						{LEGEND.filter(([kind]) => drawn.split(' ').includes(kind)).map(([kind, words]) => <li key={kind} className={`of-${kind}`}>{kind !== 'scale' && <i className={`is-${kind}${kind === 'reserve' ? ` is-${settings.reserves}` : ''}`} />}{words}{kind === 'credit' && wide && drawn.split(' ').includes('short') && ', not to scale'}{kind === 'reserve' && wide && measureOf(composition.scale.fullReserve, composition.reserveToken, settings.reserves)}</li>)}
+						{LEGEND.filter(([kind]) => drawn.split(' ').includes(kind)).map(([kind, words]) => <li key={kind} className={`of-${kind}`}>{kind !== 'scale' && <i className={`is-${kind}${kind === 'reserve' ? ` is-${settings.reserves}` : ''}`} />}{kind === 'hub' && onlyBanks ? 'Bank' : words}{kind === 'secured' && wide && ' by collateral'}{kind === 'credit' && wide && drawn.split(' ').includes('short') && ', not to scale'}{kind === 'reserve' && wide && measureOf(composition.scale.fullReserve, composition.reserveToken, settings.reserves)}</li>)}
 					</ul>
 					<ul className="nv-legend" aria-label="What the marks in time mean">
 						{MARKS.filter(([kind]) => steps.some(({ news }) => news === kind)).map(([kind, words]) => <li key={kind}><i className={`nv-dot is-${kind}${kind === 'none' ? ' is-tick' : ''}`} />{words}</li>)}

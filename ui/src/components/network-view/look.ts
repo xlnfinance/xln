@@ -140,7 +140,7 @@ export const tubeMaterial = ({ glass, glow, room, rim }: Look): THREE.ShaderMate
 			// The lamps run on over the round ends: a highlight that stops short would look like a second, smaller piece.
 			vec3 s = normalize(n - axis * dot(n, axis) * 0.8);
 			vec4 glass = hollow(body, uGlass, n, s, v);
-			glass.a *= 0.8;
+			glass.a *= 0.5;
 			// Two ends apart: outside of them there is no glass.
 			for (int i = 0; i < ${MOST_PARTS}; i++) if (i < uCount && uKind[i] < -0.5) glass.a = 0.0;
 			vec4 shown = glass;
@@ -157,7 +157,7 @@ export const tubeMaterial = ({ glass, glow, room, rim }: Look): THREE.ShaderMate
 					shown = vec4(uBody, 0.55 * (1.0 - smoothstep(0.05, 0.12, abs(across))));
 				} else if (uKind[i] > 2.5) {
 					// Credit nobody uses yet: fuller glass, with an end of its own.
-					shown = hollow(body, uGlass * 1.6 + 0.17, n, s, v);
+					shown = hollow(body, uGlass + 0.21, n, s, v);
 					shown = mix(shown, vec4(uBody, 0.85), 0.7 * smoothstep(0.72, 0.94, beyond));
 				} else if (uKind[i] > 0.5) {
 					vec3 color = uColor[i];

@@ -157,7 +157,7 @@ export class WordLayer {
 				const outside = Math.max(0, window.left - box.left) + Math.max(0, box.right - window.right) + Math.max(0, window.top - box.top) + Math.max(0, box.bottom - window.bottom);
 				if (outside > 0 || taken.some(other => overlap(box, other) > 0)) return { box, from, over: Infinity, cost: Infinity, foreign: false };
 				const wide = { left: box.left - CLEAR, right: box.right + CLEAR, top: box.top - CLEAR, bottom: box.bottom + CLEAR };
-				const over = things.reduce((sum, { id, box: thing, weight }) => sum + (from === null && word.id.startsWith(id) ? (word.along ? 0 : overlap(box, thing) * weight) : overlap(wide, thing) * (word.along ? weight * 2.5 : weight === 3 ? weight : weight === 1 ? 16 : Math.max(weight, 12))), 0);
+				const over = things.reduce((sum, { id, box: thing, weight }) => sum + (from === null && word.id.startsWith(id) ? (word.along ? 0 : overlap(box, thing) * weight) : overlap(wide, thing) * (word.along ? weight * 6 : weight === 3 ? weight : weight === 1 ? 16 : Math.max(weight, 12))), 0);
 				// A line through other words would lead to them.
 				const trail = from ? lineOf(from, box) : [];
 				const crossed = trail.filter(point => taken.some(other => overlap(point, other) > 0)).length;

@@ -415,6 +415,8 @@ const drawAccounts = (scene: Scene, replicas: Replicas, isAbout: (id: string) =>
 	return { tubes, rails, words, owes, claims, collars };
 };
 
+/** Among so few people an empty reserve behind a debt is written too, even where nobody has one. */
+const FEW_WITHOUT = 4;
 const MARGIN = 23;
 /** Names stand beside the outer pieces. */
 const BESIDE = 27;
@@ -423,7 +425,7 @@ const UNDER = 15;
 /** On a phone letters are larger beside everything else, and the group at the bottom of a fan has three lines. */
 const UNDER_ON_A_PHONE = 52;
 /** A ground on a phone is at least so much wider than deep: the screen has the room, and the words need it. */
-const WIDE_ON_A_PHONE = 1.56;
+const WIDE_ON_A_PHONE = 1.46;
 /** And over the highest. */
 const OVER = 7;
 /** On a narrow screen a ground reaches further aside, for names of people at its edge: so many times. */
@@ -519,14 +521,15 @@ export const drawScene = (scene: Scene, replicas: Replicas): Picture => {
 				id: `name:${id}`, at: spot, reach: (inOneRow ? widestRing : ringOf(id, look)) * (!inOneRow && look !== 'hub' && scene.reserves === 'stick' ? 1.05 : 1), rank: look === 'hub' ? 0 : 1,
 				lines: [
 					...namedIn(name),
-					...((scene.tight || grounds.length > 1) && !scene.asked.has(id) ? [] : reserveOf(id) > 0n ? [{ text: `${scene.crowded ? '' : 'Reserve '}${shortAmount(reserveOf(id), scene.reserveToken)}`, tone: 'secured' as const }] : !scene.crowded && scene.fullReserve > 0n && look !== 'crowd' ? [{ text: `Reserve ${shortAmount(0n, scene.reserveToken)}`, tone: 'quiet' as const }] : []),
+					...((scene.tight || grounds.length > 1) && !scene.asked.has(id) ? [] : reserveOf(id) > 0n ? [{ text: `${scene.crowded ? '' : 'Reserve '}${shortAmount(reserveOf(id), scene.reserveToken)}`, tone: 'secured' as const }] : !scene.crowded && (scene.fullReserve > 0n || (owes.size > 0 && scene.standees.length <= FEW_WITHOUT)) && look !== 'crowd' ? [{ text: `Reserve ${shortAmount(0n, scene.reserveToken)}`, tone: 'quiet' as const }] : []),
 					...(othersOf(id)),
 					...(look === 'crowd' && (claims.get(id) ?? 0n) > 0n ? [{ text: `${shortAmount(must(claims.get(id), 'claims'), scene.reserveToken)} unsecured`, tone: 'owed' as const }] : []),
 					...(scene.crowded && !above && look === 'hub' && (owes.get(id) ?? 0n) > 0n ? [{ text: `owes ${shortAmount(must(owes.get(id), 'owes'), scene.reserveToken)} unsecured`, tone: 'owed' as const }] : []),
 					...(scene.notes.has(id) ? [{ text: must(scene.notes.get(id), 'note'), tone: 'plain' as const }] : []),
 				],
 			})),
-			...(money.size > 1 ? words : words.map(word => ({ ...word, lines: word.lines.filter(({ text }) => !text.includes(LARGER)) }))),
+			// Beside reserves in another currency even one alone needs it.
+			...(money.size > 1 || (money.size === 1 && !money.has(scene.reserveToken) && scene.fullReserve > 0n) ? words : words.map(word => ({ ...word, lines: word.lines.filter(({ text }) => !text.includes(LARGER)) }))),
 			...grounds.filter(({ name }) => name).map(({ name, x, y, width, depth }): Word => ({
 				id: `plate:${name}`, at: { x, y }, reach: 0, rank: -1, lines: [{ text: name, tone: 'quiet', strong: true }, ...(reservesOn(name) > 0n ? [{ text: `${shortAmount(reservesOn(name), scene.reserveToken)}${besides(name) > 0 ? ` and ${besides(name)} more ${besides(name) === 1 ? 'currency' : 'currencies'}` : ''} in reserves`, tone: 'secured' as const }] : []), ...debtOn(name)],
 				edges: [{ x, y: y + depth / 2 }, { x, y: y - depth / 2 }, { x: x - width / 2, y }, { x: x + width / 2, y },
