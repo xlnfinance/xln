@@ -438,26 +438,55 @@ describe('Wave 5B lending audit P1/P2/P3 regressions', () => {
     expect(account.pendingFrame).toBeUndefined();
     expect(account.mempool).toEqual([]);
 
-    // Post-eviction: refused lending_rate records backoff so same-frame renewal does not spin,
-    // yet an idle Account recovers automatically after RENEW_RETRY_BACKOFF_MS without a hash resync.
-    state.timestamp = 103_000;
+    // Post-eviction: refused lending_rate records backoff on open demand savings only,
+    // shares that Account-level backoff across sibling open demand positions, and
+    // resumes automatically after RENEW_RETRY_BACKOFF_MS without a hash resync.
+    const POS_3 = 'lend-3333333333333333';
+    putTestAccountDelta(account, {
+      ...account.state.deltas.get(1)!,
+      collateral: 100_000n,
+      ondelta: 100_000n,
+      leftCreditLimit: 100_000n,
+      rightCreditLimit: 100_000n,
+    });
+    await fundDemand(account, POS_3, 10_000n, 0, 1_000);
+    lending.savings.set(POS_3, makeValidSavings(POS_3, { principalAmount: 10_000n, interestBps: 0, updatedAt: 1_000 }));
+    const queuedUpdatedAtBefore = lending.savings.get(POS_2)!.updatedAt;
+    expect(lending.savings.get(POS_2)!.status).toBe('queued');
+
+    const refusedAt = 5_000_000;
+    state.timestamp = refusedAt;
     expect(second?.ok).toBe(true);
     if (second?.ok) {
       expect(second.refusedTransactions).toEqual([
         { tx: rateTx, reason: 'ACCOUNT_CREDIT_POLICY_PEER_REFUSED' },
       ]);
-      recordRefusedLendingRates(state, second.refusedTransactions);
+      const queuedRateTx: AccountTx = {
+        type: 'lending_rate',
+        data: { ...rateTx.data, positionId: POS_2 },
+      };
+      recordRefusedLendingRates(state, [
+        ...second.refusedTransactions,
+        { tx: queuedRateTx, reason: 'ACCOUNT_CREDIT_POLICY_PEER_REFUSED' },
+      ]);
     }
+    expect(lending.savings.get(POS_1)!.updatedAt).toBe(refusedAt);
+    expect(lending.savings.get(POS_2)!.updatedAt).toBe(queuedUpdatedAtBefore);
+    expect(lending.savings.get(POS_3)!.updatedAt).toBe(1_000);
+
     putTerms(lending, domain, { termId: 'demand', savingsInterestBps: 50, loanInterestBps: 0, loanLateMs: 0, expiresAt: 100_000_000_000 });
     account.currentDisputeProofBodyHash = '0x' + '22'.repeat(32);
     expect(payeeRefusedLast(account)).toBe(true);
     expect(demandSavingsRenewals(state).filter(w => w.triggerAt <= state.timestamp)).toEqual([]);
     const scheduled = demandSavingsRenewals(state);
-    expect(scheduled).toHaveLength(1);
-    expect(scheduled[0]!.triggerAt).toBe(103_000 + RENEW_RETRY_BACKOFF_MS);
+    expect(scheduled).toHaveLength(2);
+    expect(scheduled.map(w => w.triggerAt)).toEqual([
+      refusedAt + RENEW_RETRY_BACKOFF_MS,
+      refusedAt + RENEW_RETRY_BACKOFF_MS,
+    ]);
 
     // Advance past backoff WITHOUT touching proof-body hashes; updated bank terms emit fresh lending_rate.
-    state.timestamp = 103_000 + RENEW_RETRY_BACKOFF_MS;
+    state.timestamp = refusedAt + RENEW_RETRY_BACKOFF_MS;
     putTerms(lending, domain, { termId: 'demand', savingsInterestBps: 75, loanInterestBps: 0, loanLateMs: 0, expiresAt: 100_000_000_000 });
     expect(payeeRefusedLast(account)).toBe(true);
     const resumed = demandSavingsRenewals(state).filter(w => w.triggerAt <= state.timestamp);

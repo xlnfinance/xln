@@ -34,6 +34,14 @@ export const demandSavingsRenewals = (
   state: EntityState,
   stagedAccountTxs?: (accountId: string) => readonly AccountTx[],
 ): Array<AccountTxTarget & { triggerAt: number }> => {
+  const latestDemandUpdatedAt = new Map<string, number>();
+  for (const position of state.lending?.savings.values() ?? []) {
+    if (position.termId !== 'demand' || position.status !== 'open') continue;
+    const prev = latestDemandUpdatedAt.get(position.lenderEntityId);
+    if (prev === undefined || position.updatedAt > prev) {
+      latestDemandUpdatedAt.set(position.lenderEntityId, position.updatedAt);
+    }
+  }
   const candidates: Array<AccountTxTarget & { triggerAt: number; positionId: string }> = [];
   for (const position of state.lending?.savings.values() ?? []) {
     if (position.termId !== 'demand' || position.status !== 'open') continue;
@@ -55,8 +63,11 @@ export const demandSavingsRenewals = (
       claim.interestBps !== terms.savingsInterestBps
         ? Math.max(state.timestamp, claim.accruedAt + 1)
         : claim.openedAt + claim.termMs - RENEW_BEFORE_MS;
+    // payeeRefusedLast is Account-level, so share the latest open-demand refusal
+    // timestamp across sibling open demand positions on the same Account.
+    const accountUpdatedAt = latestDemandUpdatedAt.get(accountId) ?? position.updatedAt;
     const triggerAt = payeeRefusedLast(account)
-      ? Math.max(baseTriggerAt, position.updatedAt + RENEW_RETRY_BACKOFF_MS)
+      ? Math.max(baseTriggerAt, accountUpdatedAt + RENEW_RETRY_BACKOFF_MS)
       : baseTriggerAt;
     if (!Number.isSafeInteger(triggerAt)) continue;
     const quoteAt = Math.max(triggerAt, effectiveNow);
