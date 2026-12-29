@@ -93,7 +93,7 @@ export const registerCompanyAndWithdraw = async (ctx: LiveRegistrationContext): 
   for (const validator of validators) await fundGas(jadapter, validator);
   // A numbered Entity is imported only after the watcher observed its board on the chain.
   await syncChain(env, 3);
-  await commitRuntimeInput(env, { runtimeTxs: importBoardReplicas(env, companyId, config, 100), entityInputs: [] });
+  await commitRuntimeInput(env, { runtimeTxs: importBoardReplicas(env, companyId, 'Company', config, 100), entityInputs: [] });
   await processJEvents(env);
   await convergeWithOffline(env, NO_OFFLINE_SIGNERS, 40, 'company-import');
 

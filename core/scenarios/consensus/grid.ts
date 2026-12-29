@@ -291,7 +291,7 @@ export async function grid(env: RuntimeReplica): Promise<void> {
     const hubId = await createNumberedEntity(
       env,
       1000 + i, // Hub IDs: 1000-1007
-      `Hub${i + 1}`,
+      `Hub ${i + 1}`,
       jurisdiction,
       { x, y, z }
     );

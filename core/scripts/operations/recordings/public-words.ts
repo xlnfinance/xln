@@ -21,7 +21,7 @@ export const PUBLIC_WORDS: Readonly<Record<string, { title: string; see: string 
   'hub-preserved-reserve-refill': { title: 'A hub refills after a restart', see: 'A partner is offline, the hub restarts and its reserve is filled again' },
   'hub-quiesce-offline-peer': { title: 'A hub shuts down and keeps its word', see: 'What it signed for an offline partner is still there after the restart' },
   'live-registration': { title: 'New money and a new company', see: 'A currency, a company and a hub join a running network and start to trade' },
-  'multi-sig': { title: 'Two of three must sign', see: 'A participant run by three signers works while one of them is away' },
-  'grid': { title: 'Everybody connects to everybody', see: 'Ten participants open accounts with each other' },
+  'multi-sig': { title: 'Three of four must sign', see: 'A participant run by four signers works while one of them is away' },
+  'grid': { title: 'Two hubs connect everybody', see: 'Eight participants open accounts with two hubs' },
   'rapid-fire': { title: 'Payments both ways at once', see: 'Two sides pay at the same moment, again and again, and still agree' },
 };

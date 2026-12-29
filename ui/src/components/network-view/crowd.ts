@@ -41,7 +41,7 @@ export const membersOf = (graph: MergedRuntimeGraph): Member[] => {
 	const busy = [...peers].filter(([, others]) => others.size >= 3).map(([id]) => id);
 	const unsaid = new Set(graph.nodes.some(({ selected }) => selected.isHub) || busy.length > network.size / 2 ? [] : busy);
 	return [...network].map(([id, place]) => ({
-		id, name: known.get(id)?.label ?? id, hub: known.get(id)?.isHub || unsaid.has(id), network: place, peers: [...(peers.get(id) ?? [])].sort(),
+		id, name: known.get(id)?.label ?? id, hub: known.get(id)?.isHub || unsaid.has(id) || known.get(id)?.label === 'Hub', network: place, peers: [...(peers.get(id) ?? [])].sort(),
 	}));
 };
 

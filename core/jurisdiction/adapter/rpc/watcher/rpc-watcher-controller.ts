@@ -44,16 +44,17 @@ export const resolveRpcWatcherPollMs = (configured: number | undefined): number 
   return configured;
 };
 
+/** How far every Entity here has read this chain; one imported late is behind the watcher's own cursor. */
+const scannedThrough = (env: RuntimeReplica, services: RpcWatcherServices, context: string): number | null =>
+  getMinimumScannedSignerJHeight(env, requireWatcherJurisdictionReplica(env, services.depositoryAddress, services.chainId, context));
+
 const createWatcherSession = (
   env: RuntimeReplica,
   generation: number,
   services: RpcWatcherServices,
 ): RpcWatcherSession => {
   const startBlock = getWatcherStartBlock(env, services.depositoryAddress, services.chainId);
-  const localScan = getMinimumScannedSignerJHeight(
-    env,
-    requireWatcherJurisdictionReplica(env, services.depositoryAddress, services.chainId, 'session-start'),
-  );
+  const localScan = scannedThrough(env, services, 'session-start');
   let session: RpcWatcherSession;
   const readWatchedErc20Tokens = createWatchedErc20TokenReader(
     services.getDepository(),
@@ -66,6 +67,7 @@ const createWatcherSession = (
     interval: null,
     manualPolling: env.scenarioMode === true,
     wakePending: false,
+    advanced: false,
     confirmationDepth: services.resolveFinalityDepth(env.scenarioMode === true),
     pollMs: resolveRpcWatcherPollMs(services.watchPollMs),
     // Reuse the common authenticated suffix after restore; the first poll
@@ -244,6 +246,7 @@ const pollOnce = (state: RpcWatcherControllerState, services: RpcWatcherServices
       if (isCancelled()) return;
       session.wakePending = false;
       const before = session.lastSyncedBlock;
+      const scannedBefore = scannedThrough(session.env, services, 'before-poll');
       const watchStartedUs = nowMicros();
       try {
         await runWatcherPoll({
@@ -258,7 +261,11 @@ const pollOnce = (state: RpcWatcherControllerState, services: RpcWatcherServices
       }
       const height = session.scanProgress.scannedThroughHeight;
       if (height > session.readHead.height) session.readHead = { height, movedAtMs: Date.now() };
-      if (!isCancelled() && session.lastSyncedBlock > before) {
+      if (isCancelled()) return;
+      // Of an Entity imported late only its own scan moves: the cursor stays at the head.
+      session.advanced = session.lastSyncedBlock > before
+        || (scannedThrough(session.env, services, 'after-poll') ?? 0) > (scannedBefore ?? Infinity);
+      if (session.lastSyncedBlock > before) {
         session.rpcCooldown.backoffMs = nextWatcherRpcBackoffMs(session.rpcCooldown.backoffMs, true);
       }
     })
@@ -284,13 +291,12 @@ const scheduleNextPoll = (
   session.interval = setTimeout(() => {
     session.interval = null;
     if (state.session !== session || state.generation !== session.generation) return;
-    const before = session.lastSyncedBlock;
+    session.advanced = false;
     void pollOnce(state, services).finally(() => {
       if (state.session !== session || state.generation !== session.generation) return;
-      const advanced = session.lastSyncedBlock > before;
       // Local j_anchor / pendingHistoryRange commits complete in <10ms; re-poll promptly instead of sleeping pollMs (up to 5s).
       const pendingCommit = session.pendingAnchor !== null || session.pendingHistoryRange !== null;
-      const nextDelayMs = advanced || session.wakePending ? 0 : pendingCommit ? Math.min(25, session.pollMs) : session.pollMs;
+      const nextDelayMs = session.advanced || session.wakePending ? 0 : pendingCommit ? Math.min(25, session.pollMs) : session.pollMs;
       scheduleNextPoll(state, services, session, nextDelayMs);
     });
   }, delayMs);

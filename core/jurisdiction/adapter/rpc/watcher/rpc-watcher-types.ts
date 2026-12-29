@@ -58,6 +58,8 @@ export type RpcWatcherSession = {
   manualPolling: boolean;
   /** A wake that no poll has answered yet: only a poll that starts after it can see what it announced. */
   wakePending: boolean;
+  /** Whether the last poll read further, for the watcher or for an Entity imported late. */
+  advanced: boolean;
   confirmationDepth: number;
   pollMs: number;
   lastSyncedBlock: number;

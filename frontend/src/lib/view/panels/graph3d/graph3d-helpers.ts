@@ -3,6 +3,7 @@ import type { Delta } from '@xln/core/node/api/public/runtime-module';
 import type { GraphTransactionLike } from './graph3d-types';
 
 export type GraphAccountViewLike = {
+  status?: unknown;
   state: { deltas: Map<number, Delta> };
   mempool?: unknown[];
   mempoolCount?: number;

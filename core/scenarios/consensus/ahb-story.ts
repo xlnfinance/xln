@@ -178,7 +178,7 @@ export const AHB_PAYMENTS = {
     keyMetrics: [`Alice paid Hub, collateralised: ${usdc(senderLock)}`, `Hub owes Bob, unsecured: ${usdc(amount)}`],
   }),
   firstFinality: (amount: bigint): StoryEntry => ({
-    title: 'How final is this payment?',
+    title: `How final is Bob's ${usdc(amount)}?`,
     what: FINALITY_MODEL,
     why: 'Bilateral finality is immediate. Settlement in the asset is bounded by collateral until the next on-chain settlement.',
     tradfiParallel: 'In an RTGS a payment settles in the settlement asset at once. Here the banks choose how much of each exposure is collateralised.',
@@ -242,7 +242,7 @@ export const AHB_REBALANCE = {
     keyMetrics: [`Proposed, Hub reserve → collateral: ${usdc(amount)}`],
   }),
   rebalanced: (amount: bigint, aliceCollateral: bigint, unsecured: bigint, gross: bigint): StoryEntry => ({
-    title: 'Rebalanced: no uncollateralised balances right now',
+    title: 'Rebalanced: every balance is secured right now',
     what: `Hub–Bob holds ${usdc(amount)} of collateral against Hub's debt to Bob, and Alice–Hub holds ${usdc(aliceCollateral)} of collateral. Two on-chain settlements of ${usdc(amount)} each did it.`,
     why: 'Credit lines stay open, so new payments can create unsecured exposure again until the next rebalance. The on-chain cost follows net positions and collateral policy, not the number of payments.',
     tradfiParallel: 'Collateral follows exposure; the payments themselves never touched the chain.',
@@ -291,7 +291,7 @@ export const AHB_STRESS_STORY = {
     tradfiParallel: 'Close-out on the last confirmed position, without the defaulting party.',
   },
   filed: (who: string, window: string): StoryEntry => ({
-    title: `${who}'s dispute is filed: the challenge window opens`,
+    title: `${who}'s dispute is filed, and the challenge window passes`,
     what: `${who} submits the dispute to the Depository. Hub has ${window} to answer with a newer co-signed state; finalizing earlier is refused. The demo fast-forwards the clock.`,
     why: CHALLENGE_WINDOW_WHY,
     tradfiParallel: 'A claim with a fixed contest period.',

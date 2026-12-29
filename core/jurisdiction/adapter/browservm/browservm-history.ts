@@ -1,6 +1,7 @@
 import { resolveDisputeLogReferences, disputeReferenceFilter } from '../events/dispute/log-reference';
 import type { Depository, EntityRegistry } from '../../../../jurisdictions/typechain-types/index';
 import type { RuntimeReplica, RuntimeTx } from '../../../runtime/types';
+import { isRuntimeMempoolCapacityError } from '../../../runtime/mempool/input-queue';
 import { getJScanHistory } from '../../../runtime/mempool/j-scan-carry';
 import type { JReplica } from '../../../types/jurisdiction-runtime';
 import {
@@ -26,6 +27,9 @@ import { CANONICAL_J_EVENTS } from '../../machine/event-catalog';
 import { decodeJEventLog } from '../../machine/events/log-decoder';
 import { getJEventJurisdictionRef } from '../../machine/event-observation';
 import { getEntityCertifiedJAnchor, getValidatorJExpectedBlockHash } from '../../machine/local-history';
+
+const RETRY_WHEN_FULL_MS = 100;
+
 type BrowserVmHistoryOptions = {
   chainId: number;
   depositoryAddress: string;
@@ -191,11 +195,13 @@ const assertRestoredTip = (options: BrowserVmHistoryOptions, env: RuntimeReplica
   }
 };
 
+/** Scan on events, imports and restarts. Scenarios use events and explicit polls without timers. */
 export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) => {
   let watcherUnsubscribe: (() => void) | null = null;
   let watcherEnv: RuntimeReplica | null = null;
   let pollInFlight: Promise<void> | null = null;
   let wakePending = false;
+  let retry: ReturnType<typeof setTimeout> | null = null;
   let progress: BrowserVmWatcherProgress = {
     scannedThroughHeight: 0,
   };
@@ -205,6 +211,9 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
     const env = watcherEnv;
     const subscription = watcherUnsubscribe;
     if (!env || !subscription) return;
+    const stopped = () =>
+      watcherUnsubscribe !== subscription || (env.infrastructure?.persistenceQuiescing && !env.scenarioMode);
+    if (stopped()) return;
     const watcherReplica = findWatcherJurisdictionReplica(env, options.depositoryAddress, options.chainId);
     if (!watcherReplica) {
       throw new Error(`BROWSERVM_WATCHER_JURISDICTION_MISSING:${options.chainId}:${options.depositoryAddress}`);
@@ -218,10 +227,11 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
     if (!Number.isSafeInteger(committedCursor) || committedCursor < 0) {
       throw new Error(`BROWSERVM_WATCHER_CURSOR_INVALID:${String(committedCursor)}`);
     }
-    const fromBlock = Math.max(
+    const firstUnreadBlock = (localHeight: number | null): number => Math.max(
       options.browserVM.getEntityRegistryDeploymentBlock(),
-      Math.min(committedCursor + 1, minimumLocalScan === null ? committedCursor + 1 : minimumLocalScan + 1),
+      Math.min(committedCursor + 1, localHeight === null ? committedCursor + 1 : localHeight + 1),
     );
+    const fromBlock = firstUnreadBlock(minimumLocalScan);
     if (fromBlock > targetBlock) {
       // No outstanding range. Only report a tip already covered by this exact stack and every local seat.
       if (targetBlock > 0 && committedCursor === targetBlock && minimumLocalScan === targetBlock) {
@@ -235,7 +245,7 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
       options.depositoryAddress,
       options.entityRegistryAddress,
     ]);
-    if (watcherUnsubscribe !== subscription) return;
+    if (stopped()) return;
     const { byBlock, authorityTxsByBlock } = await collectHistoricalEvents(
       options,
       env,
@@ -244,7 +254,12 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
       targetBlock,
       tipBlockHash,
     );
-    if (watcherUnsubscribe !== subscription) return;
+    if (stopped()) return;
+    // An Entity imported during the read may need an earlier block. Restart before staging any logs.
+    if (firstUnreadBlock(getMinimumScannedSignerJHeight(env, watcherReplica)) < fromBlock) {
+      wakePending = true;
+      return;
+    }
     // A poll that throws before its enqueue is re-read from the same block;
     // its dedup keys must not outlive it or those J events are dropped.
     stageSeenLogs(txCounter);
@@ -270,6 +285,12 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
         options.chainId,
       );
       enqueued = true;
+    } catch (error) {
+      if (env.scenarioMode || !isRuntimeMempoolCapacityError(error)) throw error;
+      // This transaction already mined. Retry from the same cursor after giving the Runtime time to drain.
+      wakePending = false;
+      retry = setTimeout(wake, RETRY_WHEN_FULL_MS);
+      return;
     } finally {
       settleSeenLogs(txCounter, enqueued);
     }
@@ -282,6 +303,8 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
   const drainPolls = async (): Promise<void> => {
     try {
       do {
+        if (retry) clearTimeout(retry);
+        retry = null;
         wakePending = false;
         await poll();
       } while (wakePending);
@@ -290,7 +313,8 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
     }
   };
 
-  const pollSerialized = (): Promise<void> => pollInFlight ??= drainPolls();
+  // Share the startup poll with immediate callers before even a synchronous restored-tip check runs.
+  const pollSerialized = (): Promise<void> => pollInFlight ??= Promise.resolve().then(drainPolls);
 
   // An event and an import can both arrive after the active scan chose its last block.
   const requestScan = (): Promise<void> => {
@@ -298,11 +322,18 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
     return pollSerialized();
   };
 
+  const wake = (): void => {
+    if (!watcherEnv || watcherEnv.scenarioMode) return;
+    void requestScan();
+  };
+
   const stopWatching = (): void => {
     watcherUnsubscribe?.();
     watcherUnsubscribe = null;
     watcherEnv = null;
     wakePending = false;
+    if (retry) clearTimeout(retry);
+    retry = null;
   };
 
   return {
@@ -310,12 +341,9 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
       if (watcherUnsubscribe) return;
       watcherEnv = env;
       watcherUnsubscribe = options.browserVM.onAny(requestScan);
+      wake();
     },
-    wakeWatcher(): void {
-      if (!watcherEnv || watcherEnv.scenarioMode) return;
-      // A fault of the in-process chain has no caller here. It surfaces as an unhandled rejection.
-      void requestScan();
-    },
+    wakeWatcher: wake,
     isWatching: (): boolean => watcherUnsubscribe !== null,
     stopWatching,
     async stopWatchingAndWait(): Promise<void> {

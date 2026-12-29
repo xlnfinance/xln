@@ -6,6 +6,10 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
 
 - [ ] Exercise the board rotation and revocation flows in the browser. Require fresh authorization after revocation. Verify retention under quota pressure and restore from a clean device before reducing backup data.
 - [ ] Mirror Wave 4B-3a stale-grace counter-finalize retirement, initial-body exit hold-back, `finalizeQueued` reset, and `+1ms` wake in `rscore/crates/entity-kernel/src/local_control.rs` (`next_broadcast`, Cycle 6/7 Rust parity).
+- [ ] A proposal whose author alone has the quorum is evicted when its payment cannot be prepared. Prepare it like a proposal that waits for votes (`core/books/pay/materialize-context.ts`).
+- [ ] After one leader rotation, replace a dead leader whose only work is a pending peer frame without waiting for other work or a deadline (`core/entity/consensus/leader/index.ts`).
+- [ ] Before upgrading a store in place, replay its WAL with the new build: frames recorded before `4adc691fd` can read differently.
+- [ ] Check in a React test that a second tab takes the wallet over after the first one closes.
 - [ ] Verify multi-signer reconnect redelivery when a peer comes back online after a half-open round without manual round reset (noted in `scripts/qa/swarm-test.ts`).
 
 - [ ] Verify a successful GitHub `build-and-test` push run on `main` for the exact candidate SHA before rollout.

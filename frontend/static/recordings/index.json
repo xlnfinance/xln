@@ -6,8 +6,8 @@
     "kind": "story",
     "runtimes": 1,
     "participants": 4,
-    "frames": 144,
-    "bytes": 23613
+    "frames": 143,
+    "bytes": 23642
   },
   {
     "id": "bank-default",
@@ -17,7 +17,7 @@
     "runtimes": 1,
     "participants": 4,
     "frames": 56,
-    "bytes": 9475
+    "bytes": 9505
   },
   {
     "id": "dispute-lifecycle",
@@ -27,7 +27,7 @@
     "runtimes": 1,
     "participants": 2,
     "frames": 37,
-    "bytes": 6253
+    "bytes": 6305
   },
   {
     "id": "dispute-transformer",
@@ -41,13 +41,13 @@
   },
   {
     "id": "grid",
-    "title": "Everybody connects to everybody",
-    "see": "Ten participants open accounts with each other",
+    "title": "Two hubs connect everybody",
+    "see": "Eight participants open accounts with two hubs",
     "kind": "scenario",
     "runtimes": 1,
     "participants": 10,
     "frames": 19,
-    "bytes": 4282
+    "bytes": 4211
   },
   {
     "id": "htlc-4hop",
@@ -127,7 +127,7 @@
     "runtimes": 1,
     "participants": 3,
     "frames": 151,
-    "bytes": 10117
+    "bytes": 10093
   },
   {
     "id": "live-registration",
@@ -137,7 +137,7 @@
     "runtimes": 1,
     "participants": 4,
     "frames": 154,
-    "bytes": 12927
+    "bytes": 12935
   },
   {
     "id": "lock-ahb",
@@ -151,13 +151,13 @@
   },
   {
     "id": "multi-sig",
-    "title": "Two of three must sign",
-    "see": "A participant run by three signers works while one of them is away",
+    "title": "Three of four must sign",
+    "see": "A participant run by four signers works while one of them is away",
     "kind": "scenario",
     "runtimes": 1,
     "participants": 4,
     "frames": 361,
-    "bytes": 37391
+    "bytes": 37997
   },
   {
     "id": "payments-100",
@@ -257,7 +257,7 @@
     "runtimes": 1,
     "participants": 10,
     "frames": 99,
-    "bytes": 16308
+    "bytes": 16349
   },
   {
     "id": "wallet-away",
