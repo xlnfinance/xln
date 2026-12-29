@@ -292,9 +292,10 @@ test('a scan of an ended session gives nothing to the next session of the same R
 }, 30_000);
 
 test('the in-process chain hands nothing to a Runtime that began to save its state during the scan', async () => {
-  const { runtime, jadapter, commitImport, scans, reads, holdReads } = await importInProcess(`${SEED}-quiesce`);
+  const { runtime, jadapter, commitImport, scans, reads, holdReads, head, scanned } = await importInProcess(`${SEED}-quiesce`);
   await commitImport();
   runtime.scenarioMode = false;
+  const idleHead = head();
   const before = scans();
   const release = holdReads();
   const scan = jadapter.pollNow!();
@@ -304,7 +305,9 @@ test('the in-process chain hands nothing to a Runtime that began to save its sta
   await scan;
   expect(scans()).toBe(before);
   runtime.infrastructure.persistenceQuiescing = false;
-  await jadapter.pollNow!();
+  await until(() => scans() > before, 'automatic delivery after the Runtime finished saving');
+  expect(head()).toBe(idleHead);
+  expect(scanned()).toBe(idleHead);
   expect(scans()).toBe(before + 1);
 }, 30_000);
 
@@ -363,9 +366,16 @@ test('a scenario that imports an Entity after its events were read gets them wit
   expect(eventBlocks()).toBeGreaterThan(0);
 }, 30_000);
 
-for (const trigger of ['startup', 'wake'] as const) {
-  test(`BrowserVM retries a failed ${trigger} scan after the jurisdiction returns without another block`, async () => {
-    const { runtime, jadapter, commitImport, mine, head, scanned, eventBlocks } = await prepareInProcess(`${SEED}-retry-${trigger}`);
+for (const [trigger, pollBeforeRetry] of [
+  ['startup', false], ['wake', false],
+  ['startup', true], ['wake', true],
+] as const) {
+  const title = pollBeforeRetry
+    ? `BrowserVM keeps the ${trigger} retry when pollNow fails before the timer fires`
+    : `BrowserVM retries a failed ${trigger} scan after the jurisdiction returns without another block`;
+  test(title, async () => {
+    const seed = `${SEED}-retry-${trigger}${pollBeforeRetry ? '-poll' : ''}`;
+    const { runtime, jadapter, commitImport, mine, head, scanned, eventBlocks } = await prepareInProcess(seed);
     await commitImport();
     await jadapter.stopWatchingAndWait();
     await mine();
@@ -379,6 +389,9 @@ for (const trigger of ['startup', 'wake'] as const) {
       if (trigger === 'startup') jadapter.startWatching(runtime);
       else jadapter.wakeWatcher();
       await Bun.sleep(0); // Let the deferred startup and the failed scan settle.
+      if (pollBeforeRetry) {
+        await expect(jadapter.pollNow!()).rejects.toThrow('BROWSERVM_WATCHER_JURISDICTION_MISSING');
+      }
       expect(scanned()).toBe(0);
       expect(eventBlocks()).toBe(0);
     } finally {
@@ -391,10 +404,33 @@ for (const trigger of ['startup', 'wake'] as const) {
   }, 30_000);
 }
 
+test('BrowserVM retries a mined block when the event callback reports a failed scan', async () => {
+  const { runtime, jadapter, commitImport, mine, head, scanned, eventBlocks } = await prepareInProcess(`${SEED}-event-retry`);
+  await commitImport();
+  runtime.scenarioMode = false;
+  const start = head();
+  const jurisdictions = runtime.state.jReplicas;
+  runtime.state.jReplicas = new Map();
+  try {
+    await expect(mine()).rejects.toThrow('BROWSERVM_WATCHER_JURISDICTION_MISSING');
+  } finally {
+    runtime.state.jReplicas = jurisdictions;
+  }
+  const mined = head();
+  expect(mined).toBeGreaterThan(start);
+  expect(eventBlocks(mined)).toBe(0);
+  await until(() => scanned() === mined, 'event scan retry on the idle chain');
+  expect(head()).toBe(mined);
+  expect(eventBlocks(mined)).toBe(1);
+  await jadapter.stopWatchingAndWait();
+}, 30_000);
+
 test('stopping an idle BrowserVM reports a failed background read that no caller observed', async () => {
-  const { runtime, jadapter, commitImport } = await prepareInProcess(`${SEED}-idle-error`);
+  const { runtime, jadapter, commitImport, mine, head, scanned, eventBlocks } = await prepareInProcess(`${SEED}-idle-error`);
   await commitImport();
   await jadapter.stopWatchingAndWait();
+  await mine();
+  const idleHead = head();
   runtime.scenarioMode = false;
   const jurisdictions = runtime.state.jReplicas;
   runtime.state.jReplicas = new Map();
@@ -405,6 +441,9 @@ test('stopping an idle BrowserVM reports a failed background read that no caller
   } finally {
     runtime.state.jReplicas = jurisdictions;
   }
+  await Bun.sleep(250); // An outstanding startup retry would have fired by now.
+  expect(scanned()).toBe(0);
+  expect(eventBlocks(idleHead)).toBe(0);
   await jadapter.stopWatchingAndWait();
 }, 30_000);
 

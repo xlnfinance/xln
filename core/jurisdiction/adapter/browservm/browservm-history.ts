@@ -226,8 +226,8 @@ type Session = {
   progress: BrowserVmWatcherProgress;
   /** Something may have changed since the scan under way looked, or no scan has looked yet. */
   wakePending: boolean;
-  /** A wake joined the scan under way. It has no caller who would hear of a fault. */
-  wakeJoined: boolean;
+  /** A background scan is due until a read completes, even if a manual poll takes over its timer. */
+  backgroundDue: boolean;
   reading: Promise<void> | null;
   retry: ReturnType<typeof setTimeout> | null;
   readRetryMs: number;
@@ -244,7 +244,7 @@ const readChain = async (
   const { env, txCounter } = current;
   // Check again after each asynchronous read because the Runtime can stop or start saving.
   const stopped = (): boolean => !isCurrent() || (!env.scenarioMode && env.infrastructure?.persistenceQuiescing === true);
-  if (stopped()) return 'done';
+  if (stopped()) return isCurrent() ? 'retry' : 'done';
   const { watcherReplica, targetBlock, committedCursor, minimumLocalScan, firstUnreadBlock } =
     readScanWindow(options, env);
   const fromBlock = firstUnreadBlock(minimumLocalScan);
@@ -261,7 +261,7 @@ const readChain = async (
     options.depositoryAddress,
     options.entityRegistryAddress,
   ]);
-  if (stopped()) return 'done';
+  if (stopped()) return isCurrent() ? 'retry' : 'done';
   const { byBlock, authorityTxsByBlock } = await collectHistoricalEvents(
     options,
     env,
@@ -270,7 +270,7 @@ const readChain = async (
     targetBlock,
     tipBlockHash,
   );
-  if (stopped()) return 'done';
+  if (stopped()) return isCurrent() ? 'retry' : 'done';
   // An Entity imported during the read may need an earlier block. Restart before staging any logs.
   if (firstUnreadBlock(getMinimumScannedSignerJHeight(env, watcherReplica)) < fromBlock) {
     return 'restart';
@@ -326,6 +326,7 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
   const underWay = new Set<Promise<void>>();
 
   const wakeSoon = (current: Session, delayMs = RETRY_WHEN_FULL_MS): void => {
+    current.backgroundDue = true;
     if (current.retry) clearTimeout(current.retry);
     current.retry = setTimeout(() => scan(current), delayMs);
   };
@@ -335,19 +336,22 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
     try {
       do {
         current.wakePending = false;
-        current.wakeJoined = false;
         if (current.retry) clearTimeout(current.retry);
         current.retry = null;
         const result = await readChain(options, current, isCurrent);
         current.readRetryMs = RETRY_WHEN_FULL_MS;
         if (result === 'retry') {
           if (isCurrent()) wakeSoon(current);
-          break;
+          return;
         }
         if (result === 'restart') current.wakePending = true;
       } while (current.wakePending && isCurrent());
+      current.backgroundDue = false;
     } catch (error) {
-      if (isCurrent() && !current.env.scenarioMode && current.wakeJoined) wakeSoon(current);
+      if (isCurrent() && !current.env.scenarioMode && current.backgroundDue) {
+        wakeSoon(current, current.readRetryMs);
+        current.readRetryMs = Math.min(MAX_READ_RETRY_MS, current.readRetryMs * 2);
+      }
       throw error;
     } finally {
       // Clear the slot in the same turn as the last check so the next wake starts a new scan.
@@ -373,18 +377,14 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
     void reading.catch((error: unknown) => {
       if (session !== current) return;
       historyLog.error('scan.failed', { chainId: options.chainId, error });
-      if (current.env.scenarioMode || current.reading || current.retry) return;
-      wakeSoon(current, current.readRetryMs);
-      current.readRetryMs = Math.min(MAX_READ_RETRY_MS, current.readRetryMs * 2);
     });
   };
 
   const scan = (current: Session): void => {
     if (session !== current || current.env.scenarioMode) return;
     current.wakePending = true;
-    // A scan under way sees the flag. Its fault belongs to its own caller.
-    if (current.reading) current.wakeJoined = true;
-    else readInBackground(current);
+    current.backgroundDue = true;
+    if (!current.reading) readInBackground(current);
   };
 
   const wake = (): void => {
@@ -416,9 +416,15 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
       if (watcherUnsubscribe) return;
       session = {
         env, txCounter: { value: 0 }, progress: { scannedThroughHeight: 0 },
-        wakePending: false, wakeJoined: false, reading: null, retry: null, readRetryMs: RETRY_WHEN_FULL_MS,
+        wakePending: false, backgroundDue: !env.scenarioMode, reading: null, retry: null, readRetryMs: RETRY_WHEN_FULL_MS,
       };
-      watcherUnsubscribe = options.browserVM.onAny(pollNow);
+      const current = session;
+      watcherUnsubscribe = options.browserVM.onAny(() => {
+        if (session !== current) return;
+        // The emitter awaits the read. An idle VM may never send another event.
+        if (!current.env.scenarioMode) current.backgroundDue = true;
+        return pollNow();
+      });
       if (!env.scenarioMode) readInBackground(session, true);
     },
     wakeWatcher: wake,
