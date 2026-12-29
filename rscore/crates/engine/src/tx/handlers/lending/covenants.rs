@@ -150,19 +150,14 @@ pub(super) fn apply(
             let Some(c) = a.state().lending_claim(position_id) else {
                 return Ok(reject("LENDING_CLOSE_COVENANT_MISMATCH"));
             };
-            if c.kind == "loan" || c.creditor_is_left != (side == Side::Left) {
+            if !matches!(c.kind.as_str(), "savings" | "demand")
+                || c.creditor_is_left != (side == Side::Left)
+            {
                 return Ok(reject("LENDING_CLOSE_COVENANT_MISMATCH"));
             }
             let key = format!("close:{}", normalized(position_id));
             let prior = a.state().lending_intent(&key);
             let demand = c.kind == "demand";
-            let kind = if demand {
-                Intent::CloseRequest
-            } else if time < c.opened_at + c.term_ms {
-                Intent::CloseEarly
-            } else {
-                Intent::CloseMature
-            };
             if let Some(prior) = prior {
                 if !(if demand {
                     prior == Intent::CloseRequest
@@ -174,8 +169,25 @@ pub(super) fn apply(
                     ))
                     .into());
                 }
+            } else if demand {
+                consume_intent(a, key, Intent::CloseRequest)?;
             } else {
+                // The first signed close fixes the payout even in a later dispute.
+                let mut closed = c.clone();
+                let kind = if time < c.end() {
+                    closed.accrued_at = c.accrued_at.max(time);
+                    closed.accrued_interest = 0.into();
+                    Intent::CloseEarly
+                } else {
+                    closed.accrued_at = c.end();
+                    closed.accrued_interest = c.maximum() - &c.principal;
+                    Intent::CloseMature
+                };
+                closed.interest_bps = 0;
+                closed.interest_remainder = 0.into();
                 consume_intent(a, key, kind)?;
+                a.state_mut()
+                    .put_lending_claim(position_id.clone(), closed)?;
             }
             Ok(MutationDecision::applied(vec![format!(
                 "Lending close request {position_id} committed"

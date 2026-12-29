@@ -8,8 +8,23 @@ fn empty_lending_api_has_canonical_zero_totals() {
     let value = lending_state_response(None, &query, 1000, 2000, &Default::default()).unwrap();
     assert_eq!(value["now"], 2000);
     assert_eq!(value["success"], true);
-    assert_eq!(value["totals"]["savingsPrincipalAmount"], "0");
+    assert!(value.get("totals").is_none());
+    assert_eq!(value["totalsByToken"], serde_json::json!([]));
     assert_eq!(value["savings"], serde_json::json!([]));
+
+    let query =
+        LendingStateQuery::parse(&format!("/?hubEntityId={}&tokenId=1", entity("11"))).unwrap();
+    let value = lending_state_response(None, &query, 1000, 2000, &Default::default()).unwrap();
+    assert!(value.get("totals").is_none());
+    assert_eq!(
+        value["totalsByToken"],
+        serde_json::json!([{
+            "tokenId": 1,
+            "savingsPrincipalAmount": "0",
+            "loanPrincipalAmount": "0",
+            "activePrincipalAmount": "0"
+        }])
+    );
 }
 #[test]
 fn lending_query_rejects_malformed_ids_and_token_filters() {
