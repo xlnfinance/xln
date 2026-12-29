@@ -1,10 +1,18 @@
 import {
+	cameraPosition,
+	cameraQuat,
 	computeBounds,
 	fitCameraDistance,
-	HIGHEST_PITCH,
-	LOWEST_PITCH,
 	presetAngles,
 	projectPoint,
+	quatAngle,
+	quatFromAxisAngle,
+	quatFromYawPitch,
+	quatMul,
+	quatNormalize,
+	quatSlerp,
+	trackballDelta,
+	trackballPoint,
 	zoomLimitsFor,
 	type Bounds,
 	type Camera3D,
@@ -87,6 +95,13 @@ type HitAccount = { id: string; ax: number; ay: number; bx: number; by: number; 
 
 const DEFAULT_INSETS: Insets = { left: 16, top: 64, right: 16, bottom: 96 };
 
+const wrapPi = (angle: number): number => {
+	let a = angle % (Math.PI * 2);
+	if (a > Math.PI) a -= Math.PI * 2;
+	if (a < -Math.PI) a += Math.PI * 2;
+	return a;
+};
+
 const isReducedMotion = (): boolean =>
 	typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -110,13 +125,14 @@ export class GraphCanvas {
 
 	private opts: ViewOptions = { polarity: 'dark', selected: null, free: DEFAULT_INSETS, turning: false };
 	private hoveredId: string | null = null;
-	private cam: Camera3D = { yaw: -0.34, pitch: 0.5, distance: 11 };
+	private cam: Camera3D = { yaw: -0.34, pitch: 0.5, distance: 11, q: quatFromYawPitch(-0.34, 0.5) };
 	private targetCam: Camera3D | null = null;
 	private pan = { x: 0, y: 0 };
-	private vel = { yaw: 0, pitch: 0 };
+	private angVel: { axis: Vec3; speed: number } = { axis: { x: 0, y: 1, z: 0 }, speed: 0 };
 	private activePreset: CameraPresetName = 'fit';
-	private drag: { startX: number; startY: number; x: number; y: number; button: number; moved: boolean; panMode: boolean } | null = null;
+	private drag: { startX: number; startY: number; x: number; y: number; button: number; moved: boolean; panMode: boolean; rollMode: boolean } | null = null;
 	private pinchDist: number | null = null;
+	private pinchAngle: number | null = null;
 	private lastKey = '';
 	private lastEntityCount = 0;
 	private byHand = false;
@@ -201,12 +217,14 @@ export class GraphCanvas {
 				this.byHand = false;
 				this.pan = { x: 0, y: 0 };
 				const angles = presetAngles(this.activePreset);
+				const q = quatFromYawPitch(angles.yaw, angles.pitch);
 				this.cam = {
 					...angles,
-					distance: fitCameraDistance(this.bounds, angles, this.width, this.height, this.opts.free),
+					q,
+					distance: fitCameraDistance(this.bounds, { ...angles, q }, this.width, this.height, this.opts.free),
 				};
 				this.targetCam = null;
-				this.vel = { yaw: 0, pitch: 0 };
+				this.angVel = { axis: { x: 0, y: 1, z: 0 }, speed: 0 };
 			} else if (grew && !this.byHand) {
 				this.refitCamera();
 			}
@@ -260,10 +278,11 @@ export class GraphCanvas {
 		this.activePreset = preset;
 		this.byHand = false;
 		this.pan = { x: 0, y: 0 };
-		this.vel = { yaw: 0, pitch: 0 };
+		this.angVel = { axis: { x: 0, y: 1, z: 0 }, speed: 0 };
 		const angles = presetAngles(preset);
-		const distance = fitCameraDistance(this.bounds, angles, this.width, this.height, this.opts.free);
-		const goal: Camera3D = { ...angles, distance };
+		const q = quatFromYawPitch(angles.yaw, angles.pitch);
+		const distance = fitCameraDistance(this.bounds, { ...angles, q }, this.width, this.height, this.opts.free);
+		const goal: Camera3D = { ...angles, q, distance };
 		if (immediate || isReducedMotion()) {
 			this.cam = goal;
 			this.targetCam = null;
@@ -324,34 +343,28 @@ export class GraphCanvas {
 		let moving = false;
 
 		if (this.opts.turning && !this.drag && !this.targetCam) {
-			this.cam = { ...this.cam, yaw: this.cam.yaw + dt * 0.052 };
+			const q = quatNormalize(quatMul(quatFromAxisAngle({ x: 0, y: 1, z: 0 }, dt * 0.052), cameraQuat(this.cam)));
+			this.cam = { ...this.cam, q };
 			moving = true;
 		}
 		if (this.targetCam) {
-			const k = 1 - Math.pow(0.001, dt);
-			// Take shortest angular arc even after `turning` spun yaw past ±π.
-			let dyaw = (this.targetCam.yaw - this.cam.yaw) % (Math.PI * 2);
-			if (dyaw > Math.PI) dyaw -= Math.PI * 2;
-			if (dyaw < -Math.PI) dyaw += Math.PI * 2;
-			const ny = this.cam.yaw + dyaw * k;
-			const np = this.cam.pitch + (this.targetCam.pitch - this.cam.pitch) * k;
+			const k = 1 - Math.pow(0.0005, dt);
+			const curQ = cameraQuat(this.cam);
+			const goalQ = cameraQuat(this.targetCam);
+			const nq = quatSlerp(curQ, goalQ, k);
 			const nd = this.cam.distance + (this.targetCam.distance - this.cam.distance) * k;
-			this.cam = { yaw: ny, pitch: np, distance: nd };
-			if (Math.abs(dyaw) < 0.002 && Math.abs(this.targetCam.pitch - np) < 0.002 && Math.abs(this.targetCam.distance - nd) < 0.01) {
-				this.cam = this.targetCam;
+			this.cam = { ...this.targetCam, q: nq, distance: nd };
+			if (quatAngle(nq, goalQ) < 0.002 && Math.abs(this.targetCam.distance - nd) < 0.01) {
+				this.cam = { ...this.targetCam, q: goalQ };
 				this.targetCam = null;
 			} else {
 				moving = true;
 			}
-		} else if (!this.drag && (Math.abs(this.vel.yaw) > 0.0002 || Math.abs(this.vel.pitch) > 0.0002)) {
-			this.cam = {
-				...this.cam,
-				yaw: this.cam.yaw + this.vel.yaw,
-				pitch: Math.max(LOWEST_PITCH, Math.min(HIGHEST_PITCH, this.cam.pitch + this.vel.pitch)),
-			};
-			const decay = Math.pow(0.08, dt);
-			this.vel.yaw *= decay;
-			this.vel.pitch *= decay;
+		} else if (!this.drag && this.angVel.speed > 0.015) {
+			const q = quatNormalize(quatMul(cameraQuat(this.cam), quatFromAxisAngle(this.angVel.axis, this.angVel.speed * dt)));
+			this.cam = { ...this.cam, q };
+			this.angVel.speed *= Math.exp(-5.2 * dt);
+			if (this.angVel.speed <= 0.015) this.angVel.speed = 0;
 			moving = true;
 		}
 
@@ -395,16 +408,15 @@ export class GraphCanvas {
 		const proj = (p: Vec3): ProjectedPoint =>
 			projectPoint(p, this.cam, this.bounds.center, this.width, this.height, this.opts.free, this.pan);
 
-		const camPos: Vec3 = {
-			x: this.bounds.center.x + Math.sin(this.cam.yaw) * Math.cos(this.cam.pitch) * this.cam.distance,
-			y: this.bounds.center.y + Math.sin(this.cam.pitch) * this.cam.distance,
-			z: this.bounds.center.z + Math.cos(this.cam.yaw) * Math.cos(this.cam.pitch) * this.cam.distance,
-		};
+		const camPos: Vec3 = cameraPosition(this.bounds.center, this.cam);
 
-		// Floor planes first (always underneath).
+		// Floor planes sorted back-to-front so multi-plane graphs stay readable from above and underneath.
 		const labelReqs: LabelRequest[] = [];
 		const labelObstacles: Rect[] = [];
-		for (const plane of state.planes) {
+		const sortedPlanes = [...state.planes].sort(
+			(a, b) => proj({ x: b.x, y: b.y, z: b.z }).depth - proj({ x: a.x, y: a.y, z: a.z }).depth,
+		);
+		for (const plane of sortedPlanes) {
 			const hw = plane.width * 0.5;
 			const hd = plane.depth * 0.5;
 			const c1 = proj({ x: plane.x - hw, y: plane.y, z: plane.z - hd });
@@ -417,8 +429,11 @@ export class GraphCanvas {
 			ctx.lineTo(c3.x, c3.y);
 			ctx.lineTo(c4.x, c4.y);
 			ctx.closePath();
+			ctx.save();
+			ctx.globalAlpha = 0.72;
 			ctx.fillStyle = pal.planeFill;
 			ctx.fill();
+			ctx.restore();
 			ctx.strokeStyle = pal.planeEdge;
 			ctx.lineWidth = 1;
 			ctx.stroke();
@@ -811,18 +826,26 @@ export class GraphCanvas {
 			const floorPt = proj({ x: entity.pos.x, y: floorY, z: entity.pos.z });
 			nextHitEntities.push({ id: entity.id, x: pt.x, y: pt.y, r: radiusPx, depth: pt.depth });
 
-			// Pedestal stem.
-			items.push({
-				depth: Math.max(pt.depth, floorPt.depth) + 0.05,
-				draw: c => {
-					c.strokeStyle = pal.rail;
-					c.lineWidth = 1;
-					c.beginPath();
-					c.moveTo(pt.x, pt.y + radiusPx * 0.9);
-					c.lineTo(floorPt.x, floorPt.y);
-					c.stroke();
-				},
-			});
+			// Pedestal stem oriented toward the floor so flipped/rolled views connect cleanly.
+			const sdx = floorPt.x - pt.x;
+			const sdy = floorPt.y - pt.y;
+			const sLen = Math.hypot(sdx, sdy);
+			if (sLen > radiusPx * 0.9) {
+				const startOffset = (radiusPx * 0.9) / sLen;
+				const sx = pt.x + sdx * startOffset;
+				const sy = pt.y + sdy * startOffset;
+				items.push({
+					depth: Math.max(pt.depth, floorPt.depth) + 0.05,
+					draw: c => {
+						c.strokeStyle = pal.rail;
+						c.lineWidth = 1;
+						c.beginPath();
+						c.moveTo(sx, sy);
+						c.lineTo(floorPt.x, floorPt.y);
+						c.stroke();
+					},
+				});
+			}
 
 			// Reserve & FIFO debt columns using the owner-preserved ReserveShape.
 			const colW = entity.role === 'hub' ? 0.22 : 0.16;
@@ -1072,20 +1095,54 @@ export class GraphCanvas {
 		return best?.id ?? null;
 	}
 
+	private canvasViewMetrics(): { left: number; top: number; cx: number; cy: number; radius: number } {
+		const rect = this.canvas.getBoundingClientRect();
+		const freeW = Math.max(120, this.width - this.opts.free.left - this.opts.free.right);
+		const freeH = Math.max(120, this.height - this.opts.free.top - this.opts.free.bottom);
+		return {
+			left: rect.left,
+			top: rect.top,
+			cx: this.opts.free.left + freeW * 0.5,
+			cy: this.opts.free.top + freeH * 0.5,
+			radius: Math.max(60, Math.min(freeW, freeH) * 0.42),
+		};
+	}
+
+	private applyLocalRotation(axis: Vec3, angle: number): void {
+		const q = quatNormalize(quatMul(cameraQuat(this.cam), quatFromAxisAngle(axis, angle)));
+		this.cam = { ...this.cam, q };
+	}
+
 	private handlePointerDown(event: PointerEvent): void {
 		this.canvas.setPointerCapture(event.pointerId);
 		this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
 		this.targetCam = null;
+		this.angVel = { axis: { x: 0, y: 1, z: 0 }, speed: 0 };
 		if (this.pointers.size === 2) {
 			const [a, b] = [...this.pointers.values()];
 			this.pinchDist = Math.hypot(b!.x - a!.x, b!.y - a!.y);
+			this.pinchAngle = Math.atan2(b!.y - a!.y, b!.x - a!.x);
 			this.drag = null;
 			return;
 		}
-		this.drag = { startX: event.clientX, startY: event.clientY, x: event.clientX, y: event.clientY, button: event.button, moved: false, panMode: event.shiftKey || event.button === 1 || event.button === 2 };
+		const panMode = event.shiftKey || event.button === 1 || event.button === 2;
+		this.lastMoveAt = performance.now();
+		this.drag = {
+			startX: event.clientX,
+			startY: event.clientY,
+			x: event.clientX,
+			y: event.clientY,
+			button: event.button,
+			moved: false,
+			panMode,
+			rollMode: !panMode && event.altKey,
+		};
 	}
 
 	private handlePointerMove(event: PointerEvent): void {
+		if (this.drag && event.pointerType === 'mouse' && typeof event.buttons === 'number' && event.buttons === 0) {
+			this.drag = null;
+		}
 		if (this.pointers.has(event.pointerId)) {
 			this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
 		}
@@ -1094,18 +1151,26 @@ export class GraphCanvas {
 			const dist = Math.max(10, Math.hypot(b!.x - a!.x, b!.y - a!.y));
 			const factor = this.pinchDist / dist;
 			this.pinchDist = dist;
+			const angle = Math.atan2(b!.y - a!.y, b!.x - a!.x);
+			if (this.pinchAngle !== null) {
+				const dRoll = wrapPi(angle - this.pinchAngle);
+				if (Math.abs(dRoll) > 1e-4) this.applyLocalRotation({ x: 0, y: 0, z: 1 }, dRoll);
+			}
+			this.pinchAngle = angle;
 			const limits = zoomLimitsFor(this.bounds.radius);
 			this.byHand = true;
 			this.activePreset = 'fit';
-			this.vel = { yaw: 0, pitch: 0 };
+			this.angVel = { axis: { x: 0, y: 1, z: 0 }, speed: 0 };
 			this.cam = { ...this.cam, distance: Math.max(limits.min, Math.min(limits.max, this.cam.distance * factor)) };
 			this.events.hand();
 			this.wake();
 			return;
 		}
 		if (this.drag) {
-			const dx = event.clientX - this.drag.x;
-			const dy = event.clientY - this.drag.y;
+			const prevX = this.drag.x;
+			const prevY = this.drag.y;
+			const dx = event.clientX - prevX;
+			const dy = event.clientY - prevY;
 			if (!this.drag.moved && Math.hypot(event.clientX - this.drag.startX, event.clientY - this.drag.startY) > 3) {
 				this.drag.moved = true;
 				this.byHand = true;
@@ -1114,19 +1179,44 @@ export class GraphCanvas {
 			}
 			this.drag.x = event.clientX;
 			this.drag.y = event.clientY;
-			this.lastMoveAt = performance.now();
+			const now = performance.now();
+			const moveDt = Math.max(0.004, Math.min(0.05, (now - this.lastMoveAt) / 1000));
+			this.lastMoveAt = now;
 			if (this.drag.panMode) {
 				this.pan = { x: this.pan.x + dx, y: this.pan.y + dy };
-				this.vel = { yaw: 0, pitch: 0 };
+				this.angVel = { axis: { x: 0, y: 1, z: 0 }, speed: 0 };
+			} else if (this.drag.rollMode || event.altKey) {
+				const m = this.canvasViewMetrics();
+				const x0 = prevX - m.left;
+				const y0 = prevY - m.top;
+				const x1 = event.clientX - m.left;
+				const y1 = event.clientY - m.top;
+				const r0 = Math.hypot(x0 - m.cx, y0 - m.cy);
+				const r1 = Math.hypot(x1 - m.cx, y1 - m.cy);
+				const angle = r0 > 12 && r1 > 12
+					? wrapPi(Math.atan2(y1 - m.cy, x1 - m.cx) - Math.atan2(y0 - m.cy, x0 - m.cx))
+					: dx * 0.008;
+				if (Math.abs(angle) > 1e-6) {
+					this.applyLocalRotation({ x: 0, y: 0, z: 1 }, angle);
+					const instSpeed = Math.min(10, Math.abs(angle) / moveDt);
+					this.angVel = {
+						axis: { x: 0, y: 0, z: angle >= 0 ? 1 : -1 },
+						speed: this.angVel.speed * 0.35 + instSpeed * 0.65,
+					};
+				}
 			} else {
-				const vy = -dx * 0.007;
-				const vp = dy * 0.006;
-				this.cam = {
-					...this.cam,
-					yaw: this.cam.yaw + vy,
-					pitch: Math.max(LOWEST_PITCH, Math.min(HIGHEST_PITCH, this.cam.pitch + vp)),
-				};
-				this.vel = { yaw: vy, pitch: vp };
+				const m = this.canvasViewMetrics();
+				const v0 = trackballPoint(prevX - m.left, prevY - m.top, m.cx, m.cy, m.radius);
+				const v1 = trackballPoint(event.clientX - m.left, event.clientY - m.top, m.cx, m.cy, m.radius);
+				const delta = trackballDelta(v0, v1, 1.65);
+				if (delta) {
+					this.applyLocalRotation(delta.axis, delta.angle);
+					const instSpeed = Math.min(10, delta.angle / moveDt);
+					this.angVel = {
+						axis: delta.axis,
+						speed: this.angVel.speed * 0.35 + instSpeed * 0.65,
+					};
+				}
 			}
 			this.wake();
 			return;
@@ -1142,14 +1232,17 @@ export class GraphCanvas {
 
 	private handlePointerUp(event: PointerEvent): void {
 		this.pointers.delete(event.pointerId);
-		if (this.pointers.size < 2) this.pinchDist = null;
+		if (this.pointers.size < 2) {
+			this.pinchDist = null;
+			this.pinchAngle = null;
+		}
 		const drag = this.drag;
 		this.drag = null;
 		if (performance.now() - this.lastMoveAt > 80) {
-			this.vel = { yaw: 0, pitch: 0 };
+			this.angVel = { axis: { x: 0, y: 1, z: 0 }, speed: 0 };
 		}
 		if (drag && !drag.moved && drag.button === 0) {
-			this.vel = { yaw: 0, pitch: 0 };
+			this.angVel = { axis: { x: 0, y: 1, z: 0 }, speed: 0 };
 			this.events.pick(this.hitTest(event.clientX, event.clientY));
 		}
 		this.wake();
@@ -1157,9 +1250,12 @@ export class GraphCanvas {
 
 	private handlePointerCancel(event: PointerEvent): void {
 		this.pointers.delete(event.pointerId);
-		if (this.pointers.size < 2) this.pinchDist = null;
+		if (this.pointers.size < 2) {
+			this.pinchDist = null;
+			this.pinchAngle = null;
+		}
 		this.drag = null;
-		this.vel = { yaw: 0, pitch: 0 };
+		this.angVel = { axis: { x: 0, y: 1, z: 0 }, speed: 0 };
 		this.wake();
 	}
 
@@ -1177,9 +1273,9 @@ export class GraphCanvas {
 		this.targetCam = null;
 		this.byHand = true;
 		this.activePreset = 'fit';
-		this.vel = { yaw: 0, pitch: 0 };
+		this.angVel = { axis: { x: 0, y: 1, z: 0 }, speed: 0 };
 		const limits = zoomLimitsFor(this.bounds.radius);
-		const factor = Math.exp(event.deltaY * 0.0014);
+		const factor = Math.exp(event.deltaY * (event.ctrlKey ? 0.006 : 0.0014));
 		this.cam = {
 			...this.cam,
 			distance: Math.max(limits.min, Math.min(limits.max, this.cam.distance * factor)),

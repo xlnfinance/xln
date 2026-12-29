@@ -1,12 +1,12 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { presetAngles, projectPoint } from './camera';
+import { cameraPosition, cameraQuat, presetAngles, projectPoint, quatBasis, quatFromYawPitch, type Camera3D } from './camera';
 import { GraphCanvas } from './canvas';
 import { PALETTES } from './palette';
 import { accountBarRowsUsd, evaluateScenario, getGraphScenario } from './scenarios';
 import { emptyCuts, emptyLengths, scenarioToGraphState, SLOTS, type GraphState } from './state';
-import { compose } from '../network-view/composition';
+import { compose, shownAccount } from '../network-view/composition';
 import { hudOf, momentToGraphState } from '../network-view/moment-state';
 import { createPlayback } from '../network-view/playback';
 import { readRecording } from '../network-view/recordings';
@@ -94,7 +94,9 @@ test('hudOf reports exact 0n for confirmed zero-balance frames and null on empty
 	}
 	const genesisRec = await readRecording(new Uint8Array(readFileSync(join(FOLDER, 'swap-market.xln'))));
 	const genesisPb = createPlayback(genesisRec);
-	const genesisHud = hudOf(genesisPb.momentAt(genesisPb.steps[0]!.position), 1);
+	const genesisMoment = genesisPb.momentAt(genesisPb.steps[0]!.position);
+	expect(genesisMoment.graph.nodes.length).toBe(0);
+	const genesisHud = hudOf(genesisMoment, 1);
 	expect(genesisHud.reserve).toBeNull();
 	expect(genesisHud.collateral).toBeNull();
 	expect(genesisHud.unsecured).toBeNull();
@@ -477,32 +479,25 @@ test('GraphCanvas preserves active camera preset across key changes, resets it o
 });
 
 test('GraphCanvas spread mode uses full maxGap > 0.6 on wide spans without clamping', () => {
-	const closeH = createCanvasHarness({ width: 1200, height: 700, dpr: 1 });
-	const splitH = createCanvasHarness({ width: 1200, height: 700, dpr: 1 });
-	try {
-		closeH.view.show(makeSimpleState('close', false), 0);
-		closeH.view.look('top', true);
-		closeH.flushFrame(16);
-
-		splitH.view.show(makeSimpleState('wide', true), 0);
-		splitH.view.look('top', true);
-		splitH.flushFrame(16);
-
-		const spanOf = (calls: typeof closeH.strokeCalls): number => {
-			const secured = calls.filter(c => c.strokeStyle === PALETTES.dark.securedSide);
+	const measureSpan = (split: boolean): number => {
+		const h = createCanvasHarness({ width: 1200, height: 700, dpr: 1 });
+		try {
+			h.view.show(makeSimpleState(split ? 'wide' : 'close', split), 0);
+			h.view.look('top', true);
+			h.flushFrame(16);
+			const secured = h.strokeCalls.filter(c => c.strokeStyle === PALETTES.dark.securedSide);
 			expect(secured.length).toBeGreaterThan(0);
 			const xs = secured.flatMap(c => [c.x1, c.x2]);
 			return Math.max(...xs) - Math.min(...xs);
-		};
-		const closeSpan = spanOf(closeH.strokeCalls);
-		const splitSpan = spanOf(splitH.strokeCalls);
-		// Old 0.6 clamp yielded ~120px; full maxGap=4.14 spreads segments > 250px apart (far wider than close ~75px).
-		expect(splitSpan).toBeGreaterThan(250);
-		expect(splitSpan).toBeGreaterThan(closeSpan * 2.5);
-	} finally {
-		closeH.cleanup();
-		splitH.cleanup();
-	}
+		} finally {
+			h.cleanup();
+		}
+	};
+	const closeSpan = measureSpan(false);
+	const splitSpan = measureSpan(true);
+	// Old 0.6 clamp yielded ~120px; full maxGap=4.14 spreads segments > 250px apart (far wider than close ~75px).
+	expect(splitSpan).toBeGreaterThan(250);
+	expect(splitSpan).toBeGreaterThan(closeSpan * 2.5);
 });
 
 test('GraphCanvas keeps in-flight step glide alive on show(state, 0), keeps bounds.center stable, and renders cut mark & multi-row dispute cage', () => {
@@ -578,6 +573,8 @@ test('disagreeMap ORs disagreement across multiple accounts collapsed into one p
 	expect(pileAccounts.length).toBeGreaterThanOrEqual(2);
 	const first = pileAccounts[0]!;
 	const second = pileAccounts[1]!;
+	const sharedKey = shownAccount(comp, first.accountId);
+	expect(shownAccount(comp, second.accountId)).toBe(sharedKey);
 	const firstEntry = [...first.selected.account.state.deltas.entries()][0]!;
 	const altDeltas = new Map(first.selected.account.state.deltas);
 	altDeltas.set(firstEntry[0], { ...firstEntry[1], collateral: firstEntry[1].collateral + 1_000_000n });
@@ -608,5 +605,97 @@ test('disagreeMap ORs disagreement across multiple accounts collapsed into one p
 		settings: DEFAULT_SETTINGS,
 		selected: null,
 	});
-	expect(state.accounts.some(a => a.disagrees)).toBe(true);
+	expect(state.accounts.find(a => a.id === sharedKey)?.disagrees).toBe(true);
+});
+
+test('quatFromYawPitch matches Euler projection across yaw and pitch to 1e-10', () => {
+	const target = { x: 0.4, y: -0.2, z: 0.1 };
+	const insets = { left: 16, top: 64, right: 200, bottom: 96 };
+	const point = { x: 1.7, y: 0.9, z: -1.3 };
+	for (const [yaw, pitch] of [[0, 0], [-0.58, 0.48], [1.2, -0.7], [-2.1, 1.38]] as const) {
+		const eulerCam = { yaw, pitch, distance: 12 };
+		const quatCam = { ...eulerCam, q: quatFromYawPitch(yaw, pitch) };
+		const pQ = projectPoint(point, quatCam, target, 1280, 720, insets);
+		const cosY = Math.cos(yaw);
+		const sinY = Math.sin(yaw);
+		const cosP = Math.cos(pitch);
+		const sinP = Math.sin(pitch);
+		const dx = point.x - target.x;
+		const dy = point.y - target.y;
+		const dz = point.z - target.z;
+		const rx = dx * cosY - dz * sinY;
+		const rz = dx * sinY + dz * cosY;
+		const ry = dy * cosP - rz * sinP;
+		const depth = 12 - (dy * sinP + rz * cosP);
+		const freeW = 1280 - insets.left - insets.right;
+		const freeH = 720 - insets.top - insets.bottom;
+		const fov = Math.min(freeW, freeH) * 0.96;
+		const scale = fov / Math.max(0.4, depth);
+		expect(Math.abs(pQ.x - (insets.left + freeW * 0.5 + rx * scale))).toBeLessThan(1e-10);
+		expect(Math.abs(pQ.y - (insets.top + freeH * 0.5 - ry * scale))).toBeLessThan(1e-10);
+		expect(Math.abs(pQ.depth - depth)).toBeLessThan(1e-10);
+	}
+});
+
+test('GraphCanvas allows full 3-axis rotation: underneath, upside-down, rim & Alt Z-roll, and SLERP reset', () => {
+	const h = createCanvasHarness({ width: 1000, height: 600, dpr: 1 });
+	try {
+		h.view.show(makeSimpleState('axes'), 0);
+		h.view.look('side', true);
+		h.flushFrame(16);
+
+		const getCam = () => (h.view as unknown as { cam: Camera3D; bounds: { center: { x: number; y: number; z: number } } });
+
+		// Drag UP steeply from center -> camera swings cleanly underneath the floor (camPos.y < center.y).
+		h.emit('pointerdown', { clientX: 500, clientY: 300, button: 0 });
+		for (let i = 1; i <= 12; i += 1) {
+			h.emit('pointermove', { clientX: 500, clientY: 300 - i * 16, button: 0 });
+		}
+		h.emit('pointerup', { clientX: 500, clientY: 108, button: 0 });
+		const underPos = cameraPosition(getCam().bounds.center, getCam().cam);
+		expect(Number.isFinite(underPos.y)).toBe(true);
+		expect(underPos.y).toBeLessThan(getCam().bounds.center.y - 0.5);
+
+		// Continue dragging straight down past the top -> flips upside-down (basis up.y < 0).
+		h.emit('pointerdown', { clientX: 500, clientY: 100, button: 0 });
+		for (let i = 1; i <= 24; i += 1) {
+			h.emit('pointermove', { clientX: 500, clientY: 100 + i * 20, button: 0 });
+		}
+		h.emit('pointerup', { clientX: 500, clientY: 580, button: 0 });
+		const flippedBasis = quatBasis(cameraQuat(getCam().cam));
+		expect(Number.isFinite(flippedBasis.up.y)).toBe(true);
+		expect(flippedBasis.up.y).toBeLessThan(0);
+
+		// Rim drag rotates around Z-axis (camera right.y becomes significantly non-zero).
+		h.view.look('fit', true);
+		h.emit('pointerdown', { clientX: 500, clientY: 80, button: 0 });
+		for (let i = 1; i <= 10; i += 1) {
+			h.emit('pointermove', { clientX: 500 + i * 22, clientY: 80 + i * 16, button: 0 });
+		}
+		h.emit('pointerup', { clientX: 720, clientY: 240, button: 0 });
+		const rimRollRight = quatBasis(cameraQuat(getCam().cam)).right;
+		expect(Math.abs(rimRollRight.y)).toBeGreaterThan(0.2);
+
+		// Alt+drag anywhere performs pure Z-axis roll.
+		h.view.look('fit', true);
+		h.emit('pointerdown', { clientX: 650, clientY: 300, button: 0, altKey: true });
+		h.emit('pointermove', { clientX: 600, clientY: 420, button: 0, altKey: true });
+		h.emit('pointerup', { clientX: 600, clientY: 420, button: 0, altKey: true });
+		const altRollRight = quatBasis(cameraQuat(getCam().cam)).right;
+		expect(Math.abs(altRollRight.y)).toBeGreaterThan(0.2);
+
+		// look('fit') SLERPs smoothly back from rolled/flipped orientation and settles data-still="true".
+		h.view.look('fit');
+		expect(h.canvasEl.dataset['still']).toBe('false');
+		let t = performance.now();
+		for (let i = 0; i < 60; i += 1) {
+			t += 50;
+			h.flushFrame(t);
+		}
+		expect(h.canvasEl.dataset['still']).toBe('true');
+		const settledRight = quatBasis(cameraQuat(getCam().cam)).right;
+		expect(Math.abs(settledRight.y)).toBeLessThan(0.01);
+	} finally {
+		h.cleanup();
+	}
 });

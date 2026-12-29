@@ -1,9 +1,18 @@
 import type { GraphState, Vec3 } from './state';
 
+export type Quat = Readonly<{
+	x: number;
+	y: number;
+	z: number;
+	w: number;
+}>;
+
 export type Camera3D = Readonly<{
 	yaw: number;
 	pitch: number;
 	distance: number;
+	/** Optional full 3-axis orientation (prevents gimbal lock and pitch clamping). */
+	q?: Quat;
 }>;
 
 export type ProjectedPoint = Readonly<{
@@ -28,8 +37,136 @@ export type Bounds = Readonly<{
 	points: readonly Vec3[];
 }>;
 
-export const LOWEST_PITCH = 0.06;
-export const HIGHEST_PITCH = 1.42;
+export const quatNormalize = (q: Quat): Quat => {
+	const len = Math.hypot(q.x, q.y, q.z, q.w);
+	if (len < 1e-12) return { x: 0, y: 0, z: 0, w: 1 };
+	return { x: q.x / len, y: q.y / len, z: q.z / len, w: q.w / len };
+};
+
+export const quatMul = (a: Quat, b: Quat): Quat => ({
+	x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+	y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+	z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+	w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+});
+
+export const quatFromAxisAngle = (axis: Vec3, angleRad: number): Quat => {
+	const len = Math.hypot(axis.x, axis.y, axis.z);
+	if (len < 1e-12 || Math.abs(angleRad) < 1e-12) return { x: 0, y: 0, z: 0, w: 1 };
+	const half = angleRad * 0.5;
+	const s = Math.sin(half) / len;
+	return { x: axis.x * s, y: axis.y * s, z: axis.z * s, w: Math.cos(half) };
+};
+
+export const quatFromYawPitch = (yaw: number, pitch: number): Quat => {
+	const qY: Quat = { x: 0, y: Math.sin(yaw * 0.5), z: 0, w: Math.cos(yaw * 0.5) };
+	const qX: Quat = { x: -Math.sin(pitch * 0.5), y: 0, z: 0, w: Math.cos(pitch * 0.5) };
+	return quatNormalize(quatMul(qY, qX));
+};
+
+export const quatRotateVec = (q: Quat, v: Vec3): Vec3 => {
+	const tx = 2 * (q.y * v.z - q.z * v.y);
+	const ty = 2 * (q.z * v.x - q.x * v.z);
+	const tz = 2 * (q.x * v.y - q.y * v.x);
+	return {
+		x: v.x + q.w * tx + (q.y * tz - q.z * ty),
+		y: v.y + q.w * ty + (q.z * tx - q.x * tz),
+		z: v.z + q.w * tz + (q.x * ty - q.y * tx),
+	};
+};
+
+export const quatBasis = (q: Quat): { right: Vec3; up: Vec3; back: Vec3 } => ({
+	right: quatRotateVec(q, { x: 1, y: 0, z: 0 }),
+	up: quatRotateVec(q, { x: 0, y: 1, z: 0 }),
+	back: quatRotateVec(q, { x: 0, y: 0, z: 1 }),
+});
+
+export const quatSlerp = (a: Quat, b: Quat, t: number): Quat => {
+	let dot = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
+	let bx = b.x;
+	let by = b.y;
+	let bz = b.z;
+	let bw = b.w;
+	if (dot < 0) {
+		dot = -dot;
+		bx = -bx;
+		by = -by;
+		bz = -bz;
+		bw = -bw;
+	}
+	if (dot > 0.9995) {
+		return quatNormalize({
+			x: a.x + (bx - a.x) * t,
+			y: a.y + (by - a.y) * t,
+			z: a.z + (bz - a.z) * t,
+			w: a.w + (bw - a.w) * t,
+		});
+	}
+	const theta0 = Math.acos(Math.min(1, dot));
+	const theta = theta0 * t;
+	const sin0 = Math.sin(theta0);
+	const s0 = Math.cos(theta) - (dot * Math.sin(theta)) / sin0;
+	const s1 = Math.sin(theta) / sin0;
+	return quatNormalize({
+		x: a.x * s0 + bx * s1,
+		y: a.y * s0 + by * s1,
+		z: a.z * s0 + bz * s1,
+		w: a.w * s0 + bw * s1,
+	});
+};
+
+export const quatAngle = (a: Quat, b: Quat): number => {
+	const dot = Math.abs(a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w);
+	return 2 * Math.acos(Math.min(1, dot));
+};
+
+export const cameraQuat = (cam: Pick<Camera3D, 'yaw' | 'pitch' | 'q'>): Quat =>
+	cam.q ? quatNormalize(cam.q) : quatFromYawPitch(cam.yaw, cam.pitch);
+
+export const cameraPosition = (target: Vec3, cam: Camera3D): Vec3 => {
+	const { back } = quatBasis(cameraQuat(cam));
+	return {
+		x: target.x + back.x * cam.distance,
+		y: target.y + back.y * cam.distance,
+		z: target.z + back.z * cam.distance,
+	};
+};
+
+/** Shoemake arcball projection combining a sphere near center with a hyperbolic sheet at the rim for natural Z roll. */
+export const trackballPoint = (
+	localX: number,
+	localY: number,
+	centerX: number,
+	centerY: number,
+	radius: number,
+): Vec3 => {
+	const r = Math.max(1, radius);
+	const nx = (localX - centerX) / r;
+	const ny = -(localY - centerY) / r;
+	const d2 = nx * nx + ny * ny;
+	const nz = d2 <= 0.5 ? Math.sqrt(1 - d2) : 0.5 / Math.sqrt(d2);
+	const len = Math.hypot(nx, ny, nz);
+	return { x: nx / len, y: ny / len, z: nz / len };
+};
+
+/** Camera-local rotation axis & angle that rolls the scene directly under the pointer (`v1 × v0`). */
+export const trackballDelta = (
+	v0: Vec3,
+	v1: Vec3,
+	sensitivity = 1.65,
+): { axis: Vec3; angle: number } | null => {
+	const ax = v1.y * v0.z - v1.z * v0.y;
+	const ay = v1.z * v0.x - v1.x * v0.z;
+	const az = v1.x * v0.y - v1.y * v0.x;
+	const sinLen = Math.hypot(ax, ay, az);
+	if (sinLen < 1e-6) return null;
+	const dot = v0.x * v1.x + v0.y * v1.y + v0.z * v1.z;
+	const angle = Math.atan2(sinLen, dot) * sensitivity;
+	return {
+		axis: { x: ax / sinLen, y: ay / sinLen, z: az / sinLen },
+		angle,
+	};
+};
 
 /** Compute a bounding box covering all discs, columns, and plane corners. */
 export const computeBounds = (state: GraphState): Bounds => {
@@ -100,7 +237,7 @@ export const presetAngles = (preset: CameraPresetName): Pick<Camera3D, 'yaw' | '
 
 export const fitCameraDistance = (
 	bounds: Bounds,
-	angles: Pick<Camera3D, 'yaw' | 'pitch'>,
+	angles: Pick<Camera3D, 'yaw' | 'pitch' | 'q'>,
 	width: number,
 	height: number,
 	insets: Insets,
@@ -111,10 +248,7 @@ export const fitCameraDistance = (
 	const halfW = Math.max(40, freeW * 0.5 - pad);
 	const halfH = Math.max(40, freeH * 0.5 - pad);
 	const fov = Math.min(freeW, freeH) * 0.96;
-	const cosY = Math.cos(angles.yaw);
-	const sinY = Math.sin(angles.yaw);
-	const cosP = Math.cos(angles.pitch);
-	const sinP = Math.sin(angles.pitch);
+	const { right, up, back } = quatBasis(cameraQuat(angles));
 	const limits = zoomLimitsFor(bounds.radius);
 
 	let required = limits.min;
@@ -122,10 +256,9 @@ export const fitCameraDistance = (
 		const dx = p.x - bounds.center.x;
 		const dy = p.y - bounds.center.y;
 		const dz = p.z - bounds.center.z;
-		const rx = dx * cosY - dz * sinY;
-		const rz = dx * sinY + dz * cosY;
-		const ry = dy * cosP - rz * sinP;
-		const k = -(dy * sinP + rz * cosP);
+		const rx = dx * right.x + dy * right.y + dz * right.z;
+		const ry = dx * up.x + dy * up.y + dz * up.z;
+		const k = -(dx * back.x + dy * back.y + dz * back.z);
 		const distX = (Math.abs(rx) * fov) / halfW - k;
 		const distY = (Math.abs(ry) * fov) / halfH - k;
 		required = Math.max(required, distX, distY);
@@ -147,20 +280,15 @@ export const projectPoint = (
 	const cx = insets.left + freeW * 0.5 + pan.x;
 	const cy = insets.top + freeH * 0.5 + pan.y;
 	const fov = Math.min(freeW, freeH) * 0.96;
-
-	const cosY = Math.cos(camera.yaw);
-	const sinY = Math.sin(camera.yaw);
-	const cosP = Math.cos(camera.pitch);
-	const sinP = Math.sin(camera.pitch);
+	const { right, up, back } = quatBasis(cameraQuat(camera));
 
 	const dx = point.x - target.x;
 	const dy = point.y - target.y;
 	const dz = point.z - target.z;
-	const rx = dx * cosY - dz * sinY;
-	const rz = dx * sinY + dz * cosY;
-	const ry = dy * cosP - rz * sinP;
-	// Camera sits on the +Z (yaw=0, pitch=0) side looking toward `target`, so larger forward dot is closer (smaller depth).
-	const depth = camera.distance - (dy * sinP + rz * cosP);
+	const rx = dx * right.x + dy * right.y + dz * right.z;
+	const ry = dx * up.x + dy * up.y + dz * up.z;
+	// Camera sits along +back relative to `target`, so larger dot(d, back) is closer (smaller depth).
+	const depth = camera.distance - (dx * back.x + dy * back.y + dz * back.z);
 	const safeDepth = Math.max(0.4, depth);
 	const scale = fov / safeDepth;
 	return {
