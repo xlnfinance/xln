@@ -16,6 +16,8 @@ import { deriveEntityEncryptionPublicKey } from '../../../../entity/auth/crypto'
 import { buildEntityTransactionProposalAction, hashEntityProposalAction } from '../../../../entity/auth/authorization';
 import { computeProfileHash, signProfileRuntimeRoute } from '../../../../entity/profile/profile-signing';
 import { buildQuorumHanko } from '../../../../hanko/signing';
+import { createEntityFrameWirePrefixMeter } from '../../../../entity/consensus/frame';
+import { fitMeasuredEntityPrefix } from '../../../../entity/consensus/proposal/wire-prefix';
 import { fitEntityProposalToWireBudget } from '../../../../entity/consensus/proposal/wire-budget';
 import { createEntityProposalFixture } from '../../../helpers/entity-proposal-fixture';
 import { generateLazyEntityId } from '../../../../entity/factory';
@@ -257,7 +259,7 @@ test.each([2n, 3n])('WAL replays the votes reaching quorum %s and co-validators 
   } };
   validator.replica.state.config.jurisdiction = jurisdiction;
   validator.replica.state.accounts = validator.replica.state.accounts
-    .updated(hub, makeAccount(board.entityId, hub, jurisdiction));
+    .updated(hub, makeAccount(board.entityId, hub, domain));
   // One vote was committed before this frame. Each subsequent vote is its own signed command.
   const voterId = proposer.signerId;
   const action = buildEntityTransactionProposalAction([payment]);
@@ -273,14 +275,17 @@ test.each([2n, 3n])('WAL replays the votes reaching quorum %s and co-validators 
     ])));
   const effective = getEffectiveHtlcFrameTxs(validator.replica.state, frame.txs);
   expect(effective).toEqual([payment]);
-  frame.entityContext.gossipProfiles = await profilesWith(2);
+  frame.entityContext = { ...frame.entityContext, gossipProfiles: await profilesWith(2) };
   expect(() => quoteHtlcPaymentRoute(frame.entityContext.gossipProfiles, payment.data.route, 1, payment.data.amount))
     .toThrow(`HTLC_PAYMENT_PROFILE_TOKEN_NOT_ADVERTISED:${hub}:${target}:1`);
   const advertisedProfiles = await profilesWith(1);
-  frame.entityContext.htlc.originated = await materializeOriginatedHtlcPayments({
-    state: { ...validator.replica.state, timestamp: frame.timestamp }, proposalTxs: effective,
-    profiles: advertisedProfiles, height: 1, resolveRoute: async () => [],
+  const prepareOriginated = (proposalTxs: EntityTx[]) => materializeOriginatedHtlcPayments({
+    state: { ...validator.replica.state, timestamp: frame.timestamp }, proposalTxs,
+    profiles: advertisedProfiles, resolveRoute: async tx => tx.data.route,
   });
+  frame.entityContext = {
+    ...frame.entityContext, htlc: { ...frame.entityContext.htlc, originated: await prepareOriginated(effective) },
+  };
   // Replay has only the context of the committed frame, which is smaller than the one live measured.
   // The payments that context prepared must bound the prefix, or replay takes the deferred tail too.
   const infrastructure = proposer.env.infrastructure!;
@@ -306,6 +311,48 @@ test.each([2n, 3n])('WAL replays the votes reaching quorum %s and co-validators 
     });
     expect(complete.replayed).toBe(true);
     expect(complete.txs).toEqual(frame.txs);
+
+    // A quorum payment, an ordinary message, then the vote releasing three
+    // more payments. Measure both real contexts at a smaller byte budget.
+    const first = frame.txs[0];
+    if (first?.type !== 'entityCommand') throw new Error('SIGNED_VOTE_REQUIRED');
+    const chat = signedEntityCommandTx(buildSignedEntityCommand(
+      proposer.env, advanceEntityCommandNonce(validator.replica.state, first.data), voterId,
+      [{ type: 'chat', data: { from: voterId, message: 'between payments' } }],
+    ));
+    const state = { ...validator.replica.state, proposals: new Map(validator.replica.state.proposals) };
+    const batch = buildEntityTransactionProposalAction(
+      [11n, 12n, 13n].map(amount => ({ ...payment, data: { ...payment.data, amount } })),
+    );
+    state.proposals.set('tail', {
+      id: 'tail', proposer: proposer.signerId, boardHash: board.entityId, boardEpoch: 0,
+      action: batch, actionHash: hashEntityProposalAction(batch), created: 0,
+      votes: new Map([[proposer.signerId, 'yes'], [boardSigners[2]!, 'yes']]),
+    });
+    const tail = signedEntityCommandTx(buildSignedEntityCommand(validator.env, state, validator.signerId, [
+      { type: 'vote', data: { proposalId: 'tail', voter: validator.signerId, choice: 'yes' } },
+    ]));
+    const txs = [...frame.txs, chat, tail];
+    const head = complete.entityContext;
+    const originated = await prepareOriginated(getEffectiveHtlcFrameTxs(state, txs));
+    expect(originated).toHaveLength(4);
+    const full = { ...head, htlc: { ...head.htlc, originated } };
+    const meter = createEntityFrameWirePrefixMeter(txs);
+    const measure = (entityContext: typeof head) => meter.forRest({
+      prevFrameHash: frame.parentFrameHash, height: frame.height, timestamp: frame.timestamp, events: [],
+      entityId: board.entityId, stateRoot: frame.stateRoot, authorityRoot: frame.authorityRoot, entityContext,
+    });
+    const maxBytes = Math.max(measure(head)(4), Math.ceil(measure(full)(4) * 0.6));
+    const params = { state, txs, maxBytes, txBytes: meter.txBytes, requiredPrefixCount: 0 };
+    const live = fitMeasuredEntityPrefix({ ...params, measure: measure(full), entityContext: full, replayed: false });
+    expect(live).toEqual({ count: 2, fits: false });
+    const next = fitMeasuredEntityPrefix({
+      ...params, txs: txs.slice(0, live.count), measure: measure(head), entityContext: head, replayed: false,
+    });
+    expect(next).toEqual({ count: 2, fits: true });
+    expect(fitMeasuredEntityPrefix({
+      ...params, measure: measure(head), entityContext: head, replayed: true,
+    })).toEqual(next);
   }
   // The same prefix with an uncertified profile rejects the whole command that crossed quorum.
   const uncertified = structuredClone(advertisedProfiles);
