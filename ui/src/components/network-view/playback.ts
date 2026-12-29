@@ -19,6 +19,7 @@ import { CROWDED } from './crowd';
 import type { OpenRecording } from './recordings';
 import { must } from './must';
 import { amountsFor, type Amounts } from './money';
+import { debtsOf, reservesOf } from './sums';
 
 export type NewsKind = 'money' | 'chain' | 'dispute' | 'none';
 
@@ -75,6 +76,10 @@ export type Playback = {
 	beats: Step[];
 	/** Participants with one account, the ones a network is there for. */
 	people: ReadonlySet<string>;
+	/** Include currencies that disappear between the samples used to size the scene. */
+	tokenIds: ReadonlySet<number>;
+	/** An on-chain balance or claim belongs to a named participant throughout playback. */
+	individuals: ReadonlySet<string>;
 	momentAt(position: number): Moment;
 	activityOf(event: RuntimeTimelineFrame): readonly RuntimeActivityEvent[];
 };
@@ -90,7 +95,6 @@ export const moneyOf = ({ deltas }: Pick<Account, 'deltas'>): string =>
 		token, delta.collateral, deriveDelta(delta, true).delta, delta.leftCreditLimit, delta.rightCreditLimit, delta.leftHold, delta.rightHold,
 	]));
 
-const debtsOf = (entity: Entity): unknown => (entity.core as { debts?: unknown } | null)?.debts;
 const accountId = (account: Account): string => `${account.leftEntity}:${account.rightEntity}`.toLowerCase();
 
 type News = Pick<Step, 'news' | 'accounts' | 'moved' | 'entities'>;
@@ -99,7 +103,7 @@ const NO_NEWS: News = { news: 'none', accounts: [], moved: [], entities: [] };
 const balancesOf = ({ deltas }: Account): string => text([...deltas].map(([token, delta]) => [token, deriveDelta(delta, true).delta]));
 
 /** Reads the frames in order and remembers the newest copy of every account. */
-const createNewsReader = (): ((frame: RuntimeAdapterGraphFrame) => News) => {
+const createNewsReader = (tokenIds: Set<number>, individuals: Set<string>): ((frame: RuntimeAdapterGraphFrame) => News) => {
 	const seen = new Map<string, Entity>();
 	const accounts = new Map<string, { height: number; money: string; balances: string; disputed: boolean }>();
 	const chain = new Map<string, { height: number; money: string }>();
@@ -113,7 +117,17 @@ const createNewsReader = (): ((frame: RuntimeAdapterGraphFrame) => News) => {
 			const key = `${frame.runtimeId}|${id}`;
 			if (seen.get(key) === entity) continue; // The file wrote it once: this frame left it alone.
 			seen.set(key, entity);
-			const onChain = text([entity.core?.reserves, debtsOf(entity)]);
+			const debts = debtsOf(entity.core);
+			for (const { tokenId, creditor } of debts) {
+				tokenIds.add(tokenId);
+				individuals.add(id);
+				individuals.add(creditor.toLowerCase());
+			}
+			for (const [token] of reservesOf(entity.core?.reserves)) {
+				tokenIds.add(token);
+				individuals.add(id);
+			}
+			const onChain = text([entity.core?.reserves, debts]);
 			// Every signer of a board has its own copy, and some are behind: an older one brings no news.
 			const [known, at] = [chain.get(id), Number(entity.core?.height ?? 0)];
 			if (!known || at >= known.height) {
@@ -127,6 +141,7 @@ const createNewsReader = (): ((frame: RuntimeAdapterGraphFrame) => News) => {
 				const inDispute = Boolean(account.activeDispute);
 				if (inDispute && !known?.disputed) disputed = true;
 				else if (known && height <= known.height) continue;
+				for (const token of account.deltas.keys()) tokenIds.add(token);
 				const money = moneyOf(account);
 				const balances = balancesOf(account);
 				accounts.set(id, { height, money, balances, disputed: inDispute });
@@ -192,7 +207,9 @@ export const createPlayback = (recording: OpenRecording): Playback => {
 	};
 
 	const amounts = amountsFor(recording.catalog);
-	const readNews = createNewsReader();
+	const tokenIds = new Set<number>();
+	const individuals = new Set<string>();
+	const readNews = createNewsReader(tokenIds, individuals);
 	const steps = events.flatMap((event, index): Step[] => {
 		const news = readNews(frameOf(event));
 		const at = { event, events: [event], position: index + 1 };
@@ -246,5 +263,5 @@ export const createPlayback = (recording: OpenRecording): Playback => {
 	const matters = ({ news, accounts, moved }: Step): boolean =>
 		size <= CROWDED || news !== 'money' || moved.length > 0 || accounts.some(id => id.split(':').some(end => people.has(end)));
 	const told = story.map(index => must(steps[index], 'step')).filter(matters);
-	return { runtimes: runtimes.size, frames: events.length, steps, story, beats: gatherBeats(gatherChapters(told.length > 0 ? told : steps)), people, momentAt, activityOf: ({ runtimeId, height }) => activity.get(`${runtimeId}:${height}`) ?? [] };
+	return { runtimes: runtimes.size, frames: events.length, steps, story, beats: gatherBeats(gatherChapters(told.length > 0 ? told : steps)), people, tokenIds, individuals, momentAt, activityOf: ({ runtimeId, height }) => activity.get(`${runtimeId}:${height}`) ?? [] };
 };

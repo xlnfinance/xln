@@ -46,11 +46,14 @@ export const membersOf = (graph: MergedRuntimeGraph): Member[] => {
 };
 
 /** `activity`: how often a participant's money moved; the busiest stay apart. `open`: piles taken apart by hand. */
-export const gatherCrowd = (members: readonly Member[], activity: ReadonlyMap<string, number>, open: ReadonlySet<string>, phone = false): Crowd => {
+export const gatherCrowd = (
+	members: readonly Member[], activity: ReadonlyMap<string, number>, open: ReadonlySet<string>,
+	phone = false, individuals: ReadonlySet<string> = new Set(),
+): Crowd => {
 	const alike = new Map<string, Member[]>();
 	const alone: Member[] = [];
 	for (const member of members) {
-		if (member.hub || member.peers.length === 0) { alone.push(member); continue; }
+		if (member.hub || member.peers.length === 0 || individuals.has(member.id)) { alone.push(member); continue; }
 		// Makers and a custodian may bank with the same hubs; they are still not alike.
 		const key = `${member.network}|${member.peers.length > 1 ? member.name.split(' ')[0] : ''}|${member.peers.join()}`;
 		alike.set(key, [...(alike.get(key) ?? []), member]);

@@ -14,7 +14,7 @@ import { parseRecordingList, readRecording } from './recordings';
 import { BALL_RADIUS, CLEARANCE, HUB_RING, drawScene, FAN, fitRow, lengthOf } from './scene';
 import { DEFAULT_SETTINGS } from './settings';
 import { amountsFor } from './money';
-import { reservesOf, sumAccounts, sumNetwork } from './sums';
+import { debtsOf, reservesOf, sumAccounts, sumNetwork } from './sums';
 import { playbackKey } from './TimeMachine';
 
 const FOLDER = join(import.meta.dir, '../../../../frontend/static/recordings');
@@ -114,6 +114,66 @@ test('piles hold exactly the money of their members', async () => {
 	const money = (sums: ReturnType<typeof sumNetwork>) => sums.map(({ token, sums: { collateral, owed, unused, held } }) => [token, collateral, owed, unused, held]);
 	expect(money(sumNetwork(pileUp(replicas, crowd.piles), amounts))).toEqual(money(sumNetwork(replicas, amounts)));
 });
+
+test('a debt retains a scale after the last account and reserve in its currency disappear', async () => {
+	const { trail } = (await open('bank-default')).runtimes[0]!;
+	const frame = Object.values(trail.frames).find(candidate => candidate.entities.some(entity => debtsOf(entity.core).length))!;
+	// Project the recorded queue alone, in a local unit seen only on the first frame.
+	const tokenId = 47;
+	const entities = frame.entities.map(entity => ({
+		...entity,
+		core: entity.core && { ...entity.core, reserves: new Map<number, bigint>(), debts: debtsOf(entity.core).map(debt => ({ ...debt, tokenId })) },
+		accounts: { ...entity.accounts, items: [] },
+	}));
+	const after = entities.map(entity => ({ ...entity, core: entity.core && { ...entity.core, debts: [] } }));
+	let live = growRecording(null, { ...frame, entities });
+	// Keep the rest of the timeline so the initial debt falls outside the 24 size samples.
+	for (const { height } of trail.index.frames) {
+		if (height > frame.height) live = growRecording(live, { ...trail.frames[String(height)]!, entities: after });
+	}
+	const playback = createPlayback(live);
+	expect(playback.steps.length).toBeGreaterThan(25);
+	const step = playback.steps[0]!;
+	const moment = playback.momentAt(step.position);
+	const composition = compose(playback, new Set(), false);
+	const scene = sceneAt({ recording: 'live', composition, moment, step, settings: DEFAULT_SETTINGS, notes: new Map(), selected: null, hovered: null, focus: { accounts: new Set(), news: new Map() } });
+	expect(moment.amounts.hasUnit(tokenId)).toBe(false);
+	expect(drawScene(scene, scene.replicas).tubes.some(tube => tube.debt && tube.id.endsWith(`:${tokenId}`))).toBe(true);
+});
+
+test('grouping keeps reserves and both ends of an on-chain debt visible at either width', async () => {
+	const recording = await open('payments-20');
+	// Use the final recorded accounts, with one local reserve per owner and one unpaid claim per customer.
+	const runtimes = recording.runtimes.map(({ name, trail }) => {
+		const last = trail.index.frames.at(-1)!;
+		const frame = trail.frames[String(last.height)]!;
+		const entities = frame.entities.map(entity => {
+			if (!entity.core) return entity;
+			const id = entity.summary.entityId.toLowerCase();
+			const account = entity.accounts.items[0];
+			const creditor = account && (account.leftEntity.toLowerCase() === id ? account.rightEntity : account.leftEntity);
+			const reserves = new Map(entity.core.reserves).set(47, 123n);
+			const debts = creditor ? [{ creditor, tokenId: 48, remaining: 19n, queueIndex: 1 }] : [];
+			return { ...entity, core: { ...entity.core, reserves, debts } };
+		});
+		return { name, trail: { ...trail, frames: { [last.height]: { ...frame, entities } }, index: { ...trail.index, frames: [last] } } };
+	});
+	const playback = createPlayback({ ...recording, runtimes });
+	const moment = playback.momentAt(playback.steps.at(-1)!.position);
+	const balances = (rows: ReturnType<typeof sumNetwork>) => rows.filter(row => row.token === 47 || row.token === 48);
+	const expected = balances(sumNetwork(moment.replicas, moment.amounts));
+	expect(expected.some(row => row.sums.debts === 19n)).toBe(true);
+	expect(expected.some(row => row.sums.reserves === 123n)).toBe(true);
+	for (const tall of [false, true]) {
+		const composition = compose(playback, new Set(), tall);
+		const shown = pileUp(moment.replicas, composition.crowd.piles);
+		expect(balances(sumNetwork(shown, moment.amounts))).toEqual(expected);
+		const ids = new Set(composition.standees.map(standee => standee.id));
+		for (const { state } of shown.values()) {
+			for (const debt of debtsOf(state)) expect(ids.has(debt.creditor.toLowerCase())).toBe(true);
+		}
+	}
+}, 30_000);
 
 test('the inspector can show every account of a large group in recording order', async () => {
 	const playback = createPlayback(await open('payments-100'));

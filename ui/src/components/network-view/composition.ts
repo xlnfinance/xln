@@ -74,7 +74,7 @@ export const compose = (playback: Playback, open: ReadonlySet<string>, tall: boo
 			for (const id of account.split(':')) activity.set(id, (activity.get(id) ?? 0) + 1);
 		}
 	}
-	const crowd = gatherCrowd(members, activity, open, tall);
+	const crowd = gatherCrowd(members, activity, open, tall, playback.individuals);
 	const authored = new Map(end.graph.nodes.flatMap(({ entityId, selected }): Array<[string, Spot]> => (selected.position ? [[entityId, selected.position]] : [])));
 	const written = playback.runtimes === 1 && end.graph.accounts.length > 0 && crowd.piles.length === 0 && members.every(({ id }) => authored.has(id))
 		// An arrangement in depth has people behind one another; on a table they need places of their own.
@@ -103,8 +103,12 @@ export const compose = (playback: Playback, open: ReadonlySet<string>, tall: boo
 	];
 	// On the table a hub stands on its network; a sentence has to say which of two it means.
 	for (const { id, name, look, network } of standees) if (look === 'hub' && standees.some(other => other.name === name && other.network !== network)) names.set(id, `${name} on ${network}`);
+	const reserveToken = 1;
+	const scale = scaleFor(end.amounts, [...samples, end.replicas], usual.length > 0 ? new Set(usual) : moving, reserveToken, room, playback.tokenIds);
 	return {
-		crowded: members.length > CROWDED, tight: tall && members.length > CROWDED, narrow: tall, crowd, pileOf: shown, spots, names, arrivals: arrivalsOf(playback, crowd.alone.map(({ id }) => id)), talkers: new Set(members.filter(({ peers }) => peers.length > 1).map(({ id }) => id)), reserveToken: 1, scale: scaleFor(end.amounts, [...samples, end.replicas], usual.length > 0 ? new Set(usual) : moving, 1, room),
+		crowded: members.length > CROWDED, tight: tall && members.length > CROWDED, narrow: tall, crowd, pileOf: shown, spots, names,
+		arrivals: arrivalsOf(playback, crowd.alone.map(({ id }) => id)), talkers: new Set(members.filter(({ peers }) => peers.length > 1).map(({ id }) => id)),
+		reserveToken, scale,
 		standees,
 	};
 };

@@ -77,8 +77,11 @@ export type Scale = {
  * One scale for the whole recording, chosen so that the accounts whose money moves can be read.
  * `room`: how far apart the balls of an account stand. An account longer than its room is drawn cut.
  */
-export const scaleFor = ({ tokenOf }: Amounts, moments: readonly Replicas[], moving: ReadonlySet<string>, reserveToken: number, room: (account: string) => number): Scale => {
-	const tokens = new Set<number>([1]);
+export const scaleFor = (
+	{ tokenOf }: Amounts, moments: readonly Replicas[], moving: ReadonlySet<string>,
+	reserveToken: number, room: (account: string) => number, tokenIds: ReadonlySet<number>,
+): Scale => {
+	const tokens = new Set(tokenIds).add(reserveToken);
 	let fullReserve = 0n;
 	for (const replicas of moments) {
 		for (const { state } of replicas.values()) {
