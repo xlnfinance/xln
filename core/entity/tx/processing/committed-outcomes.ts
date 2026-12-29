@@ -1,5 +1,7 @@
 import { isCrossJOpeningAccountTx } from '../../../account/consensus/dispute/deadline-policy';
 import { staysThroughFreeze } from '../../../account/consensus/dispute/policy';
+import { uncommittedAccountTxs } from '../../../account/input/mempool';
+import { txFingerprint } from '../../../protocol/state/tx-multiset';
 import { isHeldTrustedForward } from '../../../account/consensus/held-forward';
 import type { AccountFrame, AccountReplica, AccountTx } from '../../../types/account';
 import { collateralRequestId } from '../../../account/tx/handlers/rebalance/request-collateral';
@@ -64,20 +66,34 @@ export const paymentsInDoubt = (
 };
 
 /**
- * Read before a dispute freezes the Account, which drops its queue: what never left has failed. After a rollback the
- * peer still holds our signature on some of it and may win the dispute with that, so then the queue proves nothing.
+ * After a rollback the peer still holds our signature on some of the queue. The Account from before this Entity frame tells
+ * what cannot be among it: a row that it did not hold came within this frame, and no frame of ours has left since. The
+ * inline engine holds such a row in the queue and the worker engine holds it staged, so never judge it by its place.
  */
+const readWorkThatNeverLeft = (
+  { mempool, rollbackCount }: AccountReplica,
+  staged: readonly AccountTx[],
+  beforeFrame: AccountReplica | undefined,
+): readonly AccountTx[] => {
+  const queued = [...mempool, ...staged];
+  if (rollbackCount === 0) return queued;
+  if (!beforeFrame) return [];
+  const held = new Set(uncommittedAccountTxs(beforeFrame).map(txFingerprint));
+  return queued.filter(tx => !held.has(txFingerprint(tx)));
+};
+
+/** Read before a dispute freezes the Account, which drops its queue: what never left has failed. */
 export const endWorkDroppedByFreeze = (
   state: EntityState,
   counterpartyId: string,
-  { mempool, rollbackCount }: AccountReplica,
-  staged: readonly AccountTx[],
+  account: AccountReplica,
+  work: { staged: readonly AccountTx[] | undefined; beforeFrame: AccountReplica | undefined },
   bookIntentSlot: BookIntentSlotWriter,
 ): { candidateEffects: RuntimeEvent[]; accountTxs: Array<{ accountId: string; tx: AccountTx }> } => {
   const reason = 'account_in_dispute';
   const candidateEffects: RuntimeEvent[] = [];
   const accountTxs: Array<{ accountId: string; tx: AccountTx }> = [];
-  for (const tx of rollbackCount === 0 ? [...mempool, ...staged] : []) {
+  for (const tx of readWorkThatNeverLeft(account, work.staged ?? [], work.beforeFrame)) {
     // The end of a cross-chain opening is told by its route.
     if (staysThroughFreeze(tx) || isCrossJOpeningAccountTx(tx)) continue;
     if (tx.type !== 'htlc_lock') {

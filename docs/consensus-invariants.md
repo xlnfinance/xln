@@ -43,8 +43,9 @@ Identical prior `AccountState` plus identical `(tx, byLeft, frameTimestamp, fram
 An HTLC lock id equals its hashlock, and both sides of an Account can lock the same hashlock. So an end names its payment only together with the sender of the lock.
 
 - One Account frame never ends a lock and then opens another with the same hashlock. The receiver refuses such a frame before replay (`HTLC_LOCK_REOPENED_IN_FRAME`), and the proposer leaves the new lock for its next frame.
-- Each committed frame reports `ownLocksEnded`, the locks that this Entity sent. Only those end the outbound leg of a payment; the end of a peer's lock ends only the inbound leg.
-- The Paybook keeps a payment until both legs have ended. An end of ours that the payer has not signed yet keeps its hashlock taken.
+- Each committed frame reports `ownLocksEnded`, the locks that this Entity sent and this frame ended. A committed end closes the outbound leg only for one of those; the end of a peer's lock closes only the inbound leg. Without a commit, the outbound leg ends when our lock never became one: a refused proposal, a freeze that drops it unsent, or the finality of a dispute.
+- The Paybook keeps a payment until both legs have ended, or until the forward has failed and our end for the payer is queued. That waiting end keeps the hashlock taken in the payer's Account.
+- After a rollback the peer may still hold our signature on queued work. A freeze then ends only work that the Account did not hold before the current Entity frame.
 
 ## 4. Signed delta and credit orientation
 

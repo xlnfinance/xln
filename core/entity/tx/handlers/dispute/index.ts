@@ -107,7 +107,7 @@ export const handlePrepareDispute: EntityTxHandler<'prepareDispute'> = async (
   newState,
   { data },
   env,
-  { storageChanges, bookIntentSlot },
+  { storageChanges, bookIntentSlot, entityFrameStartAccounts },
 ) => {
   const {
     counterpartyEntityId, description = 'prepare-dispute', crossJurisdictionRouteId, starterInitialArguments,
@@ -139,8 +139,10 @@ export const handlePrepareDispute: EntityTxHandler<'prepareDispute'> = async (
   const { remoteOrderIds } = removeDisputedAccountOrdersFromBook(
     newState, outputs, counterpartyEntityId, account, storageChanges,
   );
-  const dropped = endWorkDroppedByFreeze(newState, counterpartyEntityId, account,
-    env.accountAuthorityEntityStage?.stagedAccountTxs(counterpartyEntityId) ?? [], bookIntentSlot);
+  const dropped = endWorkDroppedByFreeze(newState, counterpartyEntityId, account, {
+    staged: env.accountAuthorityEntityStage?.stagedAccountTxs(counterpartyEntityId),
+    beforeFrame: entityFrameStartAccounts?.get(counterpartyEntityId),
+  }, bookIntentSlot);
   applyEntityAccountEnvelopeUpdate(env, counterpartyEntityId, account, {
     type: 'replaceDisputeLifecycle',
     status: 'dispute_preparing',

@@ -39,6 +39,7 @@ test('takePreparedProposalCommit hits on cold H=0 state and misses if account st
     state: account.state,
     accountStateRoot: baseRoot,
     candidateEffects: [],
+    ownLocksEnded: [],
   });
   expect(takePreparedProposalCommit(key, account.state, account.status)?.baseRoot).toBe(baseRoot);
 
@@ -49,6 +50,7 @@ test('takePreparedProposalCommit hits on cold H=0 state and misses if account st
     state: account.state,
     accountStateRoot: baseRoot,
     candidateEffects: [],
+    ownLocksEnded: [],
   });
   expect(takePreparedProposalCommit(key, account.state, 'dispute_pending')).toBeUndefined();
 });

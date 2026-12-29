@@ -122,6 +122,7 @@ export type FinalizedJEventContext = {
   env: EntityRuntimeContext;
   accountConsensusContext: AccountConsensusContext;
   bookIntentSlot: BookIntentSlotWriter;
+  entityFrameStartAccounts: EntityTxExecutionOptions['entityFrameStartAccounts'];
   candidateEffects: EntityCandidateEffect[];
   accountTxs: AccountTxTarget[];
   outputs: EntityInput[];
@@ -238,8 +239,9 @@ export const applyJEvent = async (
   entityState: EntityState,
   data: JurisdictionEventData,
   env: EntityRuntimeContext,
-  { accountConsensusContext, bookIntentSlot, candidateEffects, activatedBoard }: Pick<
-    EntityTxExecutionOptions, 'accountConsensusContext' | 'bookIntentSlot' | 'candidateEffects' | 'activatedBoard'
+  { accountConsensusContext, bookIntentSlot, candidateEffects, activatedBoard, entityFrameStartAccounts }: Pick<
+    EntityTxExecutionOptions,
+    'accountConsensusContext' | 'bookIntentSlot' | 'candidateEffects' | 'activatedBoard' | 'entityFrameStartAccounts'
   >,
 ): Promise<EntityTxReducerResult> => {
   const leaderViewState = activatedBoard ? { ...entityState, ...activatedBoard } : entityState;
@@ -278,6 +280,7 @@ export const applyJEvent = async (
   const dirtyAccounts = new Set<string>();
   await applyJRangeBlocks(reconciled, jurisdictionRef, {
     newState: entityState, env, accountConsensusContext, bookIntentSlot, candidateEffects, accountTxs, outputs, dirtyAccounts,
+    entityFrameStartAccounts,
   });
   commitJRangeFinality(entityState, reconciled, jurisdictionRef, signerId, signature);
   if (activatedBoard) {
@@ -588,7 +591,10 @@ const applyDisputeStartedJEvent = async (
       account, callerIsLeft, ownPendingSelected, context.accountConsensusContext,
     );
   const dropped = endWorkDroppedByFreeze(
-    newState, peer, account, env.accountAuthorityEntityStage?.stagedAccountTxs(peer) ?? [], bookIntentSlot,
+    newState, peer, account, {
+      staged: env.accountAuthorityEntityStage?.stagedAccountTxs(peer),
+      beforeFrame: context.entityFrameStartAccounts?.get(peer),
+    }, bookIntentSlot,
   );
   candidateEffects.push(...paymentsInDoubt(newState.entityId, peer, account), ...dropped.candidateEffects);
   context.accountTxs.push(...dropped.accountTxs);

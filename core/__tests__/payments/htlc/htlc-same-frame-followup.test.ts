@@ -294,7 +294,10 @@ describe('same-frame incoming HTLC followup', () => {
 
   // Inline the forward of this Entity frame is in the queue, with workers it is only staged.
   test('a freeze after a rollback reports the same with and without workers', () => {
-    for (const rollbackCount of [0, 1]) {
+    // After a rollback only a row that the Account did not hold before this Entity frame has surely never left.
+    for (const [rollbackCount, heldAs, ends] of [
+      [0, 'mempool', true], [1, undefined, true], [1, 'mempool', false], [1, 'pendingFrame', false],
+    ] as const) {
       const [inline, staged] = [true, false].map(queued => {
         const fixture = setup('forward');
         applyLock(fixture);
@@ -303,11 +306,17 @@ describe('same-frame incoming HTLC followup', () => {
         account.rollbackCount = rollbackCount;
         account.mempool = queued ? [forward] : [];
         const slot = fixture.context.bookIntentSlot;
-        const dropped = endWorkDroppedByFreeze(fixture.state, fixture.next, account, queued ? [] : [forward], slot);
+        const beforeFrame = makeAccount(fixture.state.entityId, fixture.next, domain);
+        if (heldAs === 'mempool') beforeFrame.mempool = [structuredClone(forward)];
+        if (heldAs === 'pendingFrame') beforeFrame.pendingFrame = { ...fixture.frame, accountTxs: [structuredClone(forward)] };
+        const dropped = endWorkDroppedByFreeze(
+          fixture.state, fixture.next, account, { staged: queued ? [] : [forward], beforeFrame }, slot,
+        );
         return { ends: dropped.accountTxs, entry: Boolean(slot.getPaybookEntry(fixture.state, hashlock)) };
       });
       expect(staged).toEqual(inline);
-      expect(inline).toMatchObject({ entry: rollbackCount > 0 });
+      expect(inline).toMatchObject({ entry: !ends });
+      expect(inline!.ends).toHaveLength(ends ? 1 : 0);
     }
   });
 
@@ -323,7 +332,7 @@ describe('same-frame incoming HTLC followup', () => {
       const account = makeAccount(fixture.state.entityId, peer, domain);
       account.mempool = [fixture.tx];
       const slot = fixture.context.bookIntentSlot;
-      expect(endWorkDroppedByFreeze(fixture.state, peer, account, [], slot).accountTxs).toHaveLength(ends);
+      expect(endWorkDroppedByFreeze(fixture.state, peer, account, { staged: [], beforeFrame: undefined }, slot).accountTxs).toHaveLength(ends);
       expect(Boolean(slot.getPaybookEntry(fixture.state, hashlock))).toBe(stays);
     }
   });

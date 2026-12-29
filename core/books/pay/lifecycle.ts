@@ -156,10 +156,11 @@ export function programPaymentTermination(
 }
 
 /**
- * INVARIANT: one payment has one entry, from the lock that we accept until both of its legs have ended, and while it
- * stands no other payment can take the hashlock. A leg ends only by an event of its own Account, which marks it here. Never
- * read the other Account to guess whether its lock is still open: a forward that is queued or not acknowledged is alive,
- * and the two engines see that Account at different moments of one Entity frame.
+ * INVARIANT: one payment has one entry, from the lock that we accept until both of its legs have ended, or until the
+ * forward has failed and our end for the payer is queued: that waiting end keeps the hashlock taken in the payer's
+ * Account. While the entry stands no other payment can take the hashlock. A leg ends only by an event of its own Account,
+ * which marks it here. Never read the other Account to guess whether its lock is still open: a forward that is queued or
+ * not acknowledged is alive, and the two engines see that Account at different moments of one Entity frame.
  *
  * Ends the inbound leg. Returns the entry while the outbound leg is still open.
  */
