@@ -299,7 +299,7 @@ describe('Cross-J audit P0/P1/P2 regressions', () => {
     const res1 = handleRequestCrossJurisdictionClearEntityTx(f1.env, f1.sourceHub, {
       type: 'requestCrossJurisdictionClear',
       data: { orderId: 'early-src', openingRefusal: 'above-limit' },
-    }, [], true);
+    }, [], true, true);
     expect(hasCrossJurisdictionBookOrder(res1.newState, r1)).toBe(false);
     expect(res1.newState.crossJurisdictionSwaps?.get('early-src')?.status).toBe('cancelled');
     expect(res1.newState.crossJurisdictionSwaps?.get('early-src')?.openingRefusal).toBe('above-limit');
@@ -357,6 +357,34 @@ describe('Cross-J audit P0/P1/P2 regressions', () => {
     expect(res2d.outputs).toHaveLength(1);
     expect(res2d.accountTxs).toBeUndefined();
 
+    // Case 2c (Grok P1 1c): Disputed Source Hub with partial fill when Target Hub owns book MUST wait for book removal.
+    const f2t = buildFixture('p0-1c-source-filled-disputed-target-book', { sourceChainId: 8453, targetChainId: 1 });
+    const r2t = {
+      ...f2t.resting('early-src-fill-t'),
+      status: 'partially_filled' as const,
+      fillSeq: 1,
+      cumulativeFillRatio: 16_384,
+      executionSourceAmount: 250_000_000n,
+      executionTargetAmount: 225_000_000n,
+    };
+    expect(crossJurisdictionBookOwnerRef(r2t)).toBe(f2t.targetHubId);
+    storeCrossJurisdictionRoute(f2t.sourceHub, r2t);
+    const srcAccT = getTestAccountForWrite(f2t.sourceHub, f2t.sourceUserId);
+    putTestCrossPull(srcAccT, r2t, 'source');
+    srcAccT.status = 'disputed';
+    srcAccT.activeDispute = { disputeStartTimestamp: Math.floor(CREATED_AT / SEC) } as never;
+    const res2t = handleRequestCrossJurisdictionClearEntityTx(f2t.env, f2t.sourceHub, {
+      type: 'requestCrossJurisdictionClear',
+      data: { orderId: 'early-src-fill-t', openingRefusal: 'above-limit' },
+    }, [], true, true);
+    expect(res2t.newState.crossJurisdictionSwaps?.get('early-src-fill-t')?.status).toBe('partially_filled');
+    expect(res2t.outputs).toHaveLength(1);
+    expect(res2t.outputs[0]).toMatchObject({
+      entityId: f2t.targetHubId,
+      entityTxs: [{ type: 'removeCrossJurisdictionBookOrder', data: { orderId: 'early-src-fill-t' } }],
+    });
+    expect(res2t.accountTxs).toBeUndefined();
+
     // Case 3: Target Hub committed Target Pull early, then receives openingRefusal -> cancelled + zero-close.
     const f3 = buildFixture('p0-1c-target');
     const r3 = f3.resting('early-tgt');
@@ -373,6 +401,34 @@ describe('Cross-J audit P0/P1/P2 regressions', () => {
     expect(res3.accountTxs![0]!.tx).toMatchObject({
       type: 'cross_pull_close',
       data: { pullId: r3.targetPull!.pullId, binary: '0x' },
+    });
+
+    // Case 3b (Grok P1): Target Hub AS book owner with unfilled committed Pull + book row notifies Source Hub to close.
+    const f3b = buildFixture('p0-1c-target-book', { sourceChainId: 8453, targetChainId: 1 });
+    const r3b = f3b.resting('early-tgt-book');
+    expect(crossJurisdictionBookOwnerRef(r3b)).toBe(f3b.targetHubId);
+    storeCrossJurisdictionRoute(f3b.targetHub, r3b);
+    putTestCrossPull(getTestAccountForWrite(f3b.targetHub, f3b.targetUserId), r3b, 'target');
+    installCrossJBook(f3b.targetHub, r3b);
+    const res3b = handleRequestCrossJurisdictionClearEntityTx(f3b.env, f3b.targetHub, {
+      type: 'requestCrossJurisdictionClear',
+      data: { orderId: 'early-tgt-book', openingRefusal: 'too-late' },
+    }, [], true, true);
+    expect(hasCrossJurisdictionBookOrder(res3b.newState, r3b)).toBe(false);
+    expect(res3b.newState.crossJurisdictionSwaps?.get('early-tgt-book')?.status).toBe('cancelled');
+    expect(res3b.newState.crossJurisdictionSwaps?.get('early-tgt-book')?.openingRefusal).toBe('too-late');
+    expect(res3b.accountTxs).toHaveLength(1);
+    expect(res3b.accountTxs![0]!.tx).toMatchObject({
+      type: 'cross_pull_close',
+      data: { pullId: r3b.targetPull!.pullId, binary: '0x' },
+    });
+    expect(res3b.outputs).toHaveLength(1);
+    expect(res3b.outputs[0]).toMatchObject({
+      entityId: f3b.sourceHubId,
+      entityTxs: [{
+        type: 'crossJurisdictionFillNotice',
+        data: { orderId: 'early-tgt-book', fillSeq: 0, cancelRemainder: true },
+      }],
     });
 
     // Case 4 (Grok P0): Target Hub with partial fill receiving openingRefusal MUST NOT cancel or zero-close.
@@ -415,6 +471,9 @@ describe('Cross-J audit P0/P1/P2 regressions', () => {
     )).toThrow('RUNTIME_OUTPUT_SELF_FORBIDDEN:');
     expectReject(() => handleRequestCrossJurisdictionClearEntityTx(
       f.env, f.targetHub, forgedClear, [], true, false,
+    ), 'CROSS_J_OPENING_REFUSAL_RUNTIME_OUTPUT_REQUIRED');
+    expectReject(() => handleRequestCrossJurisdictionClearEntityTx(
+      f.env, f.targetHub, forgedClear, [], true,
     ), 'CROSS_J_OPENING_REFUSAL_RUNTIME_OUTPUT_REQUIRED');
 
     // Neon XHigh P1-2: lone Target zero-close travels alone iff Source User does not hold sourcePull.

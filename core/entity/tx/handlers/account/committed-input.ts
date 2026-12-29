@@ -6,6 +6,7 @@ import type {
   AccountReplica,
   AccountSwapOfferSnapshot,
   AccountTx,
+  RuntimeOverlayRecord,
 } from '../../../../types/account';
 import type { EntityCandidateEffect, EntityInput, EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
@@ -469,7 +470,7 @@ const applyRefusedAccountIntentFollowups = (
   counterpartyId: string,
   result: Omit<HandleAccountInputApplied, 'ok'>,
   effects: CommittedAccountEffects,
-  storageChanges?: import('../../../../types/account').RuntimeOverlayRecord[],
+  storageChanges?: RuntimeOverlayRecord[],
 ): void => {
   effects.candidateEffects.push(...refusedAccountIntentEvents(state.entityId, counterpartyId, result));
   for (const failure of result.failedHtlcLocks ?? []) {

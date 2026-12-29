@@ -707,8 +707,8 @@ export const selectPotentialCrossJAccountInputPairs = (
 
 /**
  * A frame of an order that did not open travels alone. With a lock in it the Account refuses the whole frame, so nothing
- * in it commits. Without one, a close may only give back a lone Source lock in full: with the Target lock still held
- * here, the wallet would lose Source and keep nothing.
+ * in it commits. Without one, a zero-close may only give back a lone Source lock (when Target Pull is absent) or a lone
+ * Target lock (when Source Pull is absent): never release one leg while the sibling leg is still held.
  */
 const travelsAlone = (env: RuntimeReplica, { state }: EntityReplica, accountInput: AccountInput): boolean => {
   if (accountInputOpeningRefusal(accountInput) === undefined) return false;
