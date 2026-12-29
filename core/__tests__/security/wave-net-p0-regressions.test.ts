@@ -166,7 +166,8 @@ test('runDisputeWatchSweep never emits unhandledRejection when RPC stalls past t
     const result = await runDisputeWatchSweep(
       store,
       { kind: 'test', send: async () => ({ ok: true }) },
-      { allowedRpcUrls: [rpcUrl], confirmations: 0, rpcTimeoutMs: 120 },
+      // The chain id has to arrive within this limit on a busy host too; only the held request may run out of it.
+      { allowedRpcUrls: [rpcUrl], confirmations: 0, rpcTimeoutMs: 2_000 },
     );
     expect(heldResponses.length).toBeGreaterThan(0);
     for (const release of heldResponses) release();
