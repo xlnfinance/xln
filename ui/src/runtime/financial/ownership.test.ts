@@ -9,7 +9,7 @@ import {
 	computeCirculatingMajority,
 	formatBps,
 	formatDelaySeconds,
-	ownControlStays,
+	ownShareStays,
 	SCHEDULE_13D_ACTIVIST_BPS,
 } from './ownership-activation';
 
@@ -50,11 +50,11 @@ describe('DGCL §160(c) / Irish CA s.109 Cap Table & circulating majority', () =
 		const other = `0x${'9'.repeat(64)}`;
 		const stranger = `0x${'cd'.repeat(20)}`;
 		const treasury = `0x${'aB'.repeat(20)}`;
-		type Move = Parameters<typeof ownControlStays>[2];
+		type Move = Parameters<typeof ownShareStays>[2];
 		const move = (from: Move['from'], to: Move['to'], change: Partial<Move> = {}): Move =>
 			({ from, to, tokenId: 4, reserveRecipientId: self, externalRecipient: '', ...change });
-		const stays = (route: Move, outside = 1n): boolean =>
-			ownControlStays({ controlTokenId: 4, treasury, controlCapTable: computeCapTable(TOTAL, 0n, TOTAL - outside) }, self, route);
+		const stays = (route: Move, locked = true): boolean =>
+			ownShareStays({ issuer: self, tokenId: 4, shareClass: 'control', treasury, locked }, self, route);
 		for (const refused of [
 			move('reserve', 'account'),
 			move('account', 'account'),
@@ -67,7 +67,7 @@ describe('DGCL §160(c) / Irish CA s.109 Cap Table & circulating majority', () =
 		]) {
 			expect(stays(refused)).toBe(true);
 			// Nobody else holds a share yet, or it is another token: the network takes both.
-			expect(stays(refused, 0n)).toBe(false);
+			expect(stays(refused, false)).toBe(false);
 			expect(stays({ ...refused, tokenId: 5 })).toBe(false);
 		}
 		for (const taken of [
@@ -84,18 +84,13 @@ describe('DGCL §160(c) / Irish CA s.109 Cap Table & circulating majority', () =
 		const holder = `0x${'8'.padStart(64, '0')}`;
 		const treasury = `0x${'aB'.repeat(20)}`;
 		const move = { from: 'reserve', to: 'reserve', tokenId: 5, reserveRecipientId: holder, externalRecipient: '' } as const;
-		const company = {
-			treasury, controlTokenId: 4, dividendTokenId: 5,
-			controlCapTable: computeCapTable(TOTAL, 0n, TOTAL),
-			dividendCapTable: computeCapTable(TOTAL, 0n, TOTAL),
-		};
-		expect(ownControlStays(company, self, move)).toBe(false);
-		company.dividendCapTable = computeCapTable(TOTAL, 0n, TOTAL - 500_000n);
-		expect(ownControlStays(company, self, move)).toBe(true);
-		expect(ownControlStays(company, self, { ...move, to: 'account' })).toBe(true);
-		expect(ownControlStays(company, self, { ...move, to: 'external', externalRecipient: treasury.toLowerCase() })).toBe(false);
-		expect(ownControlStays(company, self, { ...move, tokenId: 4 })).toBe(false);
-		expect(ownControlStays(company, self, { ...move, tokenId: 6 })).toBe(false);
+		const share = { issuer: self, tokenId: 5, shareClass: 'dividend', treasury, locked: true } as const;
+		expect(ownShareStays({ ...share, locked: false }, self, move)).toBe(false);
+		expect(ownShareStays(share, self, move)).toBe(true);
+		expect(ownShareStays(share, self, { ...move, to: 'account' })).toBe(true);
+		expect(ownShareStays(share, self, { ...move, to: 'external', externalRecipient: treasury.toLowerCase() })).toBe(false);
+		expect(ownShareStays(share, self, { ...move, tokenId: 4 })).toBe(false);
+		expect(ownShareStays(share, holder, { ...move, reserveRecipientId: self })).toBe(false);
 	});
 
 	test('the board that already stands is refused before it is sent', () => {

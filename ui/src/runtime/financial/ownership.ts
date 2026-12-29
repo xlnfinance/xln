@@ -11,6 +11,7 @@ import {
 	buildBoardActivationInput,
 	buildBoardProposalInput,
 	buildEntityShareReleaseInput,
+	getEntityShareExternalTokenIds,
 	projectEntityShareTokens,
 	readPendingBoard,
 	type BoardSeats,
@@ -25,9 +26,10 @@ import {
 	computeCapTable,
 	computeCirculatingMajority,
 	type CorporatePassport,
+	type OwnShareLock,
 	type TakeoverStatus,
 } from './ownership-activation';
-export type { CapTableBreakdown, CorporatePassport, TakeoverStatus } from './ownership-activation';
+export type { CapTableBreakdown, CorporatePassport, OwnShareLock, TakeoverStatus } from './ownership-activation';
 
 export type { EntityShareTokenProjection };
 
@@ -72,6 +74,23 @@ export async function shareTokens(entityId: string, signerId: string, reserves: 
 		registry.filter(token => normalize(token.address) === normalize(jadapter.addresses.entityRegistry)).map(token => ({ tokenId: token.tokenId, tokenType: token.tokenType, externalTokenId: token.externalTokenId.toString() })),
 		reserves,
 	);
+}
+
+/** Read the same class-specific lock as Depository, including other depositories and the prior second. */
+export async function readOwnShareLock(entityId: string, signerId: string, tokenId: number): Promise<OwnShareLock | null> {
+	const xln = await getXLN();
+	const issuer = xln.toEntityId(entityId);
+	const ids = getEntityShareExternalTokenIds(issuer);
+	const adapter = await hostedJAdapter(entityId, signerId);
+	const token = (await adapter.getTokenRegistry()).find(entry => entry.tokenId === tokenId);
+	if (!token || token.tokenType !== 2 || normalize(token.address) !== normalize(adapter.addresses.entityRegistry)) return null;
+	const shareClass = token.externalTokenId === ids.control ? 'control' : token.externalTokenId === ids.dividend ? 'dividend' : null;
+	if (!shareClass) return null;
+	const entityNumber = BigInt(issuer);
+	const locked = shareClass === 'control'
+		? await adapter.entityRegistry.hasExternalCirculatingControl(entityNumber)
+		: await adapter.entityRegistry.hasExternalCirculatingDividend(entityNumber);
+	return { issuer, tokenId, shareClass, treasury: entityTreasuryAddress(entityNumber), locked };
 }
 
 export async function releaseShares(entityId: string, signerId: string, depositoryAddress: string, passport: CorporatePassport): Promise<void> {
