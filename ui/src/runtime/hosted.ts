@@ -112,7 +112,7 @@ export function findReplicaState(env: RuntimeReplica, entityId: string) {
 }
 
 /** An openAccount for this pair is queued, in the Entity mempool, or in an open frame. */
-const openAccountPending = (env: RuntimeReplica, entityId: string, counterpartyId?: string): boolean => {
+export const openAccountPending = (env: RuntimeReplica, entityId: string, counterpartyId?: string): boolean => {
   const opensPair = (tx: EntityTx): boolean => entityTxOpensAccount(tx, counterpartyId);
   const replica = findReplicaState(env, entityId);
   return (

@@ -19,6 +19,20 @@ test('the tutorial waits for the hub that is being connected instead of asking f
   expect(step('account').guide(screen(['home-open-account'])).target).toBe('home-open-account');
 });
 
+test('a request that waits for the signature of the hub is not asked for again', () => {
+  const unsigned = { counterpartyId: 'hub', label: 'H1', isHub: true, dispute: 'none', frameHeight: 0, tokens: [] } as unknown as TourContext['wallet']['accounts'][number];
+  const asked = step('account').guide(screen(['home-open-account'], { wallet: wallet({ accounts: [unsigned] }) }));
+  expect(asked.target).toBe('');
+  expect(asked.text).toContain('still has to sign');
+});
+
+test('a form that sends the request does not ask for the hub a second time', () => {
+  const sending = screen(['open-account-submit']);
+  const chosen = { ...sending, dom: { ...sending.dom, value: () => 'hub', ready: () => false } };
+  expect(step('account').guide(chosen)).toMatchObject({ target: 'open-account-submit', look: true });
+  expect(step('account').guide({ ...chosen, dom: { ...chosen.dom, value: () => '' } }).target).toBe('open-account-choice');
+});
+
 test('a control on another screen is reached through the entry that this screen shows', () => {
   expect(step('dispute').guide(screen(['nav-sovereignty'])).target).toBe('nav-sovereignty');
   expect(step('sign').guide(screen(['nav-more'])).target).toBe('nav-more');

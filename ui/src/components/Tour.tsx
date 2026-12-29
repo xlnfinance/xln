@@ -2,6 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { createPortal } from 'react-dom';
 import { useLocation } from 'react-router-dom';
 import { hasBackupFile, towerWithState } from '../runtime/backup-records';
+import { getEmbeddedEnv } from '../runtime/adapter';
+import { openAccountPending } from '../runtime/hosted';
 import { readRecovery } from '../runtime/recovery';
 import { useApp, type VaultMeta } from '../runtime/store';
 import { useWallet, type WalletView } from '../runtime/views';
@@ -74,7 +76,10 @@ function Step({ tutorial, step, place, note, wallet }: { tutorial: Tutorial; ste
   const { pathname } = useLocation();
   const [, tick] = useState(0);
   const height = useApp(s => s.height);
-  const openingHub = useApp(s => s.openingFirstHub.includes(wallet.entityId));
+  const openingFirstHub = useApp(s => s.openingFirstHub.includes(wallet.entityId));
+  // A request that has left the form and is in no committed state yet. The step ticks, so this is read again.
+  const env = getEmbeddedEnv();
+  const openingHub = openingFirstHub || Boolean(env && openAccountPending(env, wallet.entityId));
   const gas = useApp(s => s.externalWallet?.native ?? null);
   const vault = useApp(s => s.vaults.find(entry => entry.id === s.activeVaultId));
   const { mark } = place;

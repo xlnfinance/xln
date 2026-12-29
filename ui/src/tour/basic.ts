@@ -23,10 +23,15 @@ const payee = (ctx: TourContext): string => {
 export function openAccount(ctx: TourContext): Guidance {
   const waiting = 'Waiting for the hub to sign the Account';
   if (ctx.openingHub) return { target: '', text: 'Your Account with the hub is being opened. This takes a few seconds.', waiting };
+  // A row without a signed frame is a request on its way. Asking the person to open the Account again would only confuse them.
+  if (ctx.wallet.accounts.some(account => account.isHub && account.dispute === 'none' && account.frameHeight === 0))
+    return { target: '', text: 'The hub still has to sign your Account. This usually takes a few seconds. If it does not answer, open an Account with another hub.', waiting };
   if (ctx.dom.has('open-account-submit')) {
     return ctx.dom.ready('open-account-submit')
       ? { target: 'open-account-submit', text: 'Check the hub, then press Open account yourself. The hub answers in a few seconds.', waiting }
-      : { target: 'open-account-choice', text: 'Choose a hub from the list. Any of them will do.', waiting };
+      : empty(ctx, 'open-account-choice')
+        ? { target: 'open-account-choice', text: 'Choose a hub from the list. Any of them will do.', waiting }
+        : { target: 'open-account-submit', text: 'The wallet checks the hub and sends the request. If the button stays off, the form says why.', waiting, look: true };
   }
   return { ...fromHome(ctx, 'You need an Account with a hub. A hub is like a bank that passes your payments on. Open the form with this button.', 'home-open-account', 'test-money-choose-hub', 'home-test-funds'), waiting };
 }
