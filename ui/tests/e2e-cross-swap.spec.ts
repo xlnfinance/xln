@@ -370,7 +370,8 @@ for (const scenario of [
     const preSwapDisclosure = await feeDisclosure.innerText();
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(feeDisclosure).toBeVisible();
-    await expect(page.locator('.toasts')).toHaveCount(0, { timeout: 6_000 });
+    // The notice of the faucet payment stays for 15 seconds, and on a fast machine that payment is younger than that here.
+    await expect(page.locator('.toasts')).toHaveCount(0, { timeout: 20_000 });
     const mobileOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(mobileOverflow).toBeLessThanOrEqual(1);
     const mobileFeeBox = await feeDisclosure.boundingBox();
