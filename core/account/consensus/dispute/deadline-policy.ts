@@ -74,8 +74,20 @@ const validHtlcSecret = (lock: HtlcLock, secret: string | undefined): boolean =>
   }
 };
 
+/**
+ * INVARIANT: one frame never ends a lock and then opens another with the same hashlock. So a hashlock ends at most once in
+ * a frame, and the frame alone tells whose lock ended. The proposer leaves the new lock for its next frame.
+ * Counterexample: the next hop signs [error on our lock H, its own lock H, secret on it]. The second end looked like the
+ * end of our lock, the Paybook lost the payment that its lock had opened, and a large payment could take H again.
+ */
+export const reopensEndedHtlc = (earlier: AccountTx, later: AccountTx): boolean =>
+  earlier.type === 'htlc_resolve' && later.type === 'htlc_lock'
+  && earlier.data.lockId.toLowerCase() === later.data.lockId.toLowerCase();
+
 type AccountFrameTx = AccountFrame['accountTxs'][number];
 type DeadlineScan = {
+  /** Hashlocks whose lock this frame has ended already. */
+  ended: Set<string>;
   locks: Map<string, Readonly<HtlcLock>>;
   policies: Map<number, RebalanceFeePolicySnapshot>;
   proposerIsLeft: boolean;
@@ -123,6 +135,7 @@ const inspectHtlcDeadline = (
 ): IncomingDeadlineViolation | undefined => {
   const { enforcementReserveMs } = resolveHtlcTimingProfile(scan.context.chainId);
   if (tx.type === 'htlc_lock') {
+    if (scan.ended.has(tx.data.lockId.toLowerCase())) return rejectedDeadline(`HTLC_LOCK_REOPENED_IN_FRAME: lock=${tx.data.lockId}`);
     if (scan.locks.has(tx.data.lockId)) return undefined;
     // Only the payer's signed frame clock may refuse a lock. Counterexample:
     // the payer signs F at H+1, the peer returns 20s later and refuses F by its
@@ -154,6 +167,7 @@ const inspectHtlcDeadline = (
     return undefined;
   }
   if (tx.type !== 'htlc_resolve') return undefined;
+  scan.ended.add(tx.data.lockId.toLowerCase());
 
   const lock = scan.locks.get(tx.data.lockId);
   if (!lock) return undefined;
@@ -330,6 +344,7 @@ export function getIncomingAccountDeadlineViolation(
     }
   }
   const scan: DeadlineScan = {
+    ended: new Set(),
     locks: new Map(account.locks),
     policies: new Map(),
     proposerIsLeft,

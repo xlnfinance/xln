@@ -48,6 +48,7 @@ const commitFollowups = (...args: Parameters<typeof applyCommittedAccountFrameFo
     args[5],
     args[6],
     program.openSlot(),
+    args[8],
   );
   applyBookIntentProgram(args[0], program);
 };
@@ -57,7 +58,7 @@ const secretFollowups = (
   secrets: Parameters<typeof applyHtlcSecretFollowups>[1],
 ): void => {
   const program = createBookIntentProgram();
-  applyHtlcSecretFollowups({ ...context, bookIntentSlot: program.openSlot() }, secrets);
+  applyHtlcSecretFollowups({ ...context, bookIntentSlot: program.openSlot() }, secrets, []);
   applyBookIntentProgram(context.newState, program);
 };
 
@@ -615,6 +616,8 @@ describe('htlc event contract and dispute tail', () => {
       [],
       undefined,
       [],
+      undefined,
+      [hashlock],
     );
 
     expect(replica.state.paybook.entries.has(hashlock)).toBe(true);
@@ -701,17 +704,6 @@ describe('htlc event contract and dispute tail', () => {
     const replica = makeReplica(entityId, counterpartyId);
     env.state.eReplicas.set(`${entityId}:${replica.signerId}`, replica);
     const account = getEntityAccountForWrite(replica.state.accounts, counterpartyId)!;
-    account.mempool.push({
-      type: 'htlc_lock',
-      data: {
-        lockId: outboundLockId,
-        hashlock,
-        tokenId: 1,
-        amount: 10n,
-        timelock: 100000n,
-        revealBeforeHeight: 10,
-      },
-    });
 
     replica.state.paybook.entries.set(hashlock, {
       hashlock,
@@ -743,10 +735,9 @@ describe('htlc event contract and dispute tail', () => {
       stateHash: '',
     };
     installCommittedAccountFrameHead(account, committedFrame);
-    commitFollowups(replica.state, counterpartyId, committedFrame, true, [], env, candidateEffects);
+    commitFollowups(replica.state, counterpartyId, committedFrame, true, [], env, candidateEffects, undefined, [hashlock]);
 
     expect(replica.state.paybook.entries.has(hashlock)).toBe(false);
-    expect(account.mempool).toEqual([]);
     expect(readRuntimeFrameEvents(env).filter(entry => entry.message === 'HtlcFinalized')).toHaveLength(0);
     publishEntityCandidateEffects(env, replica, candidateEffects);
     const finalizedEvents = readRuntimeFrameEvents(env).filter(entry => entry.message === 'HtlcFinalized');
@@ -825,6 +816,8 @@ describe('htlc event contract and dispute tail', () => {
           [],
           env,
           candidateEffects,
+          undefined,
+          counterpartyId === outboundEntity ? [lockId] : [],
         );
       const commits =
         order === 'inbound-first'

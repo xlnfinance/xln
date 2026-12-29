@@ -12,6 +12,24 @@ export const uncommittedAccountTxs = (
   staged: readonly AccountTx[] = [],
 ): AccountTx[] => [...(pendingFrame?.accountTxs ?? []), ...mempool, ...staged];
 
+/**
+ * Those of these hashlocks whose end by us still waits for the peer. It names only the hashlock, so it would close a newer
+ * payment as well. The answer covers all locks of one signed frame in one walk.
+ */
+export const readUncommittedHtlcEnds = (
+  { mempool, pendingFrame }: Pick<AccountReplica, 'mempool' | 'pendingFrame'>,
+  hashlocks: ReadonlySet<string>,
+  staged: readonly AccountTx[] = [],
+): ReadonlySet<string> => {
+  const waiting = new Set<string>();
+  for (const queue of [pendingFrame?.accountTxs ?? [], mempool, staged]) for (const tx of queue) {
+    if (tx.type !== 'htlc_resolve') continue;
+    const hashlock = tx.data.lockId.toLowerCase();
+    if (hashlocks.has(hashlock)) waiting.add(hashlock);
+  }
+  return waiting;
+};
+
 const pendingAccountTxCount = (account: AccountMempoolSubject): number =>
   account.pendingFrame?.accountTxs.length ?? 0;
 
@@ -20,17 +38,22 @@ const pendingAccountTxCount = (account: AccountMempoolSubject): number =>
  * A chain event or a due deadline ends payments of many Accounts at once: one full Account must not refuse it for all, or
  * keep a payer's money because of a full queue. An end is queued only for a lock that a committed frame left open: a peer
  * adds at most as many as an Account holds locks with each frame that it signs, and an exact repeat is not queued twice.
- * Only ordinary work is counted, so a worker that gets a batch and an engine that gets its rows one by one agree.
+ * The inline engine holds new work in the mempool, the worker engine holds the same work staged. Room is one count over
+ * all of it, so both decide alike: never subtract a number of staged rows from it.
  */
 const mempoolRoom = (...queues: (readonly AccountTx[])[]): number => {
-  const room = LIMITS.ACCOUNT_MEMPOOL_SIZE - queues.reduce((sum, queue) => sum + queue.length, 0);
-  // The ends are looked for only in a full queue: below that the shorter answer is already right.
-  return room > 0 ? room : room + queues.reduce((sum, queue) => sum + queue.filter(tx => tx.type === 'htlc_resolve').length, 0);
+  let room: number = LIMITS.ACCOUNT_MEMPOOL_SIZE;
+  for (const queue of queues) for (const tx of queue) if (tx.type !== 'htlc_resolve') room -= 1;
+  return room;
 };
 
-/** Free slots for optional local work, never more than there are. It must fit here, never fail the peer's valid frame or ACK that triggered it. */
-export const accountMempoolHeadroom = (account: AccountMempoolSubject): number =>
-  Math.max(0, mempoolRoom(account.mempool, account.pendingFrame?.accountTxs ?? []));
+/** Ends only add room, so they are looked for only when the rows alone do not fit. */
+const isWithinMempoolLimit = (...queues: (readonly AccountTx[])[]): boolean =>
+  queues.reduce((sum, queue) => sum + queue.length, 0) <= LIMITS.ACCOUNT_MEMPOOL_SIZE || mempoolRoom(...queues) >= 0;
+
+/** Exact free slots for optional local work: an end that comes or goes never changes them. It must fit here, never fail the peer's valid frame or ACK that triggered it. */
+export const accountMempoolHeadroom = (account: AccountMempoolSubject, staged: readonly AccountTx[] = []): number =>
+  Math.max(0, mempoolRoom(account.mempool, account.pendingFrame?.accountTxs ?? [], staged));
 
 export const assertAccountMempoolWithinLimit = (
   account: AccountMempoolSubject,
@@ -41,7 +64,7 @@ export const assertAccountMempoolWithinLimit = (
   }
   const pending = pendingAccountTxCount(account);
   const outstanding = account.mempool.length + pending;
-  if (mempoolRoom(account.mempool, account.pendingFrame?.accountTxs ?? []) >= 0) return;
+  if (isWithinMempoolLimit(account.mempool, account.pendingFrame?.accountTxs ?? [])) return;
   throw rejectFailure(
     'ACCOUNT_MEMPOOL_LIMIT_EXCEEDED',
     `ACCOUNT_MEMPOOL_LIMIT_EXCEEDED: context=${context} ` +
@@ -56,7 +79,7 @@ export const assertAccountMempoolAdmission = (
   context: string,
 ): void => {
   assertAccountMempoolWithinLimit(account, context);
-  if (mempoolRoom(account.mempool, account.pendingFrame?.accountTxs ?? [], incoming) >= 0) return;
+  if (isWithinMempoolLimit(account.mempool, account.pendingFrame?.accountTxs ?? [], incoming)) return;
   throw rejectFailure(
     'ACCOUNT_MEMPOOL_LIMIT_EXCEEDED',
     `ACCOUNT_MEMPOOL_LIMIT_EXCEEDED: context=${context} ` +

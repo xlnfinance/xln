@@ -587,7 +587,9 @@ const applyDisputeStartedJEvent = async (
     : await captureDisputeStartedPreFreezeSwapFills(
       account, callerIsLeft, ownPendingSelected, context.accountConsensusContext,
     );
-  const dropped = endWorkDroppedByFreeze(newState, peer, account, [], bookIntentSlot);
+  const dropped = endWorkDroppedByFreeze(
+    newState, peer, account, env.accountAuthorityEntityStage?.stagedAccountTxs(peer) ?? [], bookIntentSlot,
+  );
   candidateEffects.push(...paymentsInDoubt(newState.entityId, peer, account), ...dropped.candidateEffects);
   context.accountTxs.push(...dropped.accountTxs);
   applyStartedDisputeAccountInput(context, account, actor, peer, data);

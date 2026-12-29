@@ -42,7 +42,7 @@ test('Book program preserves create -> secret/fee -> delete read-your-writes ord
     accountTxs,
     candidateEffects: [],
     bookIntentSlot: program.openSlot(),
-  } as never, [{ secret: id('7'), hashlock }]);
+  } as never, [{ secret: id('7'), hashlock }], []);
   programPaymentTermination(state, hashlock, program.openSlot());
 
   expect(state.paybook).toEqual({ entries: new Map(), feesEarned: 0n });
@@ -96,7 +96,7 @@ test('committed resolve followups observe earlier settled flags before deleting 
   );
   expect(program.slots()[0]?.intents).toMatchObject([{ kind: 'paybookSet' }]);
   applyCommittedAccountFrameFollowups(
-    state, outboundEntity, committedFrame, true, [], undefined, [], program.openSlot(),
+    state, outboundEntity, committedFrame, true, [], undefined, [], program.openSlot(), [hashlock],
   );
   expect(program.slots()[1]?.intents.map(intent => intent.kind)).toEqual([
     'paybookSet',

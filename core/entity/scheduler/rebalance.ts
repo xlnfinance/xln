@@ -154,8 +154,8 @@ const rebalanceAccounts = (state: EntityState): Array<[string, AccountReplica]> 
     return (account.status ?? 'active') === 'active' ? [[accountId, account] as [string, AccountReplica]] : [];
   });
 
-const hasQueuedRefund = (account: AccountReplica, tokenId: number): boolean =>
-  uncommittedAccountTxs(account).some(tx => tx.type === 'rebalance_refund' && tx.data.requestTokenId === tokenId);
+const hasQueuedRefund = (account: AccountReplica, tokenId: number, staged?: readonly AccountTx[]): boolean =>
+  uncommittedAccountTxs(account, staged).some(tx => tx.type === 'rebalance_refund' && tx.data.requestTokenId === tokenId);
 
 /**
  * docs/rebalance.md 3.2: a hub that cannot lock the money in time gives the whole prepaid fee back.
@@ -177,7 +177,7 @@ const refundOfRequest = (run: RebalanceScan, counterpartyId: string, tokenId: nu
   // The fee is paid in the token of the request. Without capacity the refund waits for a later tick.
   if (amount <= 0n || deriveDelta(delta, hubIsLeft).outCapacity < amount) return null;
   // A silent peer can fill the mempool, and one transaction too many fails the whole wake of the hub.
-  if (accountMempoolHeadroom(account) < LIMITS.ACCOUNT_MEMPOOL_SIZE / 2) return null;
+  if (accountMempoolHeadroom(account, run.stagedAccountTxs?.(counterpartyId)) < LIMITS.ACCOUNT_MEMPOOL_SIZE / 2) return null;
   return { counterpartyId, tokenId, requestId: feeState.requestId, amount, dueAt: feeState.requestedAt + timeoutMs };
 };
 
@@ -226,7 +226,7 @@ const evaluateR2CRequest = (
   // marker and permits a new economic operation.
   if ((account.shadow.rebalance.submittedAtByToken.get(tokenId) ?? 0) > 0) return null;
   // A refund on its way ends this request, so a deposit now would be a gift.
-  if (hasQueuedRefund(account, tokenId)) return null;
+  if (hasQueuedRefund(account, tokenId, run.stagedAccountTxs?.(counterpartyId))) return null;
   // INVARIANT: the hub deposits collateral on its own only for an anchored
   // token; a request in an unanchored token waits for a manual deposit.
   if (run.anchorOf(asTokenId(tokenId)).kind !== 'anchored') {

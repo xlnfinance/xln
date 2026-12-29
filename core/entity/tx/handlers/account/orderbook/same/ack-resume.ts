@@ -86,7 +86,7 @@ export const releasedSamePairs = (
     const current = after.accounts.get(id);
     if (!current) continue;
     const staged = stagedAccountTxs(id);
-    const effectiveHeadroom = accountMempoolHeadroom(current) - staged.length;
+    const effectiveHeadroom = accountMempoolHeadroom(current, staged);
     if (effectiveHeadroom <= 0) continue;
     const ackClearedPending = Boolean(
       previous?.pendingFrame
@@ -127,7 +127,7 @@ export const releasedDeferredSameOffers = (
     const current = after.accounts.get(id);
     if (!previous || !current) continue;
     const staged = stagedAccountTxs(id);
-    const effectiveHeadroom = accountMempoolHeadroom(current) - staged.length;
+    const effectiveHeadroom = accountMempoolHeadroom(current, staged);
     if (effectiveHeadroom <= 0) continue;
     if (current.status !== undefined && current.status !== 'active') continue;
     if (hasPendingSettlementTransition(current, staged)) continue;

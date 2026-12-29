@@ -15,7 +15,6 @@ import { applyAccountTx } from '../../tx/apply';
 import { createStructuredLogger } from '../../../support/logger';
 import { getNextSettlementNonce } from '../../../protocol/settlement/operations';
 import type {
-  AccountFailedHtlcLock,
   AccountFailedIntents,
   ProposalDroppedTransaction,
 } from '../types';
@@ -26,11 +25,12 @@ import type {
   ApplyAccountTxRejected,
   ApplyAccountTxResult,
 } from '../../tx/apply-types';
-import { isLocallySentHtlcFailure } from '../../tx/apply-result';
+import { recordOwnLockEnd } from '../../tx/apply-result';
 import { accountTxFrameDigest } from '../frame/hash';
 import {
   isClockRefusableAccountTx,
   isCrossJOpeningAccountTx,
+  reopensEndedHtlc,
 } from '../dispute/deadline-policy';
 import { endedOpenings, openingWithoutRoom } from '../opening-refusal';
 import { isHeldTrustedForward, isTrustedPayerLeg, payeeRefusedLast } from '../held-forward';
@@ -49,7 +49,7 @@ export type ValidatedProposalTransactions = {
   failed: AccountFailedIntents;
   /** Effects of the validated txs, kept for the prepared ACK commit. */
   candidateEffects: AccountOutput[];
-  timedOutHashlocks: AccountFailedHtlcLock[];
+  ownLocksEnded: string[];
 };
 
 type ProposalTransactionContext = {
@@ -91,6 +91,15 @@ export const proposalWindowCanUseOptimisticBatch = (txs: readonly AccountTx[]): 
 const mixesLockWithOtherWork = (txs: readonly AccountTx[]): boolean =>
   txs.some(isCrossJOpeningAccountTx) && !txs.every(isCrossJOpeningAccountTx);
 
+const reopensHtlcInWindow = (txs: readonly AccountTx[]): boolean => {
+  const ended = new Set<string>();
+  for (const tx of txs) {
+    if (tx.type === 'htlc_resolve') ended.add(tx.data.lockId.toLowerCase());
+    else if (tx.type === 'htlc_lock' && ended.has(tx.data.lockId.toLowerCase())) return true;
+  }
+  return false;
+};
+
 const shouldUseOptimisticProposalBatch = (
   txs: readonly AccountTx[],
   hasLocalCreditorPolicy: boolean,
@@ -98,6 +107,7 @@ const shouldUseOptimisticProposalBatch = (
   !hasLocalCreditorPolicy
   && proposalWindowCanUseOptimisticBatch(txs)
   && !mixesLockWithOtherWork(txs)
+  && !reopensHtlcInWindow(txs)
   && !txs.some(isTrustedPayerLeg);
 
 const isRefreshableStaleSettlementHanko = (
@@ -148,9 +158,7 @@ const collectSuccessfulTransaction = (
   validated.events.push(...result.events);
   validated.candidateEffects.push(...(result.candidateEffects ?? []));
   if (HEAVY_LOGS) accountLog.debug('tx.result', { type: tx.type, outcome: result.outcome });
-  if (result.outcome === 'htlc_error' && isLocallySentHtlcFailure(account, result)) {
-    validated.timedOutHashlocks.push({ hashlock: result.hashlock, reason: result.reason ?? 'unknown' });
-  }
+  recordOwnLockEnd(account, result, validated);
 };
 
 /** This tx is not in the frame: it waits in the queue, or leaves it for good. */
@@ -298,6 +306,7 @@ const breaksPairIsolation = (accepted: AccountTx, candidate: AccountTx): boolean
   || (isSettlementHankoTx(accepted) && canGrowProposerDebtRisk(candidate))
   || (canGrowProposerDebtRisk(accepted) && isSettlementHankoTx(candidate))
   || mixesLockWithOtherWork([accepted, candidate])
+  || reopensEndedHtlc(accepted, candidate)
   || isTrustedPayerLeg(accepted) || isTrustedPayerLeg(candidate);
 
 const breaksProposalFrameIsolation = (acceptedTxs: readonly AccountTx[], tx: AccountTx): boolean =>
@@ -318,7 +327,7 @@ export const validateProposalTransactions = async (
     events: [],
     failed: noFailedIntents(),
     candidateEffects: [],
-    timedOutHashlocks: [],
+    ownLocksEnded: [],
   };
   const holdForwards = payeeRefusedLast(account) && context.proposalWindow.some(isHeldTrustedForward);
   if (!holdForwards && await validateOptimisticBatch(context, validated)) return validated;

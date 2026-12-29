@@ -17,6 +17,7 @@ import { createAccountConsensusContext } from '../../../entity/account/account-c
 import { buildSettlementHankoDraft, handleSettleApprove } from '../../../entity/tx/handlers/payments/settle';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { PersistentEntityCollectionMap } from '../../../entity/state/persistent-collection-map';
+import { freezeDisputedAccount } from '../../../account/consensus/dispute/policy';
 import { hasQueuedWork } from '../../../account/consensus/held-forward';
 import { hasPendingSettlementTransition } from '../../../account/tx/handlers/settlement/transition';
 import { accountHasProposableMempool } from '../../../entity/consensus/account/mempool-eligibility';
@@ -253,6 +254,24 @@ test('checkpoint and rollbackTo restore full stagedTxs across replaceDisputeLife
 
       stage.rollbackTo(cp);
       expect(stage.stagedAccountTxs(USER)).toEqual([creditTx]);
+
+      // The staged view loses what the freeze of the Account drops: a start keeps evidence, finality keeps none.
+      const fill = { type: 'swap_resolve', data: { offerId: 'offer-1', fillNumerator: 1n, fillDenominator: 1n, cancelRemainder: true } } as AccountTx;
+      const second = await stage.executeAccountInput({
+        account, input: { kind: 'enqueue', txs: [fill] }, timestamp: state.timestamp, jHeight: 0,
+      });
+      expect(second?.ok).toBe(true);
+      expect(stage.stagedAccountTxs(USER)).toEqual([creditTx, fill]);
+      const inline = { ...makeAccount(HUB, USER, JURISDICTION), mempool: [creditTx, fill] };
+      const beforeStart = stage.checkpoint();
+      for (const [type, retainsEvidence] of [['applyDisputeStarted', true], ['applyDisputeFinality', false]] as const) {
+        const frozen = { ...inline };
+        freezeDisputedAccount(frozen, retainsEvidence);
+        stage.recordAccountEnvelopeUpdate(USER, { type, finality: {} } as never);
+        expect(stage.stagedAccountTxs(USER)).toEqual(frozen.mempool);
+        expect(frozen.mempool).toEqual(retainsEvidence ? [fill] : []);
+        stage.rollbackTo(beforeStart);
+      }
     },
   );
 });

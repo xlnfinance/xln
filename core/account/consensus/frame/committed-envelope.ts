@@ -8,12 +8,14 @@ import type { AccountInputSession } from '../incoming/session';
 /**
  * Install one already-verified Account frame as the committed head.
  *
- * A committed resolve makes every queued retry of the corresponding lock
- * permanently stale. A close request gives withdrawals priority over queued
- * rates on the same Account. Renewals can quote fresh terms after payout.
- * Pruning belongs to this Account commit boundary: doing
+ * A close request gives withdrawals priority over queued rates on the same
+ * Account. Renewals can quote fresh terms after payout. Pruning belongs to this Account commit boundary: doing
  * it later from Entity consensus bypasses resident Account workers and forks
  * their envelope from the inline transition.
+ *
+ * Never remove a queued lock here. The peer can lock and end the same hashlock towards us, and our queued forward is
+ * another payment: it is alive until its own proposal, refusal or dispute ends it. A worker would also not see the
+ * forwards that this Entity frame has only staged.
  */
 export const installCommittedAccountFrameHead = (
   account: AccountReplica,
@@ -22,13 +24,8 @@ export const installCommittedAccountFrameHead = (
   account.currentFrame = cloneIsolatedAccountFrame(frame);
   account.currentHeight = frame.height;
 
-  const resolvedLockIds = new Set(frame.accountTxs.flatMap((tx) =>
-    tx.type === 'htlc_resolve' ? [tx.data.lockId] : []));
-  const closingSavings = frame.accountTxs.some(tx => tx.type === 'lending_close_request');
-  if (resolvedLockIds.size === 0 && !closingSavings) return;
-  account.mempool = account.mempool.filter((tx) =>
-    (tx.type !== 'htlc_lock' || !resolvedLockIds.has(tx.data.lockId))
-    && (!closingSavings || tx.type !== 'lending_rate'));
+  if (!frame.accountTxs.some(tx => tx.type === 'lending_close_request')) return;
+  account.mempool = account.mempool.filter(tx => tx.type !== 'lending_rate');
 };
 
 /** A frame has both Hankos now, whichever side proposed it: it becomes the head, with the evidence that came with it. */
@@ -38,6 +35,7 @@ export const installCertifiedAccountFrame = (
   certificate: Readonly<{
     proposerIsLeft: boolean;
     committedViaNewFrame: boolean;
+    ownLocksEnded: readonly string[];
     /** It must survive, so a later board rotation can prove that both parties committed the frame. */
     counterpartyHanko: string;
     usedPreviousBoard: boolean;
@@ -60,6 +58,7 @@ export const installCertifiedAccountFrame = (
     frame: account.currentFrame,
     proposerIsLeft: certificate.proposerIsLeft,
     committedViaNewFrame: certificate.committedViaNewFrame,
+    ownLocksEnded: certificate.ownLocksEnded,
   });
 };
 

@@ -11,7 +11,7 @@ import type {
 } from './types';
 import { getEntityCertifiedJurisdictionHeight } from '../../jurisdiction/machine/history/height';
 import { createStructuredLogger, shortHash, shortId } from '../../support/logger';
-import { programPaymentTermination } from '../../books/pay/lifecycle';
+import { endInboundLeg } from '../../books/pay/lifecycle';
 import { awaitsOnChainReveal, type DerivedDeadline, type DerivedSecretAckTimeout } from './derived-deadlines';
 import { J_BATCH_CONTRACT_LIMITS, batchAddRevealSecret, initJBatch } from '../../jurisdiction/machine/batch';
 import { isFrozenForDispute } from '../../account/consensus/dispute/policy';
@@ -108,7 +108,7 @@ const processSecretAckTimeout = (pass: DueHookPass, hook: DerivedSecretAckTimeou
   if (!account) return;
   if (bookIntentSlot.secretAcks?.deferTimeout(counterpartyEntityId, hashlock)) return;
   if (!account.state.locks.has(hashlock)) {
-    programPaymentTermination(state, hashlock, bookIntentSlot);
+    endInboundLeg(state, hashlock, bookIntentSlot);
     return;
   }
   const names = { counterparty: shortId(counterpartyEntityId), hashlock: shortHash(hashlock) };

@@ -2,11 +2,13 @@ import { afterEach, expect, test } from 'bun:test';
 import { LIMITS } from '../../../config/constants';
 import { defaultAccountDisputeConfig } from '../../../account/config/dispute-config';
 import { accountMempoolHeadroom } from '../../../account/input/mempool';
+import type { AccountTx } from '../../../types/account';
 import { boardContracts, boardNetwork, closeDevices, connect, createDeviceOn, type Device } from '../../helpers/consensus/board-devices';
 import { PersistentEntityCollectionMap } from '../../../entity/state/persistent-collection-map';
 import { getEntityAccountForWrite } from '../../../entity/state/persistent-account-map';
 import { EntityAccountCandidateMap } from '../../../entity/state/candidate-map';
 import { installTsAccountWorkerAuthority } from '../../../runtime/workers/account/provider';
+import { putTestAccountDelta } from '../../helpers/cross-j';
 import { shareCertifiedProfilesAcrossRuntimes } from '../../finance/simulation/economy-harness';
 import { loseMessages, pay, settle, state, submit } from '../../helpers/consensus/settlement-race';
 import { createTestEntityImportRuntimeTx } from '../../../qa/entity-creation-fixture';
@@ -407,6 +409,119 @@ test('R6 isolated Wave-1 headroom increase (Neon P2-1 / Astra P2-4): succeeding 
 
   const inline = await runScenario('0');
   const pooled = await runScenario('2');
+  expect(inline.halted).toBeUndefined();
+  expect(pooled.halted).toBeUndefined();
+  expect(inline.resolvesInA).toBe(0);
+  expect(pooled.resolvesInA).toBe(0);
+  expect(inline.remainingLocksInB).toBe(0);
+  expect(pooled.remainingLocksInB).toBe(0);
+  expect(inline.pendingLocksInB).toBe(4);
+  expect(pooled.pendingLocksInB).toBe(4);
+}, 60_000);
+
+test('a dead end that leaves the upstream queue changes no room, so both engines send the same forwarded locks', async () => {
+  const runScenario = async (workers: '0' | '2') => {
+    process.env['XLN_TS_ACCOUNT_WORKERS'] = workers;
+    const p1 = await bootDevice('one');
+    const hub = await bootDevice('two');
+    const p2 = await bootDevice('three');
+    const dummy = await bootDevice('four-w1');
+    const [sender, receiver] = p1.personal < p2.personal ? [p1, p2] : [p2, p1];
+    connect([sender, hub, receiver, dummy]);
+    for (const d of [sender, hub, receiver, dummy]) {
+      d.env.infrastructure!.observeOnlineEntityIds = ids => new Set(ids);
+    }
+    await shareCertifiedProfilesAcrossRuntimes(sender.env, hub.env);
+    await shareCertifiedProfilesAcrossRuntimes(hub.env, sender.env);
+    await shareCertifiedProfilesAcrossRuntimes(hub.env, receiver.env);
+    await shareCertifiedProfilesAcrossRuntimes(receiver.env, hub.env);
+    await openCreditLine(sender, hub, 1_000n);
+    await openCreditLine(hub, receiver, 1_000n);
+    await openCreditLine(dummy, hub, 1_000n);
+
+    const hubState = state(hub);
+    const cand = new EntityAccountCandidateMap(hubState.accounts);
+    const hubInbound = getEntityAccountForWrite(cand, sender.personal)!;
+    const hubOutbound = getEntityAccountForWrite(cand, receiver.personal)!;
+    const entries = new Map(hubState.paybook.entries);
+    const locks = [1, 2, 3, 4].map(i => `0x${String(i + 4).repeat(64)}`);
+    const futureTimelock = BigInt(hubState.timestamp + 600_000);
+    for (const id of locks) {
+      entries.set(id, {
+        hashlock: id, tokenId: 1, amount: 10n,
+        inboundEntity: sender.personal, outboundEntity: receiver.personal,
+        pendingFee: 0n, createdTimestamp: hubState.timestamp,
+      });
+      // Non-expired, valid forwarded locks: hasForwardedHtlcFailure is FALSE!
+      hubOutbound.mempool.push({
+        type: 'htlc_lock',
+        data: { lockId: id, hashlock: id, tokenId: 1, amount: 10n, timelock: futureTimelock, revealBeforeHeight: 999 },
+      });
+    }
+    const fillerHashlock = `0x${'cc'.repeat(32)}`;
+    const dummyAcc = getEntityAccountForWrite(cand, dummy.personal)!;
+    dummyAcc.status = 'disputed';
+    dummyAcc.pendingFrame = undefined;
+    dummyAcc.mempool = Array.from({ length: LIMITS.ACCOUNT_MEMPOOL_SIZE }, () => ({ type: 'add_delta' as const, data: { tokenId: 1 } }));
+    entries.set(fillerHashlock, {
+      hashlock: fillerHashlock,
+      tokenId: 1,
+      amount: 1n,
+      inboundEntity: dummy.personal,
+      outboundEntity: sender.personal,
+      pendingFee: 0n,
+      createdTimestamp: hubState.timestamp,
+    });
+    hubState.paybook = { ...hubState.paybook, entries: PersistentEntityCollectionMap.from(entries, 'paybookHashlock') };
+    // Exactly a full queue with room for 4. The proposal of A drops the first end, whose lock is gone, and keeps the other 3.
+    const endIds = [1, 2, 3, 4].map(index => `0x${String(index).repeat(64)}`);
+    const ends = endIds.map((lockId): AccountTx => ({ type: 'htlc_resolve', data: { lockId, outcome: 'error', reason: 'no_route' } }));
+    const senderIsLeft = hubInbound.state.leftEntity === sender.personal;
+    for (const lockId of endIds.slice(1)) {
+      hubInbound.state.locks = hubInbound.state.locks.updated(lockId, {
+        lockId, hashlock: lockId, tokenId: 1, amount: 10n, timelock: futureTimelock, revealBeforeHeight: 999,
+        senderIsLeft, createdHeight: 1, createdTimestamp: hubState.timestamp,
+      });
+    }
+    putTestAccountDelta(hubInbound, { ...hubInbound.state.deltas.get(1)!, [senderIsLeft ? 'leftHold' : 'rightHold']: 30n });
+    const fillerTx = { type: 'htlc_lock' as const, data: { lockId: fillerHashlock, hashlock: fillerHashlock, tokenId: 1, amount: 1n, timelock: 999_999_999n, revealBeforeHeight: 999 } };
+    hubInbound.mempool = [
+      ...ends,
+      ...Array.from({ length: LIMITS.ACCOUNT_MEMPOOL_SIZE - 4 }, () => fillerTx),
+    ];
+    expect(accountMempoolHeadroom(hubInbound)).toBe(4);
+    hubState.accounts = cand.sealCandidate();
+    reloadWorkerCoordinatorIfEnabled(hub.env);
+
+    xln.enqueueRuntimeInput(hub.env, {
+      entityInputs: [{
+        entityId: hub.personal, signerId: hub.signer,
+        entityTxs: [{ type: 'chat', data: { from: hub.signer, message: 'dead-ends-leave' } }],
+      }],
+    });
+    await xln.processRuntime(hub.env, []);
+    const after = state(hub);
+    const outAcc = after.accounts.get(receiver.personal)!;
+    const result = {
+      endsProposed: (after.accounts.get(sender.personal)!.pendingFrame?.accountTxs ?? []).filter(tx => tx.type === 'htlc_resolve').length,
+      // Every device has its own random key, so the queues are compared and not the roots.
+      queues: [sender, receiver].map(({ personal }) => {
+        const { mempool, pendingFrame } = after.accounts.get(personal)!;
+        return [pendingFrame?.accountTxs ?? [], mempool].map(txs => txs.map(tx => `${tx.type}:${'lockId' in tx.data ? tx.data.lockId : ''}`));
+      }),
+      halted: hub.env.infrastructure?.operatorStatus,
+      remainingLocksInB: outAcc.mempool.filter(tx => tx.type === 'htlc_lock').length,
+      pendingLocksInB: (outAcc.pendingFrame?.accountTxs ?? []).filter(tx => tx.type === 'htlc_lock').length,
+      resolvesInA: after.accounts.get(sender.personal)!.mempool.filter(tx => tx.type === 'htlc_resolve').length,
+    };
+    await closeDevices();
+    return result;
+  };
+
+  const inline = await runScenario('0');
+  const pooled = await runScenario('2');
+  expect(inline.endsProposed).toBe(3);
+  expect(pooled.queues).toEqual(inline.queues);
   expect(inline.halted).toBeUndefined();
   expect(pooled.halted).toBeUndefined();
   expect(inline.resolvesInA).toBe(0);

@@ -90,6 +90,7 @@ export async function handleHtlcResolve(
     hashlock: toHashlock(lock.hashlock),
     tokenId: asTokenId(tokenId),
     amount: toTokenAmount(amount),
+    senderIsLeft,
   };
   if (data.outcome === 'secret') {
     return {
@@ -105,7 +106,6 @@ export async function handleHtlcResolve(
     ...released,
     outcome: 'htlc_error',
     events: [`❌ HTLC resolved (error): ${amount} token ${tokenId} returned — ${reason}`],
-    senderIsLeft,
     ...(data.reason === undefined ? {} : { reason: data.reason }),
   };
 }

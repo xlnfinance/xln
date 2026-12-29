@@ -24,7 +24,7 @@ import type {
   EntityRuntimeContext,
 } from '../../runtime-context';
 import { accountInputApplied, rejectAccountInput } from '../../../account/consensus/result';
-import { acceptsInboundAccountInput, staysThroughFreeze } from '../../../account/consensus/dispute/policy';
+import { acceptsInboundAccountInput, isDisputeEvidenceAccountTx, staysThroughFreeze } from '../../../account/consensus/dispute/policy';
 import { isHeldTrustedForward } from '../../../account/consensus/held-forward';
 import { planLocalAccountTxAdmission } from '../../../account/input/local-tx-admission';
 import { assertAccountMempoolAdmission } from '../../../account/input/mempool';
@@ -515,12 +515,16 @@ class AccountAuthorityEntityStage implements AccountAuthorityEntityStageCapabili
     this.queues.outboundEventSeq += 1;
     // Mirror applyAccountEnvelopeUpdate's freeze filter on same-frame stagedTxs so a
     // dispute transition clears non-surviving staged proposals before later Stage-2 checks.
-    if (update.type === 'replaceDisputeLifecycle') {
+    const starts = update.type === 'applyDisputeStarted';
+    const finishes = update.type === 'applyDisputeFinality';
+    if (starts || finishes || update.type === 'replaceDisputeLifecycle') {
       const staged = this.queues.stagedTxs.get(normalizedId);
       if (staged && staged.length > 0) {
-        const filtered = update.status === 'dispute_preparing'
+        const filtered = starts
+          ? staged.filter(tx => isDisputeEvidenceAccountTx(tx) || isHeldTrustedForward(tx))
+          : !finishes && update.status === 'dispute_preparing'
           ? staged.filter(staysThroughFreeze)
-          : update.status === 'disputed'
+          : finishes || update.status === 'disputed'
           ? staged.filter(isHeldTrustedForward)
           : staged;
         if (filtered.length === 0) this.queues.stagedTxs.delete(normalizedId);

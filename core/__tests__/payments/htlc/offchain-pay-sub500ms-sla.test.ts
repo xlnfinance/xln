@@ -234,6 +234,7 @@ const runHubRoutedHtlcPayment = async (seed: number): Promise<number> => {
       bookIntentSlot: secretProgram.openSlot(),
     },
     [{ secret, hashlock }],
+    [hashlock],
   );
   applyBookIntentProgram(hubState, secretProgram);
 

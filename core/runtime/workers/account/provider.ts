@@ -364,15 +364,12 @@ const hasForwardedHtlcFailure = (
   entityState: AccountAuthorityEntityBatchOutbound['entityState'],
   preparedProposals: readonly Readonly<{ accountId: string; result: ProposeAccountFrameResult }>[],
 ): boolean => {
-  const seenHashlocks = new Set<string>();
   for (const proposal of preparedProposals) {
     const failures = 'failedHtlcLocks' in proposal.result
       ? proposal.result.failedHtlcLocks ?? []
       : [];
     for (const { hashlock, reason } of failures) {
-      if (seenHashlocks.has(hashlock)) continue;
-      seenHashlocks.add(hashlock);
-      if (failedProposalHtlcFollowup(entityState, { hashlock, reason }).kind === 'forwarded') {
+      if (failedProposalHtlcFollowup(entityState, proposal.accountId, { hashlock, reason }).kind === 'forwarded') {
         return true;
       }
     }
@@ -747,7 +744,7 @@ export class TsAccountWorkerAuthority {
     const admittedRows: Array<{ accountId: string; input: AccountTxBatch; result: HandleAccountInputResult }> = [];
     for (const { hashlock, reason } of failures) {
       if (terminatedHashlocks.has(hashlock)) continue;
-      const followup = failedProposalHtlcFollowup(batch.entityState, { hashlock, reason });
+      const followup = failedProposalHtlcFollowup(batch.entityState, effect.accountId, { hashlock, reason });
       if (followup.kind === 'originated' || followup.kind === 'inbound_settled') {
         terminatedHashlocks.add(hashlock);
         continue;

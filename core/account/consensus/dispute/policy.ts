@@ -30,7 +30,7 @@ const disputePolicyLog = createStructuredLogger('account.dispute-policy');
 const isAccountControlTx = (txType: string): boolean =>
   txType === 'j_event_claim';
 
-const isDisputeEvidenceAccountTx = (tx: AccountTx): boolean =>
+export const isDisputeEvidenceAccountTx = (tx: AccountTx): boolean =>
   tx.type === 'swap_resolve' || tx.type === 'cross_pull_close';
 
 /** What a frozen Account keeps in its queue. */

@@ -248,6 +248,7 @@ describe('HTLC Paybook', () => {
     applyHtlcSecretFollowups(
       followup(state, MALLORY, program.openSlot(), accountTxs, candidateEffects),
       [{ hashlock: HASHLOCK_1, secret: SECRET_1 }],
+      [HASHLOCK_1],
     );
     applyBookIntentProgram(state, program);
     expect(candidateEffects).toEqual([]);
@@ -258,6 +259,7 @@ describe('HTLC Paybook', () => {
     applyHtlcSecretFollowups(
       followup(state, HUB, legProgram.openSlot(), accountTxs, candidateEffects),
       [{ hashlock: HASHLOCK_1, secret: SECRET_1 }],
+      [HASHLOCK_1],
     );
     applyBookIntentProgram(state, legProgram);
     expect(candidateEffects.some(e => e.kind === 'runtimeEvent' && e.eventName === 'HtlcFinalized')).toBe(true);
@@ -704,7 +706,7 @@ describe('HTLC Paybook', () => {
 
     // Closing outbound now retires the retained forwarding entry.
     const p2 = createBookIntentProgram();
-    applyCommittedAccountFrameFollowups(state, BOB, frame, false, [], undefined, [], p2.openSlot());
+    applyCommittedAccountFrameFollowups(state, BOB, frame, false, [], undefined, [], p2.openSlot(), [HASHLOCK_1]);
     applyBookIntentProgram(state, p2);
     expect(state.paybook.entries.has(HASHLOCK_1)).toBe(false);
 
@@ -714,7 +716,7 @@ describe('HTLC Paybook', () => {
       secret: SECRET_1, createdTimestamp: state.timestamp,
     });
     const pOutFirst = createBookIntentProgram();
-    applyCommittedAccountFrameFollowups(state, BOB, frame, false, [], undefined, [], pOutFirst.openSlot());
+    applyCommittedAccountFrameFollowups(state, BOB, frame, false, [], undefined, [], pOutFirst.openSlot(), [HASHLOCK_1]);
     applyBookIntentProgram(state, pOutFirst);
     expect(state.paybook.entries.get(HASHLOCK_1)?.outboundSettled).toBe(true);
 
@@ -731,13 +733,14 @@ describe('HTLC Paybook', () => {
     applyHtlcSecretFollowups(
       followup(state, MALLORY, pMallory.openSlot(), malloryTxs),
       [{ hashlock: HASHLOCK_5, secret: SECRET_5 }],
+      [HASHLOCK_5],
     );
     applyBookIntentProgram(state, pMallory);
     expect(malloryTxs).toEqual([]);
     expect(state.paybook.entries.has(HASHLOCK_5)).toBe(true);
 
     // P2-1: failedProposalHtlcFollowup returns inbound_settled when route.inboundSettled or inboundAccount is disputed.
-    expect(failedProposalHtlcFollowup(state, { hashlock: HASHLOCK_5, reason: 'capacity' }))
+    expect(failedProposalHtlcFollowup(state, BOB, { hashlock: HASHLOCK_5, reason: 'capacity' }))
       .toEqual({ kind: 'inbound_settled', hashlock: HASHLOCK_5, reason: 'capacity' });
 
     // P2-2: applyKnownHtlcSecret skips pushing htlc_resolve and ACK timer on inboundSettled entry.
@@ -755,6 +758,7 @@ describe('HTLC Paybook', () => {
     applyHtlcSecretFollowups(
       followup(state, BOB, pSettled.openSlot(), settledTxs),
       [{ hashlock: HASHLOCK_5, secret: SECRET_5 }],
+      [HASHLOCK_5],
     );
     applyBookIntentProgram(state, pSettled);
     expect(settledTxs).toEqual([]);
@@ -768,7 +772,7 @@ describe('HTLC Paybook', () => {
       createdTimestamp: state.timestamp,
     });
     state.accounts.get(ALICE)!.status = 'disputed';
-    expect(failedProposalHtlcFollowup(state, { hashlock: HASHLOCK_6, reason: 'capacity' }))
+    expect(failedProposalHtlcFollowup(state, BOB, { hashlock: HASHLOCK_6, reason: 'capacity' }))
       .toEqual({ kind: 'inbound_settled', hashlock: HASHLOCK_6, reason: 'capacity' });
 
     // Conflicting tokenId in paybook does NOT throw inside handleUnsafeAccountFrame.

@@ -130,7 +130,7 @@ const signedResolveInput = async (): Promise<Readonly<{
   };
 };
 
-const seedQueuedDuplicate = async (
+const seedQueuedLock = async (
   base: AccountReplica,
   env: ReturnType<typeof createEmptyEnv>,
 ): Promise<AccountReplica> => {
@@ -140,7 +140,7 @@ const seedQueuedDuplicate = async (
     txs: [lockTx()],
   });
   if (!admitted.ok || admitted.admittedAccountTxCount !== 1) {
-    throw new Error('COMMITTED_HTLC_FIXTURE_DUPLICATE_ADMISSION');
+    throw new Error('COMMITTED_HTLC_FIXTURE_QUEUED_ADMISSION');
   }
   return account;
 };
@@ -159,7 +159,7 @@ const queuedLockIds = (value: unknown): string[] => {
 const runInline = async (
   fixture: Awaited<ReturnType<typeof signedResolveInput>>,
 ): Promise<string> => {
-  const account = await seedQueuedDuplicate(fixture.receiverBase, fixture.env);
+  const account = await seedQueuedLock(fixture.receiverBase, fixture.env);
   const result = await applyAccountInput(
     createAccountConsensusContext(fixture.env),
     account,
@@ -172,7 +172,7 @@ const runInline = async (
     },
   );
   if (!result.ok) throw new Error(`COMMITTED_HTLC_INLINE_REJECTED:${safeStringify(result)}`);
-  expect(queuedLockIds(account.mempool)).not.toContain(LOCK_ID);
+  expect(queuedLockIds(account.mempool)).toEqual([LOCK_ID]);
   return PersistentEntityAccountMap.fromEntries(
     [[fixture.proposerEntityId, account]],
     fixture.receiverEntityId,
@@ -184,7 +184,7 @@ const runWorkers = async (
   workers: 1 | 4,
   fixture: Awaited<ReturnType<typeof signedResolveInput>>,
 ): Promise<string> => {
-  const account = await seedQueuedDuplicate(fixture.receiverBase, fixture.env);
+  const account = await seedQueuedLock(fixture.receiverBase, fixture.env);
   const coordinator = await TsAccountWorkerCoordinator.create({
     ownerEntityId: fixture.receiverEntityId,
     workerCount: workers,
@@ -214,12 +214,13 @@ const runWorkers = async (
   });
   const post = outbound.postAccounts?.find(row => row.accountId === fixture.proposerEntityId);
   if (!post) throw new Error('COMMITTED_HTLC_WORKER_POST_ACCOUNT_MISSING');
-  expect(queuedLockIds(post.account.mempool)).not.toContain(LOCK_ID);
+  expect(queuedLockIds(post.account.mempool)).toEqual([LOCK_ID]);
   if (!outbound.accountsRoot) throw new Error('COMMITTED_HTLC_WORKER_ROOT_MISSING');
   return outbound.accountsRoot;
 };
 
-describe('committed HTLC resolve prunes stale queued lock retries', () => {
+// The peer ends its own lock. Our queued lock with the same hashlock is another payment and stays.
+describe('committed HTLC resolve keeps our queued lock', () => {
   test('W0, W1 and W4 preserve the same Account envelope and root', async () => {
     const fixture = await signedResolveInput();
     const inline = await runInline(fixture);

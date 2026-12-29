@@ -134,9 +134,9 @@ const verifyPendingAckCertificate = async (
 };
 
 const applyPendingFrameTransactions = async (
-  { context, account, timedOutHashlocks, candidateEffects }: AccountInputSession,
+  { context, account, candidateEffects }: AccountInputSession,
   pendingFrame: AccountFrame,
-): Promise<void> => {
+): Promise<readonly string[]> => {
   const prepared = takePreparedProposalCommit(
     preparedCommitKey(account, pendingFrame.stateHash),
     account.state,
@@ -165,7 +165,7 @@ const applyPendingFrameTransactions = async (
     role: 'proposer/commit',
   });
   candidateEffects.push(...committed.candidateEffects);
-  timedOutHashlocks.push(...committed.timedOutHashlocks);
+  return committed.ownLocksEnded;
 };
 
 const commitPendingFrame = async (
@@ -181,11 +181,12 @@ const commitPendingFrame = async (
     txs: pendingFrame.accountTxs.map(tx => tx.type),
     state: shortHash(pendingFrame.stateHash),
   });
-  await applyPendingFrameTransactions(session, pendingFrame);
+  const ownLocksEnded = await applyPendingFrameTransactions(session, pendingFrame);
   installCertifiedAccountFrame(session, pendingFrame, {
     ...certificate,
     proposerIsLeft: localIsLeft(account),
     committedViaNewFrame: false,
+    ownLocksEnded,
     dispute,
   });
   delete account.pendingFrame;

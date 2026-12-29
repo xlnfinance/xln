@@ -38,6 +38,14 @@ Identical prior `AccountState` plus identical `(tx, byLeft, frameTimestamp, fram
 
 ---
 
+### One end per hashlock in a frame
+
+An HTLC lock id equals its hashlock, and both sides of an Account can lock the same hashlock. So an end names its payment only together with the sender of the lock.
+
+- One Account frame never ends a lock and then opens another with the same hashlock. The receiver refuses such a frame before replay (`HTLC_LOCK_REOPENED_IN_FRAME`), and the proposer leaves the new lock for its next frame.
+- Each committed frame reports `ownLocksEnded`, the locks that this Entity sent. Only those end the outbound leg of a payment; the end of a peer's lock ends only the inbound leg.
+- The Paybook keeps a payment until both legs have ended. An end of ours that the payer has not signed yet keeps its hashlock taken.
+
 ## 4. Signed delta and credit orientation
 
 For each admitted token row, total net position is $\Delta = \text{ondelta} + \text{offdelta}$:

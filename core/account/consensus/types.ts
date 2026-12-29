@@ -14,6 +14,8 @@ export type AccountCommittedFrame = {
   frame: AccountFrame;
   proposerIsLeft: boolean;
   committedViaNewFrame: boolean;
+  /** Hashlocks of the locks that this Entity sent and this frame ended, with a secret or with an error. */
+  ownLocksEnded: readonly string[];
 };
 
 export type AccountFailedLendingDisbursement = Readonly<Extract<AccountTx, { type: 'lending_disburse' }>['data']>;
@@ -79,8 +81,6 @@ export type HandleAccountInputApplied = Readonly<AccountConsensusOkEffects & {
   admittedAccountTxCount?: number;
   admissionRejections?: readonly AccountAdmissionRejection[];
   response?: AccountInput;
-  /** Locks this Entity sent and the peer released, each with the reason written in its resolve. */
-  timedOutHashlocks?: AccountFailedHtlcLock[];
   committedFrames?: AccountCommittedFrame[];
   /** The peer refused our pending frame, so this input removed it. */
   pendingFrameWithdrawn?: true;
@@ -92,7 +92,7 @@ export type AccountWithdrawal = Pick<HandleAccountInputApplied, 'pendingFrameWit
 /** What an input had already changed before its rest was refused. */
 type AccountInputPrefix = Pick<
   HandleAccountInputApplied,
-  'committedFrames' | 'candidateEffects' | 'timedOutHashlocks' | keyof AccountWithdrawal
+  'committedFrames' | 'candidateEffects' | keyof AccountWithdrawal
 >;
 
 export type HandleAccountInputRejected = Readonly<

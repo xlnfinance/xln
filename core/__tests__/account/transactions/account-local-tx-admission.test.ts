@@ -241,6 +241,23 @@ describe('account mempool multiplicity', () => {
     expect(account.mempool).toHaveLength(before);
   });
 
+  test('room is the same whether new work is queued or staged', () => {
+    for (const ordinary of [5, LIMITS.ACCOUNT_MEMPOOL_SIZE - 10, LIMITS.ACCOUNT_MEMPOOL_SIZE]) {
+      for (const staged of [[], [PAYMENT], Array.from({ length: 20 }, (_, index) => end(index)), [end(1), PAYMENT]]) {
+        const mempool = Array.from({ length: ordinary }, () => PAYMENT);
+        expect(accountMempoolHeadroom({ mempool }, staged)).toBe(accountMempoolHeadroom({ mempool: [...mempool, ...staged] }));
+      }
+    }
+    // An end that comes or goes never changes the room, or the engine that proposes first would see another one.
+    for (const ends of [0, 1, 9, 10, 20]) {
+      const mempool = [...Array.from({ length: LIMITS.ACCOUNT_MEMPOOL_SIZE - 10 }, () => PAYMENT),
+        ...Array.from({ length: ends }, (_, index) => end(index))];
+      expect(accountMempoolHeadroom({ mempool })).toBe(10);
+    }
+    const nearlyFull = { mempool: Array.from({ length: LIMITS.ACCOUNT_MEMPOOL_SIZE - 10 }, () => PAYMENT) };
+    expect(accountMempoolHeadroom(nearlyFull, Array.from({ length: 20 }, (_, index) => end(index)))).toBe(10);
+  });
+
   test('one batch and its rows in any order meet the same limit', () => {
     const admit = (free: number, batches: AccountTx[][]): number | 'refused' => {
       const account = makeCanonicalAccount('0xsender', '0xrecipient', { chainId: 1, depositoryAddress: `0x${'11'.repeat(20)}` });
@@ -281,6 +298,13 @@ describe('account mempool multiplicity', () => {
     const payments = Array.from({ length: LIMITS.ACCOUNT_MEMPOOL_SIZE - 1 }, () => PAYMENT);
     account.mempool = [...payments, close, end(1)];
     expect(selectProposalWindow(account, undefined).slice(-2)).toEqual([close, end(1)]);
+    const ends = Array.from({ length: LIMITS.ACCOUNT_MEMPOOL_SIZE + 5 }, () => end(1));
+    account.mempool = [PAYMENT, ...ends, close];
+    const onlyEnds = selectProposalWindow(account, undefined);
+    expect(onlyEnds).toHaveLength(LIMITS.ACCOUNT_MEMPOOL_SIZE);
+    expect([onlyEnds[0], onlyEnds.at(-1)]).toEqual([end(1), close]);
+    account.mempool = Array.from({ length: LIMITS.ACCOUNT_MEMPOOL_SIZE + 5 }, () => close);
+    expect(selectProposalWindow(account, undefined)).toHaveLength(LIMITS.ACCOUNT_MEMPOOL_SIZE);
     account.state.settlementWorkspace = { settlementHash: `0x${'42'.repeat(32)}` } as never;
     account.mempool = [...payments, claim, end(1)];
     expect(selectProposalWindow(account, undefined)).toEqual([claim]);

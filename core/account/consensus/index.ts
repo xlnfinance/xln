@@ -25,7 +25,7 @@ import { HEAVY_LOGS } from '../../support/debug-flags';
 import { applyAccountTx } from '../tx/apply';
 import type { AccountDraftReplica } from '../state/account-state-draft';
 import type { AccountTxRejection } from '../tx/apply-types';
-import { accountTxFailureMessage, isLocallySentHtlcFailure } from '../tx/apply-result';
+import { accountTxFailureMessage, recordOwnLockEnd } from '../tx/apply-result';
 import { createStructuredLogger, shortId } from '../../support/logger';
 import {
   assertNoUnilateralSettlementMutation,
@@ -36,7 +36,6 @@ import { applyAccountEnqueue } from '../input/local-tx-admission';
 import { AccountInputEvidenceError } from '../input/input-rejection';
 import { getAccountInputEnvelopeError } from '../input';
 import type {
-  AccountFailedHtlcLock,
   AccountWithdrawal,
   HandleAccountInputApplied,
   HandleAccountInputRejected,
@@ -102,7 +101,7 @@ type IncomingFrameReplay = {
   processEvents: string[];
   revealedSecrets: Array<{ secret: string; hashlock: string }>;
   candidateEffects: AccountOutput[];
-  timedOutHashlocks: AccountFailedHtlcLock[];
+  ownLocksEnded: string[];
 };
 
 type IncomingFrameValidation = IncomingFrameReplay & {
@@ -181,7 +180,7 @@ const replayIncomingFrameOnClone = async (
     processEvents: [],
     revealedSecrets: [],
     candidateEffects: [],
-    timedOutHashlocks: [],
+    ownLocksEnded: [],
   };
   for (const accountTx of incoming.frame.accountTxs) {
     const beforeSettlement = captureSettlementVector(clonedMachine);
@@ -202,9 +201,8 @@ const replayIncomingFrameOnClone = async (
     // Entity reads swap outcomes from the committed frame itself.
     if (result.outcome === 'htlc_secret') {
       replay.revealedSecrets.push({ secret: result.secret, hashlock: result.hashlock });
-    } else if (result.outcome === 'htlc_error' && isLocallySentHtlcFailure(clonedMachine, result)) {
-      replay.timedOutHashlocks.push({ hashlock: result.hashlock, reason: result.reason ?? 'unknown' });
     }
+    recordOwnLockEnd(clonedMachine, result, replay);
   }
   return replay;
 };
@@ -379,7 +377,6 @@ async function commitIncomingFrameOnRealState(
   if (account.state !== validation.clonedMachine.state) {
     throw new Error('ACCOUNT_OVERLAY_PUBLISH_STATE_IDENTITY_MISMATCH');
   }
-  session.timedOutHashlocks.push(...validation.timedOutHashlocks);
   session.candidateEffects.push(...validation.candidateEffects);
 
   accountLog.debug('frame.commit.complete', {
@@ -392,6 +389,7 @@ async function commitIncomingFrameOnRealState(
   installCertifiedAccountFrame(session, receivedFrame, {
     proposerIsLeft,
     committedViaNewFrame: true,
+    ownLocksEnded: validation.ownLocksEnded,
     counterpartyHanko: frameHanko,
     usedPreviousBoard: false,
     dispute,
@@ -576,7 +574,6 @@ const finishAccountInput = (
     // disputable successor cannot erase that prefix's history or money effects.
     ...nonEmptyLists({
       committedFrames: session.committedFrames,
-      timedOutHashlocks: session.timedOutHashlocks,
       candidateEffects: session.candidateEffects,
     }),
     ...withdrawnBefore(session.withdrawal, result),
@@ -699,7 +696,6 @@ const applyAccountConsensusInput = async (
     input,
     securityContext: resolveAccountInputSecurityContext(context, account, providedSecurityContext),
     events: [],
-    timedOutHashlocks: [],
     committedFrames: [],
     candidateEffects: [],
   };

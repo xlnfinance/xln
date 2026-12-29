@@ -7,7 +7,7 @@ import {
   PLAIN_REJECTION_CODES,
   type AccountTxRejection,
   type ApplyAccountTxApplied,
-  type ApplyAccountTxHtlcError,
+  type ApplyAccountTxOk,
   type ApplyAccountTxRejected,
   type ApplyAccountTxResult,
   type PlainRejectionKind,
@@ -24,18 +24,27 @@ export const accountTxApplied = (
   ...(candidateEffects.length > 0 ? { candidateEffects } : {}),
 });
 
-/**
- * Only a failed lock this Entity sent is a downstream failure that may unwind
- * its Paybook route. Releasing a lock the counterparty sent (our own
- * `hashlock_already_active` rejection, an inbound expiry, or our upstream
- * `downstream_error`) never authorizes touching the route: a colliding peer
- * could otherwise cancel the honest upstream lock while our downstream lock
- * stays claimable.
- */
-export const isLocallySentHtlcFailure = (
+const sentByUs = (
   account: { proofHeader: { fromEntity: string; toEntity: string } },
-  result: ApplyAccountTxHtlcError,
-): boolean => result.senderIsLeft === isLeftEntity(account.proofHeader.fromEntity, account.proofHeader.toEntity);
+  lock: { senderIsLeft: boolean },
+): boolean => lock.senderIsLeft === isLeftEntity(account.proofHeader.fromEntity, account.proofHeader.toEntity);
+
+/** Locks that this Entity sent and one frame ended, with a secret or with an error. */
+export type OwnLockEnds = { ownLocksEnded: string[] };
+
+/**
+ * The peer can lock the same hashlock towards us, and that lock ends in the same Account under the same id. So the end of
+ * a lock tells which leg of a payment it ends only together with its sender.
+ * The end of a lock that the peer sent (our own refusal, an expiry, our upstream `downstream_error`) never touches the
+ * outbound leg: the peer could else cancel the honest upstream lock while our downstream lock stays claimable.
+ */
+export const recordOwnLockEnd = (
+  account: { proofHeader: { fromEntity: string; toEntity: string } },
+  result: ApplyAccountTxOk,
+  ends: OwnLockEnds,
+): void => {
+  if (result.outcome !== 'applied' && sentByUs(account, result)) ends.ownLocksEnded.push(result.hashlock.toLowerCase());
+};
 
 export const accountTxRejected = (
   rejection: AccountTxRejection,

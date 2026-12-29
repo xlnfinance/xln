@@ -9,7 +9,7 @@ import type {
 } from '../../../../types/account';
 import type { EntityCandidateEffect, EntityOutput, EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
-import type { AccountCommittedFrame, HandleAccountInputApplied } from '../../../../account/consensus/types';
+import type { AccountCommittedFrame, AccountFailedHtlcLock, HandleAccountInputApplied } from '../../../../account/consensus/types';
 import {
   accountInputProposal,
   accountInputReferenceHeight,
@@ -25,7 +25,7 @@ import type { EntityTxExecutionOptions } from '../../apply';
 import { refusedAccountIntentEvents } from '../../processing/command-refusal';
 import { buildHubRebalancePolicyTxs } from './lifecycle/admin';
 import { entityTokenUsdAnchors, type EntityTokenUsdAnchors } from '../../../../jurisdiction/machine/jurisdiction-runtime';
-import { failOriginatedPayment, terminatePayment } from '../../../../books/pay/lifecycle';
+import { htlcFailedEvent, programPaymentTermination } from '../../../../books/pay/lifecycle';
 import { recordRefusedLendingRates } from '../../../../books/lend/renewals';
 import { applyRejectedLendingDraws, failedProposalHtlcFollowup } from '../../../consensus/account/failed-proposal-followups';
 import { findLiveSourcePull } from '../../../../extensions/cross-j/pull-binding';
@@ -199,6 +199,14 @@ export const classifyCommittedSwapCancels = (
   return sameJurisdictionByIndex;
 };
 
+/** Our locks that the frame ended without a payment, each with the reason that the peer wrote. */
+const readOwnFailures = (
+  { accountTxs }: Pick<AccountFrame, 'accountTxs'>,
+  ownLocksEnded: AccountCommittedFrame['ownLocksEnded'],
+): AccountFailedHtlcLock[] => ownLocksEnded.length === 0 ? [] : accountTxs.flatMap(tx =>
+  tx.type === 'htlc_resolve' && tx.data.outcome === 'error' && ownLocksEnded.includes(tx.data.lockId.toLowerCase())
+    ? [{ hashlock: tx.data.lockId, reason: tx.data.reason ?? 'unknown' }] : []);
+
 const applyCommittedFrameTransactions = (
   context: AccountInputContext,
   committedFrames: readonly AccountCommittedFrame[],
@@ -211,13 +219,16 @@ const applyCommittedFrameTransactions = (
   );
   const outputs = swapOutputs.values();
   let index = 0;
-  for (const { frame, proposerIsLeft, committedViaNewFrame } of committedFrames) {
+  for (const { frame, proposerIsLeft, committedViaNewFrame, ownLocksEnded } of committedFrames) {
     if (!committedViaNewFrame && state.orderbookExt && account.state.swapOffers.size > 0) {
       options.acknowledgedBookFrames?.set(counterpartyId, frame.stateHash);
     }
     applyCommittedAccountFrameFollowups(
       state, counterpartyId, frame, proposerIsLeft, effects.accountTxs, env, effects.candidateEffects, options.bookIntentSlot,
+      ownLocksEnded,
     );
+    // Before the locks of this frame and of the next: a new payment must never meet the failure of an older one.
+    applyHtlcTimeoutFollowups(htlc, readOwnFailures(frame, ownLocksEnded));
     const isClosedByFrame = readLocksClosedByFrame(frame);
     for (const [at, accountTx] of frame.accountTxs.entries()) {
       processCommittedSettlementTransitionFollowup(account, accountTx, frame, proposerIsLeft, counterpartyId, state, env);
@@ -254,19 +265,26 @@ const applyRefusedAccountIntentFollowups = (
   effects.candidateEffects.push(...refusedAccountIntentEvents(state.entityId, counterpartyId, result));
   recordRefusedLendingRates(state, result.refusedTransactions);
   for (const failure of result.failedHtlcLocks ?? []) {
-    const followup = failedProposalHtlcFollowup(state, failure);
+    const followup = failedProposalHtlcFollowup(state, counterpartyId, failure, options.bookIntentSlot);
     if (followup.kind === 'absent') continue;
     if (followup.kind === 'inbound_settled') {
-      terminatePayment(state, failure.hashlock);
+      programPaymentTermination(state, failure.hashlock, options.bookIntentSlot);
+      continue;
+    }
+    if (followup.kind === 'secret_known') {
+      const entry = options.bookIntentSlot.getPaybookEntryForWrite(state, failure.hashlock);
+      if (entry) entry.outboundSettled = true;
       continue;
     }
     if (followup.kind === 'originated') {
-      failOriginatedPayment(state, effects.candidateEffects, failure.hashlock, failure.reason);
+      const entry = options.bookIntentSlot.getPaybookEntry(state, failure.hashlock);
+      if (entry) effects.candidateEffects.push(htlcFailedEvent(state.entityId, entry, failure.reason));
+      programPaymentTermination(state, failure.hashlock, options.bookIntentSlot);
       continue;
     }
     const resolveTx = followup.input.txs[0];
     if (resolveTx) effects.accountTxs.push({ accountId: followup.accountId, tx: resolveTx });
-    terminatePayment(state, failure.hashlock);
+    programPaymentTermination(state, failure.hashlock, options.bookIntentSlot);
   }
   for (const { orderId, reason } of result.endedOpenings ?? []) {
     effects.outputs.push(...endCrossJurisdictionOpening(state, orderId, reason, counterpartyId, options.storageChanges));
@@ -315,7 +333,7 @@ export const applyCommittedAccountInput = (
     });
   }
 
-  const committedFrames = result.committedFrames ?? [];
+  const { committedFrames = [] } = result;
   const genesis = createdAccount
     ? committedFrames.find(({ frame, committedViaNewFrame }) => frame.height === 1 && committedViaNewFrame)?.frame
     : undefined;
@@ -350,8 +368,8 @@ export const applyCommittedAccountInput = (
     ));
   }
   applyDirectPaymentForwardFollowups(htlc, directPaymentForwards);
-  applyHtlcTimeoutFollowups(htlc, result.timedOutHashlocks ?? []);
-  applyHtlcSecretFollowups(htlc, result.revealedSecrets ?? []);
+  applyHtlcSecretFollowups(htlc, result.revealedSecrets ?? [],
+    committedFrames.find(({ committedViaNewFrame }) => committedViaNewFrame)?.ownLocksEnded ?? []);
   applyRefusedAccountIntentFollowups(context, result);
   scheduleCommittedAccountWork(state, counterpartyId);
 

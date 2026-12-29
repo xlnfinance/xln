@@ -9,6 +9,7 @@ import {
 import { computeAccountStateRoot, computeAccountStateRootCold } from '../../../account/commitment/state-root';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { forkAccountReplicaShell } from '../../../account/state/account-replica-shell';
+import { getIncomingAccountDeadlineViolation } from '../../../account/consensus/dispute/deadline-policy';
 import { resolveCertifiedAccountCounterpartyProposer } from '../../../runtime/delivery/topology/account-counterparty-route';
 import { deriveSignerAddressSync, deriveSignerKeySync, registerSignerKey, signAccountFrame } from '../../../account/crypto';
 import { computeFrameHash, MAX_ACCOUNT_FRAME_TXS } from '../../../account/consensus/frame/hash';
@@ -1511,6 +1512,44 @@ describe('audit fail-fast regressions', () => {
     expect(receiverAccount.counterpartyDisputeHash).toBeUndefined();
   });
 
+  // [error on our lock H, the peer's own lock H, secret on it] in one frame: two ends would carry one hashlock.
+  test('one frame never ends an HTLC and opens another with the same hashlock', async () => {
+    const seed = 'htlc-reopened-in-one-frame';
+    const env = createEmptyEnv(seed);
+    env.quietRuntimeLogs = true;
+    env.state.timestamp = 10_000;
+    const first = registerLazySigner(seed, '1');
+    const second = registerLazySigner(seed, '2');
+    const [left, right] = isLeftEntity(first.entityId, second.entityId) ? [first, second] : [second, first];
+    attachSigningReplica(env, left.entityId, left.signerId);
+    attachSigningReplica(env, right.entityId, right.signerId);
+    const hashlock = `0x${'46'.repeat(32)}`;
+    const lock = { lockId: hashlock, hashlock, timelock: 60_000n, revealBeforeHeight: 100, amount: 1n, tokenId: 1 };
+    const end: AccountTx = { type: 'htlc_resolve', data: { lockId: hashlock, outcome: 'error', reason: 'no_route' } };
+    const reopen: AccountTx = { type: 'htlc_lock', data: lock };
+    const account = makeProposalAccount([end, reopen], left.entityId, right.entityId);
+    account.state.deltas = PersistentAccountStateMap.fromEntries(
+      'deltas', [[1, { ...createDefaultDelta(1), rightHold: 1n, rightCreditLimit: 100n, leftCreditLimit: 100n }]],
+    );
+    account.state.locks = PersistentAccountStateMap.fromEntries(
+      'locks', [[hashlock, { ...lock, senderIsLeft: false, createdHeight: 0, createdTimestamp: 0 }]],
+    );
+
+    // An honest proposer leaves the new lock for its next frame and does not lose it.
+    const proposal = await proposeAccountFrame(createAccountConsensusContext(env), account, env.state.timestamp);
+    if (!isProposedAccountFrame(proposal)) throw new Error(`NOT_PROPOSED:${proposeAccountFrameMessage(proposal)}`);
+    expect(account.pendingFrame?.accountTxs).toEqual([end]);
+    expect(account.mempool).toEqual([reopen]);
+
+    // A changed client signs both, and the receiver refuses the frame.
+    const inspect = (accountTxs: AccountTx[]) => getIncomingAccountDeadlineViolation(
+      account.state, { ...account.pendingFrame!, accountTxs }, true,
+      { entityTimestamp: env.state.timestamp, finalizedJHeight: 0, owningEntityIsHub: true, verifyHanko: async () => ({ valid: true, entityId: left.entityId }) },
+    );
+    expect(inspect([end])).toBeUndefined();
+    expect(inspect([end, reopen])).toMatchObject({ disposition: 'reject', reason: `HTLC_LOCK_REOPENED_IN_FRAME: lock=${hashlock}` });
+  });
+
   test('invalid simultaneous proposal cannot roll back the pending frame', async () => {
     const seed = 'invalid-simultaneous-proposal-is-atomic';
     const env = createEmptyEnv(seed);
@@ -1598,7 +1637,6 @@ describe('audit fail-fast regressions', () => {
 
     const accepted = await applyAccountInput(createAccountConsensusContext(env), rightAccount, hankoAttachedLeftProposal);
     expect(accepted.ok).toBe(true);
-    expect(accepted.timedOutHashlocks).toEqual([{ hashlock: collisionHashlock, reason: 'timeout' }]);
     expect(rightAccount.currentHeight).toBe(1);
     // Account apply only commits the winning frame and restores the losing
     // intent. The Entity's one final proposableAccounts pass owns creation of
@@ -1611,7 +1649,9 @@ describe('audit fail-fast regressions', () => {
     if (!winningDisputeHanko) throw new Error('LEFT_COLLISION_DISPUTE_HANKO_MISSING');
     expect(computeAccountStateRoot(rightAccount.state)).toBe(winningFrame.accountStateRoot);
     expect(rightAccount.currentFrame).toEqual(winningFrame);
-    expect(accepted.committedFrames).toEqual([{ frame: winningFrame, committedViaNewFrame: true, proposerIsLeft: true }]);
+    expect(accepted.committedFrames).toEqual([{
+      frame: winningFrame, committedViaNewFrame: true, proposerIsLeft: true, ownLocksEnded: [collisionHashlock],
+    }]);
     expect(rightAccount.counterpartyDisputeHash).toBe(winningDisputeHanko.hash);
     expect(rightAccount.counterpartyDisputeProofBodyHash).toBe(winningDisputeHanko.proofBodyHash);
     expect(rightAccount.counterpartyDisputeProofNonce).toBe(winningDisputeHanko.proofNonce);

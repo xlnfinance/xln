@@ -20,16 +20,15 @@ import {
   publishAccountOverlay,
 } from '../../state/candidate-overlay';
 import { applyAccountTx } from '../../tx/apply';
-import { isLocallySentHtlcFailure } from '../../tx/apply-result';
+import { recordOwnLockEnd, type OwnLockEnds } from '../../tx/apply-result';
 import type { AccountConsensusContext } from '../context';
-import type { AccountFailedHtlcLock } from '../types';
 import { assertLiveCommitMatchesFrame } from '../incoming/commit-root';
 import { timePerfPhase } from '../../../support/performance/profile';
 
 export type CommittedAccountFrameTransition = Readonly<{
   accountStateRoot: StateHash;
   candidateEffects: readonly AccountOutput[];
-  timedOutHashlocks: readonly AccountFailedHtlcLock[];
+  ownLocksEnded: readonly string[];
 }>;
 
 type CommitAccountFrameTransitionOptions = Readonly<{
@@ -138,7 +137,7 @@ export const commitAccountFrameTransition = async (
   );
   const draft = accountTransitionView(owner);
   const candidateEffects: AccountOutput[] = [];
-  const timedOutHashlocks: AccountFailedHtlcLock[] = [];
+  const ends: OwnLockEnds = { ownLocksEnded: [] };
   const jHeight = frame.jHeight ?? account.state.lastFinalizedJHeight ?? 0;
 
   try {
@@ -166,9 +165,7 @@ export const commitAccountFrameTransition = async (
           );
         }
         candidateEffects.push(...(result.candidateEffects ?? []));
-        if (result.outcome === 'htlc_error' && isLocallySentHtlcFailure(account, result)) {
-          timedOutHashlocks.push({ hashlock: result.hashlock, reason: result.reason ?? 'unknown' });
-        }
+        recordOwnLockEnd(account, result, ends);
       }
     });
 
@@ -190,7 +187,7 @@ export const commitAccountFrameTransition = async (
     return Object.freeze({
       accountStateRoot: committed.accountStateRoot,
       candidateEffects: Object.freeze(candidateEffects),
-      timedOutHashlocks: Object.freeze(timedOutHashlocks),
+      ownLocksEnded: Object.freeze(ends.ownLocksEnded),
     });
   } finally {
     discardUncommittedTransition(owner);

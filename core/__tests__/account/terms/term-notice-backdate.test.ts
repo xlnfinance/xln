@@ -165,7 +165,7 @@ test('authenticated receiver rejects, restarts, accepts re-proposal and retries 
     const { frame, frameHanko } = input.proposal;
     return preflightIncomingAccountFrame({
       context: signedContext, account, input, securityContext: { ...clock, entityTimestamp },
-      events: [], timedOutHashlocks: [], committedFrames: [], candidateEffects: [],
+      events: [], committedFrames: [], candidateEffects: [],
     }, { frame, frameHanko, proposerIsLeft: true, dispute: undefined });
   };
   for (const restart of [false, true]) {

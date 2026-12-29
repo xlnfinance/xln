@@ -27,6 +27,7 @@ import {
   preparedHtlcBindingKey,
   type PreparedHtlcEntry,
 } from '../../../../types/entity/htlc-infra-context';
+import { readUncommittedHtlcEnds } from '../../../../account/input/mempool';
 import { LIMITS, resolveHtlcTimingProfile } from '../../../../config/constants';
 import { halt } from '../../processing/failures';
 import { hasInboundPayment } from '../../../../books/pay/views';
@@ -48,6 +49,8 @@ export type HtlcFollowupContext = Pick<
   candidateEffects: EntityCandidateEffect[];
   /** Every prepared entry of this Entity frame serves one lock. */
   consumedPreparedHtlcBindings: Set<string>;
+  /** Our waiting ends for the locks of one peer frame. No queue changes while the followups of its input run. */
+  waitingEnds?: { frame: AccountFrame; hashlocks: ReadonlySet<string> };
 };
 
 type RevealedSecret = { secret: string; hashlock: string };
@@ -167,8 +170,57 @@ const closesOwnCircularPayment = (
 ): boolean => outcome.kind === 'final' && route?.originated === true && !hasInboundPayment(route)
   && route.tokenId === lock.tokenId && route.amount === lock.amount;
 
+/** We are the payee: collect the lock with the secret that the onion brought. */
+const receiveFinalPayment = (
+  ctx: HtlcFollowupContext,
+  lock: HtlcLock,
+  outcome: Extract<PreparedHtlcEntry['outcome'], { kind: 'final' }>,
+  { closedByFrame, closesOwnPayment }: Readonly<{ closedByFrame: boolean; closesOwnPayment: boolean }>,
+): void => {
+  const { newState, bookIntentSlot, accountTxs } = ctx;
+  const inboundEntity = ctx.input.fromEntityId.toLowerCase();
+  if (hashHtlcSecret(outcome.secret).toLowerCase() !== lock.hashlock.toLowerCase()) {
+    throw new MalformedEntityFrameInputError('htlc_lock', `HTLC_PREPARED_FINAL_SECRET_MISMATCH:${lock.hashlock}`);
+  }
+  const route: PaybookEntry | undefined = closesOwnPayment
+    ? bookIntentSlot.getPaybookEntryForWrite(newState, lock.hashlock)
+    : {
+        hashlock: lock.hashlock, tokenId: lock.tokenId, amount: lock.amount,
+        ...(outcome.startedAtMs !== undefined ? { startedAtMs: outcome.startedAtMs } : {}),
+        ...(outcome.description ? { description: outcome.description } : {}),
+        createdTimestamp: newState.timestamp,
+      };
+  if (!route) throw new Error(`PAYBOOK_ENTRY_WRITE_MISSING:${lock.hashlock}`);
+  // Persist the verified preimage before the payer can withhold its ACK.
+  route.inboundEntity = inboundEntity;
+  route.secret = outcome.secret.toLowerCase();
+  countOp('htlc.inbound.final');
+  if (closedByFrame) {
+    // The payer has paid in this very frame: no ACK to wait for. Only a payment to ourselves still has its first leg open.
+    route.inboundSettled = true;
+    ctx.candidateEffects.push(htlcReceivedEvent(ctx.env, newState, route, inboundEntity, lock.hashlock, lock.lockId));
+    return;
+  }
+  armPaymentSecretAckTimeout(newState, route);
+  if (!closesOwnPayment) bookIntentSlot.putPaybookEntry(newState, lock.hashlock, route);
+  accountTxs.push(htlcSecret(inboundEntity, lock.lockId, route.secret));
+};
+
+const isOurEndWaiting = (ctx: HtlcFollowupContext, frame: AccountFrame, lock: HtlcLock): boolean => {
+  if (ctx.waitingEnds?.frame !== frame) {
+    const inboundEntity = ctx.input.fromEntityId.toLowerCase();
+    const account = ctx.newState.accounts.get(inboundEntity);
+    const locked = new Set(frame.accountTxs.flatMap(tx => tx.type === 'htlc_lock' ? [tx.data.hashlock.toLowerCase()] : []));
+    ctx.waitingEnds = { frame, hashlocks: account ? readUncommittedHtlcEnds(
+      account, locked, ctx.env.accountAuthorityEntityStage?.stagedAccountTxs(inboundEntity),
+    ) : new Set() };
+  }
+  return ctx.waitingEnds.hashlocks.has(lock.hashlock.toLowerCase());
+};
+
 const applyPreparedHtlcOutcome = (
   ctx: HtlcFollowupContext,
+  frame: AccountFrame,
   lock: HtlcLock,
   { outcome }: PreparedHtlcEntry,
   closedByFrame: boolean,
@@ -182,33 +234,17 @@ const applyPreparedHtlcOutcome = (
   }
   const existingRoute = bookIntentSlot.getPaybookEntry(newState, lock.hashlock);
   const closesOriginatedSelfCycle = closesOwnCircularPayment(existingRoute, lock, outcome);
-  if ((existingRoute && !closesOriginatedSelfCycle) || outcome.kind === 'reject') {
-    const reason = !existingRoute && outcome.kind === 'reject'
-      ? outcome.reason : 'hashlock_already_active';
+  const refuseLock = (reason: string): void => {
     queueEnd(htlcError(inboundEntity, lock.lockId, reason));
     countOp(`htlc.inbound.reject.${reason}`);
-    return;
-  }
+  };
+  if (existingRoute && !closesOriginatedSelfCycle) return refuseLock('hashlock_already_active');
+  if (outcome.kind === 'reject') return refuseLock(outcome.reason);
+  // Our end of an older payment with this hashlock is not signed by the payer yet. It names only the hashlock, so it would
+  // also close this lock and give the payer its money back, while the next hop still collects ours.
+  if (!closedByFrame && isOurEndWaiting(ctx, frame, lock)) return refuseLock('hashlock_already_active');
   if (outcome.kind === 'final') {
-    if (hashHtlcSecret(outcome.secret).toLowerCase() !== lock.hashlock.toLowerCase()) {
-      throw new MalformedEntityFrameInputError('htlc_lock', `HTLC_PREPARED_FINAL_SECRET_MISMATCH:${lock.hashlock}`);
-    }
-    const route: PaybookEntry | undefined = closesOriginatedSelfCycle
-      ? bookIntentSlot.getPaybookEntryForWrite(newState, lock.hashlock)
-      : {
-          hashlock: lock.hashlock, tokenId: lock.tokenId, amount: lock.amount,
-          ...(outcome.startedAtMs !== undefined ? { startedAtMs: outcome.startedAtMs } : {}),
-          ...(outcome.description ? { description: outcome.description } : {}),
-          createdTimestamp: newState.timestamp,
-        };
-    if (!route) throw new Error(`PAYBOOK_ENTRY_WRITE_MISSING:${lock.hashlock}`);
-    // Persist the verified preimage before the payer can withhold its ACK.
-    route.inboundEntity = inboundEntity;
-    route.secret = outcome.secret.toLowerCase();
-    armPaymentSecretAckTimeout(newState, route);
-    if (!closesOriginatedSelfCycle) bookIntentSlot.putPaybookEntry(newState, lock.hashlock, route);
-    queueEnd(htlcSecret(inboundEntity, lock.lockId, route.secret));
-    countOp('htlc.inbound.final');
+    receiveFinalPayment(ctx, lock, outcome, { closedByFrame, closesOwnPayment: closesOriginatedSelfCycle });
     return;
   }
   const outboundTimelock =
@@ -239,6 +275,8 @@ const applyPreparedHtlcOutcome = (
   bookIntentSlot.putPaybookEntry(newState, lock.hashlock, {
     hashlock: lock.hashlock, tokenId: lock.tokenId, amount: lock.amount,
     inboundEntity,
+    // Only the secret lets a payer close its own fresh lock: the payment is received, and its lock needs no end later.
+    ...(closedByFrame ? { inboundSettled: true as const } : {}),
     outboundEntity: outcome.nextHopEntityId,
     pendingFee: lock.amount - outcome.forwardAmount,
     createdTimestamp: newState.timestamp,
@@ -319,7 +357,7 @@ export function applyCommittedHtlcLockFollowup(
   // the attacker's inbound lock while the honest upstream lock times out,
   // transferring the hub's outbound principal. The Account lock is already
   // committed, so reject only that colliding lock and preserve the first route.
-  applyPreparedHtlcOutcome(ctx, lock, prepared, closedByFrame);
+  applyPreparedHtlcOutcome(ctx, committedFrame, lock, prepared, closedByFrame);
 }
 
 export function applyDirectPaymentForwardFollowups(
@@ -390,7 +428,12 @@ export function applyHtlcTimeoutFollowups(
   }
 }
 
-export function applyHtlcSecretFollowups(ctx: HtlcFollowupContext, revealedSecrets: readonly RevealedSecret[]): void {
+/** A secret proves that the payee has it, whoever locked. It ends the outbound leg only when it ended the lock that we sent. */
+export function applyHtlcSecretFollowups(
+  ctx: HtlcFollowupContext,
+  revealedSecrets: readonly RevealedSecret[],
+  ownLocksEnded: readonly string[],
+): void {
   const { env, newState, accountTxs, candidateEffects, bookIntentSlot } = ctx;
   if (revealedSecrets.length === 0) return;
   if (HEAVY_LOGS) accountFollowupLog.debug('htlc.secret_check', { secrets: revealedSecrets.length });
@@ -399,13 +442,17 @@ export function applyHtlcSecretFollowups(ctx: HtlcFollowupContext, revealedSecre
   for (const { secret, hashlock } of revealedSecrets) {
     const existing = bookIntentSlot.getPaybookEntry(newState, hashlock);
     if (!existing || existing.secret) continue;
-    if (!hasInboundPayment(existing) && (!counterparty || existing.outboundEntity?.toLowerCase() !== counterparty)) continue;
-    if (existing.originated && counterparty && existing.outboundEntity?.toLowerCase() !== counterparty) continue;
+    const endsOutbound = ownLocksEnded.includes(hashlock.toLowerCase()) && existing.outboundEntity?.toLowerCase() === counterparty;
+    if (!hasInboundPayment(existing) && !endsOutbound) continue;
+    if (existing.originated && counterparty && !endsOutbound) continue;
     const route = bookIntentSlot.getPaybookEntryForWrite(newState, hashlock);
     if (!route) throw new Error(`PAYBOOK_ENTRY_WRITE_MISSING:${hashlock}`);
     settleRevealedPayment(newState, accountTxs, route, hashlock, secret, bookIntentSlot);
     if (hasInboundPayment(route)) {
-      if (route.inboundSettled && route.outboundEntity?.toLowerCase() === counterparty) {
+      // Sent back to its payer, both locks are in one Account: this secret can be of the inbound one. The committed end of
+      // the outbound lock ends that payment.
+      if (route.inboundSettled && endsOutbound
+        && route.inboundEntity.toLowerCase() !== counterparty) {
         programPaymentTermination(newState, hashlock, bookIntentSlot);
       }
       continue;

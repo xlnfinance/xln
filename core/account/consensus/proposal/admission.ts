@@ -8,18 +8,20 @@ import { getSignedSettlementWorkspaceTxError } from '../../tx/handlers/settlemen
 
 const accountLog = createStructuredLogger('account');
 
-/** Only an end frees its lock. A cross-chain close has a half in the sibling Account that must not go alone. */
-const isEnd = (tx: AccountTx): boolean => tx.type === 'htlc_resolve' || tx.type === 'cross_pull_close';
-
 /**
- * A frame holds no more than its limit. What a signed settlement freezes leaves room for the claim or the submission that
- * ends the freeze, and ends go before other work.
+ * A frame holds no more than its limit, in queue order. What a signed settlement freezes leaves room for the claim or the
+ * submission that ends the freeze. A cross-chain close has a half in the sibling Account that must not go alone, so it
+ * goes first. Then the ends, because only they free their locks, then other work.
  */
 const fitProposalWindow = (account: AccountReplica, txs: readonly AccountTx[]): AccountTx[] => {
   if (txs.length <= MAX_ACCOUNT_FRAME_TXS) return [...txs];
   const movable = txs.filter(tx => getSignedSettlementWorkspaceTxError(account, tx) === undefined);
-  let room = MAX_ACCOUNT_FRAME_TXS - movable.filter(isEnd).length;
-  return movable.filter(tx => isEnd(tx) || room-- > 0).slice(0, MAX_ACCOUNT_FRAME_TXS);
+  const count = (type: AccountTx['type']): number => movable.filter(tx => tx.type === type).length;
+  let closeRoom = MAX_ACCOUNT_FRAME_TXS;
+  let endRoom = closeRoom - count('cross_pull_close');
+  let room = endRoom - count('htlc_resolve');
+  return movable.filter(tx =>
+    (tx.type === 'cross_pull_close' ? closeRoom-- : tx.type === 'htlc_resolve' ? endRoom-- : room--) > 0);
 };
 
 export const selectProposalWindow = (

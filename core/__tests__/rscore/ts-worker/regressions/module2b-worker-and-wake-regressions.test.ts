@@ -179,7 +179,8 @@ describe('Neon P0/P2: W4 continuation exclusion and duplicate genesis guard', ()
       join(import.meta.dir, '../../../../runtime/workers/account/provider.ts'),
       'utf8',
     );
-    expect(providerSource).toContain('const seenHashlocks = new Set<string>();');
+    // One failure is bound to its Account and its hashlock: the same hashlock in another Account must not hide it.
+    expect(providerSource).toContain('failedProposalHtlcFollowup(entityState, proposal.accountId, { hashlock, reason })');
     expect(providerSource).toContain('if (hasForwardedHtlcFailure(batch.entityState, preparedProposals))');
     expect(providerSource).toContain('this.#executeSequentialCanonicalOutbound(');
 

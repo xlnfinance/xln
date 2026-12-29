@@ -994,7 +994,7 @@ describe('audit fail-fast regressions', () => {
     expect(secretAccount.state.locks.has('clock-bound-lock')).toBe(false);
   });
 
-  test('receiver-local preflight follows HTLC transitions before checking reused ids', () => {
+  test('receiver-local preflight follows HTLC transitions and refuses a reused id in the same frame', () => {
     const account = makeProposalAccount([], 'alice', 'hub');
     const secret = `0x${'42'.repeat(32)}`;
     account.state.locks = account.state.locks.updated('reused-lock', {
@@ -1030,7 +1030,7 @@ describe('audit fail-fast regressions', () => {
 
     expect(
       getIncomingAccountDeadlineViolation(account.state, frame, false, { entityTimestamp: 100_000, finalizedJHeight: 50 })?.reason,
-    ).toContain('HTLC_LOCK_FRAME_CLOCK_EXPIRED');
+    ).toContain('HTLC_LOCK_REOPENED_IN_FRAME');
   });
 
   test('failed account tx mutations do not leak into later valid txs in the same proposal', async () => {

@@ -3,7 +3,7 @@ import type { HankoString } from '../../../types/hanko';
 import type { AccountConsensusContext } from '../context';
 import type { AccountInputSecurityContext } from '../dispute/deadline-policy';
 import type { ValidatedCounterpartyDisputeHanko } from '../dispute/hanko';
-import type { AccountCommittedFrame, AccountFailedHtlcLock, AccountWithdrawal } from '../types';
+import type { AccountCommittedFrame, AccountWithdrawal } from '../types';
 
 /**
  * One Account input of the peer on its way through consensus. The lists collect what it has already changed: that
@@ -16,7 +16,6 @@ export type AccountInputSession = {
   readonly input: AccountInput;
   readonly securityContext: AccountInputSecurityContext;
   readonly events: string[];
-  readonly timedOutHashlocks: AccountFailedHtlcLock[];
   readonly committedFrames: AccountCommittedFrame[];
   readonly candidateEffects: AccountOutput[];
   /** Our frame that the peer's ACK refused, before the peer's own frame is judged. */

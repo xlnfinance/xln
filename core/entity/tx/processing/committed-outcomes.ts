@@ -77,7 +77,7 @@ export const endWorkDroppedByFreeze = (
   const reason = 'account_in_dispute';
   const candidateEffects: RuntimeEvent[] = [];
   const accountTxs: Array<{ accountId: string; tx: AccountTx }> = [];
-  for (const tx of [...(rollbackCount === 0 ? mempool : []), ...staged]) {
+  for (const tx of rollbackCount === 0 ? [...mempool, ...staged] : []) {
     // The end of a cross-chain opening is told by its route.
     if (staysThroughFreeze(tx) || isCrossJOpeningAccountTx(tx)) continue;
     if (tx.type !== 'htlc_lock') {
@@ -88,9 +88,15 @@ export const endWorkDroppedByFreeze = (
     }
     const { hashlock } = tx.data;
     const entry = bookIntentSlot.getPaybookEntry(state, hashlock);
-    if (!entry) continue;
+    if (!entry || entry.outboundEntity?.toLowerCase() !== counterpartyId.toLowerCase()) continue;
+    if (entry.secret && hasInboundPayment(entry) && !entry.inboundSettled) {
+      // We hold the secret and collect the inbound lock with it. Only the forward is over.
+      const open = bookIntentSlot.getPaybookEntryForWrite(state, hashlock);
+      if (open) open.outboundSettled = true;
+      continue;
+    }
     if (hasInboundPayment(entry)) {
-      accountTxs.push({ accountId: entry.inboundEntity, tx: {
+      if (!entry.inboundSettled) accountTxs.push({ accountId: entry.inboundEntity, tx: {
         type: 'htlc_resolve', data: { lockId: hashlock, outcome: 'error', reason: `forward_failed:${reason}` },
       } });
     } else candidateEffects.push(htlcFailedEvent(state.entityId, entry, reason));

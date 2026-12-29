@@ -69,7 +69,7 @@ const finishEmptyProposal = (
 const rememberProposalForAck = (
   account: AccountReplica,
   newFrame: AccountFrame,
-  { clonedMachine: candidate, candidateEffects, timedOutHashlocks }: ValidatedProposalTransactions,
+  { clonedMachine: candidate, candidateEffects, ownLocksEnded }: ValidatedProposalTransactions,
 ): void => {
   if (!preparedCommitCoversTxs(newFrame.accountTxs)) return;
   if (!preparedCommitLeavesPrivateStateUntouched(account, candidate)) return;
@@ -79,7 +79,7 @@ const rememberProposalForAck = (
     state: candidate.state,
     accountStateRoot: newFrame.accountStateRoot,
     candidateEffects,
-    timedOutHashlocks,
+    ownLocksEnded,
   });
 };
 

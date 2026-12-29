@@ -1,12 +1,12 @@
 import type { AccountTx, HtlcLock } from '../../types/account';
 import type { EntityCandidateEffect, EntityState, PaybookEntry } from '../../entity/types';
-import { hasInboundPayment } from './views';
+import { hasInboundPayment, isForwardingPayment } from './views';
 import type { BookIntentSlotWriter } from '../../entity/books/book-intents';
 import { canProcessAccountTxForDisputeStatus } from '../../account/consensus/dispute/policy';
 
 export const HTLC_SECRET_ACK_TIMEOUT_MS = 120_000;
 
-const readPaybookEntry = (
+export const readPaybookEntry = (
   state: EntityState,
   hashlock: string,
   bookIntentSlot: BookIntentSlotWriter | undefined,
@@ -155,12 +155,45 @@ export function programPaymentTermination(
   bookIntentSlot.deletePaybookEntry(state, hashlock);
 }
 
+/**
+ * INVARIANT: one payment has one entry, from the lock that we accept until both of its legs have ended, and while it
+ * stands no other payment can take the hashlock. A leg ends only by an event of its own Account, which marks it here. Never
+ * read the other Account to guess whether its lock is still open: a forward that is queued or not acknowledged is alive,
+ * and the two engines see that Account at different moments of one Entity frame.
+ *
+ * Ends the inbound leg. Returns the entry while the outbound leg is still open.
+ */
+export function endInboundLeg(
+  state: EntityState,
+  hashlock: string,
+  bookIntentSlot: BookIntentSlotWriter,
+): PaybookEntry | undefined {
+  const entry = bookIntentSlot.getPaybookEntry(state, hashlock);
+  if (!entry || !isForwardingPayment(entry) || entry.outboundSettled) {
+    programPaymentTermination(state, hashlock, bookIntentSlot);
+    return undefined;
+  }
+  const open = bookIntentSlot.getPaybookEntryForWrite(state, hashlock);
+  if (!open) throw new Error(`PAYBOOK_ENTRY_WRITE_MISSING:${hashlock}`);
+  open.inboundSettled = true;
+  delete open.secretAckPending;
+  delete open.secretAckStartedAt;
+  delete open.secretAckDeadlineAt;
+  return open;
+}
+
 /** Existing Stage-3 proposal-rejection cleanup, which is discovered after Books. */
 export function terminatePayment(
   state: EntityState,
   hashlock: string,
 ): void {
   if (state.paybook.entries.has(hashlock)) state.paybook.entries.delete(hashlock);
+}
+
+/** The same Stage-3 cleanup when we hold the secret: the forward is over, and the payer still owes its ACK. */
+export function markOutboundEnded(state: EntityState, hashlock: string): void {
+  const entry = state.paybook.entries.get(hashlock);
+  if (entry) state.paybook.entries.set(hashlock, { ...entry, outboundSettled: true });
 }
 
 export const htlcFailedEvent = (
@@ -219,23 +252,9 @@ export function retireDisputedPaybookEntries(
     if (entry.outboundEntity?.toLowerCase() !== counterparty) {
       // Only the inbound side closed. Its peer owes no ACK, but the outbound
       // Account may still commit or settle the forwarded lock.
-      const outbound = entry.outboundEntity ? state.accounts.get(entry.outboundEntity) : undefined;
-      if (outbound && !entry.outboundSettled && (
-        outbound.state.locks.has(hashlock)
-        || (!entry.secret && outbound.status === 'active')
-        || outbound.activeDispute
-        || outbound.status === 'dispute_preparing'
-      )) {
-        const pending = writable(hashlock);
-        pending.inboundSettled = true;
-        // A later outbound reveal cannot collect a fee from an unpaid, closed inbound lock.
-        if (!pending.secret) delete pending.pendingFee;
-        delete pending.secretAckPending;
-        delete pending.secretAckStartedAt;
-        delete pending.secretAckDeadlineAt;
-      } else {
-        programPaymentTermination(state, hashlock, bookIntentSlot);
-      }
+      const open = endInboundLeg(state, hashlock, bookIntentSlot);
+      // A later outbound reveal cannot collect a fee from an unpaid, closed inbound lock.
+      if (open && !open.secret) delete open.pendingFee;
       continue;
     }
 

@@ -1,8 +1,9 @@
 import type { AccountFrame, AccountTx } from '../../../../types/account';
+import type { AccountCommittedFrame } from '../../../../account/consensus/types';
 import type { EntityCandidateEffect, EntityState } from '../../../types';
 import type { EntityRuntimeContext } from '../../../runtime-context';
 import { HEAVY_LOGS } from '../../../../support/debug-flags';
-import { programPaymentTermination } from '../../../../books/pay/lifecycle';
+import { endInboundLeg, programPaymentTermination } from '../../../../books/pay/lifecycle';
 import { createStructuredLogger } from '../../../../support/logger';
 import { hashHtlcSecret } from '../../../../protocol/htlc/utils';
 import type { AccountTxTarget } from './orderbook/queue';
@@ -10,7 +11,7 @@ import { applyCommittedLendingFollowup } from '../../../../books/lend/committed'
 import { applyCommittedCreditRequestFollowup } from './credit-request';
 import { collateralRequestedEvents, committedOutcomeEvents, receivedFrameEvents } from '../../processing/committed-outcomes';
 import type { BookIntentSlotWriter } from '../../../books/book-intents';
-import { hasInboundPayment, isForwardingPayment } from '../../../../books/pay/views';
+import { hasInboundPayment } from '../../../../books/pay/views';
 import { htlcFinalizedEvent, htlcReceivedEvent } from './committed-htlc-followups';
 
 const accountFollowupLog = createStructuredLogger('account.followup');
@@ -22,8 +23,18 @@ const applyCommittedHtlcResolveFollowup = (
   env: EntityRuntimeContext | undefined,
   candidateEffects: EntityCandidateEffect[],
   bookIntentSlot: BookIntentSlotWriter,
+  ownLocksEnded: readonly string[],
 ): void => {
-  if (accountTx.data.outcome !== 'secret') return;
+  const peer = counterpartyId.toLowerCase();
+  if (accountTx.data.outcome === 'error') {
+    // The payer has its money back, by our refusal or after expiry. The end of our own lock is `applyHtlcTimeoutFollowups`.
+    const refunded = accountTx.data.lockId.toLowerCase();
+    const route = ownLocksEnded.includes(refunded) ? undefined : bookIntentSlot.getPaybookEntry(newState, refunded);
+    if (!route || route.originated || route.inboundEntity?.toLowerCase() !== peer) return;
+    const open = endInboundLeg(newState, refunded, bookIntentSlot);
+    if (open && !open.secret) delete open.pendingFee;
+    return;
+  }
 
   // Account already verified hashHtlcSecret(secret) against the lock. Routes
   // are keyed by that hash, so this is one direct lookup, never a route scan.
@@ -33,9 +44,10 @@ const applyCommittedHtlcResolveFollowup = (
   }
   const route = bookIntentSlot.getPaybookEntry(newState, hashlock);
   if (!route) return;
-  const normalizedCounterparty = counterpartyId.toLowerCase();
-  const resolvesInbound = route.inboundEntity?.toLowerCase() === normalizedCounterparty;
-  const resolvesOutbound = route.outboundEntity?.toLowerCase() === normalizedCounterparty;
+  // The two legs can be in one Account, and the next hop can lock this hashlock towards us: the sender tells them apart.
+  const sentByUs = ownLocksEnded.includes(hashlock);
+  const resolvesInbound = !sentByUs && route.inboundEntity?.toLowerCase() === peer;
+  const resolvesOutbound = sentByUs && route.outboundEntity?.toLowerCase() === peer;
   if (!resolvesInbound && !resolvesOutbound) return;
   if (resolvesInbound) {
     bookIntentSlot.secretAcks?.confirm(counterpartyId, hashlock);
@@ -66,25 +78,9 @@ const applyCommittedHtlcResolveFollowup = (
     if (resolvesOutbound) writableRoute.outboundSettled = true;
     if (!writableRoute.inboundSettled || !writableRoute.outboundSettled) return;
   }
-  if (resolvesInbound && isForwardingPayment(route) && !route.originated) {
-    const outboundAccount = newState.accounts.get(route.outboundEntity);
-    const outboundLockOpen = route.outboundSettled !== true && Boolean(
-      outboundAccount
-      && (
-        outboundAccount.state.locks.has(hashlock)
-        || Boolean(outboundAccount.activeDispute)
-        || outboundAccount.status === 'dispute_preparing'
-      ),
-    );
-    if (outboundLockOpen) {
-      const writableRoute = bookIntentSlot.getPaybookEntryForWrite(newState, hashlock);
-      if (!writableRoute) throw new Error(`PAYBOOK_ENTRY_WRITE_MISSING:${hashlock}`);
-      writableRoute.inboundSettled = true;
-      delete writableRoute.secretAckPending;
-      delete writableRoute.secretAckStartedAt;
-      delete writableRoute.secretAckDeadlineAt;
-      return;
-    }
+  if (resolvesInbound && !route.originated) {
+    endInboundLeg(newState, hashlock, bookIntentSlot);
+    return;
   }
   programPaymentTermination(newState, hashlock, bookIntentSlot);
 };
@@ -98,6 +94,7 @@ export function applyCommittedAccountFrameFollowups(
   env: EntityRuntimeContext | undefined,
   candidateEffects: EntityCandidateEffect[],
   bookIntentSlot: BookIntentSlotWriter,
+  ownLocksEnded: AccountCommittedFrame['ownLocksEnded'] = [],
 ): void {
   if (HEAVY_LOGS) {
     accountFollowupLog.debug('frame.commit', {
@@ -121,7 +118,7 @@ export function applyCommittedAccountFrameFollowups(
     // Account frames are canonical once committed; update Entity-local
     // indexes only after commit, never while the proposal is tentative.
     if (accountTx.type === 'htlc_resolve') {
-      applyCommittedHtlcResolveFollowup(newState, counterpartyId, accountTx, env, candidateEffects, bookIntentSlot);
+      applyCommittedHtlcResolveFollowup(newState, counterpartyId, accountTx, env, candidateEffects, bookIntentSlot, ownLocksEnded);
     }
   }
 }

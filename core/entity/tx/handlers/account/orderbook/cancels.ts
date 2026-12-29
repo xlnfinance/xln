@@ -1,5 +1,5 @@
 import { accountMempoolHeadroom } from '../../../../../account/input/mempool';
-import type { AccountTx } from '../../../../../types/account';
+import type { AccountReplica, AccountTx } from '../../../../../types/account';
 import { halt } from '../../../processing/failures';
 
 import type { EntityInput, EntityState } from '../../../../types';
@@ -97,6 +97,15 @@ export function processOrderbookCancels(
   const workingBooks = new Map<string, BookState>();
   const queuedSwapResolutions = new Set<string>();
   const queuedCountByAccount = new Map<string, number>();
+  // The queues stand still while cancels are read: count each long one once.
+  const headroomByAccount = new Map<string, number>();
+  const headroomOf = (accountId: string, account: AccountReplica): number => {
+    const known = headroomByAccount.get(accountId);
+    if (known !== undefined) return known;
+    const headroom = accountMempoolHeadroom(account, stagedAccountTxs(accountId));
+    headroomByAccount.set(accountId, headroom);
+    return headroom;
+  };
   const ext = hubState.orderbookExt as OrderbookExtState | undefined;
   if (!ext) throw halt('ORDERBOOK_EXTENSION_REQUIRED_FOR_CANCEL');
 
@@ -126,7 +135,7 @@ export function processOrderbookCancels(
       !route
       && account
       && accountActive
-      && accountMempoolHeadroom(account) - stagedAccountTxs(accountId).length - (queuedCountByAccount.get(accountId) ?? 0) <= 0
+      && headroomOf(accountId, account) - (queuedCountByAccount.get(accountId) ?? 0) <= 0
     ) {
       // Order stays resting until headroom frees and the user retries cancel;
       // never remove the book row without queueing its paired swap_resolve.

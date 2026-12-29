@@ -4,12 +4,20 @@ import { compareStableText } from '../../../protocol/serialization';
 import type { AccountReplica, AccountTx, AccountTxBatch } from '../../../types/account';
 import type { EntityRuntimeContext } from '../../runtime-context';
 import { selectCrossJOpeningAccountProposalTxs } from '../../transition/cross-j-proposer-materialization';
-import type { EntityState } from '../../types';
+import type { EntityState, PaybookEntry } from '../../types';
+import type { BookIntentSlotWriter } from '../../books/book-intents';
+import { readPaybookEntry } from '../../../books/pay/lifecycle';
 import { hasInboundPayment } from '../../../books/pay/views';
 import { canProcessAccountTxForDisputeStatus } from '../../../account/consensus/dispute/policy';
 import { ACCOUNT_WORK_QUEUED } from '../../account/account-work-flags';
 import { markProposableAccount, type ProposableAccountMap } from './canonical-worklist';
 import { accountHasProposableMempool } from './mempool-eligibility';
+
+/** Whether the failure of this forward would queue an end for its payer. */
+export const failureNeedsUpstreamRoom = (
+  route: PaybookEntry,
+): route is PaybookEntry & Required<Pick<PaybookEntry, 'inboundEntity'>> =>
+  hasInboundPayment(route) && !route.inboundSettled && !route.secret;
 
 /**
  * HTLC Forward-Failure Resolve Capacity Invariant:
@@ -40,7 +48,7 @@ const filterForwardedHtlcLocksByUpstreamRoom = (
       continue;
     }
     const route = state.paybook.entries.get(tx.data.hashlock);
-    if (!route || !hasInboundPayment(route)) {
+    if (!route || !failureNeedsUpstreamRoom(route)) {
       kept.push(tx);
       continue;
     }
@@ -52,7 +60,7 @@ const filterForwardedHtlcLocksByUpstreamRoom = (
     }
     const room =
       remainingRoom.get(inboundId) ??
-      Math.max(0, accountMempoolHeadroom(inboundAccount) - (stagedAccountTxs?.(inboundId).length ?? 0));
+      accountMempoolHeadroom(inboundAccount, stagedAccountTxs?.(inboundId));
     if (room > 0) {
       remainingRoom.set(inboundId, room - 1);
       kept.push(tx);
@@ -106,9 +114,13 @@ export const wakeBackpressuredHtlcDownstreamAccounts = (
       const entry = state.paybook.entries.get(tx.data.hashlock);
       if (!entry || !entry.inboundEntity || !entry.outboundEntity) continue;
       if (entry.outboundEntity.trim().toLowerCase() !== outId) continue;
+      if (!failureNeedsUpstreamRoom(entry)) {
+        toWake.push(outId);
+        break;
+      }
       const inId = entry.inboundEntity.trim().toLowerCase();
       const inboundAccount = state.accounts.get(inId);
-      if (inboundAccount && accountMempoolHeadroom(inboundAccount) - stagedAccountTxs(inId).length > 0) {
+      if (inboundAccount && accountMempoolHeadroom(inboundAccount, stagedAccountTxs(inId)) > 0) {
         toWake.push(outId);
         break;
       }
@@ -122,6 +134,7 @@ export const wakeBackpressuredHtlcDownstreamAccounts = (
 export type FailedProposalHtlcFollowup =
   | Readonly<{ kind: 'absent' }>
   | Readonly<{ kind: 'inbound_settled'; hashlock: string; reason: string }>
+  | Readonly<{ kind: 'secret_known'; hashlock: string; reason: string }>
   | Readonly<{ kind: 'originated'; hashlock: string; reason: string }>
   | Readonly<{
       kind: 'forwarded';
@@ -134,12 +147,17 @@ export type FailedProposalHtlcFollowup =
 /** One canonical interpretation of a genuine Account proposal rejection. */
 export const failedProposalHtlcFollowup = (
   state: EntityState,
+  failedAccountId: string,
   failure: AccountFailedHtlcLock,
+  bookIntentSlot?: BookIntentSlotWriter,
 ): FailedProposalHtlcFollowup => {
-  const route = state.paybook.entries.get(failure.hashlock);
-  if (!route) return { kind: 'absent' };
+  const route = readPaybookEntry(state, failure.hashlock, bookIntentSlot);
+  // The hashlock alone does not name the payment: only the Account that carries its outbound lock can fail it.
+  if (!route || route.outboundEntity?.toLowerCase() !== failedAccountId.toLowerCase()) return { kind: 'absent' };
   if (!hasInboundPayment(route)) return { kind: 'originated', ...failure };
   const inboundAccount = state.accounts.get(route.inboundEntity);
+  // We hold the secret and collect the inbound lock with it, so its payer gets nothing back.
+  if (route.secret && !route.inboundSettled) return { kind: 'secret_known', ...failure };
   if (
     route.inboundSettled
     || !inboundAccount

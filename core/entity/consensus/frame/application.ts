@@ -76,8 +76,7 @@ import {
   type SwapOfferEvent,
 } from '../../tx/handlers/account';
 import { buildSettlementHankoDraft } from '../../tx/handlers/payments/settle';
-import { failOriginatedPayment, terminatePayment } from '../../../books/pay/lifecycle';
-import { hasInboundPayment } from '../../../books/pay/views';
+import { failOriginatedPayment, markOutboundEnded, terminatePayment } from '../../../books/pay/lifecycle';
 import { LIMITS } from '../../../config/constants';
 import { MalformedEntityFrameInputError } from '../../tx/processing/invariant-errors';
 import { refusedAccountIntentEvents } from '../../tx/processing/command-refusal';
@@ -86,6 +85,7 @@ import { accountHasProposableMempool } from '../account/mempool-eligibility';
 import {
   applyRejectedLendingDraws,
   failedProposalHtlcFollowup,
+  failureNeedsUpstreamRoom,
   selectAccountProposalMempoolTxs,
   wakeBackpressuredHtlcDownstreamAccounts,
 } from '../account/failed-proposal-followups';
@@ -715,11 +715,11 @@ async function materializeDeferredSettlementApprovals(
         const hasBackpressuredForwardedHtlc = !locksFull && proofWork.some(tx => {
           if (tx.type !== 'htlc_lock') return false;
           const route = state.paybook.entries.get(tx.data.hashlock);
-          if (!route || !hasInboundPayment(route)) return false;
+          if (!route || !failureNeedsUpstreamRoom(route)) return false;
           const inboundId = route.inboundEntity.trim().toLowerCase();
           const inboundAccount = state.accounts.get(inboundId);
           return inboundAccount !== undefined
-            && accountMempoolHeadroom(inboundAccount) - stagedAccountTxs(inboundId).length <= 0;
+            && accountMempoolHeadroom(inboundAccount, stagedAccountTxs(inboundId)) <= 0;
         });
         if (
           hasBackpressuredForwardedHtlc
@@ -729,7 +729,7 @@ async function materializeDeferredSettlementApprovals(
         }
       }
     }
-    if (accountMempoolHeadroom(visible) - staged.length <= 0) continue;
+    if (accountMempoolHeadroom(visible, staged) <= 0) continue;
     const account = getEntityAccountForWrite(state.accounts, accountId);
     if (!account) throw new Error(`SETTLEMENT_DEFERRED_ACCOUNT_MISSING:${accountId}`);
     const draft = buildSettlementHankoDraft(account, state, accountId, env);
@@ -830,10 +830,14 @@ const proposeAccountFrameCandidate = async (
     context.candidateEffects.push(...refusedAccountIntentEvents(state.entityId, accountKey, proposal));
   }
   for (const { hashlock, reason } of ('failedHtlcLocks' in proposal ? proposal.failedHtlcLocks : undefined) ?? []) {
-    const followup = failedProposalHtlcFollowup(state, { hashlock, reason });
+    const followup = failedProposalHtlcFollowup(state, accountKey, { hashlock, reason });
     if (followup.kind === 'absent') continue;
     if (followup.kind === 'inbound_settled') {
       terminatePayment(state, hashlock);
+      continue;
+    }
+    if (followup.kind === 'secret_known') {
+      markOutboundEnded(state, hashlock);
       continue;
     }
     if (followup.kind === 'originated') {
