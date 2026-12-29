@@ -1,7 +1,8 @@
 /** Runs every compiled Rust test target concurrently, then runs doctests. */
 
-import { availableParallelism } from 'node:os';
-import { basename } from 'node:path';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { availableParallelism, tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
 
 const ROOT = import.meta.dir + '/../..';
 const MANIFEST = ROOT + '/rscore/Cargo.toml';
@@ -43,6 +44,10 @@ const executables = [...new Set(
 )];
 if (executables.length === 0) throw new Error('RSCORE_TEST_EXECUTABLES_MISSING');
 
+// Tests name their stores by process id. Ids come round again, and a store left by an older run would be opened as a new one,
+// so each run has an empty folder of its own.
+const scratch = mkdtempSync(join(tmpdir(), 'xln-rscore-run-'));
+
 type Failure = Readonly<{ executable: string; exitCode: number; output: string }>;
 const failures: Failure[] = [];
 let nextIndex = 0;
@@ -56,6 +61,7 @@ const runLane = async (): Promise<void> => {
     console.log(`RSCORE_TEST_START:${basename(executable)}`);
     const child = Bun.spawn([executable, `--test-threads=${String(threadsPerBinary)}`], {
       cwd: ROOT,
+      env: { ...process.env, TMPDIR: scratch },
       stdout: 'pipe',
       stderr: 'pipe',
     });
@@ -88,8 +94,10 @@ if (failures.length > 0) {
     console.error(`RSCORE_TEST_FAILED:${failure.executable}:exit=${failure.exitCode}`);
     console.error(failure.output);
   }
+  console.error(`RSCORE_TEST_STORES_KEPT:${scratch}`);
   process.exit(1);
 }
+rmSync(scratch, { recursive: true });
 
 const docs = Bun.spawnSync([
   'cargo', 'test', '--manifest-path', MANIFEST, '--workspace', '--all-features', '--doc',
