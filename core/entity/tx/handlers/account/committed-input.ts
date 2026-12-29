@@ -38,6 +38,7 @@ import {
   applyHtlcSecretFollowups,
   applyHtlcTimeoutFollowups,
   applyDirectPaymentForwardFollowups,
+  readLocksClosedByFrame,
   type HtlcFollowupContext,
 } from './committed-htlc-followups';
 import type { AccountTxTarget } from './orderbook/queue';
@@ -217,10 +218,11 @@ const applyCommittedFrameTransactions = (
     applyCommittedAccountFrameFollowups(
       state, counterpartyId, frame, proposerIsLeft, effects.accountTxs, env, effects.candidateEffects, options.bookIntentSlot,
     );
-    for (const accountTx of frame.accountTxs) {
+    const isClosedByFrame = readLocksClosedByFrame(frame);
+    for (const [at, accountTx] of frame.accountTxs.entries()) {
       processCommittedSettlementTransitionFollowup(account, accountTx, frame, proposerIsLeft, counterpartyId, state, env);
       applyCommittedCrossJurisdictionAccountTxFollowup(state, counterpartyId, accountTx, frame.timestamp, effects);
-      applyCommittedHtlcLockFollowup(htlc, accountTx, frame, proposerIsLeft, committedViaNewFrame);
+      applyCommittedHtlcLockFollowup(htlc, accountTx, frame, proposerIsLeft, committedViaNewFrame, isClosedByFrame(at));
       recordCommittedSwap(context, accountTx, outputs, sameJurisdictionCancels[index]);
       index += 1;
     }

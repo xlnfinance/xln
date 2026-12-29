@@ -502,8 +502,9 @@ test('R5 multi-outbound (Grok P1-1): two outbound accounts B and C sharing upstr
   expect(pooled.outcome).toBe('ok');
   expect(inline.halted).toBeUndefined();
   expect(pooled.halted).toBeUndefined();
-  expect(inline.resolvesInA).toBe(1);
-  expect(pooled.resolvesInA).toBe(1);
-  expect(inline.paybookSize).toBe(1);
-  expect(pooled.paybookSize).toBe(1);
+  // The end of the first failed payment takes no ordinary slot, so the second one ends in the same frame.
+  expect(inline.resolvesInA).toBe(2);
+  expect(pooled.resolvesInA).toBe(2);
+  expect(inline.paybookSize).toBe(0);
+  expect(pooled.paybookSize).toBe(0);
 }, 60_000);

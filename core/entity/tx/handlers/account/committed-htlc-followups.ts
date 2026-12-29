@@ -171,8 +171,11 @@ const applyPreparedHtlcOutcome = (
   ctx: HtlcFollowupContext,
   lock: HtlcLock,
   { outcome }: PreparedHtlcEntry,
+  closedByFrame: boolean,
 ): void => {
   const { newState, bookIntentSlot, accountTxs } = ctx;
+  // A payer may open and close a payment in one frame. Its end would find no lock and only fill our queue.
+  const queueEnd = (end: AccountTxTarget): void => { if (!closedByFrame) accountTxs.push(end); };
   const inboundEntity = ctx.input.fromEntityId.toLowerCase();
   if (lock.lockId.toLowerCase() !== lock.hashlock.toLowerCase()) {
     throw new Error(`PAYBOOK_LOCK_ID_MUST_EQUAL_HASHLOCK:${lock.lockId}:${lock.hashlock}`);
@@ -182,7 +185,7 @@ const applyPreparedHtlcOutcome = (
   if ((existingRoute && !closesOriginatedSelfCycle) || outcome.kind === 'reject') {
     const reason = !existingRoute && outcome.kind === 'reject'
       ? outcome.reason : 'hashlock_already_active';
-    accountTxs.push(htlcError(inboundEntity, lock.lockId, reason));
+    queueEnd(htlcError(inboundEntity, lock.lockId, reason));
     countOp(`htlc.inbound.reject.${reason}`);
     return;
   }
@@ -204,7 +207,7 @@ const applyPreparedHtlcOutcome = (
     route.secret = outcome.secret.toLowerCase();
     armPaymentSecretAckTimeout(newState, route);
     if (!closesOriginatedSelfCycle) bookIntentSlot.putPaybookEntry(newState, lock.hashlock, route);
-    accountTxs.push(htlcSecret(inboundEntity, lock.lockId, route.secret));
+    queueEnd(htlcSecret(inboundEntity, lock.lockId, route.secret));
     countOp('htlc.inbound.final');
     return;
   }
@@ -215,7 +218,7 @@ const applyPreparedHtlcOutcome = (
     newState.config.jurisdiction?.chainId,
   );
   if (outboundTimelock <= 0n || outboundRevealBeforeHeight <= 0n) {
-    accountTxs.push(htlcError(inboundEntity, lock.lockId, 'deadline_unsafe'));
+    queueEnd(htlcError(inboundEntity, lock.lockId, 'deadline_unsafe'));
     countOp('htlc.inbound.reject.deadline_unsafe');
     return;
   }
@@ -229,7 +232,7 @@ const applyPreparedHtlcOutcome = (
   const refusal = !nextHopAccount || !canProcessAccountTxForDisputeStatus(nextHopAccount.status) ? 'next_hop_account_missing'
     : nextHopOutstanding >= LIMITS.ACCOUNT_MEMPOOL_SIZE ? 'next_hop_busy' : undefined;
   if (refusal) {
-    accountTxs.push(htlcError(inboundEntity, lock.lockId, refusal));
+    queueEnd(htlcError(inboundEntity, lock.lockId, refusal));
     countOp(`htlc.inbound.reject.${refusal}`);
     return;
   }
@@ -255,6 +258,16 @@ const applyPreparedHtlcOutcome = (
   countOp('htlc.inbound.forward');
 };
 
+/** Whether the lock at this place of the frame is closed further on in the same frame. */
+export const readLocksClosedByFrame = ({ accountTxs }: Pick<AccountFrame, 'accountTxs'>): ((at: number) => boolean) => {
+  const lastEnd = new Map<string, number>();
+  for (const [at, tx] of accountTxs.entries()) if (tx.type === 'htlc_resolve') lastEnd.set(tx.data.lockId.toLowerCase(), at);
+  return at => {
+    const tx = accountTxs[at];
+    return tx?.type === 'htlc_lock' && (lastEnd.get(tx.data.lockId.toLowerCase()) ?? -1) > at;
+  };
+};
+
 /**
  * Account replay validates only canonical opaque bytes and their committed
  * hash. The owning Entity frame consumes its required prepared context in the
@@ -266,6 +279,7 @@ export function applyCommittedHtlcLockFollowup(
   committedFrame: AccountFrame,
   proposerIsLeft: boolean,
   committedViaNewFrame: boolean,
+  closedByFrame = false,
 ): void {
   if (accountTx.type !== 'htlc_lock') return;
   // Only the Entity receiving a peer proposal decrypts and advances the onion.
@@ -305,7 +319,7 @@ export function applyCommittedHtlcLockFollowup(
   // the attacker's inbound lock while the honest upstream lock times out,
   // transferring the hub's outbound principal. The Account lock is already
   // committed, so reject only that colliding lock and preserve the first route.
-  applyPreparedHtlcOutcome(ctx, lock, prepared);
+  applyPreparedHtlcOutcome(ctx, lock, prepared, closedByFrame);
 }
 
 export function applyDirectPaymentForwardFollowups(

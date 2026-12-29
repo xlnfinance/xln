@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import { applyAccountEnqueue } from '../../../account/input/local-tx-admission';
 import { applyAccountInput } from '../../../account/consensus/index';
 import { selectProposalWindow } from '../../../account/consensus/proposal/admission';
-import { assertAccountMempoolWithinLimit } from '../../../account/input/mempool';
+import { accountMempoolHeadroom, assertAccountMempoolWithinLimit } from '../../../account/input/mempool';
 import { accountHasProposableMempool } from '../../../entity/consensus/account/mempool-eligibility';
 import { proposeAccountFrame } from '../../../account/consensus/proposal/propose';
 import { prependUniqueMempoolTxs } from '../../../account/consensus/helpers';
@@ -233,6 +233,9 @@ describe('account mempool multiplicity', () => {
       .toBe(ends.length + 1);
     expect(applyAccountEnqueue(account, { kind: 'enqueue', txs: ends }).admittedAccountTxCount).toBe(0);
     expect(() => assertAccountMempoolWithinLimit(account, 'reload')).not.toThrow();
+    // Room for our own work is there exactly when the queue would take it.
+    expect(accountMempoolHeadroom(account)).toBe(0);
+    expect(accountMempoolHeadroom({ mempool: account.mempool })).toBe(1);
     const before = account.mempool.length;
     expect(() => applyAccountEnqueue(account, { kind: 'enqueue', txs: [PAYMENT] })).toThrow('ACCOUNT_MEMPOOL_LIMIT_EXCEEDED');
     expect(account.mempool).toHaveLength(before);
@@ -269,6 +272,18 @@ describe('account mempool multiplicity', () => {
       expect(window).toHaveLength(LIMITS.ACCOUNT_MEMPOOL_SIZE);
       expect(window.slice(-3)).toEqual([waiting, end(1), end(2)]);
     }
+  });
+
+  test('a full queue never pushes out the claim that ends a settlement freeze, nor half of a cross-chain close', () => {
+    const account = makeCanonicalAccount('0xsender', '0xrecipient', { chainId: 1, depositoryAddress: `0x${'11'.repeat(20)}` });
+    const claim = { type: 'j_event_claim', data: {} } as AccountTx;
+    const close = { type: 'cross_pull_close', data: {} } as AccountTx;
+    const payments = Array.from({ length: LIMITS.ACCOUNT_MEMPOOL_SIZE - 1 }, () => PAYMENT);
+    account.mempool = [...payments, close, end(1)];
+    expect(selectProposalWindow(account, undefined).slice(-2)).toEqual([close, end(1)]);
+    account.state.settlementWorkspace = { settlementHash: `0x${'42'.repeat(32)}` } as never;
+    account.mempool = [...payments, claim, end(1)];
+    expect(selectProposalWindow(account, undefined)).toEqual([claim]);
   });
 
   test('rejects an oversized local batch without partially admitting it', async () => {

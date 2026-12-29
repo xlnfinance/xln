@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { applyCommittedHtlcLockFollowup, applyHtlcSecretFollowups, applyHtlcTimeoutFollowups, type HtlcFollowupContext } from '../../../entity/tx/handlers/account/committed-htlc-followups';
+import { applyCommittedHtlcLockFollowup, applyHtlcSecretFollowups, applyHtlcTimeoutFollowups, readLocksClosedByFrame, type HtlcFollowupContext } from '../../../entity/tx/handlers/account/committed-htlc-followups';
 import { hashOpaqueHtlcCiphertext } from '../../../protocol/htlc/multi-recipient';
 import { quoteHtlcPaymentRoute } from '../../../pathfinding/htlc-quote';
 import { collectDerivedDeadlines } from '../../../entity/scheduler/derived-deadlines';
@@ -107,6 +107,21 @@ const secretResolve = (accountId: string) => ({
 });
 
 describe('same-frame incoming HTLC followup', () => {
+  test('a payment that its own frame closes leaves no end in our queue', () => {
+    for (const kind of ['reject', 'final'] as const) {
+      for (const closed of [false, true]) {
+        const fixture = setup(kind);
+        const end = secretResolve(fixture.from).tx as AccountFrame['accountTxs'][number];
+        // An end before the lock closed an older one with the same id: this lock stays open and needs its end.
+        const accountTxs = closed ? [fixture.tx, end] : [end, fixture.tx];
+        const at = accountTxs.indexOf(fixture.tx);
+        applyCommittedHtlcLockFollowup(fixture.context, fixture.tx, fixture.frame, fixture.proposerIsLeft, true,
+          readLocksClosedByFrame({ accountTxs })(at));
+        expect(fixture.accountTxs).toHaveLength(closed ? 0 : 1);
+      }
+    }
+  });
+
   test('Account accepts only the raw matching preimage', async () => {
     const locks = PersistentAccountStateMap.fromEntries('locks', [[hashlock, {
       lockId: hashlock, hashlock, tokenId: 1, amount: 10n, timelock: 100_000n,

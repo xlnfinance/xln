@@ -4,14 +4,22 @@ import { createStructuredLogger } from '../../../support/logger';
 import { MAX_ACCOUNT_FRAME_TXS } from '../frame/hash';
 import type { ProposeAccountFrameRejected } from '../types';
 import { proposeAccountFrameRejected } from '../result';
+import { getSignedSettlementWorkspaceTxError } from '../../tx/handlers/settlement/transition';
 
 const accountLog = createStructuredLogger('account');
 
-/** A frame holds no more than its limit. The ends of open payments go into it first: only they free the locks. */
-const fitProposalWindow = (txs: readonly AccountTx[]): AccountTx[] => {
+/** Only an end frees its lock. A cross-chain close has a half in the sibling Account that must not go alone. */
+const isEnd = (tx: AccountTx): boolean => tx.type === 'htlc_resolve' || tx.type === 'cross_pull_close';
+
+/**
+ * A frame holds no more than its limit. What a signed settlement freezes leaves room for the claim or the submission that
+ * ends the freeze, and ends go before other work.
+ */
+const fitProposalWindow = (account: AccountReplica, txs: readonly AccountTx[]): AccountTx[] => {
   if (txs.length <= MAX_ACCOUNT_FRAME_TXS) return [...txs];
-  let room = MAX_ACCOUNT_FRAME_TXS - txs.filter(tx => tx.type === 'htlc_resolve').length;
-  return txs.filter(tx => tx.type === 'htlc_resolve' || room-- > 0);
+  const movable = txs.filter(tx => getSignedSettlementWorkspaceTxError(account, tx) === undefined);
+  let room = MAX_ACCOUNT_FRAME_TXS - movable.filter(isEnd).length;
+  return movable.filter(tx => isEnd(tx) || room-- > 0).slice(0, MAX_ACCOUNT_FRAME_TXS);
 };
 
 export const selectProposalWindow = (
@@ -33,7 +41,7 @@ export const selectProposalWindow = (
       remaining.set(key, count - 1);
     }
   }
-  return fitProposalWindow(source);
+  return fitProposalWindow(account, source);
 };
 
 /** Why this Account cannot propose now, or undefined when it can. */

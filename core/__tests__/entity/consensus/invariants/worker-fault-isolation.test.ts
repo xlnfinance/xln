@@ -25,7 +25,7 @@ import { TsAccountWorkerCoordinator } from '../../../../runtime/workers/account/
 import { closeDevices } from '../../../helpers/consensus/board-devices';
 import { openPair, state as pairState } from '../../../helpers/consensus/settlement-race';
 import type { ConsensusConfig, EntityState } from '../../../../entity/types';
-import type { AccountReplica } from '../../../../types/account';
+import type { AccountReplica, AccountTx } from '../../../../types/account';
 
 afterEach(closeDevices);
 
@@ -378,14 +378,16 @@ test('R3: replayReceivedFrame of a proposal and of a commit propagates halt_runt
   }
 });
 
-test('R3: HTLC forward followup mempool capacity pre-check rejects with ACCOUNT_MEMPOOL_LIMIT_EXCEEDED', () => {
+test('R3: a full Account refuses ordinary work with ACCOUNT_MEMPOOL_LIMIT_EXCEEDED and takes the end of a failed forward', () => {
   const fullAccount = {
     mempool: Array.from({ length: LIMITS.ACCOUNT_MEMPOOL_SIZE }, () => ({ type: 'add_delta', data: { tokenId: 1 } })),
     pendingFrame: undefined,
   } as unknown as AccountReplica;
+  const end = { type: 'htlc_resolve', data: { lockId: `0x${'71'.repeat(32)}`, outcome: 'error', reason: 'forward_failed:x' } } as AccountTx;
+  expect(() => assertAccountMempoolAdmission(fullAccount, [end], 'htlc-forward-followup')).not.toThrow();
   let caught: unknown;
   try {
-    assertAccountMempoolAdmission(fullAccount, [fullAccount.mempool[0]!], 'htlc-forward-followup');
+    assertAccountMempoolAdmission(fullAccount, [fullAccount.mempool[0]!], 'ordinary-work');
   } catch (error) {
     caught = error;
   }

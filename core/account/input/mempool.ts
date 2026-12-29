@@ -18,19 +18,19 @@ const pendingAccountTxCount = (account: AccountMempoolSubject): number =>
 /**
  * INVARIANT: the limit holds ordinary work. The end of an open payment always finds a place.
  * A chain event or a due deadline ends payments of many Accounts at once: one full Account must not refuse it for all, or
- * keep a payer's money because of a full queue. The open locks bound these ends, and an exact repeat is not queued twice.
+ * keep a payer's money because of a full queue. An end is queued only for a lock that a committed frame left open: a peer
+ * adds at most as many as an Account holds locks with each frame that it signs, and an exact repeat is not queued twice.
  * Only ordinary work is counted, so a worker that gets a batch and an engine that gets its rows one by one agree.
  */
-const isWithinMempoolLimit = (...queues: (readonly AccountTx[])[]): boolean => {
-  const total = queues.reduce((sum, queue) => sum + queue.length, 0);
-  if (total <= LIMITS.ACCOUNT_MEMPOOL_SIZE) return true;
-  const ends = queues.reduce((sum, queue) => sum + queue.filter(tx => tx.type === 'htlc_resolve').length, 0);
-  return total - ends <= LIMITS.ACCOUNT_MEMPOOL_SIZE;
+const mempoolRoom = (...queues: (readonly AccountTx[])[]): number => {
+  const room = LIMITS.ACCOUNT_MEMPOOL_SIZE - queues.reduce((sum, queue) => sum + queue.length, 0);
+  // The ends are looked for only in a full queue: below that the shorter answer is already right.
+  return room > 0 ? room : room + queues.reduce((sum, queue) => sum + queue.filter(tx => tx.type === 'htlc_resolve').length, 0);
 };
 
-/** Free slots for optional local work. It must fit here, never fail the peer's valid frame or ACK that triggered it. */
+/** Free slots for optional local work, never more than there are. It must fit here, never fail the peer's valid frame or ACK that triggered it. */
 export const accountMempoolHeadroom = (account: AccountMempoolSubject): number =>
-  Math.max(0, LIMITS.ACCOUNT_MEMPOOL_SIZE - account.mempool.length - pendingAccountTxCount(account));
+  Math.max(0, mempoolRoom(account.mempool, account.pendingFrame?.accountTxs ?? []));
 
 export const assertAccountMempoolWithinLimit = (
   account: AccountMempoolSubject,
@@ -41,7 +41,7 @@ export const assertAccountMempoolWithinLimit = (
   }
   const pending = pendingAccountTxCount(account);
   const outstanding = account.mempool.length + pending;
-  if (isWithinMempoolLimit(account.mempool, account.pendingFrame?.accountTxs ?? [])) return;
+  if (mempoolRoom(account.mempool, account.pendingFrame?.accountTxs ?? []) >= 0) return;
   throw rejectFailure(
     'ACCOUNT_MEMPOOL_LIMIT_EXCEEDED',
     `ACCOUNT_MEMPOOL_LIMIT_EXCEEDED: context=${context} ` +
@@ -56,7 +56,7 @@ export const assertAccountMempoolAdmission = (
   context: string,
 ): void => {
   assertAccountMempoolWithinLimit(account, context);
-  if (isWithinMempoolLimit(account.mempool, account.pendingFrame?.accountTxs ?? [], incoming)) return;
+  if (mempoolRoom(account.mempool, account.pendingFrame?.accountTxs ?? [], incoming) >= 0) return;
   throw rejectFailure(
     'ACCOUNT_MEMPOOL_LIMIT_EXCEEDED',
     `ACCOUNT_MEMPOOL_LIMIT_EXCEEDED: context=${context} ` +
