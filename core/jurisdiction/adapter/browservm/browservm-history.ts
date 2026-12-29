@@ -284,6 +284,8 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
 
   const pollSerialized = async (): Promise<void> => {
     if (pollInFlight) return await pollInFlight;
+    // Without a session nothing is awaited below, and the finished scan would stay the one in flight for good.
+    if (!session) return;
     const currentPoll = (async () => {
       let reader = session;
       try {

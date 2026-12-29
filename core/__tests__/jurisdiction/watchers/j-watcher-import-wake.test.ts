@@ -248,6 +248,17 @@ test('the in-process chain hands nothing to a Runtime that stopped it during the
   await until(() => ranges() > before, 'scan after the new start');
 }, 30_000);
 
+test('a scan that is asked for while the watcher is stopped does not keep the next start from reading', async () => {
+  const { runtime, jadapter, commitImport, mine, scanned, head } = await importInProcess(`${SEED}-asked-stopped`);
+  await commitImport();
+  await jadapter.stopWatchingAndWait();
+  await jadapter.pollNow!();
+  await mine();
+  runtime.scenarioMode = false;
+  jadapter.startWatching(runtime);
+  await until(() => scanned() === head(), 'scan after the start');
+}, 30_000);
+
 test('a scan of an ended session gives nothing to the next session of the same Runtime', async () => {
   const { runtime, jadapter, commitImport, scans, scanned, head, reads, holdReads } = await importInProcess(`${SEED}-restart`);
   await commitImport();
