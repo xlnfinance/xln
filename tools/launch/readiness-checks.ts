@@ -1,6 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ethers } from 'ethers';
 import {
   isCanonicalFoundationBoard,
   type FoundationReleaseBoard,
@@ -9,6 +8,11 @@ import {
 export const EIP170_MAX_BYTECODE_BYTES = 24_576;
 export const HEADROOM_WARN_THRESHOLD_BYTES = Math.ceil(EIP170_MAX_BYTECODE_BYTES * 0.05); // 1,229 B (5%)
 export const DEFAULT_TIMEOUT_MS = 10_000;
+export const MIN_TIMEOUT_MS = 50;
+export const MAX_TIMEOUT_MS = 120_000;
+export const MAX_RESPONSE_BYTES = 2 * 1024 * 1024; // 2 MiB hard cap per HTTP body
+
+const ZERO_EVM_ADDRESS = '0x0000000000000000000000000000000000000000';
 
 export const CORE_CONTRACTS = [
   'Court',
@@ -27,6 +31,16 @@ const REQUIRED_SECURITY_HEADERS = [
   'content-security-policy',
   'referrer-policy',
 ] as const;
+
+const ALLOWED_REFERRER_POLICIES = new Set([
+  'no-referrer',
+  'no-referrer-when-downgrade',
+  'origin',
+  'origin-when-cross-origin',
+  'same-origin',
+  'strict-origin',
+  'strict-origin-when-cross-origin',
+]);
 
 export type CheckStatus = 'pass' | 'warn' | 'fail';
 
@@ -64,6 +78,7 @@ export type LocalReadinessOptions = {
 export type LaunchReadinessOptions = {
   live?: LiveReadinessOptions;
   local?: LocalReadinessOptions;
+  failOnWarn?: boolean;
 };
 
 type JsonRecord = Record<string, unknown>;
@@ -71,14 +86,60 @@ type JsonRecord = Record<string, unknown>;
 const isRecord = (value: unknown): value is JsonRecord =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const isEvmAddress = (value: unknown): value is string =>
-  typeof value === 'string' && /^0x[0-9a-fA-F]{40}$/.test(value);
+const isNonZeroEvmAddress = (value: unknown): value is string =>
+  typeof value === 'string'
+  && /^0x[0-9a-fA-F]{40}$/.test(value)
+  && value.toLowerCase() !== ZERO_EVM_ADDRESS;
 
-const trimSlash = (raw: string): string => raw.replace(/\/+$/, '');
+const isValidRpcEndpoint = (value: unknown): value is string => {
+  if (typeof value !== 'string' || value.length === 0 || value.trim() !== value) return false;
+  if (/\s/.test(value)) return false;
+  if (value.startsWith('/')) return !value.startsWith('//');
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'ws:' || parsed.protocol === 'wss:';
+  } catch {
+    return false;
+  }
+};
+
+export const normalizeBaseHttpUrl = (raw: string, label: string): string => {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.trim() !== raw) {
+    throw new Error(`INVALID_URL_FOR_${label}:${raw}`);
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error(`INVALID_URL_FOR_${label}:${raw}`);
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`UNSUPPORTED_PROTOCOL_FOR_${label}:${parsed.protocol}`);
+  }
+  if (parsed.search || parsed.hash || parsed.username || parsed.password) {
+    throw new Error(`DISALLOWED_URL_PARTS_FOR_${label}:${parsed.origin}${parsed.pathname}`);
+  }
+  return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
+};
+
+const assertValidTimeoutMs = (timeoutMs: number): number => {
+  if (!Number.isInteger(timeoutMs) || timeoutMs < MIN_TIMEOUT_MS || timeoutMs > MAX_TIMEOUT_MS) {
+    throw new Error(`INVALID_TIMEOUT_MS:${String(timeoutMs)}`);
+  }
+  return timeoutMs;
+};
 
 const formatError = (error: unknown): string => {
   if (error instanceof Error) return `${error.name}: ${error.message}`.slice(0, 240);
   return String(error).slice(0, 240);
+};
+
+const cancelBodyQuietly = async (response: Response): Promise<void> => {
+  try {
+    await response.body?.cancel();
+  } catch {
+    // Ignore cancel errors on already-closed or errored streams.
+  }
 };
 
 const fetchWithTimeout = async (
@@ -88,9 +149,46 @@ const fetchWithTimeout = async (
 ): Promise<Response> => {
   return await fetchFn(url, {
     method: 'GET',
-    redirect: 'follow',
+    redirect: 'manual',
     signal: AbortSignal.timeout(timeoutMs),
   });
+};
+
+const readBoundedText = async (response: Response, maxBytes: number): Promise<string> => {
+  const rawLength = response.headers.get('content-length');
+  if (rawLength !== null) {
+    const parsedLength = Number(rawLength);
+    if (Number.isFinite(parsedLength) && parsedLength > maxBytes) {
+      await cancelBodyQuietly(response);
+      throw new Error(`RESPONSE_TOO_LARGE:${parsedLength}>${maxBytes}`);
+    }
+  }
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw new Error(`RESPONSE_TOO_LARGE:${total}>${maxBytes}`);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(combined);
 };
 
 const fetchJson = async (
@@ -100,9 +198,11 @@ const fetchJson = async (
 ): Promise<{ status: number; body: unknown }> => {
   const response = await fetchWithTimeout(fetchFn, url, timeoutMs);
   if (response.status !== 200) {
+    await cancelBodyQuietly(response);
     throw new Error(`HTTP_${response.status}`);
   }
-  const body = await response.json();
+  const text = await readBoundedText(response, MAX_RESPONSE_BYTES);
+  const body = JSON.parse(text) as unknown;
   return { status: response.status, body };
 };
 
@@ -110,20 +210,46 @@ const fetchJson = async (
 export const computeDeployedBytecodeBytes = (deployedBytecode: string): number => {
   const stripped = deployedBytecode.startsWith('0x') ? deployedBytecode.slice(2) : deployedBytecode;
   const normalized = stripped.replace(/__\$[0-9a-fA-F]{34}\$__/g, '0'.repeat(40));
-  if (normalized.length === 0 || normalized.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(normalized)) {
+  if (normalized.length === 0 || normalized.length % 2 !== 0) {
     throw new Error(`INVALID_DEPLOYED_BYTECODE_LENGTH:${normalized.length}`);
+  }
+  if (!/^[0-9a-fA-F]+$/.test(normalized)) {
+    throw new Error('INVALID_DEPLOYED_BYTECODE_HEX');
   }
   return normalized.length / 2;
 };
 
 /** Canonical JSON serializer with recursively sorted object keys for deterministic ABI comparison. */
 export const canonicalJson = (value: unknown): string => {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (Array.isArray(value)) {
+    return `[${value.map(item => (item === undefined ? 'null' : canonicalJson(item))).join(',')}]`;
+  }
   if (isRecord(value)) {
-    const keys = Object.keys(value).sort();
+    const keys = Object.keys(value).filter(k => value[k] !== undefined).sort();
     return `{${keys.map(k => `${JSON.stringify(k)}:${canonicalJson(value[k])}`).join(',')}}`;
   }
   return JSON.stringify(value);
+};
+
+const validateSecurityHeaderValue = (header: (typeof REQUIRED_SECURITY_HEADERS)[number], value: string): string | null => {
+  if (header === 'strict-transport-security') {
+    const match = value.match(/(?:^|;)\s*max-age\s*=\s*(\d+)\s*(?:;|$)/i);
+    if (!match || Number(match[1]) <= 0) return `${header}=${value}`;
+    return null;
+  }
+  if (header === 'x-content-type-options') {
+    return value.toLowerCase() === 'nosniff' ? null : `${header}=${value}`;
+  }
+  if (header === 'content-security-policy') {
+    const hasDefaultSrc = /(?:^|;)\s*default-src\s+([^;]+)/i.exec(value);
+    if (!hasDefaultSrc || hasDefaultSrc[1]!.trim() === '*') return `${header}=${value.slice(0, 64)}`;
+    return null;
+  }
+  const tokens = value.split(',').map(part => part.trim().toLowerCase()).filter(Boolean);
+  if (tokens.length === 0 || !tokens.every(token => ALLOWED_REFERRER_POLICIES.has(token))) {
+    return `${header}=${value}`;
+  }
+  return null;
 };
 
 const checkSecurityHeaders = async (
@@ -134,6 +260,7 @@ const checkSecurityHeaders = async (
 ): Promise<ReadinessCheckResult> => {
   try {
     const response = await fetchWithTimeout(fetchFn, url, timeoutMs);
+    await cancelBodyQuietly(response);
     if (response.status !== 200) {
       return { id, scope: 'live', status: 'fail', summary: `${url} returned HTTP ${response.status}` };
     }
@@ -143,16 +270,20 @@ const checkSecurityHeaders = async (
       const val = response.headers.get(header)?.trim() ?? '';
       if (!val) {
         missing.push(header);
-      } else if (header === 'x-content-type-options' && val.toLowerCase() !== 'nosniff') {
-        weak.push(`${header}=${val}`);
+      } else {
+        const issue = validateSecurityHeaderValue(header, val);
+        if (issue) weak.push(issue);
       }
     }
     if (missing.length > 0 || weak.length > 0) {
+      const parts: string[] = [];
+      if (missing.length > 0) parts.push(`missing=[${missing.join(', ')}]`);
+      if (weak.length > 0) parts.push(`weak=[${weak.join(', ')}]`);
       return {
         id,
         scope: 'live',
         status: 'fail',
-        summary: `Security header issues on ${url}`,
+        summary: `Security header issues on ${url}: ${parts.join(' ')}`,
         details: { missing, weak },
       };
     }
@@ -171,9 +302,10 @@ type ParsedActiveJurisdiction = {
 
 export async function runLiveReadinessChecks(options: LiveReadinessOptions): Promise<ReadinessCheckResult[]> {
   const fetchFn = options.fetchFn ?? fetch;
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const siteUrl = trimSlash(options.siteUrl);
-  const topupUrl = trimSlash(options.topupUrl);
+  const timeoutMs = assertValidTimeoutMs(options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const siteUrl = normalizeBaseHttpUrl(options.siteUrl, 'SITE_URL');
+  const topupUrl = normalizeBaseHttpUrl(options.topupUrl, 'TOPUP_URL');
+  const watchtowerUrl = options.watchtowerUrl ? normalizeBaseHttpUrl(options.watchtowerUrl, 'WATCHTOWER_URL') : undefined;
   const checks: ReadinessCheckResult[] = [];
 
   // 1. site-health
@@ -217,33 +349,33 @@ export async function runLiveReadinessChecks(options: LiveReadinessOptions): Pro
       const contracts = isRecord(raw['contracts']) ? raw['contracts'] : null;
       const depository = contracts?.['depository'];
       const entityRegistry = contracts?.['entityRegistry'];
-      if (typeof chainId !== 'number' || !Number.isInteger(chainId) || chainId <= 0) {
-        issues.push(`${key}:invalid-chainId`);
-      }
-      if (!isEvmAddress(depository)) issues.push(`${key}:invalid-depository`);
-      if (!isEvmAddress(entityRegistry)) issues.push(`${key}:invalid-entityRegistry`);
-      if (typeof rpc !== 'string' || rpc.trim().length === 0) issues.push(`${key}:missing-rpc`);
-      if (
-        typeof chainId === 'number' &&
-        Number.isInteger(chainId) &&
-        chainId > 0 &&
-        isEvmAddress(depository) &&
-        isEvmAddress(entityRegistry) &&
-        typeof rpc === 'string' &&
-        rpc.trim().length > 0
-      ) {
+      const validChain = typeof chainId === 'number' && Number.isSafeInteger(chainId) && chainId > 0;
+      const validDep = isNonZeroEvmAddress(depository);
+      const validReg = isNonZeroEvmAddress(entityRegistry);
+      const validRpc = isValidRpcEndpoint(rpc);
+      if (!validChain) issues.push(`${key}:invalid-chainId`);
+      if (!validDep) issues.push(`${key}:invalid-depository`);
+      if (!validReg) issues.push(`${key}:invalid-entityRegistry`);
+      if (!validRpc) issues.push(`${key}:invalid-rpc`);
+      if (validChain && validDep && validReg && validRpc) {
         activeJurisdictions.push({ key, chainId, depository, entityRegistry });
       }
     }
-    if (activeJurisdictions.length === 0) {
-      checks.push({ id: 'site-jurisdictions', scope: 'live', status: 'fail', summary: 'No active jurisdictions found', details: { issues } });
-    } else if (issues.length > 0) {
+    if (issues.length > 0) {
       checks.push({
         id: 'site-jurisdictions',
         scope: 'live',
         status: 'fail',
         summary: `Invalid active jurisdiction config: ${issues.join(', ')}`,
         details: { issues, activeCount: activeJurisdictions.length },
+      });
+    } else if (activeJurisdictions.length === 0) {
+      checks.push({
+        id: 'site-jurisdictions',
+        scope: 'live',
+        status: 'fail',
+        summary: 'No active jurisdictions found',
+        details: { issues },
       });
     } else {
       checks.push({
@@ -259,54 +391,73 @@ export async function runLiveReadinessChecks(options: LiveReadinessOptions): Pro
   }
 
   // 3. site-hubs
-  const onlineHubIds: string[] = [];
-  try {
-    const { body } = await fetchJson(fetchFn, `${siteUrl}/api/hubs`, timeoutMs);
-    if (!isRecord(body) || !Array.isArray(body['hubs'])) throw new Error('INVALID_HUBS_PAYLOAD');
-    const hubs = body['hubs'].filter(isRecord);
-    for (const hub of hubs) {
-      if (hub['online'] === true && typeof hub['entityId'] === 'string' && hub['entityId'].trim().length > 0) {
-        onlineHubIds.push(hub['entityId']);
+  const onlineHubIdSet = new Set<string>();
+  if (activeJurisdictions.length === 0) {
+    checks.push({
+      id: 'site-hubs',
+      scope: 'live',
+      status: 'fail',
+      summary: 'Skipped: no valid active jurisdictions to verify hub coverage',
+    });
+  } else {
+    try {
+      const { body } = await fetchJson(fetchFn, `${siteUrl}/api/hubs`, timeoutMs);
+      if (!isRecord(body) || !Array.isArray(body['hubs'])) throw new Error('INVALID_HUBS_PAYLOAD');
+      const hubs: JsonRecord[] = [];
+      for (const entry of body['hubs']) {
+        if (!isRecord(entry)) throw new Error('INVALID_HUB_ENTRY');
+        hubs.push(entry);
+        const rawId = typeof entry['entityId'] === 'string' ? entry['entityId'].trim() : '';
+        if (entry['online'] === true && rawId.length > 0) {
+          onlineHubIdSet.add(rawId);
+        }
       }
+      const missingForJurisdiction: string[] = [];
+      for (const j of activeJurisdictions) {
+        const matched = hubs.some(hub => {
+          if (hub['online'] !== true) return false;
+          const entityId = typeof hub['entityId'] === 'string' ? hub['entityId'].trim() : '';
+          if (!entityId) return false;
+          const meta = isRecord(hub['metadata']) && isRecord(hub['metadata']['jurisdiction'])
+            ? hub['metadata']['jurisdiction']
+            : null;
+          if (!meta) return false;
+          if (meta['chainId'] !== j.chainId) return false;
+          const dep = meta['depositoryAddress'];
+          const reg = meta['entityRegistryAddress'];
+          return typeof dep === 'string'
+            && dep.toLowerCase() === j.depository.toLowerCase()
+            && typeof reg === 'string'
+            && reg.toLowerCase() === j.entityRegistry.toLowerCase();
+        });
+        if (!matched) missingForJurisdiction.push(`${j.key}:${j.chainId}`);
+      }
+      if (missingForJurisdiction.length > 0) {
+        checks.push({
+          id: 'site-hubs',
+          scope: 'live',
+          status: 'fail',
+          summary: `No matching online hub for active jurisdiction(s): ${missingForJurisdiction.join(', ')}`,
+          details: { onlineHubCount: onlineHubIdSet.size, missingForJurisdiction },
+        });
+      } else if (onlineHubIdSet.size === 0) {
+        checks.push({ id: 'site-hubs', scope: 'live', status: 'fail', summary: 'No online hubs returned' });
+      } else {
+        checks.push({
+          id: 'site-hubs',
+          scope: 'live',
+          status: 'pass',
+          summary: `${onlineHubIdSet.size} online hub(s) cover all active jurisdictions`,
+          details: { onlineHubCount: onlineHubIdSet.size },
+        });
+      }
+    } catch (error) {
+      checks.push({ id: 'site-hubs', scope: 'live', status: 'fail', summary: `Hubs check failed: ${formatError(error)}` });
     }
-    const missingForJurisdiction: string[] = [];
-    for (const j of activeJurisdictions) {
-      const matched = hubs.some(hub => {
-        if (hub['online'] !== true) return false;
-        const meta = isRecord(hub['metadata']) && isRecord(hub['metadata']['jurisdiction'])
-          ? hub['metadata']['jurisdiction']
-          : null;
-        if (!meta) return false;
-        if (meta['chainId'] !== j.chainId) return false;
-        const dep = meta['depositoryAddress'];
-        return typeof dep === 'string' && dep.toLowerCase() === j.depository.toLowerCase();
-      });
-      if (!matched) missingForJurisdiction.push(`${j.key}:${j.chainId}`);
-    }
-    if (missingForJurisdiction.length > 0) {
-      checks.push({
-        id: 'site-hubs',
-        scope: 'live',
-        status: 'fail',
-        summary: `No matching online hub for active jurisdiction(s): ${missingForJurisdiction.join(', ')}`,
-        details: { onlineHubCount: onlineHubIds.length, missingForJurisdiction },
-      });
-    } else if (onlineHubIds.length === 0) {
-      checks.push({ id: 'site-hubs', scope: 'live', status: 'fail', summary: 'No online hubs returned' });
-    } else {
-      checks.push({
-        id: 'site-hubs',
-        scope: 'live',
-        status: 'pass',
-        summary: `${onlineHubIds.length} online hub(s) cover all active jurisdictions`,
-        details: { onlineHubCount: onlineHubIds.length },
-      });
-    }
-  } catch (error) {
-    checks.push({ id: 'site-hubs', scope: 'live', status: 'fail', summary: `Hubs check failed: ${formatError(error)}` });
   }
 
   // 4. site-hub-tokens
+  const onlineHubIds = [...onlineHubIdSet];
   if (onlineHubIds.length === 0) {
     checks.push({ id: 'site-hub-tokens', scope: 'live', status: 'fail', summary: 'Skipped: no online hubs available' });
   } else {
@@ -321,23 +472,33 @@ export async function runLiveReadinessChecks(options: LiveReadinessOptions): Pro
           timeoutMs,
         );
         if (!isRecord(body) || !Array.isArray(body['tokens'])) throw new Error('INVALID_TOKENS_PAYLOAD');
-        const tokens = body['tokens'].filter(isRecord);
-        tokenCounts[entityId] = tokens.length;
-        if (tokens.length === 0) {
+        const rawTokens = body['tokens'];
+        tokenCounts[entityId] = rawTokens.length;
+        if (rawTokens.length === 0) {
           failedHubs.push(`${entityId}:empty`);
           continue;
         }
-        const hasValidStable = tokens.some(t => {
-          const sym = typeof t['symbol'] === 'string' ? t['symbol'].toUpperCase() : '';
-          const dec = t['decimals'];
-          return (sym === 'USDC' || sym === 'USDT') &&
-            isEvmAddress(t['address']) &&
-            typeof dec === 'number' &&
-            Number.isInteger(dec) &&
-            dec >= 0 &&
-            dec <= 36;
-        });
-        if (!hasValidStable) warnedHubs.push(`${entityId}:no-valid-usdc-usdt`);
+        let invalidEntry: string | null = null;
+        let hasValidStable = false;
+        for (const [idx, token] of rawTokens.entries()) {
+          if (!isRecord(token)) {
+            invalidEntry = `token[${idx}]:not-an-object`;
+            break;
+          }
+          const sym = typeof token['symbol'] === 'string' ? token['symbol'].trim().toUpperCase() : '';
+          const dec = token['decimals'];
+          const addr = token['address'];
+          if (!sym || !isNonZeroEvmAddress(addr) || typeof dec !== 'number' || !Number.isInteger(dec) || dec < 0 || dec > 36) {
+            invalidEntry = `token[${idx}]:invalid-entry`;
+            break;
+          }
+          if (sym === 'USDC' || sym === 'USDT') hasValidStable = true;
+        }
+        if (invalidEntry) {
+          failedHubs.push(`${entityId}:${invalidEntry}`);
+        } else if (!hasValidStable) {
+          warnedHubs.push(`${entityId}:no-valid-usdc-usdt`);
+        }
       } catch (error) {
         failedHubs.push(`${entityId}:${formatError(error)}`);
       }
@@ -376,15 +537,16 @@ export async function runLiveReadinessChecks(options: LiveReadinessOptions): Pro
   ]);
   checks.push(siteUiHeaders, topupHeaders);
 
-  // 7. Optional watchtower health
-  if (options.watchtowerUrl) {
-    const watchtowerUrl = trimSlash(options.watchtowerUrl);
+  // 7. Optional watchtower health (/healthz per core/node/watchtower/standalone-server.ts:466)
+  if (watchtowerUrl) {
     try {
-      const response = await fetchWithTimeout(fetchFn, `${watchtowerUrl}/health`, timeoutMs);
+      const { body } = await fetchJson(fetchFn, `${watchtowerUrl}/healthz`, timeoutMs);
+      if (!isRecord(body)) throw new Error('EXPECTED_JSON_OBJECT');
+      const healthy = body['ok'] === true && (body['service'] === undefined || body['service'] === 'xln-watchtower');
       checks.push(
-        response.status === 200
-          ? { id: 'watchtower-health', scope: 'live', status: 'pass', summary: `${watchtowerUrl}/health returned HTTP 200` }
-          : { id: 'watchtower-health', scope: 'live', status: 'fail', summary: `${watchtowerUrl}/health returned HTTP ${response.status}` },
+        healthy
+          ? { id: 'watchtower-health', scope: 'live', status: 'pass', summary: `${watchtowerUrl}/healthz healthy (ok=true)` }
+          : { id: 'watchtower-health', scope: 'live', status: 'fail', summary: `${watchtowerUrl}/healthz unhealthy (ok=${String(body['ok'])})` },
       );
     } catch (error) {
       checks.push({ id: 'watchtower-health', scope: 'live', status: 'fail', summary: `Watchtower health failed: ${formatError(error)}` });
@@ -461,7 +623,7 @@ export function runLocalReadinessChecks(options: LocalReadinessOptions): Readine
     try {
       const sol = JSON.parse(readFileSync(solPath, 'utf8')) as { abi?: unknown };
       const fe = JSON.parse(readFileSync(fePath, 'utf8')) as { abi?: unknown };
-      if (!Array.isArray(sol.abi) || !Array.isArray(fe.abi)) {
+      if (!Array.isArray(sol.abi) || !Array.isArray(fe.abi) || sol.abi.length === 0 || fe.abi.length === 0) {
         abiMismatches.push(`${name}:invalid-abi`);
       } else if (canonicalJson(sol.abi) !== canonicalJson(fe.abi)) {
         abiMismatches.push(`${name}:abi-drift`);
@@ -483,7 +645,7 @@ export function runLocalReadinessChecks(options: LocalReadinessOptions): Readine
   } else {
     try {
       const board = JSON.parse(readFileSync(boardPath, 'utf8')) as FoundationReleaseBoard;
-      if (!isCanonicalFoundationBoard(board)) {
+      if (!isCanonicalFoundationBoard(board) || !Array.isArray(board.members) || board.members.length === 0) {
         checks.push({
           id: 'foundation-release-board',
           scope: 'local',
@@ -491,13 +653,13 @@ export function runLocalReadinessChecks(options: LocalReadinessOptions): Readine
           summary: 'foundation-release-board.json does not match compiled-in canonical trust anchor',
         });
       } else {
-        const entityId = ethers.getAddress(board.members[0]!.address);
+        const firstMember = board.members[0]!.address;
         checks.push({
           id: 'foundation-release-board',
           scope: 'local',
           status: 'pass',
           summary: `Canonical Foundation release board verified (${board.threshold}-of-${board.members.length})`,
-          details: { boardHash: board.boardHash, firstMember: entityId },
+          details: { boardHash: board.boardHash, firstMember },
         });
       }
     } catch (error) {
@@ -515,13 +677,31 @@ export function runLocalReadinessChecks(options: LocalReadinessOptions): Readine
       if (!isRecord(manifest) || !Array.isArray(manifest['releases']) || manifest['releases'].length === 0) {
         checks.push({ id: 'release-manifest', scope: 'local', status: 'fail', summary: 'Release manifest has no releases entries' });
       } else {
-        checks.push({
-          id: 'release-manifest',
-          scope: 'local',
-          status: 'pass',
-          summary: `Release manifest valid (${manifest['releases'].length} release(s), latest=${String(manifest['latest'] ?? 'unknown')})`,
-          details: { latest: manifest['latest'], count: manifest['releases'].length },
-        });
+        const latest = typeof manifest['latest'] === 'string' ? manifest['latest'].trim() : '';
+        const versions: string[] = [];
+        let badEntry: string | null = null;
+        for (const [idx, entry] of manifest['releases'].entries()) {
+          if (!isRecord(entry) || typeof entry['version'] !== 'string' || entry['version'].trim().length === 0) {
+            badEntry = `releases[${idx}]:invalid-version`;
+            break;
+          }
+          versions.push(entry['version'].trim());
+        }
+        if (badEntry) {
+          checks.push({ id: 'release-manifest', scope: 'local', status: 'fail', summary: `Invalid release manifest entry: ${badEntry}` });
+        } else if (!latest) {
+          checks.push({ id: 'release-manifest', scope: 'local', status: 'fail', summary: 'Release manifest missing latest version' });
+        } else if (!versions.includes(latest)) {
+          checks.push({ id: 'release-manifest', scope: 'local', status: 'fail', summary: `Release manifest latest=${latest} not found in releases` });
+        } else {
+          checks.push({
+            id: 'release-manifest',
+            scope: 'local',
+            status: 'pass',
+            summary: `Release manifest valid (${versions.length} release(s), latest=${latest})`,
+            details: { latest, count: versions.length },
+          });
+        }
       }
     } catch (error) {
       checks.push({ id: 'release-manifest', scope: 'local', status: 'fail', summary: `Invalid release manifest: ${formatError(error)}` });
@@ -532,14 +712,18 @@ export function runLocalReadinessChecks(options: LocalReadinessOptions): Readine
 }
 
 export async function runGlobalLaunchReadiness(options: LaunchReadinessOptions): Promise<ReadinessReport> {
+  if (!options.local && !options.live) {
+    throw new Error('LAUNCH_READINESS_NO_SCOPE_SELECTED');
+  }
   const checks: ReadinessCheckResult[] = [];
   if (options.local) checks.push(...runLocalReadinessChecks(options.local));
   if (options.live) checks.push(...await runLiveReadinessChecks(options.live));
   const passCount = checks.filter(c => c.status === 'pass').length;
   const warnCount = checks.filter(c => c.status === 'warn').length;
   const failCount = checks.filter(c => c.status === 'fail').length;
+  const ok = options.failOnWarn ? failCount === 0 && warnCount === 0 : failCount === 0;
   return {
-    ok: failCount === 0,
+    ok,
     checkedAt: new Date().toISOString(),
     passCount,
     warnCount,

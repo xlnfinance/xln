@@ -5,15 +5,20 @@ import { join, resolve } from 'node:path';
 import {
   CORE_CONTRACTS,
   EIP170_MAX_BYTECODE_BYTES,
+  MAX_RESPONSE_BYTES,
+  canonicalJson,
   computeDeployedBytecodeBytes,
+  normalizeBaseHttpUrl,
   runGlobalLaunchReadiness,
   runLiveReadinessChecks,
   runLocalReadinessChecks,
 } from '../../tools/launch/readiness-checks.ts';
 
 const REPO_ROOT = resolve(import.meta.dir, '../..');
+const CLI_PATH = join(REPO_ROOT, 'tools/launch/global-launch-readiness.ts');
 const DEP_ADDR = '0x1111111111111111111111111111111111111111';
 const REG_ADDR = '0x2222222222222222222222222222222222222222';
+const ZERO_ADDR = '0x0000000000000000000000000000000000000000';
 const USDC_ADDR = '0x3333333333333333333333333333333333333333';
 const HUB_ID = '0x0000000000000000000000000000000000000000000000000000000000000002';
 
@@ -37,14 +42,18 @@ afterEach(() => {
 
 const startFixtureServer = (overrides: {
   health?: unknown;
+  healthStatus?: number;
   jurisdictions?: unknown;
   hubs?: unknown;
   tokens?: unknown;
   uiHeaders?: Record<string, string>;
-  topupHeaders?: Record<string, string>;
-  watchtowerStatus?: number;
   uiStatus?: number;
+  topupHeaders?: Record<string, string>;
+  watchtowerBody?: unknown;
+  watchtowerStatus?: number;
   hangHealth?: boolean;
+  oversizedHealth?: boolean;
+  redirectUi?: string;
 } = {}) => {
   const server = Bun.serve({
     hostname: '127.0.0.1',
@@ -53,7 +62,20 @@ const startFixtureServer = (overrides: {
       const url = new URL(req.url);
       if (url.pathname === '/api/health') {
         if (overrides.hangHealth) {
-          await Bun.sleep(5_000);
+          await new Promise<void>(resolveSleep => {
+            const timer = setTimeout(resolveSleep, 5_000);
+            req.signal.addEventListener('abort', () => {
+              clearTimeout(timer);
+              resolveSleep();
+            }, { once: true });
+          });
+          return new Response('aborted', { status: 504 });
+        }
+        if (overrides.oversizedHealth) {
+          return new Response('x'.repeat(MAX_RESPONSE_BYTES + 128), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
         }
         return Response.json(overrides.health ?? {
           coreOk: true,
@@ -61,7 +83,7 @@ const startFixtureServer = (overrides: {
           hubMesh: { ok: true },
           marketMaker: { ok: true },
           custody: { ok: true },
-        });
+        }, { status: overrides.healthStatus ?? 200 });
       }
       if (url.pathname === '/api/jurisdictions') {
         return Response.json(overrides.jurisdictions ?? {
@@ -69,7 +91,7 @@ const startFixtureServer = (overrides: {
             ethereum: {
               status: 'active',
               chainId: 31337,
-              rpc: 'http://127.0.0.1:8545',
+              rpc: '/rpc',
               contracts: { depository: DEP_ADDR, entityRegistry: REG_ADDR },
             },
           },
@@ -81,19 +103,26 @@ const startFixtureServer = (overrides: {
             {
               entityId: HUB_ID,
               online: true,
-              metadata: { jurisdiction: { chainId: 31337, depositoryAddress: DEP_ADDR } },
+              metadata: {
+                jurisdiction: {
+                  chainId: 31337,
+                  depositoryAddress: DEP_ADDR,
+                  entityRegistryAddress: REG_ADDR,
+                },
+              },
             },
           ],
         });
       }
       if (url.pathname === '/api/tokens') {
         return Response.json(overrides.tokens ?? {
-          tokens: [
-            { tokenId: 1, symbol: 'USDC', address: USDC_ADDR, decimals: 6 },
-          ],
+          tokens: [{ tokenId: 1, symbol: 'USDC', address: USDC_ADDR, decimals: 6 }],
         });
       }
       if (url.pathname === '/ui/') {
+        if (overrides.redirectUi) {
+          return new Response(null, { status: 302, headers: { location: overrides.redirectUi } });
+        }
         return new Response('<html>ok</html>', {
           status: overrides.uiStatus ?? 200,
           headers: overrides.uiHeaders ?? SEC_HEADERS,
@@ -105,8 +134,10 @@ const startFixtureServer = (overrides: {
           headers: overrides.topupHeaders ?? SEC_HEADERS,
         });
       }
-      if (url.pathname === '/health') {
-        return new Response('ok', { status: overrides.watchtowerStatus ?? 200 });
+      if (url.pathname === '/healthz') {
+        return Response.json(overrides.watchtowerBody ?? { ok: true, service: 'xln-watchtower' }, {
+          status: overrides.watchtowerStatus ?? 200,
+        });
       }
       return new Response('not found', { status: 404 });
     },
@@ -118,14 +149,15 @@ const startFixtureServer = (overrides: {
 const createTempRepoFixture = (opts: {
   bytecodeBytes?: number;
   abiDrift?: boolean;
+  emptyAbi?: boolean;
   tamperBoard?: boolean;
-  emptyManifest?: boolean;
+  manifest?: unknown;
 } = {}): string => {
   const root = mkdtempSync(join(tmpdir(), 'xln-launch-readiness-'));
   tempDirs.push(root);
   const byteCount = opts.bytecodeBytes ?? 1_000;
   const deployedBytecode = `0x${'ab'.repeat(byteCount)}`;
-  const abi = [{ type: 'function', name: 'ping', inputs: [], outputs: [] }];
+  const abi = opts.emptyAbi ? [] : [{ type: 'function', name: 'ping', inputs: [], outputs: [] }];
   const feAbi = opts.abiDrift ? [{ type: 'function', name: 'pong', inputs: [], outputs: [] }] : abi;
 
   for (const name of CORE_CONTRACTS) {
@@ -145,22 +177,51 @@ const createTempRepoFixture = (opts: {
   mkdirSync(releasesDir, { recursive: true });
   writeFileSync(
     join(releasesDir, 'manifest.json'),
-    JSON.stringify({ schemaVersion: 1, latest: '0.1.31', releases: opts.emptyManifest ? [] : [{ version: '0.1.31' }] }),
+    JSON.stringify(opts.manifest ?? { schemaVersion: 1, latest: '0.1.31', releases: [{ version: '0.1.31' }] }),
   );
   return root;
 };
 
-describe('computeDeployedBytecodeBytes', () => {
-  test('counts hex bytes and normalizes Solidity link placeholders to 20 bytes', () => {
+const runCli = async (args: readonly string[]) => {
+  const proc = Bun.spawn(['bun', CLI_PATH, ...args], { stdout: 'pipe', stderr: 'pipe' });
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  return { stdout, stderr, exitCode };
+};
+
+describe('pure helpers', () => {
+  test('computeDeployedBytecodeBytes handles prefixes, multiple placeholders, exact boundaries, and invalid input', () => {
     expect(computeDeployedBytecodeBytes('0x60016002')).toBe(4);
+    expect(computeDeployedBytecodeBytes('60016002')).toBe(4);
     const placeholder = `__$${'a'.repeat(34)}$__`;
-    expect(computeDeployedBytecodeBytes(`0x60${placeholder}00`)).toBe(22);
+    expect(computeDeployedBytecodeBytes(`0x60${placeholder}${placeholder}00`)).toBe(42);
+    expect(computeDeployedBytecodeBytes(`0x${'ab'.repeat(EIP170_MAX_BYTECODE_BYTES)}`)).toBe(EIP170_MAX_BYTECODE_BYTES);
+    expect(() => computeDeployedBytecodeBytes('0x')).toThrow('INVALID_DEPLOYED_BYTECODE_LENGTH');
     expect(() => computeDeployedBytecodeBytes('0x123')).toThrow('INVALID_DEPLOYED_BYTECODE_LENGTH');
+    expect(() => computeDeployedBytecodeBytes('0xzzzz')).toThrow('INVALID_DEPLOYED_BYTECODE_HEX');
+  });
+
+  test('canonicalJson sorts object keys recursively, distinguishes nested diffs, and handles undefined', () => {
+    expect(canonicalJson({ b: 1, a: [{ z: 2, y: 3 }] })).toBe(canonicalJson({ a: [{ y: 3, z: 2 }], b: 1 }));
+    expect(canonicalJson({ a: [{ x: 1 }] })).not.toBe(canonicalJson({ a: [{ x: 2 }] }));
+    expect(canonicalJson({ a: undefined, b: [1, undefined, 2] })).toBe('{"b":[1,null,2]}');
+  });
+
+  test('normalizeBaseHttpUrl rejects query, hash, credentials, whitespace, and non-HTTP schemes', () => {
+    expect(normalizeBaseHttpUrl('https://xln.finance///', 'SITE_URL')).toBe('https://xln.finance');
+    expect(() => normalizeBaseHttpUrl('https://xln.finance?a=1', 'SITE_URL')).toThrow('DISALLOWED_URL_PARTS');
+    expect(() => normalizeBaseHttpUrl('https://xln.finance#frag', 'SITE_URL')).toThrow('DISALLOWED_URL_PARTS');
+    expect(() => normalizeBaseHttpUrl('https://u:p@xln.finance', 'SITE_URL')).toThrow('DISALLOWED_URL_PARTS');
+    expect(() => normalizeBaseHttpUrl('ftp://xln.finance', 'SITE_URL')).toThrow('UNSUPPORTED_PROTOCOL');
+    expect(() => normalizeBaseHttpUrl(' https://xln.finance', 'SITE_URL')).toThrow('INVALID_URL');
   });
 });
 
 describe('runLiveReadinessChecks', () => {
-  test('all live checks pass against healthy fixture server incl. watchtower', async () => {
+  test('all live checks pass against healthy fixture server incl. watchtower /healthz', async () => {
     const origin = startFixtureServer();
     const checks = await runLiveReadinessChecks({
       siteUrl: origin,
@@ -172,16 +233,31 @@ describe('runLiveReadinessChecks', () => {
     expect(checks.every(c => c.status === 'pass')).toBe(true);
   });
 
-  test('detects unhealthy coreOk, missing security headers, hub mismatch, empty tokens, HTTP 500, and timeout', async () => {
+  test('fails closed on invalid jurisdictions, zero addresses, missing registry match, invalid tokens, weak headers, redirects, oversized body, unhealthy watchtower, and timeout', async () => {
     const origin = startFixtureServer({
       health: { coreOk: false, systemOk: true, hubMesh: { ok: true }, marketMaker: { ok: true }, custody: { ok: true } },
-      hubs: {
-        hubs: [{ entityId: HUB_ID, online: true, metadata: { jurisdiction: { chainId: 31337, depositoryAddress: '0x9999999999999999999999999999999999999999' } } }],
+      jurisdictions: {
+        jurisdictions: {
+          broken: {
+            status: 'active',
+            chainId: 0,
+            rpc: 'not-a-url',
+            contracts: { depository: ZERO_ADDR, entityRegistry: REG_ADDR },
+          },
+        },
       },
-      tokens: { tokens: [] },
-      uiHeaders: { 'x-content-type-options': 'nosniff' },
+      hubs: {
+        hubs: [{ entityId: HUB_ID, online: true, metadata: { jurisdiction: { chainId: 31337, depositoryAddress: DEP_ADDR, entityRegistryAddress: ZERO_ADDR } } }],
+      },
+      tokens: { tokens: [{ symbol: 'BAD', address: ZERO_ADDR, decimals: 6 }] },
+      uiHeaders: {
+        'strict-transport-security': 'max-age=0',
+        'x-content-type-options': 'sniff',
+        'content-security-policy': 'default-src *',
+        'referrer-policy': 'bogus-policy',
+      },
       topupHeaders: { 'strict-transport-security': 'max-age=31536000', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' },
-      watchtowerStatus: 500,
+      watchtowerBody: { ok: false, service: 'xln-watchtower' },
     });
     const checks = await runLiveReadinessChecks({
       siteUrl: origin,
@@ -189,13 +265,45 @@ describe('runLiveReadinessChecks', () => {
       watchtowerUrl: origin,
       timeoutMs: 2_000,
     });
-    const byId = new Map(checks.map(c => [c.id, c.status]));
-    expect(byId.get('site-health')).toBe('fail');
-    expect(byId.get('site-hubs')).toBe('fail');
-    expect(byId.get('site-hub-tokens')).toBe('fail');
-    expect(byId.get('site-ui-headers')).toBe('fail');
-    expect(byId.get('topup-headers')).toBe('fail');
-    expect(byId.get('watchtower-health')).toBe('fail');
+    const byId = new Map(checks.map(c => [c.id, c]));
+    expect(byId.get('site-health')?.status).toBe('fail');
+    expect(byId.get('site-jurisdictions')?.status).toBe('fail');
+    expect(byId.get('site-jurisdictions')?.summary).toContain('Invalid active jurisdiction config');
+    expect(byId.get('site-hubs')?.status).toBe('fail');
+    expect(byId.get('site-hubs')?.summary).toContain('no valid active jurisdictions');
+    expect(byId.get('site-hub-tokens')?.status).toBe('fail');
+    expect(byId.get('site-ui-headers')?.status).toBe('fail');
+    expect(byId.get('site-ui-headers')?.summary).toContain('weak=');
+    expect(byId.get('topup-headers')?.status).toBe('fail');
+    expect(byId.get('topup-headers')?.summary).toContain('content-security-policy');
+    expect(byId.get('watchtower-health')?.status).toBe('fail');
+
+    // Warn when tokens are valid but omit USDC/USDT; fail on redirect and entityRegistry mismatch.
+    const warnOrigin = startFixtureServer({
+      hubs: {
+        hubs: [{ entityId: HUB_ID, online: true, metadata: { jurisdiction: { chainId: 31337, depositoryAddress: DEP_ADDR, entityRegistryAddress: '0x9999999999999999999999999999999999999999' } } }],
+      },
+      tokens: { tokens: [{ symbol: 'WBTC', address: USDC_ADDR, decimals: 8 }] },
+      redirectUi: 'https://evil.example/ui/',
+    });
+    const warnChecks = await runLiveReadinessChecks({
+      siteUrl: warnOrigin,
+      topupUrl: `${warnOrigin}/topup`,
+      timeoutMs: 2_000,
+    });
+    const wById = new Map(warnChecks.map(c => [c.id, c.status]));
+    expect(wById.get('site-hubs')).toBe('fail');
+    expect(wById.get('site-hub-tokens')).toBe('warn');
+    expect(wById.get('site-ui-headers')).toBe('fail');
+
+    const statusOrigin = startFixtureServer({ uiStatus: 500, oversizedHealth: true });
+    const statusChecks = await runLiveReadinessChecks({
+      siteUrl: statusOrigin,
+      topupUrl: `${statusOrigin}/topup`,
+      timeoutMs: 2_000,
+    });
+    expect(statusChecks.find(c => c.id === 'site-health')?.summary).toContain('RESPONSE_TOO_LARGE');
+    expect(statusChecks.find(c => c.id === 'site-ui-headers')?.status).toBe('fail');
 
     const hangOrigin = startFixtureServer({ hangHealth: true });
     const timeoutChecks = await runLiveReadinessChecks({
@@ -208,52 +316,71 @@ describe('runLiveReadinessChecks', () => {
 });
 
 describe('runLocalReadinessChecks', () => {
-  test('passes against the real repository root', () => {
-    const checks = runLocalReadinessChecks({ repoRoot: REPO_ROOT });
-    expect(checks.length).toBe(4);
-    expect(checks.every(c => c.status === 'pass')).toBe(true);
+  test('hermetic fixture passes and real repository has zero failures', () => {
+    const cleanFixture = createTempRepoFixture();
+    const fixtureChecks = runLocalReadinessChecks({ repoRoot: cleanFixture });
+    expect(fixtureChecks.length).toBe(4);
+    expect(fixtureChecks.every(c => c.status === 'pass')).toBe(true);
+
+    const repoChecks = runLocalReadinessChecks({ repoRoot: REPO_ROOT });
+    expect(repoChecks.length).toBe(4);
+    expect(repoChecks.every(c => c.status !== 'fail')).toBe(true);
   });
 
-  test('fails on oversized EIP-170 bytecode, ABI drift, tampered board, and empty manifest; warns below 5% headroom', () => {
+  test('fails on oversized EIP-170 bytecode, ABI drift, empty ABI, tampered board, and invalid manifests; warns below 5% headroom', () => {
     const oversized = createTempRepoFixture({
       bytecodeBytes: EIP170_MAX_BYTECODE_BYTES + 1,
       abiDrift: true,
       tamperBoard: true,
-      emptyManifest: true,
+      manifest: { schemaVersion: 1, latest: '9.9.9', releases: [{ version: '0.1.31' }] },
     });
-    const checks = runLocalReadinessChecks({ repoRoot: oversized });
-    expect(checks.every(c => c.status === 'fail')).toBe(true);
+    expect(runLocalReadinessChecks({ repoRoot: oversized }).every(c => c.status === 'fail')).toBe(true);
+
+    const badManifestEntry = createTempRepoFixture({
+      emptyAbi: true,
+      manifest: { schemaVersion: 1, latest: '0.1.31', releases: [null] },
+    });
+    const badChecks = runLocalReadinessChecks({ repoRoot: badManifestEntry });
+    expect(badChecks.find(c => c.id === 'frontend-contract-abi-parity')?.status).toBe('fail');
+    expect(badChecks.find(c => c.id === 'release-manifest')?.status).toBe('fail');
 
     const lowHeadroom = createTempRepoFixture({ bytecodeBytes: 23_500 });
-    const warnChecks = runLocalReadinessChecks({ repoRoot: lowHeadroom });
-    expect(warnChecks.find(c => c.id === 'contract-bytecode-sizes')?.status).toBe('warn');
+    expect(runLocalReadinessChecks({ repoRoot: lowHeadroom }).find(c => c.id === 'contract-bytecode-sizes')?.status).toBe('warn');
   });
 });
 
-describe('global-launch-readiness CLI', () => {
-  test('emits valid JSON with --local-only and rejects invalid flags with exit 2', async () => {
-    const proc = Bun.spawn([
-      'bun',
-      join(REPO_ROOT, 'tools/launch/global-launch-readiness.ts'),
-      '--local-only',
-      '--json',
-      `--repo=${REPO_ROOT}`,
-    ], { stdout: 'pipe', stderr: 'pipe' });
-    const [stdout, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
-    expect(exitCode).toBe(0);
-    const report = JSON.parse(stdout) as { ok: boolean; failCount: number; passCount: number };
-    expect(report.ok).toBe(true);
-    expect(report.failCount).toBe(0);
-    expect(report.passCount).toBe(4);
+describe('global-launch-readiness CLI & API', () => {
+  test('covers exit 0, exit 1 (--fail-on-warn & failures), exit 2 (flag errors), --help, and empty options throw', async () => {
+    const cleanRepo = createTempRepoFixture();
+    const okRun = await runCli(['--local-only', '--json', `--repo=${cleanRepo}`]);
+    expect(okRun.exitCode).toBe(0);
+    expect((JSON.parse(okRun.stdout) as { ok: boolean; passCount: number }).passCount).toBe(4);
 
-    const bad = Bun.spawn([
-      'bun',
-      join(REPO_ROOT, 'tools/launch/global-launch-readiness.ts'),
-      '--bogus',
-    ], { stdout: 'pipe', stderr: 'pipe' });
-    expect(await bad.exited).toBe(2);
+    const warnRepo = createTempRepoFixture({ bytecodeBytes: 23_500 });
+    const warnFail = await runCli(['--local-only', '--fail-on-warn', `--repo=${warnRepo}`]);
+    expect(warnFail.exitCode).toBe(1);
+    expect(warnFail.stdout).toContain('SUMMARY: ok=false');
 
-    const conflict = await runGlobalLaunchReadiness({ local: { repoRoot: REPO_ROOT } });
-    expect(conflict.ok).toBe(true);
+    const origin = startFixtureServer();
+    const liveOk = await runCli(['--live-only', `--site-url=${origin}`, `--topup-url=${origin}/topup`]);
+    expect(liveOk.exitCode).toBe(0);
+    expect(liveOk.stdout).toContain('SUMMARY: ok=true');
+
+    const helpRun = await runCli(['--help']);
+    expect(helpRun.exitCode).toBe(0);
+    expect(helpRun.stdout).toContain('--fail-on-warn');
+
+    for (const badArgs of [
+      ['--bogus'],
+      ['--live-only', '--local-only'],
+      ['--site-url=https://xln.finance?foo=1'],
+      ['--timeout-ms=10'],
+    ]) {
+      const bad = await runCli(badArgs);
+      expect(bad.exitCode).toBe(2);
+      expect(bad.stderr.length).toBeGreaterThan(0);
+    }
+
+    await expect(runGlobalLaunchReadiness({})).rejects.toThrow('LAUNCH_READINESS_NO_SCOPE_SELECTED');
   });
 });

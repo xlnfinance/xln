@@ -3,6 +3,9 @@
 import { resolve } from 'node:path';
 import {
   DEFAULT_TIMEOUT_MS,
+  MAX_TIMEOUT_MS,
+  MIN_TIMEOUT_MS,
+  normalizeBaseHttpUrl,
   runGlobalLaunchReadiness,
   type LaunchReadinessOptions,
   type ReadinessReport,
@@ -17,35 +20,23 @@ const USAGE = `Usage: bun tools/launch/global-launch-readiness.ts [options]
 Options:
   --site-url=<url>        Main XLN site URL (default: ${DEFAULT_SITE_URL})
   --topup-url=<url>       Top-up site URL (default: ${DEFAULT_TOPUP_URL})
-  --watchtower-url=<url>  Optional watchtower URL to check /health
+  --watchtower-url=<url>  Optional watchtower URL to check /healthz
   --repo=<dir>            Repository root for local checks (default: ${DEFAULT_REPO_ROOT})
-  --timeout-ms=<ms>       Per-request HTTP timeout in ms (default: ${DEFAULT_TIMEOUT_MS})
+  --timeout-ms=<ms>       Per-request HTTP timeout in ms [${MIN_TIMEOUT_MS}..${MAX_TIMEOUT_MS}] (default: ${DEFAULT_TIMEOUT_MS})
   --live-only             Run only live HTTP checks
   --local-only            Run only local repository/contract checks
+  --fail-on-warn          Exit 1 if any check reports warn
   --json                  Emit structured JSON report
   --help                  Show this help text
 `;
 
-type ParsedArgs = {
+export type ParsedArgs = {
   help: boolean;
   json: boolean;
   options: LaunchReadinessOptions;
 };
 
-const parseHttpUrl = (raw: string, flag: string): string => {
-  let parsed: URL;
-  try {
-    parsed = new URL(raw);
-  } catch {
-    throw new Error(`INVALID_URL_FOR_${flag}:${raw}`);
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error(`UNSUPPORTED_PROTOCOL_FOR_${flag}:${parsed.protocol}`);
-  }
-  return raw;
-};
-
-const parseArgs = (argv: readonly string[]): ParsedArgs => {
+export const parseArgs = (argv: readonly string[]): ParsedArgs => {
   let siteUrl = DEFAULT_SITE_URL;
   let topupUrl = DEFAULT_TOPUP_URL;
   let watchtowerUrl: string | undefined;
@@ -53,6 +44,7 @@ const parseArgs = (argv: readonly string[]): ParsedArgs => {
   let timeoutMs = DEFAULT_TIMEOUT_MS;
   let liveOnly = false;
   let localOnly = false;
+  let failOnWarn = false;
   let json = false;
   let help = false;
 
@@ -65,12 +57,14 @@ const parseArgs = (argv: readonly string[]): ParsedArgs => {
       liveOnly = true;
     } else if (arg === '--local-only') {
       localOnly = true;
+    } else if (arg === '--fail-on-warn') {
+      failOnWarn = true;
     } else if (arg.startsWith('--site-url=')) {
-      siteUrl = parseHttpUrl(arg.slice('--site-url='.length), 'SITE_URL');
+      siteUrl = normalizeBaseHttpUrl(arg.slice('--site-url='.length), 'SITE_URL');
     } else if (arg.startsWith('--topup-url=')) {
-      topupUrl = parseHttpUrl(arg.slice('--topup-url='.length), 'TOPUP_URL');
+      topupUrl = normalizeBaseHttpUrl(arg.slice('--topup-url='.length), 'TOPUP_URL');
     } else if (arg.startsWith('--watchtower-url=')) {
-      watchtowerUrl = parseHttpUrl(arg.slice('--watchtower-url='.length), 'WATCHTOWER_URL');
+      watchtowerUrl = normalizeBaseHttpUrl(arg.slice('--watchtower-url='.length), 'WATCHTOWER_URL');
     } else if (arg.startsWith('--repo=')) {
       const value = arg.slice('--repo='.length).trim();
       if (!value) throw new Error('EMPTY_REPO_FLAG');
@@ -78,7 +72,7 @@ const parseArgs = (argv: readonly string[]): ParsedArgs => {
     } else if (arg.startsWith('--timeout-ms=')) {
       const raw = arg.slice('--timeout-ms='.length);
       const parsed = Number(raw);
-      if (!Number.isInteger(parsed) || parsed < 50 || parsed > 120_000) {
+      if (!Number.isInteger(parsed) || parsed < MIN_TIMEOUT_MS || parsed > MAX_TIMEOUT_MS) {
         throw new Error(`INVALID_TIMEOUT_MS:${raw}`);
       }
       timeoutMs = parsed;
@@ -91,7 +85,7 @@ const parseArgs = (argv: readonly string[]): ParsedArgs => {
     throw new Error('CONFLICTING_FLAGS:live-only and local-only cannot both be set');
   }
 
-  const options: LaunchReadinessOptions = {};
+  const options: LaunchReadinessOptions = { failOnWarn };
   if (!liveOnly) options.local = { repoRoot };
   if (!localOnly) {
     options.live = {
@@ -104,7 +98,7 @@ const parseArgs = (argv: readonly string[]): ParsedArgs => {
   return { help, json, options };
 };
 
-const formatHumanReport = (report: ReadinessReport): string => {
+export const formatHumanReport = (report: ReadinessReport): string => {
   const lines = report.checks.map(check => {
     const tag = check.status.toUpperCase().padEnd(4);
     return `[${tag}] ${check.scope.padEnd(5)} ${check.id}: ${check.summary}`;
@@ -132,4 +126,9 @@ async function main(): Promise<void> {
   process.exit(report.ok ? 0 : 1);
 }
 
-void main();
+if (import.meta.main) {
+  main().catch(error => {
+    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    process.exit(1);
+  });
+}
