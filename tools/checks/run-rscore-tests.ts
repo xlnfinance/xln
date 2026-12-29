@@ -44,7 +44,7 @@ const executables = [...new Set(
 )];
 if (executables.length === 0) throw new Error('RSCORE_TEST_EXECUTABLES_MISSING');
 
-// Tests name their stores by process id. Ids come round again, and a store left by an older run would be opened as a new one,
+// Tests name their stores by process id. Ids come round again, and a store that another run left behind would be opened as a new one,
 // so each run has an empty folder of its own.
 const scratch = mkdtempSync(join(tmpdir(), 'xln-rscore-run-'));
 
