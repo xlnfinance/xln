@@ -82,6 +82,12 @@ async function elect(
   const vote = authorize(await registry.computeBoardProposalHash(foundation, hash, 0, nonce));
   await (await registry.proposeBoard(foundation, board, 0, [vote])).wait();
   await networkHelpers.time.increase(DAY);
+  // One change of the board per dispute window: the Foundation waits for its end like every Entity.
+  const { previousBoardValidUntil } = await registry.entities(foundation);
+  if (previousBoardValidUntil > BigInt(await networkHelpers.time.latest())) {
+    await expect(registry.activateBoard(foundation)).to.be.revertedWithCustomError(registry, 'BoardGracePeriodActive');
+    await networkHelpers.time.increaseTo(previousBoardValidUntil);
+  }
   await (await registry.activateBoard(foundation)).wait();
   expect((await registry.entities(foundation)).currentBoardHash).to.equal(hash);
   return (digest: string) =>

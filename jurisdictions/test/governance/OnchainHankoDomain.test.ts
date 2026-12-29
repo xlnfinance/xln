@@ -973,7 +973,8 @@ describe('canonical on-chain Hanko domains', function () {
     const controlBefore = await entityRegistry.balanceOf(source, controlTokenId);
     const dividendBefore = await entityRegistry.balanceOf(source, dividendTokenId);
 
-    expect(await depository.getTokensLength()).to.equal(1n);
+    // Registration of the company has listed both share tokens already. The release must reuse them.
+    expect(await depository.getTokensLength()).to.equal(3n);
     const releaseTx = await entityRegistry.releaseControlShares(
       entityNumber, depositoryAddress, controlAmount, dividendAmount,
       purpose, hanko,
