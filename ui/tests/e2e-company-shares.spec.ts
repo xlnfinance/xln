@@ -1,6 +1,7 @@
 import { expect, flowStep, test, type Page } from './test';
 import { signBatch } from './wallet-ui';
 import { fundRegistration, openOwnership, registeredId } from './company-wallet';
+import { privateChain } from './dispute-chain';
 import { enterStack } from './stack';
 import { choose } from './wallet-ui';
 
@@ -227,18 +228,37 @@ test(
       await openOwnership(holder);
       await expect(holder.getByTestId('takeover-target')).toBeVisible({ timeout: 45_000 });
       await choose(holder.getByTestId('takeover-target'), entityId);
+      const direct = holder.getByTestId('takeover-propose');
+      const custom = holder.getByTestId('takeover-propose-custom');
+      await holder.getByRole('button', { name: 'Propose a board with several people' }).click();
+      await expect(direct).toBeDisabled();
+      await expect(custom).toBeDisabled();
       const check = holder.getByRole('button', { name: 'Read its state again' });
-      // The contract counts the shares that were there one second ago, so that nobody votes with borrowed ones.
+      // The contract counts the prior second. A quiet Anvil chain does not mine while the holder reads.
+      const chain = privateChain(baseURL);
+      try {
+        const transfer = await chain.getBlock('latest');
+        if (!transfer) throw new Error('SHARE_TRANSFER_BLOCK_MISSING');
+        await chain.send('evm_increaseTime', [1]);
+        await chain.send('evm_mine', []);
+        const voting = await chain.getBlock('latest');
+        expect(voting?.timestamp).toBeGreaterThan(transfer.timestamp);
+      } finally {
+        chain.destroy();
+      }
       await expect(async () => {
         await check.click();
         await expect(holder.getByTestId('takeover-seat-role')).toHaveText('More than half of CONTROL', { timeout: 3_000 });
       }).toPass({ timeout: 45_000 });
       await expect(holder.getByTestId('takeover-unprepared')).toBeVisible();
       await expect(holder.getByTestId('takeover-no-pending')).toBeVisible();
-      await holder.getByTestId('takeover-propose').click();
+      await expect(custom).toBeEnabled();
+      await holder.getByTestId('takeover').getByRole('button', { name: 'Hide the new board' }).click();
+      await expect(direct).toBeEnabled();
+      await direct.click();
       await expect(async () => {
         await check.click();
-        await expect(holder.getByTestId('takeover-no-pending')).toHaveCount(0, { timeout: 3_000 });
+        await expect(holder.getByTestId('takeover').getByTestId('pending-board')).toBeVisible({ timeout: 3_000 });
       }).toPass({ timeout: 45_000 });
       await shot(holder, '14-board-proposed');
 

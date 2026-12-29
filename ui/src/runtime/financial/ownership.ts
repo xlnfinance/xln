@@ -24,6 +24,7 @@ import {
 	companiesOfControlShares,
 	computeCapTable,
 	computeCirculatingMajority,
+	directBoardProposalIssue,
 	issuerShares,
 	shareReleaseIssue,
 	type CorporatePassport,
@@ -208,39 +209,56 @@ async function readIssuer(
 	return { passport, shares };
 }
 
+async function readControlPosition(jadapter: JAdapter, entityId: string, targetId: EntityId) {
+	const targetNum = BigInt(targetId);
+	const treasury = entityTreasuryAddress(targetNum);
+	const latestBlock = await jadapter.provider.getBlock('latest');
+	if (!latestBlock) throw new Error('CONTROL_TAKEOVER_LATEST_BLOCK_MISSING');
+	const atBlock = { blockTag: latestBlock.number };
+	const depositories = await jadapter.entityRegistry.shareDepositories(atBlock);
+	const address = jadapter.addresses.depository;
+	if (depositories.length !== 1 || normalize(depositories[0]) !== normalize(address)) return null;
+	// The treasury checkpoint is private. A strictly earlier block has the balance at timestamp - 1.
+	if (latestBlock.number <= jadapter.entityRegistryDeploymentBlock) return null;
+	const prior = await jadapter.provider.getBlock(latestBlock.number - 1);
+	if (!prior || prior.number !== latestBlock.number - 1 || prior.timestamp >= latestBlock.timestamp) return null;
+	const snapshotTs = latestBlock.timestamp - 1;
+	const [ctrlInTreasury, held, status, registry] = await Promise.all([
+		jadapter.entityRegistry.balanceOf(treasury, targetNum, { blockTag: prior.number }),
+		jadapter.entityRegistry.depositoryControlBalanceAt(targetNum, address, snapshotTs, atBlock),
+		jadapter.depository._status(atBlock),
+		jadapter.getTokenRegistry(),
+	]);
+	if (status === 2n) return null;
+	const control = registry.find(token => token.tokenType === 2 &&
+		normalize(token.address) === normalize(jadapter.addresses.entityRegistry) && token.externalTokenId === targetNum);
+	const [support, ownReserve] = control
+		? await Promise.all([
+			jadapter.depository.reserveBalanceAt(entityId, control.tokenId, snapshotTs, atBlock),
+			jadapter.depository.reserveBalanceAt(targetId, control.tokenId, snapshotTs, atBlock),
+		])
+		: [0n, 0n];
+	const own = ownReserve < held ? ownReserve : held;
+	const available = held - own;
+	const { externalCirculating } = computeCapTable(ENTITY_SHARE_SUPPLY, ctrlInTreasury, own);
+	return { ...computeCirculatingMajority(support < available ? support : available, externalCirculating), externalCirculating };
+}
+
 export async function readTakeoverStatus(entityId: string, signerId: string, targetEntityId: string): Promise<TakeoverStatus> {
 	const xln = await getXLN();
 	const targetId = xln.toEntityId(targetEntityId);
-	const targetNum = BigInt(targetId);
-	const treasury = entityTreasuryAddress(targetNum);
 	const jadapter = await hostedJAdapter(entityId, signerId);
-	const [entity, pendingBoard, tokenIds, latestBlock, registry] = await Promise.all([
+	const [entity, pendingBoard, position] = await Promise.all([
 		jadapter.entityRegistry.entities(targetId),
 		readPendingBoard(jadapter, targetId),
-		jadapter.entityRegistry.getTokenIds(targetNum),
-		jadapter.provider.getBlock('latest'),
-		jadapter.getTokenRegistry(),
+		readControlPosition(jadapter, entityId, targetId),
 	]);
-	if (!latestBlock) throw new Error('CONTROL_TAKEOVER_LATEST_BLOCK_MISSING');
-	const [ctrlTokenId] = tokenIds;
-	const ctrlInTreasury = BigInt(await jadapter.entityRegistry.balanceOf(treasury, ctrlTokenId));
-	const control = registry.find(token => token.tokenType === 2 &&
-		normalize(token.address) === normalize(jadapter.addresses.entityRegistry) && token.externalTokenId === BigInt(targetId));
-	// Mirror on-chain anti-flash-loan voting snapshot (`block.timestamp - 1`).
-	const snapshotTs = Math.max(0, Number(latestBlock.timestamp) - 1);
-	const [support, ownReserve] = control
-		? await Promise.all([
-			jadapter.depository.reserveBalanceAt(entityId, control.tokenId, snapshotTs).then(BigInt),
-			jadapter.depository.reserveBalanceAt(targetId, control.tokenId, snapshotTs).then(BigInt),
-		])
-		: [0n, 0n];
-	const capTable = computeCapTable(ENTITY_SHARE_SUPPLY, ctrlInTreasury, ownReserve);
 	return {
-		...computeCirculatingMajority(support, capTable.externalCirculating),
+		position,
+		shareholderId: normalize(entityId),
 		targetEntityId: normalize(targetId),
 		currentBoardHash: normalize(entity.currentBoardHash),
 		pendingBoard,
-		externalCirculating: capTable.externalCirculating,
 	};
 }
 
@@ -248,9 +266,15 @@ export async function readTakeoverStatus(entityId: string, signerId: string, tar
 export async function proposeBoard(entityId: string, signerId: string, targetEntityId: string, board: BoardSeats): Promise<void> {
 	const xln = await getXLN();
 	const targetId = xln.toEntityId(targetEntityId);
-	const { entityRegistry } = await hostedJAdapter(entityId, signerId);
+	const adapter = await hostedJAdapter(entityId, signerId);
+	const { entityRegistry } = adapter;
+	const ownBoard = normalize(entityId) === normalize(targetId);
 	assertBoardChanges(board, (await entityRegistry.entities(targetId)).currentBoardHash);
-	const usedNonce = normalize(entityId) === normalize(targetId)
+	if (!ownBoard) {
+		const issue = directBoardProposalIssue({ position: await readControlPosition(adapter, entityId, targetId) });
+		if (issue) throw new Error(issue);
+	}
+	const usedNonce = ownBoard
 		? await entityRegistry.boardActionNonces(targetId)
 		: await entityRegistry.controlActionNonces(targetId);
 	await sendRuntimeInput({

@@ -34,12 +34,11 @@ import { Identicon } from '../components/Identicon';
 import { useI18n } from '../i18n/useI18n';
 import {
 	BOARD_CHANGE_IS_FINAL,
-	canInitiateControlCampaign,
+	directBoardProposalIssue,
 	classifyShareholderRole,
 	formatBps,
 	formatVotingShare,
 	shareReleaseIssue,
-	SCHEDULE_13D_ACTIVIST_BPS,
 } from '../runtime/financial/ownership-activation';
 
 const SHARE_DECIMALS = asTokenDecimals(0);
@@ -147,7 +146,7 @@ export function Ownership() {
 	const [takeoverDirectors, setTakeoverDirectors] = useState<BoardDirectorDraft[]>([]);
 	const [takeoverThreshold, setTakeoverThreshold] = useState('1');
 	const sharesRequestId = useRef(0);
-	const status = takeoverStatus?.targetEntityId === targetId ? takeoverStatus : null;
+	const status = takeoverStatus?.targetEntityId === targetId && takeoverStatus.shareholderId === wallet.entityId ? takeoverStatus : null;
 	const [held, setHeld] = useState<{ owner: string; companies: readonly string[]; error: string }>({ owner: '', companies: [], error: '' });
 	const ownHeld = core?.reserves?.size && held.owner === wallet.entityId ? held : null;
 	const targets = takeoverTargets(wallet.entityId, wallet.signerId, wallet.names, ownHeld?.companies ?? []);
@@ -213,15 +212,16 @@ export function Ownership() {
 		setTakeoverThreshold('1');
 	}, [wallet.entityId, wallet.signerId]);
 
-	const statusVotingBps = status?.votingShareBps ?? 0;
-	const seatRole = status ? classifyShareholderRole(status, targetIsDirector) : null;
-	const votingShare = status ? formatVotingShare(status) : '';
-	const canInitiateCampaign = status ? canInitiateControlCampaign(statusVotingBps, targetIsDirector) : true;
+	const position = status?.position;
+	const seatRole = position ? classifyShareholderRole(position, targetIsDirector) : null;
+	const votingShare = position ? formatVotingShare(position) : '';
+	const proposalIssue = directBoardProposalIssue(status);
+	const canPropose = Boolean(targetId) && busy === null && commandReady && canActOnBoard && !proposalIssue;
 
-  const refreshTakeover = async (): Promise<void> => {
-    const next = await readTakeoverStatus(wallet.entityId, wallet.signerId, targetId);
-    setStatus(next);
-  };
+	const refreshTakeover = async (): Promise<void> => {
+		setStatus(null);
+		setStatus(await readTakeoverStatus(wallet.entityId, wallet.signerId, targetId));
+	};
 
 	const run = async (key: string, label: string, work: () => Promise<void>): Promise<void> => {
 		setBusy(key);
@@ -388,7 +388,7 @@ export function Ownership() {
 										placeholder="Choose an organization"
 									/>
 								</div>
-								{status ? (
+								{position ? (
 									<>
 										<div className="kv">
 											<span className="k">Your position</span>
@@ -400,15 +400,15 @@ export function Ownership() {
 														: seatRole === 'director'
 															? 'Director'
 															: seatRole === 'minority'
-																? 'Less than 5%: you can only co-sign'
+																? 'Less than 5% of CONTROL'
 																: 'Observer'}
 											</span>
 										</div>
 										<div aria-label="Your voting share" style={{ display: 'flex', height: 6, borderRadius: 2, overflow: 'hidden', background: 'rgba(255,255,255,0.08)', margin: '6px 0 8px' }}>
 											<div
 												style={{
-													width: `${Math.min(100, statusVotingBps / 100)}%`,
-													background: statusVotingBps >= SCHEDULE_13D_ACTIVIST_BPS ? 'var(--accent)' : 'var(--line-2)',
+													width: `${Math.min(100, position.votingShareBps / 100)}%`,
+													background: position.controlMajority ? 'var(--accent)' : 'var(--line-2)',
 												}}
 												title={votingShare}
 											/>
@@ -416,9 +416,14 @@ export function Ownership() {
 										<div className="kv stack">
 											<span className="k">Your voting share</span>
 											<span className="v num">
-												{votingShare} of {formatMoney(status.externalCirculating, SHARE_DECIMALS, 0)} CONTROL shares in circulation
+												{votingShare} of {formatMoney(position.externalCirculating, SHARE_DECIMALS, 0)} CONTROL shares in circulation
 											</span>
 										</div>
+									</>
+								) : null}
+								{status && !position ? <p role="status" className="note issue">This wallet cannot verify the full vote. The registry will check whether you hold more than half the circulating CONTROL shares.</p> : null}
+								{status ? (
+									<>
 										{status.pendingBoard ? (
 											<PendingBoardCard
 												pending={status.pendingBoard}
@@ -438,7 +443,7 @@ export function Ownership() {
 									<button
 										type="button"
 										className="btn"
-										disabled={!targetId || busy !== null || !commandReady || !canActOnBoard || !canInitiateCampaign}
+										disabled={!canPropose}
 										onClick={() => void run('propose', 'The new board is proposed', () => proposeBoard(wallet.entityId, wallet.signerId, targetId, { threshold: 1n, validators: [wallet.signerId], shares: { [wallet.signerId]: 1n } }))}
 										data-testid="takeover-propose"
 									>
@@ -455,7 +460,7 @@ export function Ownership() {
 										submitTestId="takeover-propose-custom"
 										directors={takeoverDirectors}
 										thresholdText={takeoverThreshold}
-										disabled={!commandReady || !canActOnBoard || busy !== null || !canInitiateCampaign}
+										disabled={!canPropose}
 										onDirectorsChange={setTakeoverDirectors}
 										onThresholdChange={setTakeoverThreshold}
 										onSubmit={() =>
@@ -471,9 +476,8 @@ export function Ownership() {
 									</p>
 								) : null}
 								<p className="note" style={{ marginTop: 8 }}>
-									{status && !canInitiateCampaign
-										? 'To propose a new board you need 5% of the CONTROL shares in circulation, or a seat on the board. With less you can co-sign a proposal.'
-										: 'A proposal needs 5% of the CONTROL shares in circulation, or a seat on the board. The new board takes over after the waiting period if holders of more than half of those shares agree.'}
+									{proposalIssue ?? 'The new board can take over after the registry accepts the proposal and the waiting period ends.'}
+									{targetIsDirector ? ' To vote as a director, switch to that organization and choose Replace the board.' : ''}
 								</p>
 							</>
 						)}

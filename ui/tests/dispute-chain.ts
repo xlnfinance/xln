@@ -4,21 +4,26 @@ import { Depository__factory } from '../../jurisdictions/typechain-types/factori
 import { ERC20Mock__factory } from '../../jurisdictions/typechain-types/factories/ERC20Mock__factory';
 import { computeAccountKey } from '../../core/jurisdiction/adapter/events/contract-codec';
 import { decodeInt512 } from '../../core/protocol/crypto/abi-money';
+import { deriveE2EShardPorts } from '../../core/scripts/e2e/harness/e2e-isolated-runtime';
 import { LOCAL_TEST_STACK_BASES } from '../../core/scripts/e2e/harness/local-test-port-lease';
 
 export function privateChain(baseURL: string | undefined, chainId: 31337 | 31338 = 31337): JsonRpcProvider {
-  const rpc = process.env[chainId === 31337 ? 'XLN_UI_DISPUTE_PRIVATE_RPC' : 'XLN_UI_DISPUTE_PRIVATE_SECONDARY_RPC'];
-  const origin = process.env['XLN_UI_DISPUTE_PRIVATE_ORIGIN'];
+  const isolated = process.env['E2E_ISOLATED_STACK'] === '1';
+  const primary = chainId === 31337;
+  const rpc = isolated
+    ? process.env[primary ? 'E2E_ANVIL_RPC' : 'E2E_ANVIL_RPC2']
+    : process.env[primary ? 'XLN_UI_DISPUTE_PRIVATE_RPC' : 'XLN_UI_DISPUTE_PRIVATE_SECONDARY_RPC'];
+  const origin = process.env[isolated ? 'E2E_BASE_URL' : 'XLN_UI_DISPUTE_PRIVATE_ORIGIN'];
   if (!rpc || !origin || baseURL !== origin) throw new Error('DISPUTE_ISOLATED_STAND_REQUIRED');
-  const url = new URL(rpc);
-  // The stand leases the port of the second chain right after the first one.
-  const base = Number(url.port) - (chainId - 31337);
-  if (
-    url.hostname !== '127.0.0.1' ||
-    !LOCAL_TEST_STACK_BASES.some(port => port === base) ||
-    origin !== `http://127.0.0.1:${base + 2}`
-  )
-    throw new Error('DISPUTE_PRIVATE_CLOCK_ENDPOINT_INVALID');
+  // The wallet gate serves the page from loopback. The parallel runner also leases a preview and an API port.
+  const matches = LOCAL_TEST_STACK_BASES.some(base => {
+    const ports = deriveE2EShardPorts(base, 0);
+    if (rpc !== `http://127.0.0.1:${primary ? ports.rpc : ports.rpc2}`) return false;
+    if (!isolated) return origin === `http://127.0.0.1:${base + 2}`;
+    return origin === `http://localhost:${ports.web}`
+      && process.env['E2E_API_BASE_URL'] === `http://127.0.0.1:${ports.api}`;
+  });
+  if (!matches) throw new Error('DISPUTE_PRIVATE_CLOCK_ENDPOINT_INVALID');
   return new JsonRpcProvider(rpc, chainId, { staticNetwork: true, cacheTimeout: -1 });
 }
 

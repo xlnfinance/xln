@@ -57,12 +57,21 @@ type VotingShare = {
 	votingShareBps: number;
 };
 
-export type TakeoverStatus = VotingShare & {
+export type TakeoverStatus = {
+	shareholderId: string;
 	targetEntityId: string;
 	currentBoardHash: string;
 	pendingBoard: PendingBoard | null;
-	externalCirculating: bigint;
+	position: (VotingShare & { externalCirculating: bigint }) | null;
 };
+
+/** This form submits one shareholder's vote, without collecting other supporters. */
+export function directBoardProposalIssue(status: { position: VotingShare | null } | null): string | null {
+	if (!status) return 'Read the voting share before proposing a new board.';
+	// Only the registry can decide when this wallet cannot see the entire vote.
+	if (!status.position || status.position.controlMajority) return null;
+	return 'To propose a board on your own, you need more than half the circulating CONTROL shares.';
+}
 
 export type CapTableBreakdown = {
 	totalSupply: bigint;

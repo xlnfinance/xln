@@ -8,6 +8,7 @@ import {
 	classifyShareholderRole,
 	computeCapTable,
 	computeCirculatingMajority,
+	directBoardProposalIssue,
 	formatBps,
 	formatDelaySeconds,
 	formatVotingShare,
@@ -50,6 +51,17 @@ describe('DGCL §160(c) / Irish CA s.109 Cap Table & circulating majority', () =
 		expect(classifyShareholderRole(winner, false)).toBe('majority');
 		expect(formatVotingShare(tie)).toBe('50.00%');
 		expect(formatVotingShare(winner)).toBe('Over 50%');
+	});
+
+	test('a direct proposal needs a strict majority even when a holder can start a campaign', () => {
+		const status = (support: bigint) => ({ position: computeCirculatingMajority(support, 100_000n) });
+		expect(directBoardProposalIssue(null)).toContain('Read');
+		expect(directBoardProposalIssue(status(50_001n))).toBeNull();
+		for (const remaining of [50_000n, 10_000n, 5_000n, 0n]) {
+			expect(directBoardProposalIssue(status(remaining))).toContain('more than half');
+		}
+		// A local minority cannot decide a vote spread across multiple depositories.
+		expect(directBoardProposalIssue({ position: null })).toBeNull();
 	});
 
 	test('unsold IPO collateral stays in circulation until the issuer returns it to the reserve', () => {
