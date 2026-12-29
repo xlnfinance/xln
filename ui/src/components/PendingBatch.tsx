@@ -7,6 +7,8 @@ import { Link } from 'react-router-dom';
 import { GasChoice, gasFee, gasOfAll, gasPickIssue, type GasPick, type GasPrice } from './GasChoice';
 import { useChainRead, useSubmission } from '../runtime/hooks';
 import type { JBatch, JFeeQuote, JGasCheck, SentJBatch } from '@xln/core/node/api/public/runtime-module';
+import { chargeable, FOUNDATION, mayChargeMove } from '@xln/core/jurisdiction/machine/batch/fee';
+import { ordinaryCalls } from '@xln/core/jurisdiction/machine/batch/partition';
 import { Icon } from './Icons';
 import { useApp } from '../runtime/store';
 import { sendEntityTxs } from '../runtime/tx';
@@ -211,11 +213,34 @@ type WalletBatches = NonNullable<NonNullable<WalletView['frame']>['activeEntity'
 
 const operations = (count: number): string => `${count} ${count === 1 ? 'operation' : 'operations'}`;
 
+type BatchCosts = {
+	entityId: string;
+	height: number | undefined;
+	quote: JGasCheck['foundationFee'];
+	price: GasPrice | null;
+};
+
+/** A short draft can be free without reading the rate for a separate signed call. */
+function firstSignedFee(batch: JBatch, draft: JBatch, { entityId, height, quote }: BatchCosts) {
+	const [first] = ordinaryCalls(batch);
+	if (!first || entityId === FOUNDATION || !chargeable(first)) return null;
+	const current = matchingQuote(quote, entityId, height);
+	if (!current || current.estimate === 'unavailable') return 'unavailable' as const;
+	if (current.unit) return current.unit;
+	// The runtime reads the schedule only if another move could make this draft chargeable.
+	return mayChargeMove(entityId, draft) ? null : 'unavailable' as const;
+}
+
 /** The signed queue can be the only remaining work between two automatic sends. */
-export function walletBatchState(state: WalletBatches) {
+export function walletBatchState(state: WalletBatches, costs?: BatchCosts) {
 	const pending = buildPendingBatchState(state);
 	const signed = state?.recoveryBatches?.filter(batch => countBatchOps(batch) > 0) ?? [];
-	return { ...pending, signed, mode: pending.mode ?? (signed.length ? 'signed' as const : null) };
+	const mixed = pending.hasDraftBatch && signed.length > 0;
+	const quoted = pending.hasDraftBatch && !pending.hasSentBatch ? costs?.price ?? null : null;
+	// The payer flag describes only the next transaction. Later calls can use other keys.
+	const price = mixed && quoted ? { ...quoted, later: [] } : quoted;
+	const queuedFee = mixed && state && signed[0] && costs ? firstSignedFee(signed[0], state.batch, costs) : null;
+	return { ...pending, signed, mixed, price, queuedFee, mode: pending.mode ?? (signed.length ? 'signed' as const : null) };
 }
 
 /** What the menu says about the J-batch on every screen. `failure` is the answer of the network to what was sent. */
@@ -305,15 +330,17 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 	const [speedUpPrompt, setSpeedUpPrompt] = useState<SpeedUpSnapshot | null>(null);
 	const sentNonce = useRef<number | null>(null);
 	const state = wallet.frame?.activeEntity?.core?.jBatchState;
-	const pending = walletBatchState(state);
-	const { mode, draftCount, sentCount, signed } = pending;
+	const gasRead = useChainRead<JGasCheck>('j-gas', wallet.entityId);
+	const height = wallet.frame?.activeEntity?.core?.height;
+	const pending = walletBatchState(state, {
+		entityId: wallet.entityId, height, quote: gasRead.data?.foundationFee, price: gasRead.data?.price ?? null,
+	});
+	const { mode, draftCount, sentCount, signed, mixed, price, queuedFee } = pending;
 	const clearBlocked = Boolean(state?.sentBatch) || (state?.recoveryBatches?.length ?? 0) > 0;
 	// The network took another batch in place of this one, so it can never arrive. Only a person can tell whether that
 	// batch did the same work, and until then everything else waits.
 	const replaced = state?.sentBatch?.terminalFailure ? state.sentBatch : null;
 	const feeRead = useChainRead<JFeeQuote>('j-fee', sentCount > 0 && !replaced ? wallet.entityId : null);
-	const gasRead = useChainRead<JGasCheck>('j-gas', wallet.entityId);
-	const height = wallet.frame?.activeEntity?.core?.height;
 	const foundation = useFoundationQuote(
 		gasRead.data?.foundationFee, wallet.entityId, height, gasRead.error,
 		draftCount ? `${wallet.entityId}:draft:${draftCount}` : mode === 'signed' ? `${wallet.entityId}:signed:${signed.length}` : null,
@@ -378,7 +405,6 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 		: feeReserveWarning(sentFee, currentReserveIssue(gasNow?.sentFoundationFee, wallet.entityId, height));
 	const feeWarning = feeReserveWarning(foundation, currentReserveIssue(gasNow?.foundationFee, wallet.entityId, height));
 	const warning = mode === 'draft' ? reserveWarning(reservePreview(wallet)) ?? feeWarning : feeWarning;
-	const price = mode === 'draft' && sentCount === 0 ? gasNow?.price ?? null : null;
 	const fee = price && gasFee(price, pick);
 	const canSign = commandReady && foundation !== 'pending' && canBroadcastPendingBatch(pending, warning) && !(price && gasPickIssue(price, pick));
 	const { counterDisputes = [], revealSecrets = [], hashLadderRegistrations = [] } = sentBatch?.batch ?? {};
@@ -546,6 +572,12 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 			{signed.map((batch, index) => (
 				<BatchCard key={`signed-${index}`} title={`${operations(countBatchOps(batch))} signed`} batch={batch} wallet={wallet}
 					note={<p>{sentCount || index ? 'This follows once the Jurisdiction confirms the previous transaction.' : 'Your wallet sends this automatically while it is open.'}</p>}>
+					{mixed && index === 0 && queuedFee ? (
+						<p className="note" role="status" data-testid="batch-first-signed-fee">
+							{queuedFee === 'unavailable' ? 'The Foundation fee for the first signed transaction is unconfirmed.'
+								: `Estimated Foundation fee for the first signed transaction · ${batchAmount(queuedFee.tokenId, queuedFee.amount, feeCatalog)}`}
+						</p>
+					) : null}
 					{mode === 'signed' && index === 0 ? (
 						<>
 							<p className="note">Estimates cover the next transaction only.</p>
@@ -570,6 +602,12 @@ export function PendingBatch({ wallet }: { wallet: WalletView }) {
 						<summary data-testid="batch-add"><Icon name="plus" size={16} />Add another operation</summary>
 						<BatchStarts />
 					</details>
+					{mixed ? (
+						<p className="note" role="status" data-testid="batch-mixed-costs">
+							The Foundation estimate below covers this draft only. Earlier transfers and fees can change your available Reserve.
+							{sentCount === 0 ? ' The network price applies only to the next transaction. Later fees and payers may differ.' : null}
+						</p>
+					) : null}
 					<FoundationFee fee={foundation} catalog={feeCatalog} />
 					{price ? <GasChoice price={price} pick={pick} onPick={setPick} chainId={chainId} network={wallet.jurisdiction} native={gasNow?.native ?? null} sponsored={gasNow?.sponsored === true} /> : null}
 					{price?.tip != null && draft.counterDisputes.length + draft.revealSecrets.length + draft.hashLadderRegistrations.length > 0

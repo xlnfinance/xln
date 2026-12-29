@@ -1,3 +1,4 @@
+import { countBatchOps } from '@xln/frontend/lib/components/Entity/move/pending-batch';
 import { Link } from 'react-router-dom';
 import { batchItems, walletBatchState } from '../PendingBatch';
 import { Icon } from '../Icons';
@@ -11,11 +12,14 @@ export function BatchStrip({ wallet }: { wallet: WalletView }) {
   if (!mode) return null;
   // A refused batch blocks all others, so it comes first.
   const refused = Boolean(state.sentBatch?.terminalFailure);
-  const items = mode === 'signed' ? signed.flatMap(batch => batchItems(batch, wallet))
-    : batchItems(state.sentBatch && (refused || mode === 'sent') ? state.sentBatch.batch : state.batch, wallet);
+  const shown = mode === 'signed' ? signed
+    : [state.sentBatch && (refused || mode === 'sent') ? state.sentBatch.batch : state.batch];
+  // A collateral row can name several pairs. List all of them under one operation.
+  const total = shown.reduce((sum, batch) => sum + countBatchOps(batch), 0);
+  const items = shown.flatMap(batch => batchItems(batch, wallet));
   if (items.length === 0) return null;
-  const count = `${items.length} ${items.length === 1 ? 'operation' : 'operations'}`;
-  const one = items.length === 1;
+  const one = total === 1;
+  const count = `${total} ${one ? 'operation' : 'operations'}`;
   const title = refused ? `${count} of your J-batch did not go through`
     : mode === 'signed' ? `${count} signed and waiting`
     : mode === 'draft' ? `${count} ${one ? 'waits' : 'wait'} in your J-batch`

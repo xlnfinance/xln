@@ -329,3 +329,57 @@ test('signed work alone stays visible with a fee check and no draft or resend co
     expect(html).not.toContain(action);
   }
 });
+
+test('a short draft does not imply a free signed transfer batch, and signing stays available', async () => {
+  installBrowser();
+  const { PendingBatch } = await import('./PendingBatch');
+  const paid = { ...signed, reserveToReserve: Array.from({ length: 6 }, () => ({ receivingEntity: '0x33', tokenId: 1, amount: 1n })) };
+  const jBatchState = { ...initJBatch(), batch: signed, recoveryBatches: [paid] };
+  const mixed = { ...wallet, frame: { activeEntity: { core: { height: 3, jBatchState } } } } as unknown as WalletView;
+  const html = renderToStaticMarkup(<MemoryRouter><PendingBatch wallet={mixed} /></MemoryRouter>);
+  expect(html).toContain('6 operations signed');
+  expect(html).toContain('1 operation to sign');
+  expect(html).toContain('batch-broadcast');
+  expect(html).toContain('batch-add');
+  expect(html).toContain('The Foundation fee for the first signed transaction is unconfirmed.');
+  expect(html).toContain('Earlier transfers and fees can change your available Reserve.');
+});
+
+test('mixed queues use the current unit once and show only the next network cost', async () => {
+  installBrowser();
+  const { walletBatchState } = await import('./PendingBatch');
+  const owner = '0x' + '11'.repeat(32);
+  const peer = '0x' + '22'.repeat(32);
+  const paid = { ...createEmptyBatch(), reserveToReserve: Array.from({ length: 6 }, () => ({ receivingEntity: peer, tokenId: 1, amount: 1n })) };
+  const state = { ...initJBatch(), batch: paid, recoveryBatches: [paid, paid] };
+  const { foundationDraft, projectFoundationPrice } = await import('@xln/core/runtime/j-submit/gas/foundation-fee');
+  const draft = foundationDraft({ entityId: owner, height: 3, reserves: new Map([[1, 30n]]) }, paid);
+  if (!draft) throw new Error('SIGNED_QUEUE_MISSING_DRAFT');
+  const config = { feeTokenId: 1n, feeAmount: 2n, pendingTokenId: 0n, pendingAmount: 0n, effectiveAt: 0n };
+  const quote = { entityId: owner, height: 3, ...projectFoundationPrice(draft, config, 1n) };
+  const price = { units: 12n, later: [7n, 5n], perUnit: 3n, tip: 1n, highest: null };
+  const costs = (height: number, entityId = owner) => ({ entityId, height, quote, price });
+  expect(walletBatchState(state, costs(3))).toMatchObject({
+    queuedFee: { tokenId: 1, amount: 2n }, price: { ...price, later: [] },
+  });
+  expect(walletBatchState(state, costs(4))).toMatchObject({ queuedFee: 'unavailable' });
+  expect(walletBatchState(state, costs(3, peer))).toMatchObject({ queuedFee: 'unavailable' });
+  expect(walletBatchState({ ...state, recoveryBatches: [signed] }, costs(3))).toMatchObject({ queuedFee: null });
+  expect(walletBatchState({ ...state, recoveryBatches: [] }, costs(3))).toMatchObject({ price });
+  expect(price.later).toEqual([7n, 5n]);
+});
+
+test('the home strip counts a collateral row once and still lists every pair', async () => {
+  installBrowser();
+  const { BatchStrip } = await import('./home/BatchStrip');
+  const collateral = createEmptyBatch();
+  const pairs = Array.from({ length: 6 }, (_, index) => ({ entity: '0x' + (index + 40), amount: 1n }));
+  collateral.reserveToCollateral.push({ receivingEntity: wallet.entityId, tokenId: 1, pairs });
+  for (const jBatchState of [{ ...initJBatch(), batch: collateral }, { ...initJBatch(), recoveryBatches: [collateral] }]) {
+    const view = { ...wallet, frame: { activeEntity: { core: { jBatchState } } } } as unknown as WalletView;
+    const html = renderToStaticMarkup(<MemoryRouter><BatchStrip wallet={view} /></MemoryRouter>);
+    expect(html).toContain('1 operation ');
+    expect(html).not.toContain('6 operations');
+    for (const pair of pairs) expect(html).toContain(pair.entity);
+  }
+});
