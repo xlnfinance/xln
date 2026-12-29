@@ -103,6 +103,11 @@ class XlnJsonRpcProvider extends ethers.JsonRpcProvider {
   private readonly pendingReads = new Set<Promise<unknown>>();
   private closing: Promise<void> | undefined;
 
+  /** Ethers takes one connection for each request. */
+  override _getConnection(): ethers.FetchRequest {
+    return limitRequest(super._getConnection());
+  }
+
   override async _perform(request: ethers.PerformActionRequest): Promise<unknown> {
     const pending = super._perform(request);
     this.pendingReads.add(pending);
@@ -131,15 +136,23 @@ class XlnJsonRpcProvider extends ethers.JsonRpcProvider {
    * ends here, whatever built its gas limit. The transaction names the chain
    * it is signed for, and the block is read from the node that will receive it.
    * Native TRON never reaches this method: its signer broadcasts a Protobuf wire.
+   *
+   * Ethers asks for the height beside the broadcast and drops the hash of a sent transaction if that read fails. The
+   * caller would then pay again, so the height comes from the block that is already read.
    */
   override async broadcastTransaction(signedTx: string): Promise<ethers.TransactionResponse> {
     const transaction = ethers.Transaction.from(signedTx);
+    const [network, latest] = [await this.getNetwork(), await this.send('eth_getBlockByNumber', ['latest', false])];
     assertGasLimitWithinCap({
       gasLimit: transaction.gasLimit,
       chainId: Number(transaction.chainId),
-      blockGasLimit: blockGasLimitOf(await this.send('eth_getBlockByNumber', ['latest', false])),
+      blockGasLimit: blockGasLimitOf(latest),
     });
-    return super.broadcastTransaction(signedTx);
+    const height = ethers.getNumber(latest.number);
+    const hash = await this._perform({ method: 'broadcastTransaction', signedTransaction: signedTx });
+    if (String(hash).toLowerCase() !== transaction.hash) throw new Error(`RPC_BROADCAST_HASH_MISMATCH:${String(hash)}:${transaction.hash}`);
+    const pending = Object.assign(transaction, { blockNumber: null, blockHash: null, index: 0 });
+    return this._wrapTransactionResponse(pending as ethers.TransactionResponseParams, network).replaceableTransaction(height);
   }
 
   /** TRON sends an empty stateRoot ("0x"), and Ethers refuses the whole block for it. */
@@ -205,8 +218,94 @@ const xlnJsonRpcProviderOptions = (network?: ethers.Networkish): ethers.JsonRpcA
   ...(network === undefined ? {} : { staticNetwork: ethers.Network.from(network) }),
 });
 
-export const createXlnJsonRpcProvider = (rpcUrl: string, network?: ethers.Networkish): ethers.JsonRpcProvider =>
-  new XlnJsonRpcProvider(rpcUrl, network, xlnJsonRpcProviderOptions(network));
+const RPC_REQUEST_TIMEOUT_MS = 10_000;
+/** The answer to a broadcast carries the hash. A sender that stops too early could send the same payment again. */
+const RPC_BROADCAST_TIMEOUT_MS = 35_000;
+const RPC_REDIRECTS = [301, 302, 307, 308];
+const RPC_MAX_REDIRECTS = 5;
+
+/** A redirect keeps the method and the body. Ethers refuses to leave https, and then the answer itself is the failure. */
+const redirected = (request: ethers.FetchRequest, location: string): ethers.FetchRequest | undefined => {
+  try {
+    return request.redirect(location);
+  } catch {
+    return undefined;
+  }
+};
+
+const fetchFollowing = async (request: ethers.FetchRequest, signal: AbortSignal): Promise<Response> => {
+  let current = request;
+  for (let hops = 0; ; hops += 1) {
+    // Ethers leaves the credentials out of the redirected request, so each hop has its own headers.
+    const init: RequestInit = {
+      method: current.method, headers: current.headers, signal,
+      ...(current.body ? { body: new Uint8Array(current.body) } : {}),
+    };
+    const response = await fetch(current.url, { ...init, redirect: 'manual' });
+    // A browser hides the target, so only the browser itself can follow it.
+    if (response.type === 'opaqueredirect') return fetch(current.url, init);
+    if (!RPC_REDIRECTS.includes(response.status)) return response;
+    const next = redirected(current, response.headers.get('location') ?? '');
+    if (!next || hops === RPC_MAX_REDIRECTS) throw new Error(`RPC_REDIRECT_REFUSED:${response.status}`);
+    current = next;
+  }
+};
+
+const fetchWithin = async (
+  limitMs: number, request: ethers.FetchRequest, cancel: ethers.FetchCancelSignal | undefined,
+): Promise<ethers.GetUrlResponse> => {
+  const controller = new AbortController();
+  let stopped: 'TIMEOUT' | 'CANCELLED' | undefined;
+  const stop = (reason: 'TIMEOUT' | 'CANCELLED'): void => {
+    stopped ??= reason;
+    controller.abort();
+  };
+  const timer = setTimeout(stop, Math.max(0, limitMs), 'TIMEOUT');
+  try {
+    cancel?.addListener(() => stop('CANCELLED'));
+    const response = await fetchFollowing(request, controller.signal);
+    const body = new Uint8Array(await response.arrayBuffer());
+    return { statusCode: response.status, statusMessage: response.statusText, headers: Object.fromEntries(response.headers), body };
+  } catch (error) {
+    if (stopped === 'TIMEOUT') {
+      throw ethers.makeError('request timeout', 'TIMEOUT', { operation: 'request.send', reason: 'timeout', request });
+    }
+    if (stopped) throw ethers.makeError('request cancelled', 'CANCELLED', {});
+    throw ethers.makeError('request failed', 'NETWORK_ERROR', { event: 'request.send', info: { error } });
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+/**
+ * One limit from the first byte sent to the last byte read, with every retry inside, and then the connection closes.
+ * A Runtime frame waits for some of these reads, so a silent node of one network would stop the payments of all. Ethers
+ * waits five minutes, and in a browser it stops its timer at the headers and then waits for the body for ever.
+ */
+const limitRequest = (request: ethers.FetchRequest): ethers.FetchRequest => {
+  const startedAt = Date.now();
+  const leftMs = (sent: ethers.FetchRequest): number => {
+    const broadcast = sent.body && ethers.toUtf8String(sent.body).includes('"eth_sendRawTransaction"');
+    return startedAt + (broadcast ? RPC_BROADCAST_TIMEOUT_MS : sent.timeout) - Date.now();
+  };
+  request.getUrlFunc = (sent, cancel) => fetchWithin(leftMs(sent), sent, cancel);
+  // A node that limits its callers is asked again only if the longest wait of Ethers still ends in time.
+  request.retryFunc = async (sent, response, attempt) =>
+    Math.max(250 * 2 ** attempt, Number(response.headers['retry-after']) || 0) < leftMs(sent);
+  return request;
+};
+
+const rpcRequest = (rpcUrl: string, timeoutMs: number): ethers.FetchRequest => {
+  const request = new ethers.FetchRequest(rpcUrl);
+  request.timeout = timeoutMs;
+  return request;
+};
+
+export const createXlnJsonRpcProvider = (
+  rpcUrl: string,
+  network?: ethers.Networkish,
+  timeoutMs = RPC_REQUEST_TIMEOUT_MS,
+): ethers.JsonRpcProvider => new XlnJsonRpcProvider(rpcRequest(rpcUrl, timeoutMs), network, xlnJsonRpcProviderOptions(network));
 
 const configureRpcPolling = (provider: ethers.JsonRpcProvider, chainId: number): void => {
   const configuredInterval =

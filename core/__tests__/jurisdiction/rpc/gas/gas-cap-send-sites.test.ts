@@ -57,8 +57,7 @@ const SEND_NAMES = new Set([
 type Bound = 'explicit' | 'guarded' | 'delegate' | 'tron';
 const ADAPTER = 'core/jurisdiction/adapter';
 const SEND_SITES: Readonly<Record<string, readonly [count: number, bound: Bound]>> = {
-  // The guard itself, and the broadcast of bytes that were signed earlier.
-  [`${ADAPTER}/kernel/factory.ts#broadcastTransaction#broadcastTransaction`]: [1, 'guarded'],
+  // The broadcast of bytes that were signed earlier. The guard itself has its own test below.
   [`${ADAPTER}/rpc/write/prepared/prepared-broadcast.ts#broadcastPreparedRpcTransaction#broadcastTransaction`]: [1, 'guarded'],
   // Batches, reveals, debts and EntityRegistry actions: RpcChainIo.estimateGas.
   [`${ADAPTER}/rpc/write/rpc-submission.ts#executeBatchSubmission#processBatch`]: [1, 'explicit'],
@@ -161,6 +160,12 @@ describe('every send site is bounded by the chain gas cap', () => {
     expect(found).toEqual(listed);
   });
 
+  test('only the guard hands signed bytes to a node', () => {
+    const broadcasts = sourceFiles.flatMap(path =>
+      [...readFileSync(join(REPO, path), 'utf8').matchAll(/method: 'broadcastTransaction'|send\(\s*'eth_sendRawTransaction'/g)].map(match => `${path}: ${match[0]}`));
+    expect(broadcasts).toEqual(["core/jurisdiction/adapter/kernel/factory.ts: method: 'broadcastTransaction'"]);
+  });
+
   test('an explicit site passes its checked gas limit as the last argument', () => {
     const uncapped = sites.filter(({ key, lastArgument }) =>
       SEND_SITES[key]?.[1] === 'explicit' && !EXPLICIT_LAST_ARGUMENT.test(lastArgument));
@@ -194,8 +199,7 @@ describe('the broadcast guard', () => {
     const asked: string[] = [];
     provider.send = async (method: string, params: unknown[]) => {
       asked.push(method);
-      if (method === 'eth_getBlockByNumber') return { gasLimit: `0x${blockGasLimit.toString(16)}` };
-      if (method === 'eth_blockNumber') return '0x10';
+      if (method === 'eth_getBlockByNumber') return { gasLimit: `0x${blockGasLimit.toString(16)}`, number: '0x10' };
       if (method === 'eth_sendRawTransaction') return Transaction.from(String(params[0])).hash;
       throw new Error(`TEST_PROVIDER_UNANSWERED:${method}`);
     };

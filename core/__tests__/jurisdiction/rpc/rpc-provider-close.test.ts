@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { ethers } from 'ethers';
 import { createXlnJsonRpcProvider, DEFAULT_PRIVATE_KEY } from '../../../jurisdiction/adapter/kernel/factory';
+import { classifyJAdapterFailure } from '../../../protocol/errors/j-adapter-failure';
 import { createRpcChainIo } from '../../../jurisdiction/adapter/rpc/rpc-chain-io';
 import { spawnChain } from '../../../support/process/owned-chain';
 
@@ -286,5 +287,123 @@ test('a receipt that appears after its block is found without another block, and
     process.off('unhandledRejection', onUnhandled);
     await provider.destroy().catch(() => undefined); // Reports the reads that this test refused.
     await proxy.stop(true);
+  }
+});
+
+test.each(['no answer', 'headers and no body'] as const)('a silent node costs one time limit, and its connection closes: %s', async silence => {
+  const held = Promise.withResolvers<void>();
+  let closed = 0;
+  const node = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(request) {
+      request.signal.addEventListener('abort', () => { closed += 1; });
+      if (silence === 'no answer') await held.promise;
+      return new Response(new ReadableStream({
+        async start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"jsonrpc":'));
+          await held.promise;
+          controller.close();
+        },
+      }), { headers: { 'content-type': 'application/json' } });
+    },
+  });
+  const provider = createXlnJsonRpcProvider(`http://127.0.0.1:${node.port}`, 31337, 200);
+  try {
+    const started = performance.now();
+    const error = await provider.getBlockNumber().then(() => null, (failure: unknown) => failure);
+    expect(error).toMatchObject({ code: 'TIMEOUT' });
+    expect(classifyJAdapterFailure(error).category).toBe('transient');
+    expect(performance.now() - started).toBeLessThan(2_000);
+    while (closed === 0) await Bun.sleep(5);
+  } finally {
+    held.resolve();
+    await provider.destroy();
+    await node.stop(true);
+  }
+});
+
+const answering = (answer: (body: string, request: Request) => Response | Promise<Response>) => {
+  const node = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: async request => answer(await request.text(), request) });
+  return { node, url: `http://127.0.0.1:${node.port}` };
+};
+
+test('a node that limits its callers is asked again, but never beyond the one limit', async () => {
+  let refusals = 2;
+  const { node, url } = answering(body => {
+    refusals -= 1;
+    return refusals >= 0 ? new Response('slow down', { status: 429 })
+      : Response.json({ jsonrpc: '2.0', id: (JSON.parse(body) as { id: number }).id, result: '0x7' });
+  });
+  const patient = createXlnJsonRpcProvider(url, 31337);
+  const hurried = createXlnJsonRpcProvider(url, 31337, 1_000);
+  try {
+    expect(await patient.getBlockNumber()).toBe(7);
+    refusals = Infinity;
+    const started = performance.now();
+    const error = await hurried.getBlockNumber().then(() => null, (failure: unknown) => failure);
+    expect(classifyJAdapterFailure(error).category).toBe('transient');
+    expect(performance.now() - started).toBeLessThan(1_500);
+  } finally {
+    await patient.destroy();
+    await hurried.destroy();
+    await node.stop(true);
+  }
+});
+
+test('a redirect keeps the request, and a broadcast may take longer than a read', async () => {
+  const target = answering(async (body, request) => {
+    const { id, method } = JSON.parse(body) as { id: number; method: string };
+    if (method === 'eth_sendRawTransaction') await Bun.sleep(600);
+    return Response.json({ jsonrpc: '2.0', id, result: `${request.method} ${method}` });
+  });
+  const { node, url } = answering(() => new Response(null, { status: 302, headers: { location: target.url } }));
+  const provider = createXlnJsonRpcProvider(url, 31337, 300);
+  try {
+    expect(await provider.send('eth_blockNumber', [])).toBe('POST eth_blockNumber');
+    expect(await provider.send('eth_sendRawTransaction', ['0x'])).toBe('POST eth_sendRawTransaction');
+  } finally {
+    await provider.destroy();
+    await node.stop(true);
+    await target.node.stop(true);
+  }
+});
+
+test('a sent transaction keeps its hash when the node is slow after the broadcast', async () => {
+  const held = Promise.withResolvers<void>();
+  let broadcasts = 0;
+  const { node, url } = answering(async body => {
+    if (broadcasts > 0 || body.includes('"eth_blockNumber"')) await held.promise;
+    const response = await fetch(rpcUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+    if (body.includes('"eth_sendRawTransaction"')) {
+      broadcasts += 1;
+      await Bun.sleep(600);
+    }
+    return response;
+  });
+  const provider = createXlnJsonRpcProvider(url, 31337, 300);
+  const direct = createXlnJsonRpcProvider(rpcUrl, 31337);
+  try {
+    const wallet = new ethers.Wallet(DEFAULT_PRIVATE_KEY, direct);
+    const signed = await wallet.signTransaction(await wallet.populateTransaction({ to: wallet.address, value: 1n }));
+    const sent = await provider.broadcastTransaction(signed);
+    expect(sent.hash).toBe(ethers.Transaction.from(signed).hash!);
+    expect((await direct.getTransactionReceipt(sent.hash))?.status).toBe(1);
+  } finally {
+    held.resolve();
+    await provider.destroy().catch(() => undefined);
+    await direct.destroy();
+    await node.stop(true);
+  }
+});
+
+test('a node that is down is a failure of the network and is asked again', async () => {
+  const provider = createXlnJsonRpcProvider('http://127.0.0.1:1', 31337);
+  try {
+    const error = await provider.getBlockNumber().then(() => null, (failure: unknown) => failure);
+    expect(error).toMatchObject({ code: 'NETWORK_ERROR' });
+    expect(classifyJAdapterFailure(error).category).toBe('transient');
+  } finally {
+    await provider.destroy();
   }
 });
