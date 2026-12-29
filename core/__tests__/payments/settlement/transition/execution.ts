@@ -125,7 +125,7 @@ export function registerExecution(test: typeof import('bun:test').test): void {
         };
       }
       sealWritableAccounts(leftState);
-      const res = await handleSettleExecute(leftState, {
+      const res = await handleSettleExecute(createEntityFrameCandidateState(leftState), {
         type: 'settle_execute',
         data: { counterpartyEntityId: rightEntity },
       }, env);

@@ -259,7 +259,7 @@ export function registerDeferredApproval(test: typeof import('bun:test').test): 
         executorIsLeft: true,
       })).ok).toBe(true);
       const workspaceHash = state.accounts.get(downstream)!.state.settlementWorkspace!.workspaceHash;
-      const approved = await handleSettleApprove(state, {
+      const approved = await handleSettleApprove(createEntityFrameCandidateState(state), {
         type: 'settle_approve',
         data: { counterpartyEntityId: downstream, workspaceHash },
       }, env);
