@@ -117,19 +117,20 @@ const queueBookAdmissionOnCommittedPull = (
   }
   if (role.localIsHub && existing?.openingRefusal !== undefined) {
     // Only a wallet that broke the pair signs one half of an order that did not open. The order stays over: it trades in
-    // no book and its secret is never revealed, so the user gets a locked Source back by a zero close.
-    if (role.leg === 'source') {
-      accountTxs.push({
-        accountId: counterpartyId,
-        tx: {
-          type: 'cross_pull_close',
-          data: { pullId, crossJurisdiction: buildCrossJurisdictionPullBinding(existing, 'source'), binary: '0x' },
-        },
-      });
-    }
+    // no book and its secret is never revealed, so either Hub frees its locked leg by a zero close.
+    accountTxs.push({
+      accountId: counterpartyId,
+      tx: {
+        type: 'cross_pull_close',
+        data: { pullId, crossJurisdiction: buildCrossJurisdictionPullBinding(existing, role.leg), binary: '0x' },
+      },
+    });
     return true;
   }
   if (!role.localIsHub) {
+    // If the opening was already refused here, the permission was intentionally deleted; keep the refusal
+    // and let the Hub's zero-close or dispute release the Pull instead of halting the Runtime.
+    if (existing?.openingRefusal !== undefined) return true;
     const authorizations = newState.crossJurisdictionAuthorizations;
     const authorization = authorizations?.get(route.orderId);
     if (!authorizations || !authorization ||

@@ -11,7 +11,7 @@ import { rejectFailure } from '../../../../protocol/errors/failure-taxonomy';
 export const assertCrossJurisdictionRouteTokensKnown = (route: CrossJurisdictionSwapRoute): void => {
   const knownTokenIds = getKnownTokenIds();
   for (const tokenId of [route.source.tokenId, route.target.tokenId]) {
-    if (!knownTokenIds.includes(Number(tokenId))) {
+    if (typeof tokenId !== 'number' || !Number.isSafeInteger(tokenId) || !knownTokenIds.includes(tokenId)) {
       throw rejectFailure(
         'CROSS_J_TOKEN_METADATA_UNAVAILABLE',
         `CROSS_J_TOKEN_METADATA_UNAVAILABLE:${route.orderId}:${String(tokenId)}`,

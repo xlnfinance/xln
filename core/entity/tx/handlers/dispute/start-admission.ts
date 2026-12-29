@@ -53,7 +53,8 @@ export const validateCrossJurisdictionDisputeRoute = (
   if (isSourceAccount === isTargetAccount) {
     throw rejectFailure("DISPUTE_START_CROSS_J_ROUTE_ROLE_MISMATCH", `DISPUTE_START_CROSS_J_ROUTE_ROLE_MISMATCH:${routeId}`);
   }
-  if (isCrossJurisdictionTerminalStatus(route.status)) {
+  if (isCrossJurisdictionTerminalStatus(route.status)
+    && !(route.status === 'cancelled' && route.openingRefusal !== undefined)) {
     throw rejectFailure("DISPUTE_START_CROSS_J_ROUTE_INACTIVE", `DISPUTE_START_CROSS_J_ROUTE_INACTIVE:${routeId}:${route.status}`);
   }
   // Owner invariant: a cross-j swap leg is defined by paired registry pulls.

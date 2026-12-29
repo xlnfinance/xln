@@ -14,6 +14,7 @@ import {
   removeCrossJurisdictionBookOrder,
   resizeCrossJurisdictionBookOrder,
 } from '../../../../books/swap/cross-j';
+import { normalizeEntityRef, findAccountKey } from '../../account-key';
 import { prepareEntityTxState } from '../../../state-clone';
 import { addMessage } from '../../../frame-events';
 import { normalizeSwapOfferForOrderbook } from '../../../../books/swap/swap-execution';
@@ -103,8 +104,13 @@ export const handleAdmitCrossJurisdictionBookOrderEntityTx = (
   const newState = prepareEntityTxState(entityState, options?.mutableFrameState);
   const route = newState.crossJurisdictionSwaps?.get(orderId);
   if (!route) throw rejectFailure('CROSS_J_BOOK_ORDER_UNKNOWN', `CROSS_J_BOOK_ORDER_UNKNOWN:${orderId}`);
+  // Refuse admitting into the book on Target Hub if the bilateral Target Account is already disputing/disputed.
+  const isTargetHub = normalizeEntityRef(newState.entityId) === normalizeEntityRef(route.target.entityId);
+  const targetAccountId = isTargetHub ? findAccountKey(newState, route.target.counterpartyEntityId) : undefined;
+  const targetAccount = targetAccountId ? newState.accounts.get(targetAccountId) : undefined;
+  const targetActive = !targetAccount || (targetAccount.status ?? 'active') === 'active';
   // An order enters the book once: a repeat finds its row, its fills or its end.
-  const enters = isCrossJurisdictionOpeningRoute(route) && !hasCrossJurisdictionBookOrder(newState, route);
+  const enters = targetActive && isCrossJurisdictionOpeningRoute(route) && !hasCrossJurisdictionBookOrder(newState, route);
   addMessage(newState, `🌉 Cross-j book admit ${orderId}${enters ? '' : ': already seen'}`);
   return { newState, outputs: [], swapOffersCreated: enters ? [crossJurisdictionRouteOffer(route)] : [] };
 };

@@ -112,13 +112,19 @@ export const applyCrossJurisdictionOrderbookFills = (
   outputs: EntityOutput[],
   storageChanges: RuntimeOverlayRecord[],
 ): void => {
-  const applied: Array<{ route: CrossJurisdictionSwapRoute; cancelRemainder: boolean }> = [];
+  const appliedByOrder = new Map<string, { route: CrossJurisdictionSwapRoute; cancelRemainder: boolean }>();
   for (const instruction of instructions) {
     const route = recordCrossJurisdictionProgress(
       state, buildCrossJurisdictionFillProgressData(instruction), haltRuntimeFailure);
     if (!route) continue;
-    applied.push({ route, cancelRemainder: instruction.cancelRemainder });
+    const prev = appliedByOrder.get(route.orderId);
+    if (prev) {
+      prev.cancelRemainder = prev.cancelRemainder || instruction.cancelRemainder;
+    } else {
+      appliedByOrder.set(route.orderId, { route, cancelRemainder: instruction.cancelRemainder });
+    }
   }
+  const applied = [...appliedByOrder.values()];
   const toMaterialize: CrossJurisdictionSwapRoute[] = [];
   for (const { route } of applied) {
     if (updateBookOrderRemovalsAndReductions(state, route, storageChanges)) {

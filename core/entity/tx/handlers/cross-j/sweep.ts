@@ -47,11 +47,12 @@ export const handleOrderbookSweepCrossJurisdictionEntityTx = (
   const unanswered = late && isUnansweredHubOpening(newState, route);
   const work = unanswered ? openingAccountWork(newState, route) : undefined;
   const outputs = unanswered && !work ? endCrossJurisdictionOpening(newState, orderId, 'too-late') : [];
-  if (late && !isOpeningRefusalUnread(newState, route) && !isCrossJurisdictionRouteNeeded(env, newState, route)) {
-    deleteCrossJurisdictionRoute(newState, route);
+  const current = newState.crossJurisdictionSwaps?.get(orderId) ?? route;
+  if (late && !isOpeningRefusalUnread(newState, current) && !isCrossJurisdictionRouteNeeded(env, newState, current)) {
+    deleteCrossJurisdictionRoute(newState, current);
     addMessage(newState, `🌉 Cross-j order ${orderId} forgotten`);
   } else {
-    armCrossJurisdictionRoute(newState, route);
+    armCrossJurisdictionRoute(newState, current);
   }
   return { newState, outputs, ...(work ? { accountInputWorks: [work] } : {}) };
 };

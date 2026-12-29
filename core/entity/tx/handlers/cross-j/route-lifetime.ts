@@ -5,6 +5,7 @@ import {
   transitionCrossJurisdictionRouteStatus,
 } from '../../../../extensions/cross-j/index';
 import { crossJurisdictionRouteEdge, crossJurisdictionRouteSigner } from '../../../../extensions/cross-j/boundary';
+import { crossJurisdictionBookOwnerRef } from '../../../../extensions/cross-j/market';
 import { CROSS_J_ROUTE_RECHECK_MS, crossJOpeningEnd } from '../../../../extensions/cross-j/deadlines';
 import { hasCrossJurisdictionBookOrder } from '../../../../books/swap/cross-j';
 import { openAccountProposal } from '../../../../account/consensus/dispute/policy';
@@ -79,6 +80,14 @@ export const isCrossJurisdictionRouteNeeded = (
 ): boolean => {
   if (hasCrossJurisdictionBookOrder(state, route)) return true;
   const local = normalizeEntityRef(state.entityId);
+  // A book-owning Target Hub must retain a partially filled route until the Source Hub confirms removal.
+  if (
+    route.status === 'partially_filled'
+    && local === normalizeEntityRef(route.target.entityId)
+    && crossJurisdictionBookOwnerRef(route) === local
+  ) {
+    return true;
+  }
   return [route.source, route.target].some(leg => {
     const [first, second] = [normalizeEntityRef(leg.entityId), normalizeEntityRef(leg.counterpartyEntityId)];
     if (first !== local && second !== local) return false;
@@ -99,6 +108,13 @@ export const isOpeningRefusalUnread = (state: EntityState, route: CrossJurisdict
 export const isUnansweredHubOpening = (state: EntityState, route: CrossJurisdictionSwapRoute): boolean => {
   const edge = crossJurisdictionRouteEdge(route, state.entityId);
   if (!edge?.isHub || !route.sourcePull || isCrossJurisdictionTerminalStatus(route.status)) return false;
+  if (
+    (route.status !== 'resting' && route.status !== 'target_prepared')
+    || (route.fillSeq ?? 0) > 0
+    || (route.cumulativeFillRatio ?? 0) > 0
+  ) {
+    return false;
+  }
   const accountId = findAccountKey(state, edge.partner);
   const account = accountId ? state.accounts.get(accountId) : undefined;
   return !account || !holdsPullOf(account, route);
