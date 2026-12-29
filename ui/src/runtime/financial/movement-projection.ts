@@ -1,5 +1,14 @@
 import { originatedRecipient } from './payment-receipt-view';
-import { batchMarks, ownTransactions, reserveMove } from './movement-batch';
+import { batchMarks, mergeBatchMarks, ownTransactions, reserveMove, type BatchMarks } from './movement-batch';
+
+export type ExternalBatchMarks = Readonly<{
+	marks: BatchMarks;
+	fromHeight: number;
+	toHeight: number;
+	/** True only when the page itself has no search/time filter and includes all mark types. */
+	allowOwnFallback?: boolean;
+	newest?: boolean;
+}>;
 import { cancelledByOwner, closeReasonText, recordedReason, refusedTitle } from './outcomes';
 import type { RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
 
@@ -361,8 +370,7 @@ export function walletMovements(
 	events: RuntimeActivityEvent[],
 	entityId: string | null,
 	accountIds: readonly string[],
-	/** Batch records of the same Entity, the first height they cover and whether they reach the newest frame, when `events` is a search, a time range or an older page. */
-	fates: { events: readonly RuntimeActivityEvent[]; fromHeight: number; newest: boolean } = { events, fromHeight: 0, newest: true },
+	externalMarks?: ExternalBatchMarks | null,
 ): Movement[] {
 	const self = normalizeId(entityId);
 	const accounts = new Set(accountIds.map(normalizeId));
@@ -370,8 +378,16 @@ export function walletMovements(
 	const groups = new Map<string, RuntimeActivityEvent[]>();
 	const order: string[] = [];
 	const singles = new Map<string, Movement>();
-	const marks = batchMarks(fates.events.filter(event => !self || normalizeId(event.entityId) === self));
-	const ownBatches = ownTransactions(marks);
+	const ownMarks = batchMarks(events.filter(event => !self || normalizeId(event.entityId) === self));
+	const marksForOwnBatches = externalMarks ? mergeBatchMarks(ownMarks, externalMarks.marks) : ownMarks;
+	const resolveMove = (single: Movement): Movement | null => {
+		if (externalMarks === undefined) return reserveMove(single, ownMarks);
+		if (externalMarks && single.height >= externalMarks.fromHeight && single.height <= externalMarks.toHeight) {
+			return reserveMove(single, externalMarks.marks, externalMarks.newest === false ? 'older' : 'all');
+		}
+		return reserveMove(single, ownMarks, externalMarks?.allowOwnFallback ? 'older' : 'none');
+	};
+	const ownBatches = ownTransactions(marksForOwnBatches);
 	const orders = new Map(events.filter(event => event.rawType === 'placeSwapOffer').map(event => [event.orderId, event]));
 	const directCommands = directPaymentCommands(events.filter(event => !self || normalizeId(event.entityId) === self));
 
@@ -400,7 +416,7 @@ export function walletMovements(
 			if ((kind !== 'onchain' && event.source !== 'runtime_input' && !logged) || PLUMBING_TYPES.has(rawType)) continue;
 			const key = recordKey(event);
 			const single = singleMovement(namedClose(event, orders), kind);
-			const move = event.status === 'refused' ? null : reserveMove(single, marks, event.height < fates.fromHeight ? 'none' : fates.newest ? 'all' : 'older');
+			const move = event.status === 'refused' ? null : resolveMove(single);
 			singles.set(key, mergeRecord(singles.get(key), { ...(move ?? single), id: key }));
 			continue;
 		}

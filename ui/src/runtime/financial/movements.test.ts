@@ -1,3 +1,4 @@
+import { batchCoverage } from './movement-coverage';
 import { expect, test } from 'bun:test';
 import type { RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
 import { buildRuntimeActivityEvents } from '@xln/core/node/api/public/activity-history';
@@ -167,12 +168,12 @@ test('a withdrawal is one money row that follows its batch to the chain transact
   expect(money([sent, withdraw]).map(row => row.state)).toEqual(['confirming']);
   expect(money([processed, sent, withdraw])).toMatchObject([{ title: 'Withdrew', address, counterpartyId: null, txHash: '0xfeed', tone: 'settled' }]);
   // A search or an older page holds the move alone: its fate comes from the batch records, and without them nobody says "not sent yet".
-  const alone = (fates: { events: RuntimeActivityEvent[]; fromHeight: number; newest: boolean }) => walletMovements([withdraw], 'self', [], fates).map(row => row.state);
+  const alone = (fates: { events: RuntimeActivityEvent[]; fromHeight: number; newest: boolean }) => walletMovements([withdraw], 'self', [], { marks: fates.events, fromHeight: fates.fromHeight, toHeight: 100, newest: fates.newest }).map(row => row.state);
   expect(alone({ events: [processed, sent], fromHeight: 0, newest: true })).toEqual(['done']);
   // Records that stop below the newest frame can prove the end of a move, never that it has none.
   expect(alone({ events: [processed, sent], fromHeight: 0, newest: false })).toEqual(['done']);
-  expect(alone({ events: [sent], fromHeight: 0, newest: false })).toEqual(['result not loaded']);
-  expect(alone({ events: [], fromHeight: withdraw.height + 1, newest: true })).toEqual(['result not loaded']);
+  expect(alone({ events: [sent], fromHeight: 0, newest: false })).toEqual(['state not known here']);
+  expect(alone({ events: [], fromHeight: withdraw.height + 1, newest: true })).toEqual(['state not known here']);
   // A fee bump and the end of a batch sent before this one prove nothing about it.
   const earlier = { ...sent, id: 'earlier', height: 5 };
   expect(money([processed, sent, withdraw, earlier]).map(row => row.state)).toEqual(['not sent yet']);
@@ -463,7 +464,9 @@ test('an order across networks is a swap only after its close, with the amounts 
   expect(rowsOf(me, [signed, { logs: [['CrossSwapClosed', { ...nothing, sourceAmount: 40n }]] }])).toMatchObject([{ amount: 40n, quoteAmount: 0n }]);
 });
 
-test('filtered or older activity pages resolve withdrawal fate from external batch marks (ui-2-001)', () => {
+test('filtered or older activity pages resolve withdrawal fate from external batch marks (ui-2-001)', async () => {
+  const { buildMarksQuery, safeMarksSlice } = await import('./movements');
+  const { UNKNOWN_MOVE_STATE, mergeBatchMarks } = await import('./movement-batch');
   const r2e: RuntimeActivityEvent = {
     ...swap('swap'), id: 'r2e-7', height: 7, kind: 'onchain', type: 'j_batch',
     rawType: 'r2e', status: 'queued', title: 'Withdrew', entityId: 'self', amount: '5000000',
@@ -474,10 +477,72 @@ test('filtered or older activity pages resolve withdrawal fate from external bat
   const processed: RuntimeActivityEvent = {
     ...r2e, id: 'p-9', height: 9, rawType: 'HankoBatchProcessed', status: 'confirmed', title: 'Batch mined', txHash: '0xabc',
   };
-  // While external marks are still loading, show the neutral state instead of "not sent yet".
-  const pendingMarks = walletMovements([r2e], 'self', [], { events: [], fromHeight: Number.POSITIVE_INFINITY, newest: false });
-  expect(pendingMarks[0]?.state).toBe('result not loaded');
-  // Once unfiltered marks arrive, height-7 withdrawal resolves cleanly to "done".
-  const resolved = walletMovements([r2e], 'self', [], { events: [queued, processed], fromHeight: 0, newest: true });
-  expect(resolved[0]).toMatchObject({ tone: 'settled', state: 'done', txHash: '0xabc' });
+  // Head-anchored query has NO beforeHeight so older pages continue tracking newly mined batches.
+  expect(buildMarksQuery('self')).toEqual({
+    entityId: 'self',
+    types: ['j_event', 'j_batch', 'settlement'],
+    limit: 500,
+    scanLimit: 1000,
+  });
+  // Full marks page trims the potentially truncated bottom frame and shifts fromHeight above it.
+  expect(safeMarksSlice({
+    events: [{ ...processed, height: 12 }, { ...queued, height: 10 }, { ...r2e, height: 10 }],
+    limit: 3,
+    fromHeight: 10,
+    toHeight: 12,
+    nextBeforeHeight: 9,
+  })).toEqual({
+    events: [{ ...processed, height: 12 }],
+    fromHeight: 11,
+    toHeight: 12,
+    nextBeforeHeight: 10,
+  });
+  // While external marks are loading or errored (null), show neutral unknown state (never pending "not sent yet").
+  const pendingMarks = walletMovements([r2e], 'self', [], null);
+  expect(pendingMarks[0]).toMatchObject({ tone: 'neutral', state: UNKNOWN_MOVE_STATE, txHash: null });
+  // When external marks window covers height 7..9, withdrawal resolves cleanly to "done".
+  const covered = walletMovements([r2e], 'self', [], { marks: [queued, processed], fromHeight: 1, toHeight: 20 });
+  expect(covered[0]).toMatchObject({ tone: 'settled', state: 'done', txHash: '0xabc' });
+  // When withdrawal falls outside the external marks window, never attach a later batch txHash or say "not sent yet".
+  const uncovered = walletMovements([r2e], 'self', [], { marks: [queued, processed], fromHeight: 50, toHeight: 100, allowOwnFallback: false });
+  expect(uncovered[0]).toMatchObject({ tone: 'neutral', state: UNKNOWN_MOVE_STATE, txHash: null });
+  // Search-filtered page with settle_propose + SettlementRefused (dropped JBatchQueued/HankoBatchProcessed)
+  // MUST NOT blame an earlier settled withdrawal as "not moved" when external marks do not cover it.
+  const settle: RuntimeActivityEvent = {
+    ...r2e, id: 'sp-7', height: 7, type: 'settlement', rawType: 'settle_propose', status: 'queued', subtitle: 'acct-1',
+  };
+  const refused: RuntimeActivityEvent = {
+    ...r2e, id: 'sr-12', height: 12, type: 'settlement', rawType: 'SettlementRefused', status: 'rejected', subtitle: 'acct-1',
+  };
+  const searchFiltered = walletMovements([settle, refused], 'self', [], {
+    marks: [], fromHeight: 50, toHeight: 100, allowOwnFallback: false,
+  });
+  expect(searchFiltered.find(row => row.id === 'sp-7')).toMatchObject({ tone: 'neutral', state: UNKNOWN_MOVE_STATE, txHash: null });
+  // Out-of-window JBatchQueued from a filtered page below fromHeight must NOT skew outcome() inside the window.
+  const staleQueuedBelow: RuntimeActivityEvent = {
+    ...r2e, id: 'q-4', height: 4, rawType: 'JBatchQueued', status: 'sent', title: 'Batch queued',
+  };
+  const isolatedWindow = walletMovements([staleQueuedBelow, r2e], 'self', [], {
+    marks: [queued, processed], fromHeight: 6, toHeight: 20, allowOwnFallback: false,
+  });
+  expect(isolatedWindow.find(row => row.id === 'r2e-7')).toMatchObject({ tone: 'settled', state: 'done', txHash: '0xabc' });
+  // Unfiltered own-page marks resolve a withdrawal when allowOwnFallback is explicitly true.
+  const ownResolved = walletMovements([r2e, queued, processed], 'self', [], {
+    marks: [], fromHeight: 50, toHeight: 100, allowOwnFallback: true,
+  });
+  expect(ownResolved.find(row => row.id === 'r2e-7')).toMatchObject({ tone: 'settled', state: 'done', txHash: '0xabc' });
+  // Merging duplicate marks keeps one copy sorted by height.
+  expect(mergeBatchMarks([queued], [queued, processed])).toHaveLength(2);
+});
+
+test('batch status excludes unscanned frames, a split frame and a tip newer than the marks page', () => {
+  const first = { ...swap('swap'), height: 40 };
+  const last = { ...swap('swap'), height: 38 };
+  const page = { events: [first, last], fromHeight: 38, toHeight: 40, latestHeight: 40, limit: 3 };
+  expect(batchCoverage(page, 40)).toMatchObject({ fromHeight: 38, newest: true });
+  expect(batchCoverage(page, 41).newest).toBe(false);
+  expect(batchCoverage({ ...page, latestHeight: 42 }, 40).newest).toBe(false);
+  expect(batchCoverage({ ...page, limit: 2 }, 40)).toEqual({ events: [first], fromHeight: 39, newest: true });
+  expect(batchCoverage({ ...page, limit: 1, events: [first] }, 40).fromHeight).toBe(41);
+  expect(batchCoverage({ ...page, events: [], fromHeight: 0 }, 40).fromHeight).toBeGreaterThan(40);
 });

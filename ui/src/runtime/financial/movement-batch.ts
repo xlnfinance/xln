@@ -24,6 +24,17 @@ export const batchMarks = (events: readonly RuntimeActivityEvent[]): BatchMarks 
 	// A frame applies chain events before it sends a new batch.
 	.sort((left, right) => left.height - right.height || Number(processed(right)) - Number(processed(left)));
 
+const markIdentity = (event: RuntimeActivityEvent): string =>
+	event.id || `${event.height}:${event.rawType}:${event.txHash ?? ''}:${event.subtitle ?? ''}`;
+
+/** Merge two batch-mark sets without duplicating identical records. */
+export function mergeBatchMarks(primary: BatchMarks, secondary: BatchMarks): BatchMarks {
+	const seen = new Map<string, RuntimeActivityEvent>();
+	for (const event of primary) seen.set(markIdentity(event), event);
+	for (const event of secondary) seen.set(markIdentity(event), event);
+	return batchMarks([...seen.values()]);
+}
+
 /** Transactions of the own batches. What they moved already has a row, the command that the person signed. */
 export const ownTransactions = (marks: BatchMarks): Set<string | undefined> =>
 	new Set(marks.filter(processed).map(mark => mark.txHash));
@@ -31,7 +42,8 @@ export const ownTransactions = (marks: BatchMarks): Set<string | undefined> =>
 type Outcome = Pick<Movement, 'tone' | 'state' | 'txHash'> & Partial<Pick<Movement, 'detail'>>;
 
 /** Never "not sent yet" here: a person would send the money a second time. */
-const UNKNOWN: Outcome = { tone: 'pending', state: 'result not loaded', txHash: null, detail: 'The record of its J-batch is not loaded on this page. Open Activity without a search to see how it ended.' };
+export const UNKNOWN_MOVE_STATE = 'state not known here';
+const UNKNOWN: Outcome = { tone: 'neutral', state: UNKNOWN_MOVE_STATE, txHash: null, detail: 'The record of its J-batch is not loaded on this page. Open Activity without a search to see how it ended.' };
 
 /**
  * Only one batch may be on its way at a time. A move drafted while another one travels

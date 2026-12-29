@@ -78,7 +78,7 @@ function EntityActivity({ entityId }: { entityId: string | null }) {
   const orders = filters.kind === 'orders';
   const types = KINDS.find(kind => kind.id === filters.kind)?.types ?? USER_ACTIVITY_TYPES;
   const accountIds = useMemo(() => wallet.accounts.map(account => account.counterpartyId), [wallet.accounts]);
-  const { movements: loaded, loading, error, refresh, nextBeforeHeight, partial } = useMovements(orders ? null : entityId, types, PAGE, accountIds, query);
+  const { movements: loaded, loading, error, marksError, refresh, nextBeforeHeight, partial } = useMovements(orders ? null : entityId, types, PAGE, accountIds, query);
   const more = nextBeforeHeight !== null;
   const movements = useMemo(() => loaded.filter(movement => matches(movement, filters)), [loaded, filters]);
   const [desktop, setDesktop] = useState(() => window.matchMedia('(min-width: 1101px)').matches);
@@ -201,7 +201,7 @@ function EntityActivity({ entityId }: { entityId: string | null }) {
                 Earlier records
               </button>
             )}
-            {error && <HistoryError message={error} retry={refresh} />}
+            {(error || marksError) && <HistoryError message={error ?? marksError ?? ''} retry={refresh} />}
           </div>}
           {desktop ? (
             <div className="aside">

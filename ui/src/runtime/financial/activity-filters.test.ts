@@ -56,6 +56,13 @@ test('the filters work together', () => {
   expect(has(row({ kind: 'onchain', tone: 'inflight', state: 'confirming' }), { state: 'open' })).toBe(true);
   expect(has(row({ kind: 'swap', tone: 'neutral', state: 'placed' }), { state: 'open' })).toBe(true);
   expect(has(row({ tone: 'failed' }), { state: 'failed' })).toBe(true);
+  // Unknown withdrawal status must never match "Done", "Waits in J-batch", "Open", or "Failed".
+  const unknown = row({ kind: 'onchain', tone: 'neutral', state: 'state not known here' });
+  expect(has(unknown, { state: 'all' })).toBe(true);
+  expect(has(unknown, { state: 'done' })).toBe(false);
+  expect(has(unknown, { state: 'batch' })).toBe(false);
+  expect(has(unknown, { state: 'open' })).toBe(false);
+  expect(has(unknown, { state: 'failed' })).toBe(false);
 });
 
 test('the days read as Today, Yesterday and then by their date', () => {
