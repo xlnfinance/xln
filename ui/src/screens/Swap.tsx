@@ -83,7 +83,8 @@ export function Swap() {
   const hubs = useMemo(() => wallet.accounts.filter(account => account.isHub && !account.disputed), [wallet.accounts]);
   const mode: Mode = params.get('mode') === 'cross' ? 'cross' : 'same';
   const [hubId, setHubId] = useAnswer('swap.hubId', params.get('hub')?.toLowerCase() ?? '');
-  const hub = hubs.find(account => account.counterpartyId === hubId) ?? hubs[0] ?? null;
+  // An explicit choice may have become unavailable since the draft was prepared.
+  const hub = (hubId ? hubs.find(account => account.counterpartyId === hubId) : hubs[0]) ?? null;
 
   // Until a person chooses, the first two tokens that the network lists.
   const listed = knownTokenIds(useApp(s => s.tokenCatalog));
@@ -638,6 +639,7 @@ export function Swap() {
         ? 'Your account with this hub on the other network is frozen by a dispute'
         : null;
   const disabledReason =
+    (!hub && hubs.length > 0 ? 'This hub is unavailable. Choose another hub to continue.' : null) ??
     (sourceTokens.error ||
       receiveTokens.error ||
       (!sourceTokens.ready || !receiveTokens.ready
@@ -883,7 +885,7 @@ export function Swap() {
             ) : null}
           </div>
 
-          {hubs.length > 1 && (
+          {(hubs.length > 1 || (hubs.length === 1 && Boolean(hubId))) && (
             <div className="field">
               <span className="field-label">Account with the hub</span>
               <Picker

@@ -19,8 +19,8 @@ const safeString = (value: unknown, max = 200): string | undefined => {
 };
 
 const safeDecimal = (value: unknown): string | undefined => {
-  const text = typeof value === 'number' ? value.toString() : safeString(value, 64);
-  return text && /^\d+(\.\d+)?$/.test(text) ? text : undefined;
+  const text = typeof value === 'number' ? value.toString() : typeof value === 'string' ? value.trim() : '';
+  return text.length <= 64 && /^\d+(\.\d+)?$/.test(text) ? text : undefined;
 };
 
 const first = (params: Params, keys: readonly string[]): unknown => keys.map(key => params[key]).find(value => value !== undefined);
