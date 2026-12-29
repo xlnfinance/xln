@@ -7,7 +7,7 @@
  */
 
 import type { RuntimeActivityEvent, RuntimeAdapterGraphFrame } from '@xln/core/node/api/public/runtime-module';
-import { cueBeatsAt, type NetworkMachineCue } from '@xln/frontend/lib/network3d/networkMachine';
+import { activeNetworkMachineCue, cueBeatsAt, type NetworkMachineCue } from '@xln/frontend/lib/network3d/networkMachine';
 import {
 	mergeRuntimeGraphProjections, projectRuntimeGraphFrame, type MergedRuntimeGraph, type RuntimeGraphProjection,
 } from '@xln/frontend/lib/network3d/runtimeGraphProjection';
@@ -22,6 +22,8 @@ export type NewsKind = 'money' | 'chain' | 'dispute' | 'none';
 
 export type Step = {
 	event: RuntimeTimelineFrame;
+	/** The frames it tells of: one, or all of its chapter; `event` is the last. */
+	events: readonly RuntimeTimelineFrame[];
 	/** How many frames of the recording are committed by then, this one included. */
 	position: number;
 	cues: NetworkMachineCue[];
@@ -75,7 +77,7 @@ const balancesOf = ({ deltas }: Account): string => text([...deltas].map(([token
 const createNewsReader = (): ((frame: RuntimeAdapterGraphFrame) => News) => {
 	const seen = new Map<string, Entity>();
 	const accounts = new Map<string, { height: number; money: string; balances: string; disputed: boolean }>();
-	const chain = new Map<string, string>();
+	const chain = new Map<string, { height: number; money: string }>();
 	return (frame) => {
 		const changed: string[] = [];
 		const moved: string[] = [];
@@ -87,9 +89,11 @@ const createNewsReader = (): ((frame: RuntimeAdapterGraphFrame) => News) => {
 			if (seen.get(key) === entity) continue; // The file wrote it once: this frame left it alone.
 			seen.set(key, entity);
 			const onChain = text([entity.core?.reserves, debtsOf(entity)]);
-			if (chain.get(id) !== onChain) {
-				if (chain.has(id)) entities.push(id);
-				chain.set(id, onChain);
+			// Every signer of a board has its own copy, and some are behind: an older one brings no news.
+			const [known, at] = [chain.get(id), Number(entity.core?.height ?? 0)];
+			if (!known || at >= known.height) {
+				if (known && known.money !== onChain) entities.push(id);
+				chain.set(id, { height: at, money: onChain });
 			}
 			for (const account of entity.accounts.items) {
 				const known = accounts.get(accountId(account));
@@ -116,16 +120,34 @@ const whoIsWho = ({ nodes, accounts }: MergedRuntimeGraph): { people: Set<string
 const MOST_BEATS = 120;
 const LOUDEST: readonly NewsKind[] = ['none', 'money', 'chain', 'dispute'];
 
+const joined = (inside: readonly Step[]): Step => ({
+	...must(inside.at(-1), 'beat'),
+	events: inside.flatMap(({ events }) => events),
+	accounts: [...new Set(inside.flatMap(({ accounts }) => accounts))], moved: [...new Set(inside.flatMap(({ moved }) => moved))], entities: [...new Set(inside.flatMap(({ entities }) => entities))],
+	news: must(LOUDEST[Math.max(...inside.map(({ news }) => LOUDEST.indexOf(news)))], 'news'),
+});
+
+/**
+ * What the narrator says holds from its first frame to its last. The story shows the last one, with the money where the
+ * words say it is; the frames between are there under "Changes" and "Frames". A frame without news closes the beat before it.
+ */
+const gatherChapters = (steps: readonly Step[]): Step[] => {
+	const chapters: Step[][] = [];
+	const thought = (step: Step | undefined): string | undefined => step && activeNetworkMachineCue(step.cues)?.id;
+	for (const step of steps) {
+		const open = chapters.at(-1);
+		const last = open?.at(-1);
+		if (open && (thought(step) ? thought(step) === thought(last) : step.news === 'none')) open.push(step);
+		else chapters.push([step]);
+	}
+	return chapters.map(joined);
+};
+
 const gatherBeats = (steps: readonly Step[]): Step[] => {
 	if (steps.length <= MOST_BEATS || steps.some(({ cues }) => cues.length > 0)) return [...steps];
 	const size = steps.length / MOST_BEATS;
 	return Array.from({ length: MOST_BEATS }, (_, index): Step => {
-		const inside = steps.slice(Math.round(index * size), Math.round((index + 1) * size));
-		return {
-			...must(inside.at(-1), 'beat'),
-			accounts: [...new Set(inside.flatMap(({ accounts }) => accounts))], moved: [...new Set(inside.flatMap(({ moved }) => moved))], entities: [...new Set(inside.flatMap(({ entities }) => entities))],
-			news: must(LOUDEST[Math.max(...inside.map(({ news }) => LOUDEST.indexOf(news)))], 'news'),
-		};
+		return joined(steps.slice(Math.round(index * size), Math.round((index + 1) * size)));
 	});
 };
 
@@ -143,7 +165,7 @@ export const createPlayback = (recording: OpenRecording): Playback => {
 	const readNews = createNewsReader();
 	const steps = events.flatMap((event, index): Step[] => {
 		const news = readNews(frameOf(event));
-		const at = { event, position: index + 1 };
+		const at = { event, events: [event], position: index + 1 };
 		// Several narrated beats may start on one frame; what it changed belongs to the last of them.
 		const beats = cueBeatsAt(cues, event);
 		return beats.map((spoken, beat) => ({ ...at, cues: spoken, ...(beat === beats.length - 1 ? news : NO_NEWS) }));
@@ -194,5 +216,5 @@ export const createPlayback = (recording: OpenRecording): Playback => {
 	const matters = ({ news, accounts, moved }: Step): boolean =>
 		size <= CROWDED || news !== 'money' || moved.length > 0 || accounts.some(id => id.split(':').some(end => people.has(end)));
 	const told = story.map(index => must(steps[index], 'step')).filter(matters);
-	return { runtimes: runtimes.size, frames: events.length, steps, story, beats: gatherBeats(told.length > 0 ? told : steps), people, momentAt, activityOf: ({ runtimeId, height }) => activity.get(`${runtimeId}:${height}`) ?? [] };
+	return { runtimes: runtimes.size, frames: events.length, steps, story, beats: gatherBeats(gatherChapters(told.length > 0 ? told : steps)), people, momentAt, activityOf: ({ runtimeId, height }) => activity.get(`${runtimeId}:${height}`) ?? [] };
 };

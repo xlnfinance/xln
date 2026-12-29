@@ -3,15 +3,17 @@
 import type { Delta } from '@xln/core/node/api/public/runtime-module';
 import { accountParts } from '@xln/frontend/lib/network3d/model/accountParts';
 import { deriveShown, type Replicas } from './crowd';
+import { unlimited } from './money';
 
-export type Sums = { reserves: bigint; collateral: bigint; owed: bigint; unused: bigint; held: bigint; debts: bigint };
-const NOTHING: Sums = { reserves: 0n, collateral: 0n, owed: 0n, unused: 0n, held: 0n, debts: 0n };
+export type Sums = { reserves: bigint; collateral: bigint; owed: bigint; unused: bigint; held: bigint; debts: bigint; /** Limits nobody can reach, counted instead of added: a sum of them says nothing. */ endless: number };
+const NOTHING: Sums = { reserves: 0n, collateral: 0n, owed: 0n, unused: 0n, held: 0n, debts: 0n, endless: 0 };
 
-export const sumDeltas = (deltas: Iterable<readonly [number, Delta]>, into: Map<number, Sums> = new Map()): Map<number, Sums> => {
+export const sumDeltas = (deltas: Iterable<readonly [number, Delta]>, into: Map<number, Sums> = new Map(), whole = false): Map<number, Sums> => {
 	for (const [token, delta] of deltas) {
 		const sums = { ...(into.get(token) ?? NOTHING) };
 		const { left, right } = accountParts(deriveShown(delta, true), delta);
 		for (const { kind, held, amount } of [...left, ...right]) {
+			if (whole && kind === 'credit' && !held && unlimited(amount, token)) { sums.endless += 1; continue; }
 			sums[kind === 'credit' ? 'unused' : kind] += amount;
 			if (held) sums.held += amount;
 		}
@@ -38,7 +40,7 @@ export const sumNetwork = (replicas: Replicas): Map<number, Sums> => {
 	for (const { state } of replicas.values()) {
 		for (const [token, amount] of reservesOf(state?.reserves)) add(token, 'reserves', amount);
 		for (const { tokenId, remaining } of debtsOf(state)) add(tokenId, 'debts', remaining);
-		for (const account of state?.accounts?.values() ?? []) sumDeltas(account.state.deltas, sums);
+		for (const account of state?.accounts?.values() ?? []) sumDeltas(account.state.deltas, sums, true);
 	}
-	return new Map([...sums].filter(([, parts]) => Object.values(parts).some(amount => amount > 0n)).sort(([a], [b]) => a - b));
+	return new Map([...sums].filter(([, parts]) => Object.values(parts).some(amount => amount > 0)).sort(([a], [b]) => a - b));
 };

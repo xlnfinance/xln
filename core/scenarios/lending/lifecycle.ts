@@ -12,6 +12,10 @@ import { assertRuntimeIdle, checkAccountConservation, converge, findReplica, rea
 import { assertLendingEvidence, lendingAccount, lendingBalance } from './evidence';
 
 const TERM_MS = 3_600_000;
+/** One cent of USDC: sums a person can read, below the ones for which a hub starts to add collateral. */
+const UNIT = 10_000n;
+/** Exact simple interest of the signed clock, numerator over this. */
+const INTEREST_DENOMINATOR = 10_000n * BigInt(TERM_MS);
 const POSITION = 'lend-1111111111111111';
 const REQUEST = 'borrow-2222222222222222';
 
@@ -80,7 +84,7 @@ export async function lendingLifecycle(
               data: {
                 targetEntityId: peer.id,
                 tokenId: 1,
-                creditAmount: 100_000n,
+                creditAmount: 100_000n * UNIT,
                 watchSeed,
                 disputeConfig: defaultAccountDisputeConfig(),
               },
@@ -95,7 +99,7 @@ export async function lendingLifecycle(
       data: {
         targetEntityId: user.id,
         tokenId: 1,
-        amount: 10_000n,
+        amount: 10_000n * UNIT,
         route: [bank.id, user.id],
         deliveryMode: 'direct',
       },
@@ -122,7 +126,7 @@ export async function lendingLifecycle(
       borrowerEntityId: borrower.id,
       tokenId: 1,
       termId: '1h',
-      maxPrincipal: 2_500n,
+      maxPrincipal: 2_500n * UNIT,
       expiresAt,
     },
   });
@@ -132,7 +136,7 @@ export async function lendingLifecycle(
       positionId: POSITION,
       hubEntityId: bank.id,
       tokenId: 1,
-      amount: 5_000n,
+      amount: 5_000n * UNIT,
       termId: '1h',
       interestBps: 100,
     },
@@ -143,7 +147,7 @@ export async function lendingLifecycle(
       requestId: REQUEST,
       hubEntityId: bank.id,
       tokenId: 1,
-      amount: 2_500n,
+      amount: 2_500n * UNIT,
       termId: '1h',
       maxInterestBps: 200,
       maxLateMs: TERM_MS,
@@ -171,13 +175,13 @@ export async function lendingLifecycle(
     return value;
   };
   assert.equal(loan().status, 'active');
-  assert.equal(lendingBalance(env, borrower, bank), 12_500n);
-  assert.equal(lendingBalance(env, saver, bank), 5_000n);
+  assert.equal(lendingBalance(env, borrower, bank), 12_500n * UNIT);
+  assert.equal(lendingBalance(env, saver, bank), 5_000n * UNIT);
   await assertLendingEvidence(env, bank, [saver, borrower]);
   const beforeDuplicate = safeStringify(book());
   await command(env, borrower, borrow);
   assert.equal(safeStringify(book()), beforeDuplicate);
-  assert.equal(lendingBalance(env, borrower, bank), 12_500n);
+  assert.equal(lendingBalance(env, borrower, bank), 12_500n * UNIT);
 
   await at(env, bank, loan().openedAt + TERM_MS / 2 + 1);
   await command(env, borrower, {
@@ -186,11 +190,17 @@ export async function lendingLifecycle(
       hubEntityId: bank.id,
       loanId: loan().loanId,
       tokenId: 1,
-      amount: 1_025n,
+      amount: 1_025n * UNIT,
     },
   });
-  assert.equal(loan().principalAmount, 1_500n);
-  assert.equal(loan().repaidAmount, 1_025n);
+  const { openedAt, accruedAt: partlyPaidAt } = loan();
+  assert(partlyPaidAt > openedAt + TERM_MS / 2, 'more than half of the term is paid for');
+  const firstInterest = 2_500n * UNIT * 200n * BigInt(partlyPaidAt - openedAt);
+  assert.equal(firstInterest / INTEREST_DENOMINATOR / UNIT, 25n, 'half of the term costs half of 2%');
+  const restOfPrincipal = 2_500n * UNIT - (1_025n * UNIT - firstInterest / INTEREST_DENOMINATOR);
+  assert.equal(loan().principalAmount, restOfPrincipal, 'interest first, then principal');
+  assert.equal(loan().repaidAmount, 1_025n * UNIT);
+  assert.equal(loan().interestRemainder, firstInterest % INTEREST_DENOMINATOR);
   assert(loan().interestRemainder > 0n, 'fractional interest must survive the committed transition');
   const savingsBeforeDefault = safeStringify(book().savings);
   const reserves = () => safeStringify([...env.state.eReplicas.values()].map(replica => replica.state.reserves));
@@ -209,15 +219,18 @@ export async function lendingLifecycle(
       hubEntityId: bank.id,
       loanId: loan().loanId,
       tokenId: 1,
-      amount: 20_000n,
+      amount: 20_000n * UNIT,
     },
   });
   assert.equal(loan().status, 'repaid');
-  assert.equal(loan().repaidAmount, 2_540n, '25 interest before partial repay, then 15 on remaining principal');
-  assert.equal(lendingBalance(env, borrower, bank), 9_960n, 'overpayment debits only the exact outstanding amount');
+  const restOfInterest = (restOfPrincipal * 200n * BigInt(loan().accruedAt - partlyPaidAt) + firstInterest % INTEREST_DENOMINATOR) / INTEREST_DENOMINATOR;
+  const repayment = 1_025n * UNIT + restOfPrincipal + restOfInterest;
+  assert.equal(repayment / UNIT, 2_540n, '25 interest before partial repay, then 15 on remaining principal');
+  assert.equal(loan().repaidAmount, repayment);
+  assert.equal(lendingBalance(env, borrower, bank), 12_500n * UNIT - repayment, 'overpayment debits only the exact outstanding amount');
   await command(env, saver, { type: 'lendingClosePosition', data: { hubEntityId: bank.id, positionId: POSITION } });
   assert.equal(book().savings.get(POSITION)?.status, 'closed');
-  assert.equal(lendingBalance(env, saver, bank), 10_050n, 'mature savings principal plus the 1% signed coupon');
+  assert.equal(lendingBalance(env, saver, bank), 10_050n * UNIT, 'mature savings principal plus the 1% signed coupon');
   for (const user of [saver, borrower])
     for (const [owner, peer] of [
       [bank, user],
@@ -229,6 +242,6 @@ export async function lendingLifecycle(
   await assertLendingEvidence(env, bank, [saver, borrower]);
   assertRuntimeIdle(env, 'lending-lifecycle');
   checkAccountConservation(env, 'lending-lifecycle');
-  console.log(`LENDING_LIFECYCLE_GREEN:repayment=2540:savings=5050:deadline=${dueAt}:offset=${deadlineOffset}`);
+  console.log(`LENDING_LIFECYCLE_GREEN:repayment=${repayment}:savings=${5_050n * UNIT}:deadline=${dueAt}:offset=${deadlineOffset}`);
   return env;
 }

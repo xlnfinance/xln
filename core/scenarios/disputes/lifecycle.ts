@@ -479,8 +479,8 @@ export async function runDisputeLifecycle(runtimeReplica: RuntimeReplica): Promi
     });
 
     const finalizedHeight = Number(aliceAfterFinalize?.currentHeight || 0);
-    snap(env, 'Account closed for good', {
-      what: `After finalization the account stays closed. A new ${usdc(usd(1_000))} payment is rejected.`,
+    snap(env, 'The account is closed; Hub still owes 50 USDT', {
+      what: `Hub has no USDT left in reserve, so the rest of the claim stays an on-chain debt in USDT: its USDC is not converted. The account itself takes no more payments.`,
       why: 'A finalized dispute cannot be reopened by accident. Further business needs a new account and new signatures.',
       tradfiParallel: 'A terminated agreement: new transactions need a new contract.',
       keyMetrics: ['Account status: closed'],

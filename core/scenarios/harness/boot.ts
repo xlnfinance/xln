@@ -724,7 +724,7 @@ export const SCENARIO_ACCOUNT_DISPUTE_FLOOR_SECONDS = 10;
 export async function createNumberedEntity(
   env: RuntimeReplica,
   entityNumber: number,
-  _name: string,
+  profileName: string,
   jurisdiction: JurisdictionConfig,
   position: { x: number; y: number; z: number }
 ): Promise<string> {
@@ -742,6 +742,7 @@ export async function createNumberedEntity(
       signerId: boardIdentity.signer,
       data: {
         isProposer: true,
+        profileName,
         position,
         config: {
           mode: 'proposer-based' as const,
@@ -781,7 +782,7 @@ export async function createGridEntities(
         const entityId = await createNumberedEntity(
           env,
           entityNum,
-          `Node${entityNum}`,
+          `Node ${entityNum}`,
           jurisdiction,
           { x, y, z }
         );

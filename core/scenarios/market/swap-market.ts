@@ -301,7 +301,9 @@ export async function swapMarket(env: RuntimeReplica): Promise<void> {
   // ============================================================================
   console.log('💳 Setting up credit limits for all traders...');
 
-  const creditLimitUnits = 10_000_000n / 3n;
+  // The same worth in every currency: about three million dollars.
+  const creditLimitUnits = 3_000_000n;
+  const wethLimitUnits = 1_000n;
 
   const creditPairs: Array<{
     trader: typeof traders[number];
@@ -317,7 +319,7 @@ export async function swapMarket(env: RuntimeReplica): Promise<void> {
       tokenA: USDC,
       tokenB: WETH,
       amountA: usdc(creditLimitUnits),
-      amountB: weth(creditLimitUnits),
+      amountB: weth(wethLimitUnits),
     })),
     ...usdtUsdcTraders.map(trader => ({
       trader,
@@ -333,7 +335,7 @@ export async function swapMarket(env: RuntimeReplica): Promise<void> {
       tokenA: USDT,
       tokenB: WETH,
       amountA: usdt(creditLimitUnits),
-      amountB: weth(creditLimitUnits),
+      amountB: weth(wethLimitUnits),
     })),
   ];
 

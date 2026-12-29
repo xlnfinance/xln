@@ -54,12 +54,13 @@ const hasFinalizedHankoBatch = (replica: EntityReplica): boolean =>
   (replica.state.jBatchState?.entityNonce ?? 0) > 0 &&
   !replica.state.jBatchState?.sentBatch;
 
-export const importBoardReplicas = (env: RuntimeReplica, entityId: string, config: ConsensusConfig, x: number) =>
+export const importBoardReplicas = (env: RuntimeReplica, entityId: string, profileName: string, config: ConsensusConfig, x: number) =>
   config.validators.map((signerId, index) => createTestEntityImportRuntimeTx(env, {
     entityId,
     signerId,
     data: {
       isProposer: index === 0,
+      profileName,
       position: { x: x + index * 20, y: 0, z: 0 },
       config,
     },
@@ -340,9 +341,9 @@ export async function multiSig(env: RuntimeReplica): Promise<void> {
     // CRITICAL: Multi-signer requires separate replica for EACH validator
     await commitRuntimeInput(env, {
       runtimeTxs: [
-        ...importBoardReplicas(env, alice.id, aliceConfig, 0),
-        ...importBoardReplicas(env, registered.id, registeredConfig, 100),
-        ...importBoardReplicas(env, hub.id, hubConfig, 220),
+        ...importBoardReplicas(env, alice.id, 'Company (3 of 4 must sign)', aliceConfig, 0),
+        ...importBoardReplicas(env, registered.id, 'Foundation (3 of 4 must sign)', registeredConfig, 100),
+        ...importBoardReplicas(env, hub.id, 'Supplier', hubConfig, 220),
       ],
       entityInputs: [],
     });
@@ -490,7 +491,7 @@ export async function multiSig(env: RuntimeReplica): Promise<void> {
     // All validators commit the proposal frame. Their frame precommits are not
     // governance votes and therefore cannot execute the proposed mint.
     await commitRuntimeInput(env, {
-      runtimeTxs: [...importBoardReplicas(env, testEntity.id, testConfig, 340)],
+      runtimeTxs: [...importBoardReplicas(env, testEntity.id, 'Second company (3 of 4 must sign)', testConfig, 340)],
       entityInputs: [],
     });
     const negativeHeightBefore = requireReplica(env, testEntity.id, testEntity.validators[0]!).state.height;

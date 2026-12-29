@@ -3,7 +3,8 @@
 import { getTokenInfo } from '@xln/core/account/utils';
 import { accountParts } from '@xln/frontend/lib/network3d/model/accountParts';
 import { formatLedgerAmount } from '@xln/frontend/lib/network3d/timeline/presentationStage';
-import { FULL_LENGTH, moneyScale } from '@xln/frontend/lib/view/panels/graph3d/graph3d-stage';
+import { moneyScale } from '@xln/frontend/lib/view/panels/graph3d/graph3d-stage';
+import { graphReserveValue } from '@xln/frontend/lib/view/panels/graph3d/graph3d-helpers';
 import { deriveShown, type Replicas } from './crowd';
 import { must } from './must';
 
@@ -24,49 +25,66 @@ export const shortAmount = (amount: bigint, tokenId: number): string => {
 	return spokenAmount(amount, tokenId);
 };
 
-/** In a sentence: the whole number and hundredths; less than one is written to the sixth place. */
+/** A limit nobody can reach is no limit: scenarios write a hundred billion for "as much as you like". */
+export const unlimited = (amount: bigint, tokenId: number): boolean => amount >= 100_000_000_000n * 10n ** BigInt(tokenOf(tokenId).decimals);
+
+/** In a sentence: the whole number and what is behind the point, cut to hundredths when it is long; less than one is written to the sixth place. */
 export const spokenAmount = (amount: bigint, tokenId: number): string => {
 	const { symbol, decimals } = tokenOf(tokenId);
 	const [digits = '', fraction = ''] = formatLedgerAmount(amount, { symbol, decimals }).split('.');
-	const cut = fraction.slice(0, /[1-9]/.test(digits) ? 2 : 6).replace(/0+$/, '');
-	return `${digits}${cut ? `.${cut}` : ''} ${symbol}`;
+	const exact = fraction.replace(/0+$/, '');
+	// Thousandths are written where they are all there is, so that two parts add up to their sum.
+	const cut = /[1-9]/.test(digits) && exact.length > 3 ? exact.slice(0, 2).replace(/0+$/, '') : exact.slice(0, 6);
+	return `${digits}${cut ? `.${cut.padEnd(2, '0')}` : ''} ${symbol}`;
 };
 
 export const fullAmount = (amount: bigint, tokenId: number): string => `${formatLedgerAmount(amount, tokenOf(tokenId))} ${tokenOf(tokenId).symbol}`;
 
-const LONGEST = { few: 34, crowd: 15 } as const;
-const USUAL = 24;
+/** The usual account fills so much of the room between its two balls: a slider from one end to the other. */
+const USUAL_SHARE = 0.66;
 
-export type Scale = { lengthPerMinor: Map<number, number>; longest: number };
+export type Scale = {
+	lengthPerMinor: Map<number, number>;
+	/** The largest reserve anybody ever holds: it fills a ball. */
+	fullReserve: bigint;
+};
 
 /**
  * One scale for the whole recording, chosen so that the accounts whose money moves can be read.
- * An account far larger than those is drawn broken, and says so.
+ * `room`: how far apart the balls of an account stand. An account longer than its room is drawn cut.
  */
-export const scaleFor = (moments: readonly Replicas[], moving: ReadonlySet<string>, crowded: boolean): Scale => {
+export const scaleFor = (moments: readonly Replicas[], moving: ReadonlySet<string>, reserveToken: number, room: (account: string) => number): Scale => {
 	const tokens = new Set<number>([1]);
+	let fullReserve = 0n;
 	for (const replicas of moments) {
 		for (const { state } of replicas.values()) {
 			if (state?.reserves instanceof Map) for (const token of state.reserves.keys()) tokens.add(Number(token));
-			for (const account of state?.accounts?.values() ?? []) for (const token of account.state.deltas.keys()) tokens.add(token);
+			for (const account of state?.accounts?.values() ?? []) {
+				for (const token of account.state.deltas.keys()) tokens.add(token);
+			}
+			const reserve = graphReserveValue(state?.reserves, String(reserveToken));
+			if (reserve > fullReserve) fullReserve = reserve;
 		}
 	}
 	const natural = moneyScale([...tokens].map(tokenId => ({ tokenId, ...tokenOf(tokenId) })), 1, false);
-	const lengths: number[] = [];
+	const shares: number[] = [];
+	let longest = 0;
 	for (const replicas of moments) {
 		for (const [key, { entityId, state }] of replicas) {
 			const holder = String(entityId || key.split(':')[0]).toLowerCase();
 			for (const [peer, account] of state?.accounts ?? []) {
-				if (moving.size > 0 && !moving.has([holder, peer].sort().join(':'))) continue;
+				const id = [holder, peer].sort().join(':');
 				for (const [token, delta] of account.state.deltas) {
 					const { left, right } = accountParts(deriveShown(delta, true), delta);
-					const length = [...left, ...right].reduce((sum, { amount }) => sum + Number(amount), 0) * must(natural.get(token), 'scale');
-					if (length > 0) lengths.push(length);
+					const parts = [...left, ...right];
+					const money = parts.filter(({ kind, held }) => held || kind !== 'credit').reduce((sum, { amount }) => sum + Number(amount), 0) * must(natural.get(token), 'scale');
+					longest = Math.max(longest, money / room(id));
+					if (money > 0 && (moving.size === 0 || moving.has(id))) shares.push(money / room(id));
 				}
 			}
 		}
 	}
-	const usual = lengths.sort((a, b) => a - b)[Math.floor(lengths.length * 0.75)] ?? FULL_LENGTH;
-	return { lengthPerMinor: new Map([...natural].map(([token, length]) => [token, (length * USUAL) / usual])), longest: LONGEST[crowded ? 'crowd' : 'few'] };
+	shares.sort((a, b) => a - b);
+	const usual = shares[Math.floor(shares.length * 0.85)] ?? 1;
+	return { lengthPerMinor: new Map([...natural].map(([token, length]) => [token, (length * USUAL_SHARE) / usual])), fullReserve };
 };
-

@@ -1,7 +1,7 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { NetworkCaption } from '@xln/frontend/lib/network3d/timeline/networkCaption';
 import type { Composition } from './composition';
-import { disagreement, hubsOf, shownAccount } from './composition';
+import { disagreement, shownAccount } from './composition';
 import { fullAmount, shortAmount } from './money';
 import { CROWDED } from './crowd';
 import type { Moment, Playback, Step } from './playback';
@@ -9,19 +9,30 @@ import { debtsOf, reservesOf, sumDeltas, sumNetwork, type Sums } from './sums';
 import { must } from './must';
 
 const ROWS = [
-	['reserves', 'Reserves', 'is-solid'], ['collateral', 'Collateral', 'is-solid'], ['owed', 'Credit in use', 'is-hatched'],
-	['unused', 'Unused credit', 'is-hollow'], ['held', 'On hold', 'is-lifted'], ['debts', 'On-chain debt', 'is-debt'],
-] as const satisfies ReadonlyArray<readonly [keyof Sums, string, string]>;
+	['reserves', 'Reserves', 'is-reserve'], ['collateral', 'Collateral', 'is-secured'], ['owed', 'Credit in use', 'is-owed'],
+	['unused', 'Unused credit', 'is-credit'], ['held', 'On hold', 'is-hold'], ['debts', 'On-chain debt', 'is-debt'],
+] as const satisfies ReadonlyArray<readonly [Exclude<keyof Sums, 'endless'>, string, string]>;
+
+/** Of a whole network, the currencies written out; the rest is one line with a tooltip. */
+const MOST_ROWS = 3;
 
 /** `short`: sums of a whole network, where the last digit says nothing; the full number is in the tooltip. */
 function Money({ sums, short = false }: { sums: ReadonlyMap<number, Sums>; short?: boolean }) {
-	const rows = ROWS.filter(([part]) => [...sums.values()].some(amounts => amounts[part] > 0n));
+	const [whole, setWhole] = useState(false);
+	const brief = short && !whole;
+	const endless = [...sums.values()].reduce((sum, amounts) => sum + amounts.endless, 0);
+	const own = (part: (typeof ROWS)[number][0]) => [...sums].filter(([, amounts]) => amounts[part] > 0n);
+	const rows = ROWS.filter(([part]) => [...sums.values()].some(amounts => amounts[part] > 0n) || (part === 'unused' && endless > 0));
 	return (
 		<dl className="nv-money">
 			{rows.map(([part, name, look]) => (
 				<div key={part}>
 					<dt><i className={look} />{name}</dt>
-					<dd>{[...sums].filter(([, amounts]) => amounts[part] > 0n).map(([token, amounts]) => <span key={token} title={fullAmount(amounts[part], token)}>{(short ? shortAmount : fullAmount)(amounts[part], token)}</span>)}</dd>
+					<dd>
+						{own(part).slice(0, brief ? MOST_ROWS : undefined).map(([token, amounts]) => <span key={token} title={fullAmount(amounts[part], token)}>{short ? shortAmount(amounts[part], token) : fullAmount(amounts[part], token)}</span>)}
+						{brief && own(part).length > MOST_ROWS && <button type="button" className="nv-more" onClick={() => setWhole(true)}>{own(part).length - MOST_ROWS} more</button>}
+						{part === 'unused' && endless > 0 && <span className="nv-note">{endless === 1 ? 'and 1 without limit' : `and ${endless} without limit`}</span>}
+					</dd>
 				</div>
 			))}
 		</dl>
@@ -50,21 +61,22 @@ export function Inspector(props: Props) {
 	);
 }
 
-function Whole({ moment, composition, onOpenPile }: Props) {
+function Whole({ moment, step, composition, onOpenPile }: Props) {
+	const later = [...composition.arrivals.values()].filter(position => position > step.position).length;
 	const { accounts } = moment.graph;
 	const disputes = accounts.filter(({ selected }) => selected.account.activeDispute).length;
 	const differ = accounts.filter(disagreement).length;
 	return (
 		<>
-			<Head kind="Network" name={`${composition.names.size - composition.crowd.piles.length} participants`} />
+			<Head kind="Network" name={`${composition.names.size - composition.crowd.piles.length - later} participants`} />
 			<Money sums={sumNetwork(moment.replicas)} short={composition.names.size > CROWDED} />
 			<Facts rows={[
-				['Hubs', String(hubsOf(composition))], ['Accounts', String(accounts.length)],
+				['Hubs', String(composition.standees.filter(({ look }) => look === 'hub').length)], ['Accounts', String(accounts.length)],
 				...(disputes > 0 ? [['In dispute', String(disputes)] as const] : []), ...(differ > 0 ? [['Records that differ', String(differ)] as const] : []),
 			]} />
 			{composition.crowd.piles.length > 0 && (
 				<Rows title="Grouped">{composition.crowd.piles.map(pile => (
-					<Row key={pile.id} name={composition.names.get(pile.id) ?? ''} note="take apart" onClick={() => onOpenPile(pile.id)} />
+					<Row key={pile.id} name={composition.names.get(pile.id) ?? ''} note="show each" onClick={() => onOpenPile(pile.id)} />
 				))}</Rows>
 			)}
 		</>

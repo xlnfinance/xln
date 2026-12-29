@@ -1,28 +1,33 @@
-import { useMemo, useRef, type PointerEvent } from 'react';
+import { useMemo, useRef, useState, type PointerEvent } from 'react';
 import type { NewsKind, Step } from './playback';
 import { must } from './must';
 
 const SPEEDS = [0.5, 1, 2, 4] as const;
-const MOST_BARS = 140;
+/** Marks closer than this many pixels would run into one another: a denser stretch of time becomes one mark. */
+const MARK_EVERY = 16;
+/** More steps than this are a rhythm: only what reaches the chain or a dispute has a mark. */
+export const MOST_DOTS = 60;
 const RANK: Record<NewsKind, number> = { none: 0, money: 1, chain: 2, dispute: 3 };
 
-type Bar = { from: number; to: number; size: number; kind: NewsKind };
+type Mark = { at: number; kind: NewsKind };
 
-/** The whole recording as a skyline: a bar is a stretch of time, its height how many accounts moved in it. */
-const skyline = (steps: readonly Step[]): Bar[] => {
-	const count = Math.min(MOST_BARS, steps.length);
-	const bars = Array.from({ length: count }, (_, index): Bar => {
+/** What happened when: a mark per event. */
+const marksOf = (steps: readonly Step[], most: number, dense: boolean): Mark[] => {
+	const count = Math.min(most, steps.length);
+	return Array.from({ length: count }, (_, index): Mark => {
 		const from = Math.floor((index * steps.length) / count);
-		const to = Math.floor(((index + 1) * steps.length) / count) - 1;
-		const inside = steps.slice(from, to + 1);
-		return {
-			from, to, size: inside.reduce((sum, { accounts, entities }) => sum + accounts.length + entities.length, 0),
-			kind: inside.reduce<NewsKind>((top, { news }) => (RANK[news] > RANK[top] ? news : top), 'none'),
-		};
-	});
-	const highest = Math.max(1, ...bars.map(({ size }) => size));
-	return bars.map(bar => ({ ...bar, size: 0.16 + 0.84 * Math.sqrt(bar.size / highest) }));
+		const inside = steps.slice(from, Math.floor(((index + 1) * steps.length) / count));
+		const strongest = inside.reduce((top, { news }, at) => (RANK[news] > RANK[must(inside[top], 'step').news] ? at : top), 0);
+		return { at: from + strongest, kind: must(inside[strongest], 'step').news };
+	}).filter(({ kind }) => kind !== 'none' && !(dense && kind === 'money'));
 };
+
+/** Two marks that touch would read as one: the graver of them stays. */
+const apart = (marks: readonly Mark[], least: number): Mark[] => marks.reduce<Mark[]>((kept, mark) => {
+	const before = kept.at(-1);
+	if (!before || mark.at - before.at >= least) return [...kept, mark];
+	return RANK[mark.kind] > RANK[before.kind] ? [...kept.slice(0, -1), mark] : kept;
+}, []);
 
 const clock = (milliseconds: number): string => {
 	const seconds = Math.max(0, Math.round(milliseconds / 1000));
@@ -30,48 +35,52 @@ const clock = (milliseconds: number): string => {
 };
 
 export function TimeMachine(props: {
-	steps: readonly Step[]; at: number; playing: boolean; speed: number;
+	steps: readonly Step[]; at: number; playing: boolean; speed: number; width: number;
+	/** The title of a step, for the pointer. */
+	titleOf(at: number): string;
 	onAt(at: number): void; onPlaying(playing: boolean): void; onSpeed(speed: number): void;
 }) {
-	const { steps, at, playing, speed, onAt, onPlaying, onSpeed } = props;
-	const bars = useMemo(() => skyline(steps), [steps]);
+	const { steps, at, playing, speed, width, titleOf, onAt, onPlaying, onSpeed } = props;
+	const dense = steps.length > MOST_DOTS;
+	const marks = useMemo(() => apart(marksOf(steps, Math.max(12, Math.floor(width / (dense ? 6 : MARK_EVERY))), dense), ((dense ? 8 : 12) * (steps.length - 1)) / width), [steps, width, dense]);
 	const track = useRef<HTMLDivElement>(null);
+	const [pointed, setPointed] = useState<number | null>(null);
+	const last = steps.length - 1;
 	const start = must(steps[0], 'first step').event.timestamp;
-	const share = steps.length > 1 ? at / (steps.length - 1) : 1;
+	const share = (index: number): string => `${last > 0 ? (index / last) * 100 : 100}%`;
 	/** A scenario counts its frames instead of time. */
 	const timed = must(steps.at(-1), 'last step').event.timestamp > 1_000_000_000_000;
-	const scrub = (event: PointerEvent): void => {
+	const stepUnder = (event: PointerEvent): number => {
 		const rect = must(track.current, 'track').getBoundingClientRect();
-		onPlaying(false);
-		onAt(Math.round(Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)) * (steps.length - 1)));
+		return Math.round(Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)) * last);
 	};
+	const go = (to: number): void => { onPlaying(false); onAt(Math.min(last, Math.max(0, to))); };
 	return (
 		<div className="nv-time" data-testid="network-time">
+			<div
+				ref={track} className={`nv-track${dense ? ' is-dense' : ''}`} role="slider" tabIndex={0} aria-label="Time" aria-valuemin={1} aria-valuemax={steps.length} aria-valuenow={at + 1} aria-valuetext={titleOf(at)}
+				onPointerDown={event => { event.currentTarget.setPointerCapture(event.pointerId); go(stepUnder(event)); }}
+				onPointerMove={event => { setPointed(stepUnder(event)); if (event.buttons === 1) go(stepUnder(event)); }}
+				onPointerLeave={() => setPointed(null)}
+				onKeyDown={event => { if (event.key === 'Home') go(0); if (event.key === 'End') go(last); }}
+			>
+				<i className="nv-line" /><i className="nv-line is-past" style={{ width: share(at) }} />
+				{marks.filter(mark => mark.at === at || (Math.abs(mark.at - at) / Math.max(1, last)) * width > 13).map(mark => <i key={mark.at} className={`nv-mark is-${mark.kind}${mark.at <= at ? ' is-past' : ''}`} style={{ left: share(mark.at) }} />)}
+				<b className="nv-head" style={{ left: share(at) }} />
+				{pointed !== null && <span className="nv-tip" style={{ left: `clamp(110px, ${share(pointed)}, calc(100% - 110px))` }}><strong>{pointed + 1}</strong>{titleOf(pointed)}</span>}
+			</div>
 			<div className="nv-transport">
-				<button type="button" className="nv-round" aria-label="Previous step" disabled={at === 0} onClick={() => { onPlaying(false); onAt(at - 1); }}><Glyph d="M15 6l-6 6 6 6" /></button>
+				<button type="button" className="nv-round" aria-label="Previous step" disabled={at === 0} onClick={() => go(at - 1)}><Glyph d="M15 6l-6 6 6 6" /></button>
 				<button type="button" className="nv-round nv-play" aria-label={playing ? 'Pause' : 'Play'} data-testid="network-play" onClick={() => onPlaying(!playing)}>
 					{playing ? <Glyph d="M9 6v12M15 6v12" /> : <Glyph d="M9 6l9 6-9 6z" solid />}
 				</button>
-				<button type="button" className="nv-round" aria-label="Next step" disabled={at === steps.length - 1} onClick={() => { onPlaying(false); onAt(at + 1); }}><Glyph d="M9 6l6 6-6 6" /></button>
+				<button type="button" className="nv-round" aria-label="Next step" disabled={at === last} onClick={() => go(at + 1)}><Glyph d="M9 6l6 6-6 6" /></button>
+				<button
+					type="button" className="nv-speed" aria-label="Speed" data-testid="network-speed"
+					onClick={() => onSpeed(SPEEDS.find(faster => faster > speed) ?? SPEEDS[0])}
+				>{speed}×</button>
 			</div>
-			<div
-				ref={track} className="nv-track" role="slider" tabIndex={0} aria-label="Time" aria-valuemin={1} aria-valuemax={steps.length} aria-valuenow={at + 1}
-				onPointerDown={event => { event.currentTarget.setPointerCapture(event.pointerId); scrub(event); }}
-				onPointerMove={event => { if (event.buttons === 1) scrub(event); }}
-			>
-				{bars.map(bar => (
-					<i key={bar.from} className={`nv-bar is-${bar.kind}${at >= bar.from ? ' is-past' : ''}`} style={{ height: `${bar.size * 100}%` }} />
-				))}
-				<b className="nv-head" style={{ left: `${share * 100}%` }} />
-			</div>
-			<div className="nv-count">
-				<strong>{at + 1}</strong> / {steps.length}
-				{timed && <span>{clock(must(steps[at], 'step').event.timestamp - start)}</span>}
-			</div>
-			<button
-				type="button" className="nv-speed" aria-label="Speed" data-testid="network-speed"
-				onClick={() => onSpeed(SPEEDS.find(faster => faster > speed) ?? SPEEDS[0])}
-			>{speed}×</button>
+			<div className="nv-count"><strong>{at + 1}</strong> / {steps.length}{timed && <span>{clock(must(steps[at], 'step').event.timestamp - start)}</span>}</div>
 		</div>
 	);
 }

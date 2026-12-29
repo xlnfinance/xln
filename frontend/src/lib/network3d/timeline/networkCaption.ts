@@ -56,7 +56,7 @@ const TITLE_BY_RAW_TYPE: Record<string, string> = {
   extendCredit: 'Credit limit set',
   mintReserves: 'Test balances credited',
   initOrderbookExt: 'Order book opened',
-  setRebalancePolicy: 'Collateral policy recorded',
+  setRebalancePolicy: 'Rule set: when a hub must add collateral',
   settle_transition: 'Settlement advances',
   prepareDispute: 'Exit prepared: account frozen',
   disputeFinalize: 'Dispute finalized on-chain',

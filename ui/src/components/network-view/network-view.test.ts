@@ -10,6 +10,7 @@ import { growRecording } from './live';
 import { notesOf } from './movement';
 import { createPlayback } from './playback';
 import { parseRecordingList, readRecording } from './recordings';
+import { BALL_RADIUS, CLEARANCE, HUB_RING, drawScene, FAN, fitRow } from './scene';
 import { DEFAULT_SETTINGS } from './settings';
 import { sumNetwork } from './sums';
 
@@ -79,7 +80,7 @@ test('a pile taken apart shows its members', async () => {
 test('nobody stands on anybody', () => {
 	const leaves = Array.from({ length: 24 }, (_, index) => ({ id: `u${index}`, name: `u${index}`, hub: false, network: 'a', peers: ['h'] }));
 	const hub = { id: 'h', name: 'h', hub: true, network: 'a', peers: leaves.map(({ id }) => id) };
-	const spots = [...arrange({ alone: [hub, ...leaves], piles: [] }, 52, false).values()];
+	const spots = [...arrange({ alone: [hub, ...leaves], piles: [] }, 52, false, name => name).values()];
 	const nearest = Math.min(...spots.flatMap((from, index) => spots.slice(index + 1).map(to => Math.hypot(from.x - to.x, from.y - to.y))));
 	expect(nearest).toBeGreaterThan(10);
 	const spread = spreadOut(new Map([['a', { x: 0, y: 0 }], ['b', { x: 1, y: 0 }]]), [['a', 'b']], 52);
@@ -90,9 +91,58 @@ test('a swap between networks is told as one swap', async () => {
 	const playback = createPlayback(await open('swap-between-networks'));
 	const composition = compose(playback, new Set(), false);
 	const titles = playback.beats.map((step, index) => captionAt(playback, composition, step, playback.beats[index - 1]));
-	expect(titles.map(({ title }) => title)).toContain('Wallet swaps 25,505.1 USDC for 10.2 WETH');
+	expect(titles.map(({ title }) => title)).toContain('Wallet swaps 25,505.10 USDC for 10.20 WETH');
 	expect(composition.crowded).toBe(composition.names.size - composition.crowd.piles.length > CROWDED);
 });
+
+test('no public recording speaks in frame numbers', async () => {
+	for (const { id } of list) {
+		const playback = createPlayback(await open(id));
+		const composition = compose(playback, new Set(), false);
+		const titles = playback.beats.map((step, index) => captionAt(playback, composition, step, playback.beats[index - 1]).title);
+		expect({ id, numbered: titles.filter(title => /^Frame \d/.test(title)) }).toEqual({ id, numbered: [] });
+	}
+}, 30_000);
+
+test('one common length cuts only the parts that are too long, and the row keeps to its room', () => {
+	const part = (amount: bigint, kind: 'owed' | 'credit' = 'owed') => ({ kind, side: 'left', held: false, amount }) as const;
+	const row = fitRow([part(10n), part(500n), part(900n)], 1, 100);
+	expect(row.map(({ length }) => length)).toEqual([10, 45, 45]);
+	expect(row.map(({ cut }) => cut)).toEqual([false, true, true]);
+	expect(fitRow([part(10n), part(20n)], 1, 100).map(({ length, cut }) => [length, cut])).toEqual([[10, false], [20, false]]);
+	// Unused credit has the scale of money; more than the room holds is shared out, each side by its share.
+	expect(fitRow([part(30n, 'credit'), part(20n), part(10n, 'credit')], 1, 100).map(({ length, cut }) => [length, cut])).toEqual([[30, false], [20, false], [10, false]]);
+	expect(fitRow([part(300n, 'credit'), part(20n), part(100n, 'credit')], 1, 100).map(({ length, cut }) => [length, cut])).toEqual([[60, false], [20, false], [20, false]]);
+	expect(fitRow([part(500n), part(1n, 'credit')], 1, 100, 5).map(({ length, cut }) => [length, cut])).toEqual([[95, true], [5, false]]);
+});
+
+test('everything of an account stands between its two balls, and reaches from one to the other', async () => {
+	for (const id of ['bank-default', 'dispute-lifecycle', 'ahb', 'payments-20', 'swap-between-networks']) {
+		const playback = createPlayback(await open(id));
+		for (const tall of [false, true]) {
+			const composition = compose(playback, new Set(), tall);
+			for (const step of playback.beats) {
+				const scene = sceneAt({ recording: id, composition, moment: playback.momentAt(step.position), step, settings: DEFAULT_SETTINGS, notes: new Map(), selected: null, hovered: null, focus: { accounts: new Set(), news: new Map() } });
+				const { tubes, rails } = drawScene(scene, scene.replicas);
+				for (const { account, from, to, middle, half, aside, knob, parts } of tubes) {
+					const distance = Math.hypot(to.x - from.x, to.y - from.y);
+					expect(middle - half).toBeGreaterThan(BALL_RADIUS.person * 0.99);
+					expect(middle + half).toBeLessThan(distance - BALL_RADIUS.person * 0.99);
+					expect(Math.abs(aside)).toBeLessThan(BALL_RADIUS.person);
+					expect(knob === null || Math.abs(knob) <= half).toBe(true);
+					const open = Math.max(middle - half - BALL_RADIUS.hub * HUB_RING, distance - BALL_RADIUS.hub * HUB_RING - middle - half);
+					// Around a busy hub the accounts begin where they are clear of each other.
+					const busy = account.split(':').some(id => new Set([...tubes.map(tube => tube.account), ...rails.map(rail => rail.id.split(':').slice(0, 2).join(':'))].filter(one => one.split(':').includes(id))).size > FAN);
+					expect(open < CLEARANCE * 1.1 || busy || rails.some(rail => rail.id.startsWith(`${account}:${aside}:`))).toBe(true);
+					// The parts follow each other without a gap from one end of the glass to the other.
+					parts.forEach((part, index) => expect(Math.abs(part.from - (parts[index - 1]?.to ?? part.from))).toBeLessThan(1e-9));
+					expect(parts[0]!.from).toBeLessThanOrEqual(-half);
+					expect(parts.at(-1)!.to).toBeGreaterThanOrEqual(half - 1e-6);
+				}
+			}
+		}
+	}
+}, 60_000);
 
 test('a payment is written under the one who paid and the one who received, a deposit under nobody', async () => {
 	const playback = createPlayback(await open('ahb'));
@@ -100,11 +150,11 @@ test('a payment is written under the one who paid and the one who received, a de
 	const written = playback.beats.map((step, index) => {
 		const before = playback.beats[index - 1];
 		const notes = notesOf(step, before ? playback.momentAt(before.position) : null, playback.momentAt(step.position), playback.people);
-		if (step.news === 'chain') expect(notes.size).toBe(0);
+		if (step.news === 'chain' && step.accounts.length > 0) expect(notes.size).toBe(0);
 		return [...notes].map(([id, note]) => `${names.get(id)} ${note}`);
 	}).flat();
-	expect(written).toContain('Bob +125,000 USDC');
-	expect(written.some(line => /^Alice −125,00\d/.test(line))).toBe(true);
+	expect(written).toContain('Bob gets 125,000 USDC');
+	expect(written.some(line => /^Alice pays 125,00\d/.test(line))).toBe(true);
 });
 
 test('a live recording keeps one frame per height, in order, and the scene can be drawn from it', async () => {
@@ -116,6 +166,6 @@ test('a live recording keeps one frame per height, in order, and the scene can b
 	const playback = createPlayback(live);
 	const step = playback.beats.at(-1)!;
 	const composition = compose(playback, new Set(), false);
-	const scene = sceneAt({ recording: 'live', composition, moment: playback.momentAt(step.position), step, settings: DEFAULT_SETTINGS, notes: new Map(), selected: null, hovered: null });
+	const scene = sceneAt({ recording: 'live', composition, moment: playback.momentAt(step.position), step, settings: DEFAULT_SETTINGS, notes: new Map(), selected: null, hovered: null, focus: { accounts: new Set(), news: new Map() } });
 	expect(scene.standees.length).toBe(composition.standees.length);
 });

@@ -1,18 +1,19 @@
 /** Any recording of the network, on one table: one Runtime or many merged into one time. */
 
-import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { captionAt, compose, sceneAt } from './composition';
 import { Inspector } from './Inspector';
 import { Library } from './Library';
+import { drawnIn, type Kind } from './scene';
 import { createPlayback, type Playback, type Step } from './playback';
 import { useLiveRecording } from './live';
-import { notesOf } from './movement';
+import { focusOf, notesOf } from './movement';
 import { fetchRecording, listRecordings, readRecording, type OpenRecording, type RecordingEntry } from './recordings';
 import { readSettings, writeSettings, type ViewSettings } from './settings';
 import { NetworkStage, type CameraPreset, type Pointed } from './stage';
-import { Glyph, TimeMachine } from './TimeMachine';
+import { Glyph, MOST_DOTS, TimeMachine } from './TimeMachine';
 import './network-view.css';
 import { must } from './must';
 
@@ -21,6 +22,10 @@ const FIRST = 'ahb';
 const STEP_MS = 1_300;
 const WHOLE_MS = 60_000;
 const LEAST_MS = 90;
+
+const LEGEND = [['reserve', 'Reserve'], ['hub', 'Hub'], ['member', 'Board member'], ['secured', 'Secured'], ['owed', 'Unsecured'], ['credit', 'Unused credit'], ['hold', 'On hold'], ['dispute', 'In dispute'], ['debt', 'Unpaid debt'], ['empty', 'No credit'], ['closed', 'Closed'], ['cut', 'Shortened to fit'], ['link', 'Same person'], ['knob', 'Balance'], ['now', 'This step'], ['scale', 'Each currency has its own scale']] as const satisfies ReadonlyArray<readonly [Kind, string]>;
+/** The marks on the line of time. */
+const MARKS = [['chain', 'On-chain step'], ['money', 'Signed step'], ['dispute', 'Dispute step']] as const;
 
 type Loaded = { recording: OpenRecording; playback: Playback };
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -101,6 +106,8 @@ function Table({ recording, playback, live, library, settings: { value: settings
 	const stage = useRef<NetworkStage | null>(null);
 	const [ready, setReady] = useState(false);
 	const [flat, setFlat] = useState(false);
+	/** The kinds of things in the picture, for the legend. */
+	const [drawn, setDrawn] = useState('');
 	const [at, setAt] = useState(0);
 	const [playing, setPlaying] = useState(false);
 	const [speed, setSpeed] = useState(1);
@@ -108,10 +115,14 @@ function Table({ recording, playback, live, library, settings: { value: settings
 	const [hovered, setHovered] = useState<string | null>(null);
 	const [apart, setApart] = useState<ReadonlySet<string>>(new Set());
 	const wide = useWide();
-	const [inspecting, setInspecting] = useState(wide);
+	const [inspecting, setInspecting] = useState(false);
 	const [choosing, setChoosing] = useState(false);
+	/** From where the table is seen; none of these after a hand turned it. */
+	const [view, setView] = useState<CameraPreset | ''>('front');
+	const lookFrom = (preset: CameraPreset): void => { setView(preset); stage.current?.look(preset); };
 	const dock = useRef<HTMLElement>(null);
 	const dockHeight = useHeight(dock);
+	const panel = useWholeRows();
 
 	const steps = useMemo(() => stepsOf(playback, settings.detail), [playback, settings.detail]);
 	// While the last picture is on the table, a live one follows the wallet; a person who went back stays there.
@@ -125,32 +136,29 @@ function Table({ recording, playback, live, library, settings: { value: settings
 	const composition = useMemo(() => compose(playback, apart, !wide), [playback, apart, wide]);
 	const caption = useMemo(() => captionAt(playback, composition, step, steps[at - 1]), [playback, composition, step, steps, at]);
 	const notes = useMemo(() => { const before = steps[at - 1]; return notesOf(step, before ? playback.momentAt(before.position) : null, moment, playback.people); }, [playback, step, steps, at, moment]);
+	const focus = useMemo(() => { const before = steps[at - 1]; return focusOf(step, before ? playback.momentAt(before.position) : null, moment); }, [playback, step, steps, at, moment]);
 	const beatMs = Math.max(LEAST_MS, Math.min(STEP_MS, WHOLE_MS / steps.length)) / speed;
 
-	const openPile = (id: string): void => { setApart(new Set([...apart, id])); setSelected(null); };
+	const openPile = (id: string): void => { setApart(new Set([...apart, id])); setSelected(null); lookFrom(view || 'front'); };
 	const pick = useRef<(point: Pointed) => void>(() => {});
 	pick.current = point => {
-		if (point?.kind === 'depository') return;
 		if (point && point.id === selected && composition.crowd.piles.some(({ id }) => id === point.id)) openPile(point.id);
 		else { setSelected(point?.id ?? null); if (point) setInspecting(true); }
 	};
 	useEffect(() => {
-		let live = true;
-		void NetworkStage.create(must(host.current, 'stage'), {
-			point: point => setHovered(point && point.kind !== 'depository' ? point.id : null), pick: point => pick.current(point), hand: () => {},
-		}).then(created => {
-			if (!live) { created.dispose(); return; }
-			stage.current = created;
+		try {
+			stage.current = NetworkStage.create(must(host.current, 'stage'), { point: point => setHovered(point?.id ?? null), pick: point => pick.current(point), hand: () => setView('') });
 			setReady(true);
-		}, error => { console.error('[network-view] no 3D here', error); if (live) setFlat(true); });
-		return () => { live = false; stage.current?.dispose(); stage.current = null; };
+		} catch (error) { console.error('[network-view] no 3D here', error); setFlat(true); }
+		return () => { stage.current?.dispose(); stage.current = null; };
 	}, []);
 	useEffect(() => {
-		stage.current?.keepFree(wide ? { left: 16, top: 76, right: inspecting ? 340 : 16, bottom: dockHeight + 26 } : { left: 8, top: 70, right: 8, bottom: dockHeight + 18 + (inspecting ? window.innerHeight * PANEL_ON_A_PHONE : 0) });
+		stage.current?.keepFree(wide ? { left: 16, top: 76, right: inspecting ? 340 : 16, bottom: dockHeight + 8 } : { left: 8, top: 70, right: 8, bottom: dockHeight + 18 + (inspecting ? window.innerHeight * PANEL_ON_A_PHONE : 0) });
 	}, [ready, wide, inspecting, dockHeight]);
 	useEffect(() => {
-		stage.current?.show(sceneAt({ recording: recording.id, composition, moment, step, settings, notes, selected, hovered }), Math.min(520, beatMs * 0.8));
-	}, [ready, recording, composition, moment, step, settings, notes, selected, hovered, beatMs]);
+		const picture = stage.current?.show(sceneAt({ recording: recording.id, composition, moment, step, settings, notes, selected, hovered, focus }), Math.min(520, beatMs * 0.8));
+		setDrawn(picture ? [...drawnIn(picture)].join(' ') : '');
+	}, [ready, recording, composition, moment, step, settings, notes, selected, hovered, focus, beatMs]);
 	useEffect(() => { stage.current?.turn(settings.turning ? 0.5 : 0); }, [ready, settings.turning]);
 	useEffect(() => {
 		if (!playing) return;
@@ -167,6 +175,7 @@ function Table({ recording, playback, live, library, settings: { value: settings
 		setAt(Math.max(0, stepsOf(playback, detail).findLastIndex(({ position }) => position <= step.position)));
 		set({ detail });
 	};
+	const titleOf = (index: number): string => captionAt(playback, composition, must(steps[index], 'step'), steps[index - 1]).title;
 	const runtimeName = (id: string): string => recording.runtimes.find(({ trail }) => trail.runtimeId.toLowerCase() === id)?.name ?? id.slice(0, 8);
 
 	return (
@@ -180,36 +189,41 @@ function Table({ recording, playback, live, library, settings: { value: settings
 					{live && <button type="button" className={`nv-live${at === steps.length - 1 ? ' is-on' : ''}`} onClick={() => { setPlaying(false); setAt(steps.length - 1); }}>Live</button>}
 				</div>
 				<div className="nv-glass nv-bar-right">
-					{wide && (['front', 'iso', 'top', 'side'] as const).map((preset: CameraPreset) => <button key={preset} type="button" className="nv-text" data-testid={`network-camera-${preset}`} onClick={() => stage.current?.look(preset)}>{preset === 'front' ? 'Fit' : preset === 'iso' ? 'Corner' : preset === 'top' ? 'Top' : 'Side'}</button>)}
+					{wide && (['front', 'iso', 'top', 'side'] as const).map((preset: CameraPreset) => <button key={preset} type="button" className="nv-text" aria-pressed={view === preset} data-testid={`network-camera-${preset}`} onClick={() => lookFrom(preset)}>{preset === 'front' ? 'Fit' : preset === 'iso' ? 'Corner' : preset === 'top' ? 'Top' : 'Side'}</button>)}
 					<button type="button" className="nv-round" aria-label={settings.theme === 'light' ? 'Dark' : 'Light'} data-testid="network-theme" onClick={() => set({ theme: settings.theme === 'light' ? 'dark' : 'light' })}>
 						<Glyph d={settings.theme === 'light' ? 'M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z' : 'M12 7.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9zM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6L19 19M5 19l1.4-1.4M17.6 6.4L19 5'} />
 					</button>
 					<button type="button" className="nv-round" aria-label="View settings" aria-expanded={choosing} data-testid="network-settings" onClick={() => setChoosing(!choosing)}><Glyph d="M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4" /></button>
 					<button type="button" className="nv-round" aria-label="Figures" aria-pressed={inspecting} data-testid="network-inspector-toggle" onClick={() => setInspecting(!inspecting)}><Glyph d="M5 5h14v14H5zM14 5v14" /></button>
 				</div>
-				{choosing && <Choices settings={settings} set={set} onDetail={changeDetail} changes={playback.story.length} beats={playback.beats.length} frames={playback.frames} merged={playback.runtimes > 1} onFront={wide ? null : preset => stage.current?.look(preset)} />}
+				{choosing && <Choices settings={settings} set={set} onDetail={changeDetail} changes={playback.story.length} beats={playback.beats.length} frames={playback.frames} merged={playback.runtimes > 1} view={view} onView={wide ? null : lookFrom} />}
 			</div>
 			{inspecting && (
-				<aside className="nv-inspector nv-glass" data-testid="network-inspector" style={wide ? undefined : { bottom: dockHeight + 16, maxHeight: `${PANEL_ON_A_PHONE * 100}dvh` }}>
+				<aside ref={panel} className="nv-inspector nv-glass" data-testid="network-inspector" style={wide ? { maxHeight: `calc(100dvh - ${dockHeight + 96}px)` } : { bottom: dockHeight + 16, maxHeight: `${PANEL_ON_A_PHONE * 100}dvh` }}>
 					<div className="nv-scroll"><Inspector {...{ playback, composition, moment, step, caption, selected, runtimeName }} onSelect={setSelected} onOpenPile={openPile} /></div>
 				</aside>
 			)}
-			<footer ref={dock} className={`nv-dock nv-glass${inspecting && wide ? ' is-beside' : ''}`}>
+			<footer ref={dock} className="nv-dock nv-glass">
 				<p className="nv-caption" data-testid="network-caption"><strong>{caption.title}</strong>{caption.subtitle && <span>{caption.subtitle}</span>}</p>
-				<TimeMachine steps={steps} at={Math.min(at, steps.length - 1)} playing={playing} speed={speed} onAt={setAt} onPlaying={play} onSpeed={setSpeed} />
-				<ul className="nv-legend" aria-label="What the shapes mean">
-					<li><i className="is-solid" />Actual money</li><li><i className="is-hatched" />Credit in use</li><li><i className="is-hollow" />Unused credit</li><li><i className="is-lifted" />On hold</li><li><i className="is-strap" />Balance between the two</li><li><i className="is-debt" />Dispute or debt</li>
-				</ul>
+				<TimeMachine steps={steps} at={Math.min(at, steps.length - 1)} playing={playing} speed={speed} width={window.innerWidth - 64} titleOf={titleOf} onAt={setAt} onPlaying={play} onSpeed={setSpeed} />
+				<div className="nv-legends">
+					<ul className="nv-legend" aria-label="What the colours mean">
+						{LEGEND.filter(([kind]) => drawn.split(' ').includes(kind)).map(([kind, words]) => <li key={kind} className={`of-${kind}`}>{kind !== 'scale' && <i className={`is-${kind}${kind === 'reserve' ? ` is-${settings.reserves}` : ''}`} />}{words}</li>)}
+					</ul>
+					<ul className="nv-legend" aria-label="What the marks in time mean">
+						{MARKS.filter(([kind]) => steps.some(({ news }) => news === kind) && !(kind === 'money' && steps.length > MOST_DOTS)).map(([kind, words]) => <li key={kind}><i className={`nv-dot is-${kind}`} />{words}</li>)}
+					</ul>
+				</div>
 			</footer>
 		</>
 	);
 }
 
-function Choices(props: { settings: ViewSettings; set: Settings['set']; onDetail(detail: ViewSettings['detail']): void; beats: number; changes: number; frames: number; merged: boolean; onFront: ((preset: CameraPreset) => void) | null }) {
-	const { settings, set, onDetail, beats, changes, frames, merged, onFront } = props;
+function Choices(props: { settings: ViewSettings; set: Settings['set']; onDetail(detail: ViewSettings['detail']): void; beats: number; changes: number; frames: number; merged: boolean; view: CameraPreset | ''; onView: ((preset: CameraPreset) => void) | null }) {
+	const { settings, set, onDetail, beats, changes, frames, merged, view, onView } = props;
 	return (
 		<div className="nv-choices nv-glass" data-testid="network-choices">
-			{onFront && <Choice name="View" value="" options={[['front', 'Fit'], ['iso', 'Corner'], ['top', 'Top'], ['side', 'Side']]} onChange={onFront} />}
+			{onView && <Choice name="View" value={view} options={[['front', 'Fit'], ['iso', 'Corner'], ['top', 'Top'], ['side', 'Side']]} onChange={onView} />}
 			<Choice name="Reserves" value={settings.reserves} options={[['ingots', 'Ingots'], ['sphere', 'Ball'], ['stick', 'Column']]} onChange={reserves => set({ reserves })} />
 			<Choice name="Accounts" value={settings.bars} options={[['close', 'In one piece'], ['spread', 'At each side']]} onChange={bars => set({ bars })} />
 			<Choice name="Steps" value={settings.detail} options={[['story', `Story, ${beats}`], ...(changes > beats ? [['changes', `Changes, ${changes.toLocaleString('en-US')}`] as const] : []), ['frames', `Frames, ${frames.toLocaleString('en-US')}`]]} onChange={onDetail} />
@@ -226,6 +240,22 @@ function Choice<Value extends string>({ name, value, options, onChange }: { name
 		</div></fieldset>
 	);
 }
+
+/** A panel that cannot show everything ends after a whole row, never in the middle of one. */
+const useWholeRows = (): React.RefObject<HTMLElement | null> => {
+	const panel = useRef<HTMLElement>(null);
+	useLayoutEffect(() => {
+		const box = panel.current;
+		const inside = box?.firstElementChild;
+		if (!box || !inside) return;
+		box.style.height = '';
+		if (inside.scrollHeight <= inside.clientHeight + 1) return;
+		const { top, bottom } = box.getBoundingClientRect();
+		const ends = [...inside.querySelectorAll('h2, h3, p, button, summary, dl > div')].map(row => row.getBoundingClientRect().bottom).filter(end => end <= bottom - 14);
+		if (ends.length > 0) box.style.height = `${Math.max(...ends) - top + 14}px`;
+	});
+	return panel;
+};
 
 /** Share of a phone's height for the figures; the table keeps what is left above them. */
 const PANEL_ON_A_PHONE = 0.3;

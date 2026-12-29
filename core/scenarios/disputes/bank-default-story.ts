@@ -82,7 +82,7 @@ export const BANK_DEFAULT_STORY = {
     tradfiParallel: 'The contest period lapses and the claim becomes enforceable.',
   }),
   becameDebt: (name: string, debt: bigint, position: number, queued: bigint): NarrationEntry => ({
-    title: `${name}'s claim becomes Hub's debt, number ${position} in the queue`,
+    title: `${name}'s claim becomes Hub's debt, number ${position} in line`,
     what: `The Depository applied the last co-signed state. Hub's reserve was empty, so the whole ${usdc(debt)} is booked on-chain as Hub's debt to ${name}, behind ${position === 1 ? 'nobody' : 'the earlier claims'}.`,
     why: FIFO_WHY,
     tradfiParallel: `${DISPUTE_PARALLEL} How the on-chain queue ranks in insolvency is a legal question.`,
@@ -90,19 +90,19 @@ export const BANK_DEFAULT_STORY = {
   }),
   securedPaid: (name: string, paid: bigint, surplus: bigint, queued: bigint): NarrationEntry => ({
     title: `${name} is paid from collateral; the surplus returns to Hub's reserve`,
-    what: `The Depository paid ${name} ${usdc(paid)} from the account's collateral. The remaining ${usdc(surplus)} of collateral belonged to Hub and went to Hub's reserve, where the debt queue has the first claim on it.`,
+    what: `The Depository paid ${name} ${usdc(paid)} from the account's collateral. The remaining ${usdc(surplus)} of collateral belonged to Hub and went to Hub's reserve, where unpaid debts have the first claim on it.`,
     why: `Collateral protected ${name} fully. Hub still owes ${usdc(queued)}, so it cannot move that reserve out.`,
     tradfiParallel: DISPUTE_PARALLEL,
     keyMetrics: [`Paid to ${name}: ${usdc(paid)}`, `Hub reserve: ${usdc(surplus)}`, `Hub's open debt: ${usdc(queued)}`],
   }),
   enforce: (round: number): NarrationEntry => ({
     title: round === 1 ? 'Anyone triggers debt enforcement' : 'Debt enforcement runs again',
-    what: "A call to the Depository's debt enforcement pays Hub's queue from Hub's reserve, oldest debt first. It needs no signature from Hub; the demo submits it.",
+    what: "A call to the Depository's debt enforcement pays Hub's debts from Hub's reserve, oldest first. It needs no signature from Hub; the demo submits it.",
     why: 'Enforcement is permissionless and can only move money from the debtor to its creditors, in queue order.',
     tradfiParallel: 'Execution of claims against a defaulter\'s settlement account, in order of filing.',
   }),
   enforced: (paid: readonly { name: string; amount: bigint; remaining: bigint }[], reserve: bigint): NarrationEntry => ({
-    title: 'The queue is paid first-come',
+    title: 'Hub pays its debts, oldest first',
     what: paid
       .map((row) => `${row.name} received ${usdc(row.amount)}${row.remaining > 0n ? ` and is still owed ${usdc(row.remaining)}` : ', paid in full'}`)
       .join('; ') + `. Hub's reserve is ${usdc(reserve)}.`,
@@ -118,8 +118,8 @@ export const BANK_DEFAULT_STORY = {
     keyMetrics: [`Inflow: ${usdc(amount)}`],
   }),
   settled: (name: string, amount: bigint, free: bigint): NarrationEntry => ({
-    title: `${name} is made whole; the queue is empty`,
-    what: `Enforcement paid ${name} the remaining ${usdc(amount)}. Hub owes nothing on-chain, and the rest of its reserve, ${usdc(free)}, is free again.`,
+    title: `${name} is paid in full; Hub owes nobody any more`,
+    what: `Enforcement paid ${name} the remaining ${usdc(amount)}. The rest of Hub's reserve, ${usdc(free)}, is free again. New money from outside paid the last debts; without it they would have stayed open.`,
     why: 'Every customer was paid in full: Carol from collateral, Alice and Bob from the queue as reserves came in. The order was set by the chain, not by Hub.',
     tradfiParallel: 'All claims satisfied in order of priority; the remainder returns to the debtor.',
     keyMetrics: [`Paid to ${name}: ${usdc(amount)}`, "Hub's open debt: 0 USDC", `Hub reserve: ${usdc(free)}`],

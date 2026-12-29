@@ -2193,7 +2193,7 @@ export async function ahb(env: RuntimeReplica): Promise<void> {
 
     announce(env, {
       title: 'Carol joins after the failure test',
-      what: 'A new bank, Carol, registers on the Depository with its own signing key.',
+      what: 'A new bank, Carol, registers on the Depository with its own signing key, opens an account with Hub and posts 50,000 USDC of collateral in it. What is left in Hub\'s reserve stays held for its debt to Bob until somebody triggers the repayment.',
       why: 'The rest of the network keeps working: a new participant needs only its own account with a counterparty.',
       tradfiParallel: 'A new participant joining the settlement system.',
     });
