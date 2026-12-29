@@ -1,4 +1,4 @@
-import { foundationDraft, readFoundationQuote, type FoundationPrice } from './foundation-fee';
+import { foundationDraft, foundationQueue, readFoundationQuote, type FoundationPrice } from './foundation-fee';
 import { ethers } from 'ethers';
 import { JURISDICTION } from '../../../config/constants';
 import { isEntityActiveLeader } from '../../../entity/consensus/leader';
@@ -68,6 +68,7 @@ type CommittedGasFacts = Pick<JGasCheck, 'failure' | 'deadline' | 'failedReveals
   gasUnits: bigint[];
   draft: ReturnType<typeof foundationDraft>;
   sentDraft: ReturnType<typeof foundationDraft>;
+  feeQueue?: ReturnType<typeof foundationQueue>;
   draftIdentity: { entityId: string; height: number } | null;
   sentIdentity: { entityId: string; height: number } | null;
   signerPays: boolean;
@@ -144,6 +145,7 @@ export const collectGasFacts = (env: RuntimeReplica, replica: EntityReplica): Co
     wires: adapter ? decodePreparedJWires(signed?.rawTransaction, signed?.competingTransactions, adapter.mode === 'tron') : null,
     gasUnits,
     draft: preview ? foundationDraft(state, preview) : null,
+    feeQueue: foundationQueue(state),
     sentDraft: sent ? foundationDraft(state, sent) : null,
     sentIdentity: sent ? { entityId: state.entityId, height: state.height } : null,
     draftIdentity: preview ? { entityId: state.entityId, height: state.height } : null,
@@ -196,23 +198,25 @@ const withinAnswerTime = async <T>(read: Promise<T>): Promise<T | null> => {
 };
 
 export const readGasCheck = async (
-  { adapter, signerId, leads, wires, gasUnits, signerPays, draft, sentDraft, draftIdentity, sentIdentity, ...known }: CommittedGasFacts,
+  { adapter, signerId, leads, wires, gasUnits, signerPays, draft, sentDraft, feeQueue, draftIdentity, sentIdentity, ...known }: CommittedGasFacts,
 ): Promise<JGasCheck> => {
   const unknown = { ...known, native: null, needed: null, price: null, sponsored: false };
   const readFee = async (
-    projection: CommittedGasFacts['draft'], identity: CommittedGasFacts['draftIdentity'],
+    projection: CommittedGasFacts['draft'], identity: CommittedGasFacts['draftIdentity'], queue?: CommittedGasFacts['feeQueue'],
   ): Promise<FoundationQuote | undefined> => {
-    if (!projection) return identity ? { ...identity, estimate: null } : undefined;
-    const { entityId, height, blocked } = projection;
-    const local = { entityId, height, ...(blocked ? { reserveIssue: blocked } : {}) };
-    if (projection.exempt) return { ...local, estimate: null };
+    const source = projection ?? identity;
+    if (!source) return undefined;
+    const { entityId, height } = source;
+    const local = { entityId, height, ...(projection?.blocked ? { reserveIssue: projection.blocked } : {}) };
+    const exempt = !projection || projection.exempt;
+    if (exempt && !queue) return { ...local, estimate: null };
     if (adapter) {
       // A zero charge is a valid answer. A late or failed RPC leaves the charge unknown.
-      const answer = await withinAnswerTime(readFoundationQuote(adapter, projection))
+      const answer = await withinAnswerTime(readFoundationQuote(adapter, projection, queue))
         .catch(() => null);
-      if (answer) return { ...local, ...answer };
+      if (answer) return { ...local, ...answer, ...(exempt ? { estimate: null } : {}) };
     }
-    return { ...local, estimate: 'unavailable' };
+    return { ...local, estimate: exempt ? null : 'unavailable' };
   };
   const gas = async (): Promise<JGasCheck> => {
     if (!adapter) return { ...unknown, chainError: 'J_GAS_NETWORK_NOT_CONNECTED' };
@@ -236,7 +240,7 @@ export const readGasCheck = async (
   };
   const [result, foundationFee, sentFoundationFee] = await Promise.all([
     gas().catch((error: unknown) => ({ ...unknown, chainError: error instanceof Error ? error.message : String(error) })),
-    readFee(draft, draftIdentity),
+    readFee(draft, draftIdentity, feeQueue),
     readFee(sentDraft, sentIdentity),
   ]);
   return {

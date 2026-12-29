@@ -3,6 +3,7 @@ import type { EntityState } from '../../../entity/types';
 import { ordinaryCalls } from '../../../jurisdiction/machine/batch/partition';
 import type { JAdapter } from '../../../jurisdiction/adapter/types';
 import {
+  type JBatch,
   getOpenOutgoingDebtTotals,
   simulateReserveSequence,
   spendableReserve,
@@ -27,30 +28,17 @@ type Draft = {
   reserveChanges: Map<number, bigint>;
 };
 
-/** Copy the projections before releasing the read lease. A later credit cannot fund an earlier fee. */
-export const foundationDraft = (
-  state: Pick<EntityState, 'entityId' | 'height' | 'jBatchState' | 'reserves' | 'outDebtsByToken'>,
-  batch = state.jBatchState?.batch,
-): Draft | null => {
-  const { entityId, height } = state;
-  if (!batch) return null;
-  const rows = feeOperations(batch);
-  if (!rows && !batch.reserveToExternalToken.length) return null;
-  const exempt = entityId === FOUNDATION || !rows;
-  // Every call must settle its own reserve deficit, including calls below the fee threshold.
-  const calls = ordinaryCalls(batch);
-  const charges = exempt ? 0 : calls.filter(chargeable).length;
-  const maxFeeByToken = new Map<number, bigint>();
-  const reserveChanges = new Map<number, bigint>();
-  const draft = { entityId, height, charges, exempt, maxFeeByToken, reserveChanges, mayChargeMove: mayChargeMove(entityId, batch) };
+type FeeState = Pick<EntityState, 'entityId' | 'height' | 'jBatchState' | 'reserves' | 'outDebtsByToken'>;
 
+function projectCalls(state: FeeState, calls: readonly JBatch[]) {
+  const { entityId } = state;
+  const maxFeeByToken = new Map<number, bigint>();
   // At each boundary, the sum of fees due so far must fit the remaining spendable reserve.
   // Tokens absent at the first charge can never be used, even if credited later.
   let due = 0n;
   const result = simulateReserveSequence(
     entityId, state.reserves, calls, getOpenOutgoingDebtTotals(state.outDebtsByToken), state.outDebtsByToken,
     undefined, (call, { reservesByToken, outgoingDebtByToken }) => {
-      if (!charges) return;
       if (chargeable(call)) {
         due++;
         if (due === 1n) {
@@ -63,6 +51,43 @@ export const foundationDraft = (
       }
     },
   );
+  return { result, maxFeeByToken };
+}
+
+/** Advisory only. A pending transaction or a dispute exit can change the starting reserves. */
+export function foundationQueue(state: FeeState) {
+  const queue = state.jBatchState;
+  if (state.entityId === FOUNDATION || !queue?.recoveryBatches?.length || queue.sentBatch || queue.batch.disputeFinalizations.length) return;
+  const draft = ordinaryCalls(queue.batch);
+  if (!draft.length) return;
+  const signed = queue.recoveryBatches.flatMap(ordinaryCalls);
+  if (!signed.length) return;
+  const signedCharges = signed.filter(chargeable).length;
+  const draftCharges = draft.filter(chargeable).length;
+  if (!signedCharges && !draftCharges) return;
+  const { result, maxFeeByToken } = projectCalls(state, [...signed, ...draft]);
+  return { signedCharges, draftCharges, maxFeeByToken: result.issues.length ? null : maxFeeByToken };
+}
+
+type FeeQueue = ReturnType<typeof foundationQueue>;
+
+/** Copy the projections before releasing the read lease. A later credit cannot fund an earlier fee. */
+export const foundationDraft = (
+  state: FeeState,
+  batch = state.jBatchState?.batch,
+): Draft | null => {
+  const { entityId, height } = state;
+  if (!batch) return null;
+  const rows = feeOperations(batch);
+  if (!rows && !batch.reserveToExternalToken.length) return null;
+  const exempt = entityId === FOUNDATION || !rows;
+  // Every call must settle its own reserve deficit, including calls below the fee threshold.
+  const calls = ordinaryCalls(batch);
+  const charges = exempt ? 0 : calls.filter(chargeable).length;
+  const { result, maxFeeByToken } = projectCalls(state, calls);
+  const reserveChanges = new Map<number, bigint>();
+  const draft = { entityId, height, charges, exempt, maxFeeByToken, reserveChanges, mayChargeMove: mayChargeMove(entityId, batch) };
+
   const issue = result.issues[0];
   if (issue) return { ...draft, blocked: issue.blockedByActiveDebt ? 'active-debt' : 'reserve' };
   if (exempt) return null;
@@ -104,24 +129,33 @@ export type FoundationPrice = {
   estimate: ReturnType<typeof estimateFoundationFee> | 'unavailable';
   /** The active fee for one qualifying call, even when the current draft still costs zero. */
   unit?: ReturnType<typeof activeUnit>;
+  /** At the observed rate. Null coverage means a reserve operation failed even before fees. */
+  queue?: { tokenId: number; signedAmount: bigint; draftAmount: bigint; covered: boolean | null; changesAtMs?: number };
 };
 
-export const readFoundationQuote = async (adapter: JAdapter, draft: Draft): Promise<FoundationPrice> => {
+export const readFoundationQuote = async (adapter: JAdapter, draft: Draft | null, queue?: FeeQueue): Promise<FoundationPrice> => {
   const block = await adapter.provider.getBlock('latest');
   if (!block) return { estimate: 'unavailable' };
   const atBlock = { blockTag: block.number };
   const threshold = await adapter.depository.MIN_BATCH_FEE_OPS(atBlock);
   if (threshold !== BigInt(MIN_BATCH_FEE_OPS)) return { estimate: 'unavailable' };
-  if (!draft.mayChargeMove) return { estimate: null };
+  if (!draft?.mayChargeMove && !queue) return { estimate: null };
   const config = await adapter.depository.batchFeeConfig(atBlock);
-  return projectFoundationPrice(draft, config, BigInt(block.timestamp));
+  return projectFoundationPrice(draft, config, BigInt(block.timestamp), queue);
 };
 
-export const projectFoundationPrice = (draft: Draft, config: FeeSchedule, time: bigint): FoundationPrice => {
+export const projectFoundationPrice = (draft: Draft | null, config: FeeSchedule, time: bigint, queue?: FeeQueue): FoundationPrice => {
   const unit = activeUnit(config, time);
   return {
-    estimate: estimateFoundationFee(draft, config, time),
-    ...(draft.mayChargeMove && unit.amount ? { unit } : {}),
+    estimate: draft ? estimateFoundationFee(draft, config, time) : null,
+    ...((draft?.mayChargeMove || queue?.signedCharges) && unit.amount ? { unit } : {}),
+    ...(queue ? { queue: {
+      tokenId: unit.tokenId,
+      signedAmount: BigInt(queue.signedCharges) * unit.amount,
+      draftAmount: BigInt(queue.draftCharges) * unit.amount,
+      covered: queue.maxFeeByToken ? (queue.maxFeeByToken.get(unit.tokenId) ?? 0n) >= unit.amount : null,
+      ...(config.effectiveAt > time ? { changesAtMs: Number(config.effectiveAt) * 1_000 } : {}),
+    } } : {}),
   };
 };
 
