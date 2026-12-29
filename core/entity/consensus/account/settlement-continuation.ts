@@ -1,4 +1,4 @@
-import { hasPendingSettlementTransition , assertCanonicalSettlementWorkspace } from '../../../account/tx/handlers/settlement/transition';
+import { assertCanonicalSettlementWorkspace, hasPendingSettlementTransition } from '../../../account/tx/handlers/settlement/transition';
 import { isBatchEmpty } from '../../../jurisdiction/machine/batch';
 import type { EntityTx, PendingSettlementContinuation } from '../../../types/entity-tx';
 import type { EntityState } from '../../types';
@@ -47,16 +47,20 @@ const continuationActionToTx = (
 };
 
 /**
- * Select the next continuation. An Entity frame executes at most one.
+ * Visit each actionable continuation once, stopping at the first successful execution.
+ * A failed dependent move leaves its intent in place and gives the next Account a turn.
  *
  * The continuation is signed Entity State, not a retry queue. Waiting is
  * therefore passive: a committed Account input or J event wakes the Entity.
  * We never poll and never consult wall-clock time.
  */
-export const selectSettlementContinuation = (
+export function* settlementContinuationSteps(
   state: EntityState,
   hasQueuedTransition?: (counterpartyId: string) => boolean,
-): SettlementContinuationDisposition => {
+): Generator<
+  Extract<SettlementContinuationDisposition, { kind: 'execute' | 'discard' }>,
+  Extract<SettlementContinuationDisposition, { kind: 'none' | 'wait' }>
+> {
   const entries = [...(state.settlementContinuations?.entries() ?? [])]
     .sort(([left], [right]) => compareStableText(left, right));
   if (entries.length === 0) return { kind: 'none' };
@@ -83,14 +87,17 @@ export const selectSettlementContinuation = (
     }
     const workspace = account.state.settlementWorkspace;
     if (!workspace) {
-      return { kind: 'discard', counterpartyId, reason: 'workspace_missing' };
+      yield { kind: 'discard', counterpartyId, reason: 'workspace_missing' };
+      continue;
     }
     const workspaceHash = assertCanonicalSettlementWorkspace(account.state, workspace);
     if (workspaceHash !== continuation.workspaceHash) {
-      return { kind: 'discard', counterpartyId, reason: 'workspace_changed' };
+      yield { kind: 'discard', counterpartyId, reason: 'workspace_changed' };
+      continue;
     }
     if (workspace.status === 'submitted') {
-      return { kind: 'discard', counterpartyId, reason: 'already_submitted' };
+      yield { kind: 'discard', counterpartyId, reason: 'already_submitted' };
+      continue;
     }
     if (workspace.status !== 'ready_to_submit') {
       firstWaiting ??= counterpartyId;
@@ -107,7 +114,7 @@ export const selectSettlementContinuation = (
       firstWaiting ??= counterpartyId;
       continue;
     }
-    return {
+    yield {
       kind: 'execute',
       counterpartyId,
       txs: [
@@ -124,7 +131,12 @@ export const selectSettlementContinuation = (
     };
   }
   return firstWaiting ? { kind: 'wait', counterpartyId: firstWaiting } : { kind: 'none' };
-};
+}
+
+export const selectSettlementContinuation = (
+  state: EntityState,
+  hasQueuedTransition?: (counterpartyId: string) => boolean,
+): SettlementContinuationDisposition => settlementContinuationSteps(state, hasQueuedTransition).next().value;
 
 export const hasActionableSettlementContinuation = (state: EntityState): boolean => {
   const disposition = selectSettlementContinuation(state);

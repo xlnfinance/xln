@@ -107,7 +107,7 @@ import { releasedDeferredSameOffers, releasedSamePairs } from '../../tx/handlers
 import { applyEntityTxReturnedEffects, applyLocalAccountEffects, recordAccountChange } from './tx-effects';
 import { demandSavingsRenewals } from '../../../books/lend/renewals';
 import { collectLendingWithdrawals } from '../../../books/lend/withdrawals';
-import { selectSettlementContinuation } from '../account/settlement-continuation';
+import { settlementContinuationSteps, type SettlementContinuationDisposition } from '../account/settlement-continuation';
 import { buildChangedEntityProfileHashToSign, computeEntityProfileHash } from '../../profile/profile-descriptor';
 
 import {
@@ -557,25 +557,36 @@ const materializeSettlementContinuation = async (
   state: EntityState,
 ): Promise<EntityState> => {
   const stage = context.env.accountAuthorityEntityStage;
-  const select = () => selectSettlementContinuation(
+  const steps = settlementContinuationSteps(
     state,
     stage ? accountId => stage.stagedAccountTxs(accountId).some(tx => tx.type === 'settle_transition') : undefined,
   );
-  let disposition = select();
-  // One that is over does not take the turn of the next: nothing wakes the board for a withdrawal that is ready.
-  while (disposition.kind === 'discard') {
-    state.settlementContinuations?.delete(disposition.counterpartyId);
-    addMessages(state, [`Settlement continuation cleared: ${disposition.reason.replaceAll('_', ' ')}`]);
-    // Two proposals can cross on the way, and the peer may clear ours: the person learns that the withdrawal is over.
-    context.candidateEffects.push({ kind: 'runtimeEvent', eventName: 'SettlementRefused', data: {
-      entityId: state.entityId, counterpartyId: disposition.counterpartyId, reason: disposition.reason,
-    } });
-    disposition = select();
+  // No attempt commits its queues until it succeeds. The same checkpoint holds for every retry.
+  let rollback: (() => void) | undefined;
+  for (const step of steps) {
+    if (step.kind === 'discard') {
+      state.settlementContinuations?.delete(step.counterpartyId);
+      addMessages(state, [`Settlement continuation cleared: ${step.reason.replaceAll('_', ' ')}`]);
+      context.candidateEffects.push({ kind: 'runtimeEvent', eventName: 'SettlementRefused', data: {
+        entityId: state.entityId, counterpartyId: step.counterpartyId, reason: step.reason,
+      } });
+      continue;
+    }
+    rollback ??= checkpointFrameQueues(context);
+    const committed = await trySettlementContinuation(context, state, step, rollback);
+    if (committed) return committed;
   }
-  if (disposition.kind !== 'execute') return state;
+  return state;
+};
+
+const trySettlementContinuation = async (
+  context: ApplyEntityTxsInOrderContext,
+  state: EntityState,
+  disposition: Extract<SettlementContinuationDisposition, { kind: 'execute' }>,
+  rollback: () => void,
+): Promise<EntityState | undefined> => {
   const manualBroadcastInInput = assertEntityJBroadcastOrder(disposition.txs);
   const stagedContext = createStagedContext(context, disposition.txs);
-  const rollback = checkpointFrameQueues(context);
   let draftState = createEntityFrameCandidateState(state);
   try {
     for (const entityTx of disposition.txs) {
@@ -585,7 +596,7 @@ const materializeSettlementContinuation = async (
         // Stale signatures: abort the whole continuation without publishing a
         // partial batch or erasing the intent.
         rollback();
-        return state;
+        return undefined;
       }
       draftState = result.newState;
       collectEntityTxResult(stagedContext, result);
@@ -600,7 +611,7 @@ const materializeSettlementContinuation = async (
         counterparty: shortId(disposition.counterpartyId),
         reason: error.message,
       });
-      return state;
+      return undefined;
     }
     throw error;
   }
