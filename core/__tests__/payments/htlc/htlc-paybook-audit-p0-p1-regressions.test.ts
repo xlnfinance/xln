@@ -4,6 +4,7 @@ import { PersistentAccountStateMap } from '../../../account/state/persistent-sta
 import { deriveSignerKeySync } from '../../../account/crypto';
 import {
   inboundPaymentTimeoutError,
+  paymentTimeoutHoldReason,
   retireDisputedPaybookEntries,
 } from '../../../books/pay/lifecycle';
 import {
@@ -38,7 +39,7 @@ import { buildCryptographicProfileFixture } from '../../helpers/cryptographic-pr
 import { createEntityProposalFixture } from '../../helpers/entity-proposal-fixture';
 import { propose, vote } from './context/paying-board';
 import { maxHtlcHorizonMs } from '../../../account/htlc-deadline';
-import { HTLC, HTLC_ENFORCEMENT_RESERVE_MS, resolveHtlcTimingProfile } from '../../../config/constants';
+import { HTLC, HTLC_ENFORCEMENT_RESERVE_MS, LIMITS, resolveHtlcTimingProfile } from '../../../config/constants';
 import { FailureDispositionError } from '../../../protocol/errors/failure-taxonomy';
 import { MalformedEntityFrameInputError } from '../../../entity/tx/processing/invariant-errors';
 import { UINT256_MAX } from '../../../protocol/boundary/integer-ranges';
@@ -302,6 +303,34 @@ describe('HTLC Paybook', () => {
     }
   });
 
+  test('a finalized dispute never overfills the queue of the payer, whose lock then returns by its timelock', () => {
+    const retire = (free: number, staged: number) => {
+      const { state, aliceAcc } = setupHub();
+      for (const hashlock of [HASHLOCK_1, HASHLOCK_2]) {
+        putLock(aliceAcc, makeLock(isLeftEntity(ALICE, HUB), { lockId: hashlock, hashlock }));
+        putPaybook(state, {
+          hashlock, tokenId: 1, amount: 100n, inboundEntity: ALICE, outboundEntity: BOB, createdTimestamp: state.timestamp,
+        });
+      }
+      const waiting: AccountTx = { type: 'direct_payment', data: { tokenId: 1, amount: 1n } } as AccountTx;
+      aliceAcc.mempool = Array.from({ length: LIMITS.ACCOUNT_MEMPOOL_SIZE - free }, () => waiting);
+      const queued: Array<{ accountId: string; tx: AccountTx }> = [];
+      const program = createBookIntentProgram();
+      retireDisputedPaybookEntries(state, BOB, queued, program.openSlot(), () => Array.from({ length: staged }, () => waiting));
+      applyBookIntentProgram(state, program);
+      expect(state.paybook.entries.size).toBe(0);
+      expect(aliceAcc.state.locks.size).toBe(2);
+      // Nothing holds the timeout back once the entry is gone.
+      expect(inboundPaymentTimeoutError(state, ALICE, HASHLOCK_1)).toBeUndefined();
+      expect(paymentTimeoutHoldReason(state, ALICE, HASHLOCK_1)).toBeUndefined();
+      return queued.length;
+    };
+    expect(retire(2, 0)).toBe(2);
+    expect(retire(2, 1)).toBe(1);
+    expect(retire(1, 0)).toBe(1);
+    expect(retire(0, 0)).toBe(0);
+  });
+
   test('a secret learned after unpaid inbound finality cannot earn the forwarding fee', async () => {
     const { state, bobAcc } = setupHub();
     putLock(bobAcc, makeLock(isLeftEntity(HUB, BOB), { amount: 99n }));
@@ -311,7 +340,7 @@ describe('HTLC Paybook', () => {
     });
     const priorFees = state.paybook.feesEarned;
     const finality = createBookIntentProgram();
-    retireDisputedPaybookEntries(state, ALICE, [], finality.openSlot());
+    retireDisputedPaybookEntries(state, ALICE, [], finality.openSlot(), () => []);
     applyBookIntentProgram(state, finality);
     expect(state.paybook.entries.get(HASHLOCK_1)?.inboundSettled).toBe(true);
 
@@ -797,7 +826,7 @@ describe('HTLC Paybook', () => {
     });
     const retireTxs: Array<{ accountId: string; tx: AccountTx }> = [];
     const rp = createBookIntentProgram();
-    retireDisputedPaybookEntries(state, BOB, retireTxs, rp.openSlot());
+    retireDisputedPaybookEntries(state, BOB, retireTxs, rp.openSlot(), () => []);
     applyBookIntentProgram(state, rp);
     expect(state.paybook.entries.has(HASHLOCK_1)).toBe(false);
     expect(retireTxs).toEqual([

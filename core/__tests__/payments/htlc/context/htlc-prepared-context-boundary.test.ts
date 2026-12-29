@@ -61,6 +61,16 @@ describe('HTLC prepared Entity context boundary', () => {
     // The old "no" is dropped, so the "yes" after it decides, exactly as the frame executes it.
     expect(getEffectiveHtlcFrameTxs(state, [vote(4n, 'no'), vote(5n, 'yes')])).toEqual([payment]);
     expect(getEffectiveHtlcFrameTxs(state, [vote(4n, 'yes')])).toEqual([]);
+    // Another spelling of the same author or board makes no dropped command new.
+    const respelled = (change: object) => {
+      const { type, data } = vote(4n, 'yes') as unknown as { type: string; data: object };
+      return { type, data: { ...data, ...change } } as unknown as EntityTx;
+    };
+    const shout = (hex: string) => `0x${hex.slice(2).toUpperCase()}`;
+    const loudBoard = `0x${'AB'.repeat(32)}`;
+    expect(getEffectiveHtlcFrameTxs(state, [respelled({ authorSignerId: shout(second) })])).toEqual([]);
+    const onLoudBoard = { ...state, entityCommandNonces: { ...state.entityCommandNonces!, boardHash: loudBoard.toLowerCase() } } as EntityState;
+    expect(getEffectiveHtlcFrameTxs(onLoudBoard, [respelled({ boardHash: loudBoard })])).toEqual([]);
     // A repeat inside one frame runs once.
     expect(getEffectiveHtlcFrameTxs(state, [vote(5n, 'yes'), vote(5n, 'yes')])).toEqual([payment]);
   });

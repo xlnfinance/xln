@@ -815,7 +815,10 @@ const applyDisputeFinalizedJEvent = (
   retireDisputedLendingClaims(newState, account);
   const accountFinality = applyEntityAccountEnvelopeUpdate(env, peer, account, { type: 'applyDisputeFinality', finality });
   if (!accountFinality) throw new Error(`ACCOUNT_DISPUTE_FINALITY_RESULT_MISSING:${peer}`);
-  retireDisputedPaybookEntries(newState, peer, context.accountTxs, context.bookIntentSlot);
+  retireDisputedPaybookEntries(
+    newState, peer, context.accountTxs, context.bookIntentSlot,
+    accountId => env.accountAuthorityEntityStage?.stagedAccountTxs(accountId) ?? [],
+  );
   // A finalized dispute changes the authoritative Account epoch. Any
   // settlement drafted or Hanko-authorized against the previous epoch is unusable even
   // when its numeric nonce is higher; retaining it would strand holds or let a

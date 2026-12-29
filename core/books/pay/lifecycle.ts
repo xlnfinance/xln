@@ -1,8 +1,9 @@
-import type { AccountTx, HtlcLock } from '../../types/account';
+import type { AccountReplica, AccountTx, HtlcLock } from '../../types/account';
 import type { EntityCandidateEffect, EntityState, PaybookEntry } from '../../entity/types';
 import { hasInboundPayment } from './views';
 import type { BookIntentSlotWriter } from '../../entity/books/book-intents';
 import { canProcessAccountTxForDisputeStatus } from '../../account/consensus/dispute/policy';
+import { accountMempoolHeadroom } from '../../account/input/mempool';
 
 export const HTLC_SECRET_ACK_TIMEOUT_MS = 120_000;
 
@@ -192,14 +193,26 @@ const compareHashlocks = (a: PaybookEntry, b: PaybookEntry): number =>
 /**
  * Retire or unwind paybook entries touching a counterparty whose dispute just
  * finalized on chain (after Account finality has cleared `account.state.locks`).
+ *
+ * The chain event must commit, so a full queue of the payer's Account never refuses it: the early cancel is left out
+ * and the lock goes back by its own timelock, whose wake reads the lock and needs no paybook entry.
  */
 export function retireDisputedPaybookEntries(
   state: EntityState,
   counterpartyId: string,
   accountTxs: Array<{ accountId: string; tx: AccountTx }>,
   bookIntentSlot: BookIntentSlotWriter,
+  stagedAccountTxs: (accountId: string) => readonly AccountTx[],
 ): void {
   const counterparty = counterpartyId.toLowerCase();
+  const rooms = new Map<string, number>();
+  const takeRoom = (accountId: string, account: AccountReplica): boolean => {
+    const room = rooms.get(accountId) ?? accountMempoolHeadroom(account)
+      - stagedAccountTxs(accountId).length
+      - accountTxs.filter(queued => queued.accountId === accountId).length;
+    rooms.set(accountId, room - 1);
+    return room > 0;
+  };
   // Stage updates only after the overlay walk. The order of any upstream
   // cancellations must be independent of the underlying map's insertion order.
   const entries: PaybookEntry[] = [];
@@ -245,7 +258,12 @@ export function retireDisputedPaybookEntries(
         continue;
       }
       const inbound = state.accounts.get(entry.inboundEntity);
-      if (inbound && canProcessAccountTxForDisputeStatus(inbound.status) && inbound.state.locks.has(hashlock)) {
+      if (
+        inbound
+        && canProcessAccountTxForDisputeStatus(inbound.status)
+        && inbound.state.locks.has(hashlock)
+        && takeRoom(entry.inboundEntity, inbound)
+      ) {
         accountTxs.push({
           accountId: entry.inboundEntity,
           tx: { type: 'htlc_resolve', data: { lockId: hashlock, outcome: 'error', reason: 'downstream_error' } },

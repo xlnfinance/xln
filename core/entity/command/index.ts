@@ -249,6 +249,19 @@ export const assertSignedEntityCommand = (
   return command;
 };
 
+export type EntityCommandSlot = Pick<SignedEntityCommandV1, 'boardHash' | 'boardEpoch' | 'authorSignerId' | 'nonce'>;
+
+/**
+ * The place of a command in the line of its author, spelled as its signature covers it. The frame may carry another
+ * spelling of the same signed command: a leader who writes the author in capitals must not make an old command new.
+ */
+export const readEntityCommandSlot = ({ boardHash, boardEpoch, authorSignerId, nonce }: SignedEntityCommandV1): EntityCommandSlot => ({
+  boardHash: canonicalEntityCommandBytes32(boardHash, 'ENTITY_COMMAND_BOARD_HASH_INVALID'),
+  boardEpoch: canonicalEntityCommandBoardEpoch(boardEpoch),
+  authorSignerId: canonicalEntityCommandSignerId(authorSignerId),
+  nonce,
+});
+
 /**
  * Which commands of one frame are not dropped by their number, asked in frame order: the rule of
  * `getEntityCommandDisposition` for a reader that applies nothing. A gap is no drop: such a frame is refused as a whole.
@@ -260,7 +273,7 @@ export const createEntityCommandRunReader = (state: EntityState) => {
     begin() {
       pending.clear();
     },
-    runs({ boardHash, boardEpoch, authorSignerId, nonce }: SignedEntityCommandV1) {
+    runs({ boardHash, boardEpoch, authorSignerId, nonce }: EntityCommandSlot) {
       const latest = pending.get(authorSignerId) ?? kept.get(authorSignerId)
         ?? canonicalCommandNonceState(state, boardHash, boardEpoch).bySigner.get(authorSignerId)?.nonce ?? 0n;
       if (nonce <= latest) return false;

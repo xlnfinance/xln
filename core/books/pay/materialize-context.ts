@@ -7,7 +7,7 @@ import { deriveDelta } from '../../account/utils';
 import { getAccountPerspective } from '../../account/state/perspective';
 import { accountInputProposal } from '../../account/consensus/flush';
 import type { AccountReplica, AccountTx } from '../../types/account';
-import type { EntityTx, SignedEntityCommandV1 } from '../../types/entity-tx';
+import type { EntityTx } from '../../types/entity-tx';
 import {
   preparedHtlcBindingKey,
   type HtlcPreparedInfraContext,
@@ -38,7 +38,7 @@ import type { EntityInfraContext } from '../../types/entity/infra-context';
 import { canonicalConsensusValuesEqual } from '../../protocol/serialization/binary-codec';
 import { validateHtlcPreparedInfraContext, validatePreparedHtlcBinding } from './prepared-context-validation';
 import { getEffectiveEntityInputTxs } from '../../entity/consensus/output/envelope';
-import { createEntityCommandRunReader } from '../../entity/command';
+import { createEntityCommandRunReader, readEntityCommandSlot, type EntityCommandSlot } from '../../entity/command';
 import { resolveCanonicalEntityBoardShares } from '../../entity/auth/authorization';
 import { normalizeAccountStateDomain } from '../../account/commitment/state-root';
 import { cryptoPoolEnabled, decryptOnionLayersBatch, type OnionJobItem } from '../../protocol/crypto/crypto-pool';
@@ -129,9 +129,10 @@ export const createEffectiveFrameReader = (state: EntityState): Readonly<{
       : [];
   };
 
-  const expand = (tx: EntityTx, owner: EntityTx, command?: SignedEntityCommandV1): ExpandedHtlcFrameTx[] => {
+  const expand = (tx: EntityTx, owner: EntityTx, command?: EntityCommandSlot): ExpandedHtlcFrameTx[] => {
     if (tx.type === 'entityCommand') {
-      return commands.runs(tx.data) ? tx.data.txs.flatMap(child => expand(child, owner, tx.data)) : [];
+      const slot = readEntityCommandSlot(tx.data);
+      return commands.runs(slot) ? tx.data.txs.flatMap(child => expand(child, owner, slot)) : [];
     }
     if (tx.type === 'vote') return readVote(tx, owner);
     if (tx.type !== 'propose') return [{ tx, owner }];
