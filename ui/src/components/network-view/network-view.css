@@ -16,8 +16,12 @@
 .nv-word.is-on { padding: 0 8px; border-radius: 8px; background: var(--nv-paper); font-size: 12px; }
 .nv-lead { position: absolute; top: 0; left: 0; height: 1px; transform-origin: 0 50%; background: color-mix(in srgb, var(--nv-ink) 55%, transparent); }
 /* Over a line the words stand on a slip of the room itself. */
-.nv-word.is-brief .is-secured, .nv-word.is-brief .is-quiet { display: none; }
-.nv-word.is-leading { font-size: 14px; } .nv-word.is-away { opacity: 0; transition: none; }
+.nv-word.is-name.is-brief .is-secured, .nv-word.is-name.is-brief .is-quiet { display: none; }
+.nv-word.is-brief b { display: block; }
+.nv-word b { font-weight: inherit; }
+/* Beside the step's own words the others step back. */
+.nv-word.is-aside { opacity: 0.9; }
+.nv-word.is-leading { font-size: 16px; } .nv-word.is-away { opacity: 0; transition: none; }
 @media (min-width: 1100px) { .nv-words.is-large .nv-word { font-size: 16px; } .nv-words.is-large .is-name span:first-child { font-size: 20px; } }
 .nv-word.is-name span:first-child { font-size: 16px; letter-spacing: -0.01em; }
 .nv-word.is-plate { font-size: 16px; }
@@ -146,21 +150,28 @@
 .nv .nv-failure button { height: 38px; padding: 0 16px; border-radius: 16px; background: var(--nv-press); font-weight: 600; }
 
 /* What is on the table and what is in time have a line each, so the panel keeps its height from step to step. */
-@media (min-width: 861px) { .nv-legends { flex-direction: column; } .nv-count { align-self: end; } }
+@media (min-width: 861px) {
+	.nv-legends { grid-column: 1 / -1; flex-direction: column; } .nv-count { align-self: end; }
+	.nv-legend .nv-aside { display: none; }
+	.nv-legend::before { flex: none; width: 56px; color: color-mix(in srgb, var(--nv-ink) 78%, var(--nv-paper)); font-weight: 500; content: 'Picture'; } .nv-legend + .nv-legend::before { content: 'Time'; }
+}
+.nv .nv-key { display: none; }
+@media (min-width: 1280px) { .nv-legend .nv-aside { display: inline; } }
 @media (max-width: 860px) {
 	.nv-top { left: 8px; right: 8px; }
 	.nv-inspector { top: auto; left: 8px; right: 8px; width: auto; }
-	.nv-dock { left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); grid-template: 'caption caption' auto 'track track' auto 'count transport' auto 'legend legend' auto / minmax(0, 1fr) auto; gap: 4px 12px; padding: 12px 16px 12px; }
+	.nv-dock { left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); grid-template: 'caption caption' auto 'track track' auto 'count transport' auto 'key key' auto 'legend legend' auto / minmax(0, 1fr) auto; gap: 4px 12px; padding: 12px 16px 12px; }
 	.nv-caption strong { font-size: 16px; white-space: normal; text-wrap: balance; } .nv-caption { min-height: 0; } .nv-caption span { font-size: 13px; }
 	.nv-title { padding: 0 8px 0 4px; }
 	.nv-count { justify-self: start; padding: 0; }
+	.nv .nv-key { display: block; grid-area: key; justify-self: start; height: 32px; padding: 0; color: var(--nv-quiet); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
 	.nv-legends { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; gap: 0 8px; white-space: nowrap; } .nv-legend { display: contents; } .nv-legend .of-scale { grid-column: 1 / -1; } .nv-legend li { display: grid; grid-template-columns: 16px auto; align-items: center; gap: 6px; } .nv-legend i, .nv-legend .nv-dot.is-tick { margin: 0; justify-self: center; } .nv-legend .of-scale { display: block; }
 	.nv-word { font-size: 12px; } .nv-word.is-name span:first-child, .nv-word.is-plate { font-size: 14px; }
 	.nv-word.is-account { max-width: 156px; white-space: normal; } .nv-word.is-left { text-align: right; }
 	.nv-word.is-name { max-width: 152px; text-align: center; white-space: normal; } .nv-word.is-name.is-right { text-align: left; } .nv-word.is-name.is-left { text-align: right; } .nv-word.is-name span:not(:first-child) { white-space: nowrap; }
 	.nv-title { text-align: left; } .nv-title span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 13px; line-height: 1.25; white-space: normal; }
 }
-@media (max-width: 860px) and (max-height: 720px) { .nv-legends { display: none; } }
+@media (max-width: 860px) and (max-height: 720px) { .nv-legends, .nv .nv-key { display: none; } }
 .nv-live { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px 0 8px; border-radius: 999px; font-weight: 600; color: var(--nv-quiet) !important; }
 .nv-live::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--nv-quiet); }
 .nv-live.is-on { color: var(--nv-ink) !important; } .nv-live.is-on::before { background: var(--nv-fill-secured); }

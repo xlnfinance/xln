@@ -23,7 +23,8 @@ const LANE = 6.2;
 const ringFor = (count: number, turn: number, reach: number): number => Math.max(reach, 2 * ((count * LANE) / (turn * Math.PI * 2) + reach / 4));
 const around = (count: number, reach: number, from: number, to: number): Spot[] => onArc(count, ringFor(count, to - from, reach), from, to);
 
-const arrangeNetwork = (standing: readonly Standing[], reach: number): Map<string, Spot> => {
+/** `groupLast`: the group ends the fan instead of standing in its middle. */
+const arrangeNetwork = (standing: readonly Standing[], reach: number, groupLast = false): Map<string, Spot> => {
 	const spots = new Map<string, Spot>();
 	// Without accounts nothing has to fit between them: they stand side by side.
 	if (standing.length <= 6 && standing.every(({ peers }) => peers.length === 0)) return new Map(standing.map(({ id }, index) => [id, { x: (index - (standing.length - 1) / 2) * reach * 0.5, y: 0 }]));
@@ -42,7 +43,8 @@ const arrangeNetwork = (standing: readonly Standing[], reach: number): Map<strin
 	const leaves = around(middle.leaves.length, reach, open.from, open.to);
 	// The rest of the people hang in the middle of the fan, where there is room for their words.
 	const people = middle.leaves.filter(({ many }) => !many);
-	const row = [...people.slice(0, Math.floor(people.length / 2)), ...middle.leaves.filter(({ many }) => many), ...people.slice(Math.floor(people.length / 2))];
+	const before = groupLast ? people.length : Math.floor(people.length / 2);
+	const row = [...people.slice(0, before), ...middle.leaves.filter(({ many }) => many), ...people.slice(before)];
 	row.forEach(({ id }, index) => spots.set(id, must(leaves[index], 'place')));
 	const behind = middle.leaves.length > 0 ? onArc(others.length, ringFor(middle.leaves.length, open.to - open.from, reach), 0.07, 0.42).reverse() : around(others.length, reach, 0, 1);
 	others.forEach(({ member, leaves: own }, index) => {
@@ -232,15 +234,22 @@ const untangled = (spots: ReadonlyMap<string, Spot>, accounts: readonly Account[
 	return new Map(ids.map((id, index) => [id, { x: must(bestX[index], 'x'), y: must(bestY[index], 'y') }]));
 };
 
-/** `aspect`: width by height of the room there is. */
-const arrangeBest = (standing: readonly Standing[], reach: number, aspect: number, tall: boolean): Map<string, Spot> => {
+/**
+ * `aspect`: width by height of the room there is. Where there is more width than height the fan of a busy hub lies on its side, people left and
+ * hubs right: one above the other they would be as small as the height makes them. A phone has no room for words left of the fan, so there its
+ * group stands lowest.
+ */
+const arrangeBest = (standing: readonly Standing[], reach: number, aspect: number, tall: boolean): Map<string, Spot> =>
+	aspect > 0.8 && isFan(standing) ? turnedBy(arrangeUpright(standing, reach, 1 / aspect, tall, tall)) : arrangeUpright(standing, reach, aspect, tall);
+/** A crowd is read around its hub, as it was gathered, however few of it stand alone; a few are free to turn. */
+const isFan = (standing: readonly Standing[]): boolean => standing.length > 12 || standing.some(({ many, peers }) => many && peers.length === 1);
+const arrangeUpright = (standing: readonly Standing[], reach: number, aspect: number, tall: boolean, groupLast = false): Map<string, Spot> => {
 	// Both ends are asked: the peers of a hub are people, not the group they are drawn as.
 	const here = new Set(standing.map(({ id }) => id));
 	const accounts = [...new Map(standing.flatMap(({ id, peers }) => peers.filter(peer => here.has(peer)).map((peer): [string, Account] => { const pair = [id, peer].sort() as [string, string]; return [pair.join(), pair]; }))).values()];
-	const [usual, between] = [arrangeNetwork(standing, reach), arrangeBetween(standing, reach)];
+	const [usual, between] = [arrangeNetwork(standing, reach, groupLast), arrangeBetween(standing, reach)];
 	const cost = (spots: ReadonlyMap<string, Spot>): number => { const { wide, high } = spanOf(spots); return tangles(spots, accounts) * 10_000 + Math.max(wide / aspect, high); };
-	// A crowd is read around its hub, as it was gathered, however few of it stand alone; a few are free to turn.
-	const fan = standing.length > 12 || standing.some(({ many, peers }) => many && peers.length === 1);
+	const fan = isFan(standing);
 	const choices = fan ? [usual] : [usual, turnedBy(usual), ...(between ? [between, turnedBy(between)] : [])];
 	const best = choices.reduce((chosen, next) => (cost(next) < cost(chosen) - 1 ? next : chosen));
 	if (tangles(best, accounts) === 0) return best;
@@ -261,7 +270,7 @@ const inRow = (networks: ReadonlyArray<ReadonlyMap<string, Spot>>, tall: boolean
 		const across = [...spots.values()].map(({ x, y }) => (tall ? x : y));
 		// They share a middle, whichever way they follow each other.
 		const middle = networks.length === 1 ? 0 : (Math.min(...across) + Math.max(...across)) / 2;
-		const shift = placed.size === 0 ? 0 : edge + BETWEEN_NETWORKS * (!tall ? 1 : spots.size > 8 || placed.size > 8 ? 1.62 : 1.34) - Math.min(...along);
+		const shift = placed.size === 0 ? 0 : edge + BETWEEN_NETWORKS * (!tall ? 1 : spots.size > 8 || placed.size > 8 ? 1.78 : 1.5) - Math.min(...along);
 		for (const [id, { x, y }] of spots) placed.set(id, tall ? { x: x - middle, y: y - shift } : { x: x + shift, y: y - middle });
 		edge = Math.max(...along) + shift;
 	}

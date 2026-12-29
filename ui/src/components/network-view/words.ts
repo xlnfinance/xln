@@ -15,7 +15,7 @@ type Project = (x: number, y: number) => Point;
 type Place = { box: Box; extra: number; from: Point | null };
 type Rated = { box: Box; from: Point | null; over: number; cost: number; /** Nearer to something else than to its own. */ foreign: boolean };
 type Size = { width: number; height: number };
-type Shown = { /** Its words are of the step itself. */ leads: boolean; element: HTMLElement; lead: HTMLElement; picture: string; width: number; height: number; /** Its size without the reserve; null where nothing can be left out. */ brief: Size | null; /** The side it took last: it stays there while it can. */ side: number };
+type Shown = { /** Its words are of the step itself. */ leads: boolean; element: HTMLElement; lead: HTMLElement; picture: string; width: number; height: number; /** Its size without the reserve or with the debtor on a line of its own; null where it has no such form. */ brief: Size | null; /** The side it took last: it stays there while it can. */ side: number };
 
 const GAP = 9;
 /** Words keep this far from everything that is not theirs. */
@@ -23,6 +23,10 @@ const CLEAR = 5;
 /** While the picture moves, a place is kept until another one is this much better, so words do not jump: a name may lie on
  * the edge of an account for a moment. At rest every word has its best place, whatever was on the table before. */
 const STAYS = 400;
+/** Words on a ground keep this far from its edge. */
+const INSET = 10;
+/** And words of an account this far from the end of another one on their line, or they would read as its own. */
+const ASIDE = 18;
 /** So many pixels of something else may lie under words before they look for a place further off. */
 const COVERS = 30;
 /** A place this bad is worth looking for a shorter form, and what leaving the amount out costs. */
@@ -62,7 +66,7 @@ const sizesOf = (element: HTMLElement): Size & { brief: Size | null } => {
 	element.classList.add('is-brief');
 	const brief = size();
 	element.classList.toggle('is-brief', was);
-	return { ...whole, brief: element.classList.contains('is-name') && brief.height > 0 && brief.height < whole.height ? brief : null };
+	return { ...whole, brief: brief.height > 0 && (element.classList.contains('is-name') ? brief.height < whole.height : brief.width < whole.width) ? brief : null };
 };
 
 export class WordLayer {
@@ -92,10 +96,12 @@ export class WordLayer {
 			lead.className = 'nv-lead';
 			lead.hidden ||= !known;
 			if (!known) element.className = `nv-word is-${id.slice(0, id.indexOf(':'))}${aside ? ' is-aside' : ''}${on ? ' is-on' : ''}${leads ? ' is-leading' : ''}`;
-			element.replaceChildren(...lines.map(({ text, tone, strong, apart }) => {
+			element.replaceChildren(...lines.map(({ text, tone, strong, apart, who, how }) => {
 				const line = document.createElement('span');
 				line.className = `is-${tone}${strong ? ' is-strong' : ''}${apart ? ' is-apart' : ''}`;
-				line.textContent = text;
+				if (who) line.appendChild(document.createElement('b')).textContent = who;
+				line.append(text);
+				if (how) line.appendChild(document.createElement('b')).textContent = how;
 				return line;
 			}));
 			this.shown.set(id, { element, lead, leads, picture: said, ...sizesOf(element), side: known?.side ?? 0 });
@@ -172,10 +178,13 @@ export class WordLayer {
 				// Two texts side by side would read as one.
 				const near = { left: box.left - 14, right: box.right + 14, top: box.top - (word.along ? 18 : 6), bottom: box.bottom + (word.along ? 18 : 6) };
 				const crammed = taken.filter(other => other.right - other.left > 4 && overlap(near, other) > 0).length;
+				const level = { left: box.left - ASIDE, right: box.right + ASIDE, top: box.top, bottom: box.bottom };
+				const confused = word.along && must(otherBars, 'bars').some(({ box: thing }) => overlap(level, thing) > 0) ? 60 : 0;
 				// Words stand on the ground of their network: off it is worse, across its edge the worst.
-				const corners = grounds.map(ground => cornersOf(box).filter(corner => within(corner, ground)).length);
+				const inset = { left: box.left - INSET, right: box.right + INSET, top: box.top - INSET, bottom: box.bottom + INSET };
+				const corners = grounds.map(ground => cornersOf(inset).filter(corner => within(corner, ground)).length);
 				const offGround = grounds.length === 0 || word.rank < 0 || word.id.startsWith('account:link:') || corners.includes(4) ? 0 : corners.some(inside => inside > 0) ? 1200 : size.width < 700 ? 400 : 110;
-				return { box, from, over, foreign: foreign > 0, cost: over + offGround + extra + crossed * 1200 + astray + foreign * (word.along ? 400 : 700) + crammed * (word.along ? 190 : 60) + (titles.some(title => overlap(near, title) > 0) ? 400 : 0) };
+				return { box, from, over, foreign: foreign > 0, cost: over + offGround + confused + extra + crossed * 1200 + astray + foreign * (word.along ? 400 : 700) + crammed * (word.along ? 190 : 60) + (titles.some(title => overlap(near, title) > 0) ? 400 : 0) };
 			};
 			const nearFor = (shown: Size): Place[] => line !== null && !word.edges ? [{ box: { left: line, right: line + shown.width, top: middle.y - shown.height / 2, bottom: middle.y + shown.height / 2 }, extra: 0, from: null }] : this.places(word, middle, reach, shown, window, project, centre);
 			const near = nearFor(shown);
@@ -189,7 +198,7 @@ export class WordLayer {
 			if (kept && kept.cost <= chosen.cost + (moving ? STAYS : 0) && !(word.along && chosen.cost === 0)) chosen = kept;
 			// No free place beside it: the words stand further off, and a thin line leads back.
 			if (chosen.over > COVERS && word.rank >= 0 && word.rank < 4 && rated.length === near.length) { rated = withFurther(rated); chosen = best([chosen, ...rated]); }
-			// Where nothing fits, the reserve is left to the ball in the glass, and the name stays with its owner.
+			// Where nothing fits, the reserve is left to the ball in the glass and the debtor gets a line of its own: narrower words fit where wide ones do not.
 			const least = shown.brief && chosen.cost > TIGHT ? best(nearFor(shown.brief).map(measured)) : null;
 			const brief = least !== null && least.cost + SAYS_LESS < chosen.cost;
 			if (brief) chosen = least;
@@ -209,6 +218,7 @@ export class WordLayer {
 			if (word.edges) titles.push(box);
 			taken.push({ left: box.left - 4, top: box.top - 2, right: box.right + 4, bottom: box.bottom + 2 });
 			shown.element.style.transform = `translate(${Math.round(box.left * 2) / 2}px, ${Math.round(box.top * 2) / 2}px)`;
+			if (!from && word.points && word.along) this.point(shown.lead, word.along, word.at, middle, reach, box, project);
 			if (!from) continue;
 			const { x, y } = nearest(from, box);
 			taken.push(...lineOf(from, box));
@@ -219,13 +229,30 @@ export class WordLayer {
 		}
 	}
 
+	/** The short line from words beside an account to the part they speak of, straight across the account. */
+	private point(lead: HTMLElement, along: Point, at: Point, middle: Point, reach: number, box: Box, project: Project): void {
+		const next = project(at.x + along.x, at.y + along.y);
+		const long = Math.hypot(next.x - middle.x, next.y - middle.y) || 1;
+		const [dx, dy] = [(next.x - middle.x) / long, (next.y - middle.y) / long];
+		const { x, y } = middleOf(box);
+		const turn = Math.sign((x - middle.x) * -dy + (y - middle.y) * dx) || 1;
+		const start = { x: middle.x - dy * turn * reach, y: middle.y + dx * turn * reach };
+		const [right, down] = away(start, box);
+		const length = Math.hypot(right, down);
+		// Beside a steep account words stand level with their part and need no line; words that slid past their part have no straight way to it.
+		lead.hidden = Math.abs(dx) < 0.85 || length < 5 || length > 40 || Math.abs(right * dx + down * dy) > length * 0.8;
+		const to = { x: Math.min(Math.max(start.x, box.left), box.right), y: Math.min(Math.max(start.y, box.top), box.bottom) };
+		lead.style.width = `${Math.max(0, length - 1)}px`;
+		lead.style.transform = `translate(${start.x}px, ${start.y}px) rotate(${Math.atan2(to.y - start.y, to.x - start.x)}rad)`;
+	}
+
 	/** What is written, and where: for tests and for people who measure legibility. */
 	snapshot(): Array<{ id: string; text: string; box: DOMRect }> {
 		return [...this.shown].filter(([, { element }]) => !element.classList.contains('is-away')).map(([id, { element }]) => ({ id, text: element.innerText, box: element.getBoundingClientRect() }));
 	}
 
 	/** Beside the thing itself, the best place first. */
-	private places({ along, at, edges, on, side, span = 0 }: Word, middle: Point, reach: number, { width, height }: Size, window: StageWindow, project: Project, centre: Point): Place[] {
+	private places({ along, at, edges, on, side, points, span = 0 }: Word, middle: Point, reach: number, { width, height }: Size, window: StageWindow, project: Project, centre: Point): Place[] {
 		const boxAt = (x: number, y: number, extra: number): Place => ({ box: { left: x - width / 2, right: x + width / 2, top: y - height / 2, bottom: y + height / 2 }, extra, from: null });
 		if (edges) {
 			const sides = edges.map(({ x, y }) => project(x, y)).sort((a, b) => a.y - b.y);
@@ -267,8 +294,8 @@ export class WordLayer {
 			const step = share * span * length;
 			const extra = Math.abs(share) * 160 + other * (side ? WRONG_BAR : 10);
 			return [
-				boxAt(middle.x - dy * clear * turn + dx * step, middle.y + dx * clear * turn + dy * step, extra + (steep ? 50 : 0)),
-				...(steep ? [boxAt(middle.x - Math.sign(dy) * level * turn + dx * step, middle.y + dy * step, extra)] : []),
+				boxAt(middle.x - dy * clear * turn + dx * step, middle.y + dx * clear * turn + dy * step, extra + (steep && !(points && Math.abs(dy) < 0.6) ? 50 : 0)),
+				...(steep ? [boxAt(middle.x - Math.sign(dy) * level * turn + dx * step, middle.y + dy * step, extra + (points && Math.abs(dy) < 0.6 ? 50 : 0))] : []),
 			];
 		}));
 	}

@@ -29,7 +29,7 @@ const LEGEND = [['reserve', 'Reserve'], ['hub', 'Hub'], ['member', 'Board member
 const MARKS = [['chain', 'On-chain'], ['money', 'Signed'], ['dispute', 'Dispute'], ['none', 'No change']] as const;
 
 /** Bars can be counted and a column has a brim: what one bar and a full column are worth. */
-const measureOf = ({ shortAmount }: Amounts, full: bigint, token: number, shape: ViewSettings['reserves']): string => (full === 0n ? '' : shape === 'ingots' ? `: a bar is ${shortAmount(barWorth(full), token)}` : `: full at ${shortAmount(full, token)}`);
+const measureOf = ({ shortAmount }: Amounts, full: bigint, token: number, shape: ViewSettings['reserves']): string => (full === 0n ? '' : shape === 'ingots' ? `: a bar is ${shortAmount(barWorth(full), token)}` : `${shape === 'sphere' ? ' by volume' : ''}: full at ${shortAmount(full, token)}`);
 
 type Loaded = { recording: OpenRecording; playback: Playback };
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -175,6 +175,8 @@ function Table({ recording, playback, live, library, settings: { value: settings
 	const wide = useWide();
 	const [inspecting, setInspecting] = useState(false);
 	const [choosing, setChoosing] = useState(false);
+	/** On a phone the room belongs to the picture: what the colours mean is one touch away. */
+	const [explaining, setExplaining] = useState(false);
 	/** From where the table is seen; none of these after a hand turned it. */
 	const [view, setView] = useState<CameraPreset | ''>('front');
 	const lookFrom = (preset: CameraPreset): void => { setView(preset); stage.current?.look(preset); };
@@ -268,22 +270,15 @@ function Table({ recording, playback, live, library, settings: { value: settings
 				<p className="nv-caption" data-testid="network-caption"><strong>{caption.title}</strong>{caption.subtitle && <span>{caption.subtitle}</span>}</p>
 				{expired && <p role="status">The selected frame has left the live window. Showing the earliest available frame.</p>}
 				<TimeMachine steps={steps} at={at} playing={playing} speed={speed} width={Math.max(1, window.innerWidth - 64)} titleOf={titleOf} onAt={setAt} onPlaying={play} onSpeed={setSpeed} />
-				<div className="nv-legends">
+				{!wide && <button type="button" className="nv-key" aria-expanded={explaining} data-testid="network-key" onClick={() => setExplaining(!explaining)}>What the colours mean</button>}
+				{(wide || explaining) && <div className="nv-legends">
 					<ul className="nv-legend" aria-label="What the colours mean">
-						{LEGEND.filter(([kind]) => drawn.split(' ').includes(kind)).map(([kind, words]) => (
-							<li key={kind} className={`of-${kind}`}>
-								{kind !== 'scale' && <i className={`is-${kind}${kind === 'reserve' ? ` is-${settings.reserves}` : ''}`} />}
-								{kind === 'hub' && onlyBanks ? 'Bank' : words}
-								{kind === 'secured' && wide && ' by collateral'}
-								{kind === 'credit' && wide && drawn.split(' ').includes('short') && ', not to scale'}
-								{kind === 'reserve' && wide && measureOf(moment.amounts, composition.scale.fullReserve, composition.reserveToken, settings.reserves)}
-							</li>
-						))}
+						{LEGEND.filter(([kind]) => drawn.split(' ').includes(kind)).map(([kind, words]) => <li key={kind} className={`of-${kind}`}>{kind !== 'scale' && <i className={`is-${kind}${kind === 'reserve' ? ` is-${settings.reserves}` : ''}`} />}{kind === 'hub' && onlyBanks ? 'Bank' : words}{kind === 'secured' && wide && ' by collateral'}{kind === 'knob' && wide && <span className="nv-aside">: each side owns the colour on it</span>}{kind === 'credit' && wide && drawn.split(' ').includes('short') && ', not to scale'}{kind === 'reserve' && wide && measureOf(moment.amounts, composition.scale.fullReserve, composition.reserveToken, settings.reserves)}</li>)}
 					</ul>
 					<ul className="nv-legend" aria-label="What the marks in time mean">
 						{MARKS.filter(([kind]) => steps.some(({ news }) => news === kind)).map(([kind, words]) => <li key={kind}><i className={`nv-dot is-${kind}${kind === 'none' ? ' is-tick' : ''}`} />{words}</li>)}
 					</ul>
-				</div>
+				</div>}
 			</footer>
 		</>
 	);
