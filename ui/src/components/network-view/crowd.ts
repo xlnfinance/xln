@@ -18,7 +18,7 @@ export type Pile = { id: string; members: string[]; peers: string[]; network: st
 export type Crowd = { alone: Member[]; piles: Pile[] };
 
 /** On a crowded table: so many people of one hub stand apart, fewer on a phone; makers with several accounts each are one pile. */
-const MOST_ALONE = { one: 16, onPhone: 9, several: 1 } as const;
+const MOST_ALONE = { one: 16, onPhone: 7, several: 1 } as const;
 export const CROWDED = 12;
 
 export const membersOf = (graph: MergedRuntimeGraph): Member[] => {

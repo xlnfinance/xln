@@ -17,7 +17,7 @@
 .nv-lead { position: absolute; top: 0; left: 0; height: 1px; transform-origin: 0 50%; background: color-mix(in srgb, var(--nv-ink) 55%, transparent); }
 /* Over a line the words stand on a slip of the room itself. */
 .nv-word.is-brief .is-secured, .nv-word.is-brief .is-quiet { display: none; }
-.nv-word.is-aside { opacity: 0.94; } .nv.is-dark .nv-word.is-aside { opacity: 0.86; } .nv-word.is-leading { font-size: 14px; } .nv-word.is-away { opacity: 0; transition: none; }
+.nv-word.is-aside { opacity: 0.94; } .nv.is-dark .nv-word.is-aside { opacity: 0.86; } .nv-words.is-hushed .nv-word.is-aside { opacity: 0.62; } .nv-word.is-leading { font-size: 14px; } .nv-word.is-away { opacity: 0; transition: none; }
 @media (min-width: 1100px) { .nv-words.is-large .nv-word { font-size: 16px; } .nv-words.is-large .is-name span:first-child { font-size: 20px; } }
 .nv-word.is-name span:first-child { font-size: 16px; letter-spacing: -0.01em; }
 .nv-word.is-plate { font-size: 16px; }

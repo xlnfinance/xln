@@ -67,6 +67,9 @@ const sizesOf = (element: HTMLElement): Size & { brief: Size | null } => {
 	return { ...whole, brief: element.classList.contains('is-name') && brief.height > 0 && brief.height < whole.height ? brief : null };
 };
 
+/** More words of other accounts than this step back while a step speaks of its own. */
+const QUIET_FROM = 6;
+
 export class WordLayer {
 	readonly element = document.createElement('div');
 	private readonly shown = new Map<string, Shown>();
@@ -81,6 +84,8 @@ export class WordLayer {
 		const wanted = new Set(this.words.map(({ id }) => id));
 		for (const [id, { element, lead }] of this.shown) if (!wanted.has(id)) { element.remove(); lead.remove(); this.shown.delete(id); }
 		const busy = this.words.some(({ aside }) => aside);
+		const step = this.words.some(({ aside, on, along }) => along !== undefined && !aside && !on);
+		this.element.classList.toggle('is-hushed', step && this.words.filter(({ aside }) => aside).length > QUIET_FROM);
 		for (const { id, lines, aside, on, along } of this.words) {
 			const said = JSON.stringify(lines);
 			const known = this.shown.get(id);

@@ -67,6 +67,8 @@ const TUBE_RADIUS = { few: 1.75, crowd: 1.55, onPhone: 2 } as const;
 const thickIn = ({ crowded, tight }: Pick<Scene, 'crowded' | 'tight'>): number => TUBE_RADIUS[tight ? 'onPhone' : crowded ? 'crowd' : 'few'];
 /** From the middle of one row to the next, in radii. */
 const ROW = 3.7;
+/** The one account of a whole group is so much thicker than a person's beside it. */
+const OF_MANY = 1.8;
 const SMALLEST = 0.02;
 /** Shorter than this, in radii, money could not be seen at all. */
 const LEAST = 2;
@@ -75,7 +77,7 @@ export const CLEARANCE = 4;
 /** Accounts of a busy hub begin where they no longer touch each other. */
 export const FAN = 10;
 /** Said beside a bar that has a scale of its own. */
-const LARGER = ' is drawn as long as ';
+const LARGER = '× the scale of ';
 /** The trace of a closed account. */
 const [DASH, GAP] = [1.8, 2.2];
 /** A debt is never so short that it looks like a ball, in radii. */
@@ -177,11 +179,10 @@ export const fitRow = (parts: readonly AccountPart[], scale: number, room: numbe
 	});
 };
 
-/** So much of the first currency is as long as one of this. */
+/** One of this is as long as so many of the first currency. */
 const asLongAs = ({ lengthPerMinor, reserveToken }: Scene, token: number): string => {
 	const longOf = (id: number): number => must(lengthPerMinor.get(id), 'scale') * 10 ** tokenOf(id).decimals;
-	const { symbol } = tokenOf(reserveToken);
-	return `${Number((longOf(token) / longOf(reserveToken)).toPrecision(2)).toLocaleString('en-US')} ${symbol}`;
+	return `${Number((longOf(token) / longOf(reserveToken)).toPrecision(2)).toLocaleString('en-US')}`;
 };
 
 type Account = { id: string; left: Standee; right: Standee; deltas: ReadonlyMap<number, Parameters<typeof deriveShown>[0]>; disputed: boolean; /** Its dispute is over: nothing can be paid in it any more. */ closed: boolean };
@@ -309,7 +310,7 @@ const drawAccounts = (scene: Scene, replicas: Replicas, isAbout: (id: string) =>
 		// The first currency lies above the others, as in the reserves.
 		const upwards = Math.abs(to.x - from.x) < 1 || to.x > from.x ? 1 : -1;
 		const asideOf = (index: number): number => upwards * ((count - 1) / 2 - index) * radius * ROW;
-		const shared = { account: id, from, to, radius: scene.crowded && (scene.marks.get(id) ?? []).length > 0 ? radius * 1.35 : radius, dim: closed || !isAbout(id) ? (scene.crowded ? 1 : 0.5) : 0, marks: scene.marks.get(id) ?? [] };
+		const shared = { account: id, from, to, radius: [left, right].some(({ id: end, look }) => look === 'crowd' && many.get(end) === 1) ? radius * OF_MANY : scene.crowded && (scene.marks.get(id) ?? []).length > 0 ? radius * 1.35 : radius, dim: closed || !isAbout(id) ? (scene.crowded ? 1 : 0.5) : 0, marks: scene.marks.get(id) ?? [] };
 		const [half, middle] = [Math.max(room / 2, radius), (start + end) / 2];
 		const fillingOf = ({ part: { kind, held }, length, cut }: Measured): Filling => ({ kind, held, cut, length });
 		rows.forEach(({ token, measured, total }, index) => {
@@ -347,7 +348,7 @@ const drawAccounts = (scene: Scene, replicas: Replicas, isAbout: (id: string) =>
 		const coin = short && !scene.crowded && several && filled.length === 1 && owed.length === 0 && !scene.news.has(id);
 		if (short && rows.length < 2 && !coin && (!scene.tagged.has(id) || owed.length > 0)) continue;
 		// What is said of a tube stands on its side of the account, so nobody reads one currency for another or a debt for money.
-		const larger = (token: number): Line[] => (scene.ownScale.has(token) && token !== scene.reserveToken ? [{ text: `1 ${tokenOf(token).symbol}${LARGER}${asLongAs(scene, token)}`, tone: 'plain' }] : []);
+		const larger = (token: number): Line[] => (scene.ownScale.has(token) && token !== scene.reserveToken ? [{ text: `${tokenOf(token).symbol} is drawn at ${asLongAs(scene, token)}${LARGER}${tokenOf(scene.reserveToken).symbol}`, tone: 'plain' }] : []);
 		const said: Array<{ aside: number; lines: Line[] }> = [
 			...rows.map(({ token, parts }, index) => ({ aside: asideOf(index), lines: short ? amountLines(left, right, token, parts) : [...accountLines(left, right, token, parts, scene.asked.has(id), scene.narrow), ...larger(token)] })),
 			...owed.map((debt, index) => {

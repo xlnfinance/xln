@@ -258,7 +258,7 @@ const inRow = (networks: ReadonlyArray<ReadonlyMap<string, Spot>>, tall: boolean
 		const across = [...spots.values()].map(({ x, y }) => (tall ? x : y));
 		// They share a middle, whichever way they follow each other.
 		const middle = networks.length === 1 ? 0 : (Math.min(...across) + Math.max(...across)) / 2;
-		const shift = placed.size === 0 ? 0 : edge + BETWEEN_NETWORKS * (!tall ? 1 : spots.size > 8 || placed.size > 8 ? 1.28 : 1.16) - Math.min(...along);
+		const shift = placed.size === 0 ? 0 : edge + BETWEEN_NETWORKS * (!tall ? 1 : spots.size > 8 || placed.size > 8 ? 1.42 : 1.24) - Math.min(...along);
 		for (const [id, { x, y }] of spots) placed.set(id, tall ? { x: x - middle, y: y - shift } : { x: x + shift, y: y - middle });
 		edge = Math.max(...along) + shift;
 	}
