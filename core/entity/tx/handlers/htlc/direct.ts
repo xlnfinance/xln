@@ -1,5 +1,6 @@
 import { hashHtlcSecret } from '../../../../protocol/htlc/utils';
 import { refuse } from '../../processing/failures';
+import { wakeLocalProposer } from '../../processing/results';
 import { addMessage } from '../../../frame-events';
 import { findAccountKey } from '../../account-key';
 import {
@@ -51,7 +52,7 @@ export const handleResolveHtlcLockEntityTx: EntityTxHandler<'resolveHtlcLock'> =
   }
   accountTxs.push(htlcSecret(peer, id, secret));
   addMessage(newState, `🔓 HTLC resolve queued for ${peer}`);
-  return { newState, outputs: [], accountTxs };
+  return { newState, outputs: wakeLocalProposer(newState), accountTxs };
 };
 
 export const handleProcessHtlcTimeoutsEntityTx: EntityTxHandler<'processHtlcTimeouts'> = (newState, { data }, _env, { bookIntentSlot }) => {

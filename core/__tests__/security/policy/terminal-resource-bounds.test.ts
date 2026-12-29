@@ -8,6 +8,7 @@ import { validateHtlcPreparedInfraContext } from '../../../books/pay/prepared-co
 import { getEffectiveHtlcFrameTxs } from '../../../books/pay/materialize-context';
 import { applyBookIntentProgram, createBookIntentProgram } from '../../../entity/books/book-intents';
 import { applyHtlcTimeoutFollowups } from '../../../entity/tx/handlers/account/committed-htlc-followups';
+import { hashHtlcSecret } from '../../../protocol/htlc/utils';
 import { createEmptyEnv } from '../../../runtime';
 import { readRuntimeFrameEvents , publishEntityCandidateEffects } from '../../../runtime/observability/env-events';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
@@ -108,16 +109,17 @@ const payment = (description: string): Extract<EntityTx, { type: 'htlcPayment' }
   },
 });
 
+const finalSecret = `0x${'15'.repeat(32)}`;
 const finalContext = (description: string) => ({
   version: 1, originated: [], entries: [{
     binding: {
       fromEntityId: leftEntity, toEntityId: rightEntity,
       domain: { chainId: 31337, depositoryAddress: `0x${'11'.repeat(20)}` },
       accountFrameHash: `0x${'12'.repeat(32)}`, accountHeight: 1,
-      envelopeHash: `0x${'14'.repeat(32)}`, hashlock: `0x${'34'.repeat(32)}`,
+      envelopeHash: `0x${'14'.repeat(32)}`, hashlock: hashHtlcSecret(finalSecret),
       tokenId: 1, amount: 1n, timelock: 1n, revealBeforeHeight: 1,
     },
-    outcome: { kind: 'final', secret: `0x${'15'.repeat(32)}`, description },
+    outcome: { kind: 'final', secret: finalSecret, description },
   }],
 });
 

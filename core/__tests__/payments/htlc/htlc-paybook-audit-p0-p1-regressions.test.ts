@@ -328,6 +328,8 @@ describe('HTLC Paybook', () => {
     const inRes = await resolve(state, { counterpartyEntityId: ALICE, lockId: `0x${HASHLOCK_1.slice(2).toUpperCase()}`, secret: SECRET_1 }, inProgram.openSlot());
     applyBookIntentProgram(inRes.newState, inProgram);
     const inEntry = inRes.newState.paybook.entries.get(HASHLOCK_1);
+    const wake = [{ entityId: HUB, signerId: state.config.validators[0], entityTxs: [] }];
+    expect(inRes.outputs).toEqual(wake);
     expect(inEntry?.secretAckPending).toBe(true);
     expect(inEntry?.secretAckDeadlineAt).toBeGreaterThan(state.timestamp);
     expect(inRes.accountTxs).toEqual([
@@ -350,6 +352,8 @@ describe('HTLC Paybook', () => {
     expect(fwdRes.newState.paybook.feesEarned).toBe(5n);
     expect(fwdRes.newState.paybook.entries.get(HASHLOCK_2)?.pendingFee).toBeUndefined();
     expect(fwdRes.newState.paybook.entries.get(HASHLOCK_2)?.secretAckPending).toBe(true);
+    // One proposer wake covers both Account transactions.
+    expect(fwdRes.outputs).toEqual(wake);
     expect(fwdRes.accountTxs?.map(t => t.accountId)).toEqual([ALICE, BOB]);
 
     // Manual INBOUND resolve on forwarding Hub also collects pendingFee, and retry does NOT reset ACK deadline.

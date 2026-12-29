@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { rmSync } from 'fs';
 import { Level } from 'level';
+import { hashHtlcSecret } from '../../../protocol/htlc/utils';
+import { compareStableText } from '../../../protocol/serialization';
+import type { PreparedHtlcEntry } from '../../../types/entity/htlc-infra-context';
 import type { RoutedEntityInput } from '../../../runtime/types';
 import {
   RUNTIME_OUTPUT_INDEX_FULL_PERIOD,
@@ -319,6 +322,30 @@ describe('Runtime outbox rows', () => {
 });
 
 describe('path-addressed Entity replay contexts', () => {
+  const preparedHtlcEntries = (length: number): PreparedHtlcEntry[] => {
+    const entries = Array.from({ length }, (_, index): PreparedHtlcEntry => {
+      const secret = `0x${(index + 1).toString(16).padStart(64, '0')}`;
+      return {
+        binding: {
+          fromEntityId: ENTITY_ID,
+          toEntityId: `0x${index.toString(16).padStart(64, '0')}`,
+          domain: { chainId: 31337, depositoryAddress: `0x${'aa'.repeat(20)}` },
+          accountFrameHash: `0x${'44'.repeat(32)}`,
+          accountHeight: index + 1,
+          envelopeHash: `0x${'55'.repeat(32)}`,
+          hashlock: hashHtlcSecret(secret),
+          tokenId: 1,
+          amount: 1_000n,
+          timelock: 10n,
+          revealBeforeHeight: 100,
+        },
+        outcome: { kind: 'final', secret },
+      };
+    });
+    // All bindings share a frame hash, so their canonical order is the hashlock order.
+    return entries.sort((a, b) => compareStableText(a.binding.hashlock, b.binding.hashlock));
+  };
+
   test('round-trips exact replica-bound context without a frame blob', async () => {
     const replicaId = `${ENTITY_ID}:${SIGNER_ID}:2`;
     const context = {
@@ -351,22 +378,7 @@ describe('path-addressed Entity replay contexts', () => {
 
   test('a wide batch of prepared HTLCs stays inside the record cap', async () => {
     const replicaId = `${ENTITY_ID}:${SIGNER_ID}:2`;
-    const entries = Array.from({ length: 120 }, (_, index) => ({
-      binding: {
-        fromEntityId: ENTITY_ID,
-        toEntityId: `0x${index.toString(16).padStart(64, '0')}`,
-        domain: { chainId: 31337, depositoryAddress: `0x${'aa'.repeat(20)}` },
-        accountFrameHash: `0x${'44'.repeat(32)}`,
-        accountHeight: index + 1,
-        envelopeHash: `0x${'55'.repeat(32)}`,
-        hashlock: `0x${index.toString(16).padStart(64, '0')}`,
-        tokenId: 1,
-        amount: 1_000n,
-        timelock: 10n,
-        revealBeforeHeight: 100,
-      },
-      outcome: { kind: 'final' as const, secret: `0x${'77'.repeat(32)}` },
-    }));
+    const entries = preparedHtlcEntries(120);
     const context = {
       version: 1 as const,
       proposerReplicaId: `${ENTITY_ID}:${SIGNER_ID}`,
@@ -392,22 +404,7 @@ describe('path-addressed Entity replay contexts', () => {
     const replicaId = `${ENTITY_ID}:${SIGNER_ID}:2`;
     // 25,000 prepared HTLCs → 391 digest pages → a manifest past the 10 KB row cap
     // (a 2,000-tx Hub frame listed ~370 pages and halted the Runtime).
-    const entries = Array.from({ length: 25_000 }, (_, index) => ({
-      binding: {
-        fromEntityId: ENTITY_ID,
-        toEntityId: `0x${index.toString(16).padStart(64, '0')}`,
-        domain: { chainId: 31337, depositoryAddress: `0x${'aa'.repeat(20)}` },
-        accountFrameHash: `0x${'44'.repeat(32)}`,
-        accountHeight: index + 1,
-        envelopeHash: `0x${'55'.repeat(32)}`,
-        hashlock: `0x${index.toString(16).padStart(64, '0')}`,
-        tokenId: 1,
-        amount: 1_000n,
-        timelock: 10n,
-        revealBeforeHeight: 100,
-      },
-      outcome: { kind: 'final' as const, secret: `0x${'77'.repeat(32)}` },
-    }));
+    const entries = preparedHtlcEntries(25_000);
     const context = {
       version: 1 as const,
       proposerReplicaId: `${ENTITY_ID}:${SIGNER_ID}`,
