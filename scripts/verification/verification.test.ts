@@ -90,7 +90,7 @@ describe('host-independent verification', () => {
     expect(JSON.parse(readFileSync(result.resultPath, 'utf8')).passed).toBe(true);
     expect(readdirSync(dirname(result.resultPath)).sort()).toEqual(['check.log', 'result.json']);
     expect((await verify(root)).resultPath).not.toBe(result.resultPath);
-  });
+  }, 30_000); // Two full verification runs, including Git, tools and both child processes per run.
 
   test('rejects dirty tracked and untracked paths without running or modifying them', async () => {
     const root = fixture('throw new Error("must not execute");');
