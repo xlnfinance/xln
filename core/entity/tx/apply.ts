@@ -150,6 +150,8 @@ export interface ApplyEntityTxOptions {
   activatedBoard?: ActivatedBoard;
   /** True when executing inside a multi-leg atomic command or approved proposal batch. */
   atomicCommand?: boolean;
+  /** True only in a frame that is executing the contents of a verified runtimeOutput. */
+  authorizedRuntimeOutput?: boolean;
 }
 
 /** Both callers in `consensus/frame/application.ts` open the slot, so every handler has one. */

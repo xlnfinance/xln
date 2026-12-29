@@ -120,6 +120,14 @@ export const hashSelfContinuationTx = (tx: EntityTx): string =>
     tx,
   }));
 
+// An opening refusal comes from the other Entity on the same side of the order.
+const isSiblingRefusal = (tx: EntityTx): boolean =>
+  tx.type === 'requestCrossJurisdictionClear' && tx.data.openingRefusal !== undefined;
+
+const isSelfContinuation = (tx: EntityTx): boolean =>
+  selfRuntimeContinuationTxTypes.has(tx.type) && !isSiblingRefusal(tx);
+
+
 /** True when an Entity output is a self-addressed control continuation bound by Entity state root. */
 export const isSelfRuntimeContinuationOutput = (
   sourceEntityId: string,
@@ -133,7 +141,7 @@ export const isSelfRuntimeContinuationOutput = (
     source === target &&
     txs &&
     txs.length > 0 &&
-    txs.every(tx => selfRuntimeContinuationTxTypes.has(tx.type)),
+    txs.every(isSelfContinuation),
   );
 };
 
@@ -143,7 +151,7 @@ export const isEntityProtocolTx = (tx: EntityTx): boolean => protocolTxTypes.has
 export const isIndividualEntityCommandTx = (tx: EntityTx): boolean => individualTxTypes.has(tx.type);
 
 export const isCollectiveEntityActionTx = (tx: EntityTx): boolean =>
-  !isEntityProtocolTx(tx) && !isIndividualEntityCommandTx(tx);
+  !isEntityProtocolTx(tx) && !isIndividualEntityCommandTx(tx) && !isSiblingRefusal(tx);
 
 export const assertTxBatchStructure: (
   txs: unknown,
@@ -383,7 +391,7 @@ const assertSelfRuntimeContinuations = (
   txs: EntityTx[],
   currentState: EntityState,
 ): boolean => {
-  if (source !== target || !txs.every(tx => selfRuntimeContinuationTxTypes.has(tx.type))) {
+  if (source !== target || !txs.every(isSelfContinuation)) {
     return false;
   }
   const board = resolveCanonicalEntityBoardShares(currentState.config);

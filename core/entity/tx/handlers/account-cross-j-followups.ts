@@ -106,22 +106,30 @@ const queueBookAdmissionOnCommittedPull = (
   if (existing?.routeHash && carried.routeHash && existing.routeHash.toLowerCase() !== carried.routeHash.toLowerCase()) {
     throw halt('CROSS_J_COMMITTED_PULL_ROUTE_CONFLICT', carried.orderId);
   }
-  const route = existing ? cloneCrossJurisdictionRoute({ ...existing, ...carried }) : carried;
+  // A late committed lock can supply missing Pulls, but cannot revive a refused opening.
+  const refused = existing?.openingRefusal !== undefined;
+  const route = refused ? cloneCrossJurisdictionRoute(existing)
+    : existing ? cloneCrossJurisdictionRoute({ ...existing, ...carried }) : carried;
+  if (refused) {
+    if (!route.sourcePull && carried.sourcePull) route.sourcePull = carried.sourcePull;
+    if (!route.targetPull && carried.targetPull) route.targetPull = carried.targetPull;
+    if (!route.routeHash && carried.routeHash) route.routeHash = carried.routeHash;
+  }
   const pullId = crossJurisdictionLegPull(route, accountTx.data.leg)?.pullId;
   const role = pullId === undefined ? undefined : crossJurisdictionPullRole(route, pullId, newState.entityId, counterpartyId);
   if (pullId === undefined || !role) {
     storeCrossJurisdictionRoute(newState, route);
     return;
   }
-  if (role.localIsHub && existing?.openingRefusal !== undefined) {
-    // Only a wallet that broke the pair signs one half of an order that did not open. The order stays over: it trades in
-    // no book and its secret is never revealed, so the user gets a locked Source back by a zero close.
-    if (role.leg === 'source') {
+  if (refused) {
+    storeCrossJurisdictionRoute(newState, route);
+    // The wallet already released its permission. Either Hub can free its own locked leg.
+    if (role.localIsHub) {
       effects.accountTxs.push({
         accountId: counterpartyId,
         tx: {
           type: 'cross_pull_close',
-          data: { pullId, crossJurisdiction: buildCrossJurisdictionPullBinding(existing, 'source'), binary: '0x' },
+          data: { pullId, crossJurisdiction: buildCrossJurisdictionPullBinding(route, role.leg), binary: '0x' },
         },
       });
     }

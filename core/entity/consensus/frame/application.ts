@@ -380,6 +380,7 @@ const executeEntityTx = async (
     refusedFrames: context.refusedFrames,
     bookIntentSlot: context.bookIntents.openSlot(),
     acknowledgedBookFrames: context.acknowledgedBookFrames,
+    authorizedRuntimeOutput: context.authorizedBy === 'runtimeOutput',
     ...(context.atomicCommand ? { atomicCommand: true } : {}),
     ...(context.activatedBoard ? { activatedBoard: context.activatedBoard } : {}),
   });
@@ -860,7 +861,7 @@ const proposeAccountFrameCandidate = async (
     terminatePayment(state, hashlock);
   }
   for (const { orderId, reason } of ('endedOpenings' in proposal ? proposal.endedOpenings : undefined) ?? []) {
-    context.allOutputs.push(...endCrossJurisdictionOpening(state, orderId, reason, accountKey));
+    context.allOutputs.push(...endCrossJurisdictionOpening(state, orderId, reason, accountKey, context.storageChanges));
   }
   return proposal;
 };

@@ -11,7 +11,7 @@ import { refuse } from '../../processing/failures';
 export const assertCrossJurisdictionRouteTokensKnown = (route: CrossJurisdictionSwapRoute): void => {
   const knownTokenIds = getKnownTokenIds();
   for (const tokenId of [route.source.tokenId, route.target.tokenId]) {
-    if (!knownTokenIds.includes(Number(tokenId))) {
+    if (!Number.isSafeInteger(tokenId) || !knownTokenIds.includes(tokenId)) {
       throw refuse('CROSS_J_TOKEN_METADATA_UNAVAILABLE', route.orderId, String(tokenId));
     }
   }

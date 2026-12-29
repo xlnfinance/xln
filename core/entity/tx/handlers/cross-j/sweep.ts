@@ -18,11 +18,13 @@ import type { EntityTxHandler } from '../../apply';
  *
  * A permission ends with its day too. The Hub may never present the order, and then no answer would ever tell the person.
  */
-export const handleOrderbookSweepCrossJurisdictionEntityTx: EntityTxHandler<'orderbookSweepCrossJurisdiction'> = (newState, { data: { orderId } }, env) => {
+export const handleOrderbookSweepCrossJurisdictionEntityTx: EntityTxHandler<'orderbookSweepCrossJurisdiction'> = (
+  newState, { data: { orderId } }, env, options,
+) => {
   const permission = newState.crossJurisdictionAuthorizations?.get(orderId);
   if (permission) {
     if (isCrossJOpeningLate(permission, newState.timestamp)) {
-      return { newState, outputs: endCrossJurisdictionOpening(newState, orderId, 'too-late') };
+      return { newState, outputs: endCrossJurisdictionOpening(newState, orderId, 'too-late', undefined, options?.storageChanges) };
     }
     armCrossJurisdictionRoute(newState, permission);
     return { newState, outputs: [] };
@@ -33,12 +35,16 @@ export const handleOrderbookSweepCrossJurisdictionEntityTx: EntityTxHandler<'ord
   const late = isCrossJOpeningLate(route, newState.timestamp);
   const unanswered = late && isUnansweredHubOpening(newState, route);
   const work = unanswered ? openingAccountWork(newState, route) : undefined;
-  const outputs = unanswered && !work ? endCrossJurisdictionOpening(newState, orderId, 'too-late') : [];
-  if (late && !isOpeningRefusalUnread(newState, route) && !isCrossJurisdictionRouteNeeded(env, newState, route)) {
-    deleteCrossJurisdictionRoute(newState, route);
+  const outputs = unanswered && !work
+    ? endCrossJurisdictionOpening(newState, orderId, 'too-late', undefined, options?.storageChanges)
+    : [];
+  // Ending the opening replaces the route, so inspect the copy with the refusal recorded.
+  const current = newState.crossJurisdictionSwaps?.get(orderId) ?? route;
+  if (late && !isOpeningRefusalUnread(newState, current) && !isCrossJurisdictionRouteNeeded(env, newState, current)) {
+    deleteCrossJurisdictionRoute(newState, current);
     addMessage(newState, `🌉 Cross-j order ${orderId} forgotten`);
   } else {
-    armCrossJurisdictionRoute(newState, route);
+    armCrossJurisdictionRoute(newState, current);
   }
   return { newState, outputs, ...(work ? { accountInputWorks: [work] } : {}) };
 };

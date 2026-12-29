@@ -19,6 +19,7 @@ import type { EntityTx } from '../../types/entity-tx';
 import { hasPendingLocalJEvent } from '../../jurisdiction/machine/history/j-prefix-consensus';
 import { findAccountKey, normalizeEntityRef } from '../tx/account-key';
 import { isCrossJOpeningLate, isCrossJSourceRevealLate } from '../../extensions/cross-j/deadlines';
+import { getCrossJurisdictionLocalUsdCapError } from '../../extensions/cross-j/orderbook';
 import { accountHasCrossPullCloseQueued } from '../tx/j-events-htlc/cross-jurisdiction-helpers';
 import { isSourceRevealUnderway } from '../tx/j-events-htlc';
 import { getAccountPerspective } from '../../account/state/perspective';
@@ -444,6 +445,13 @@ export const appendDefaultProposerCrossJMaterializations = (
       isCrossJOpeningLate(route, env.state.timestamp) ||
       !room.fits(route)
     ) continue;
+    let capError: string | null;
+    try {
+      capError = getCrossJurisdictionLocalUsdCapError(replica.state, route);
+    } catch {
+      continue;
+    }
+    if (capError) continue;
     room.reserve(route);
     const preparedRoute = buildPreparedCrossJurisdictionRoute(route, {
       runtimeSeed: env.runtimeSeed,

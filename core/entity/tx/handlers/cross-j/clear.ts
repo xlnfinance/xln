@@ -4,6 +4,7 @@ import { deterministicEntityTimestamp } from '../../../../books/swap/cross-j/ord
 import {
   CROSS_J_MAX_FILL_RATIO,
   buildCrossJurisdictionPullBinding,
+  crossJurisdictionLegPull,
   getCrossJurisdictionCommittedFillAmounts,
   isCrossJurisdictionTerminalStatus,
   transitionCrossJurisdictionRouteStatus,
@@ -11,7 +12,10 @@ import {
   cooperativeCrossJurisdictionSourceSpend,
 } from '../../../../extensions/cross-j/index';
 import { decodeHashLadderBinary, verifyHashLadderBinary } from '../../../../protocol/htlc/hash-ladder';
-import { removeBookOrderById } from '../../../../books/swap/cross-j';
+import { crossJurisdictionRouteEdge } from '../../../../extensions/cross-j/boundary';
+import { removeBookOrderById, removeCrossJurisdictionBookOrder } from '../../../../books/swap/cross-j';
+import { uncommittedAccountTxs } from '../../../../account/input/mempool';
+import type { AccountReplica, RuntimeOverlayRecord } from '../../../../types/account';
 import { getEntityCollectionValueForWrite } from '../../../state/persistent-collection-map';
 import { addMessage } from '../../../frame-events';
 import type {
@@ -54,17 +58,26 @@ const markClearRequested = ({ env, newState, route, orderId }: ClearRequest): vo
 };
 
 const requestClearThroughSourceAccount = (request: ClearRequest, sourceHubId: string): EntityTxReducerResult => {
-  const { newState, route, orderId, cancelRemainder } = request;
+  const { env, newState, route, orderId, cancelRemainder } = request;
   const sourceUserId = normalizeEntityRef(route.source.entityId);
   if (normalizeEntityRef(newState.entityId) !== sourceUserId) {
-    throw halt('CROSS_J_CLEAR_SOURCE_PARTICIPANT_REQUIRED', orderId, newState.entityId, sourceUserId);
+    throw refuse('CROSS_J_CLEAR_SOURCE_PARTICIPANT_REQUIRED', orderId, newState.entityId, sourceUserId);
+  }
+  if (route.status === 'clearing') return ignoreClear(newState, orderId, 'ignored: close already queued');
+  if (route.status === 'intent' || route.status === 'target_prepared') {
+    throw refuse('CROSS_J_CLEAR_INTENT_UNMATERIALIZED', orderId);
   }
   const accountId = findAccountKey(newState, sourceHubId);
-  if (!accountId || !liveSourceOrderRoute(newState, accountId, orderId)) {
+  const account = accountId ? newState.accounts.get(accountId) : undefined;
+  if (!accountId || !account || !liveSourceOrderRoute(newState, accountId, orderId)) {
     return ignoreClear(newState, orderId, 'ignored: no live source pull');
   }
   if (!cancelRemainder && getCrossJurisdictionCommittedFillAmounts(route).fillRatio <= 0) {
     return ignoreClear(newState, orderId, 'ignored: no pending fill');
+  }
+  const queued = uncommittedAccountTxs(account, env.accountAuthorityEntityStage?.stagedAccountTxs(accountId));
+  if (queued.some(tx => tx.type === 'swap_cancel_request' && tx.data.offerId === orderId)) {
+    return ignoreClear(newState, orderId, 'ignored: cancel already queued');
   }
 
   // The user cannot address the remote hub diagonally. Committing this request
@@ -93,6 +106,13 @@ const requestPureCancel = (request: ClearRequest, accountId: string | null): Ent
   return close;
 };
 
+const canRevealOnChain = (state: EntityState, route: CrossJurisdictionSwapRoute, account: AccountReplica): boolean =>
+  account.status === 'disputed'
+  && Boolean(account.activeDispute)
+  && Boolean(route.sourcePull)
+  && !isSourceRevealUnderway(state, route)
+  && !isCrossJSourceRevealLate(account, Math.floor(Number(state.timestamp) / 1000));
+
 const requestFilledRouteReveal = (
   request: ClearRequest,
   accountId: string | null,
@@ -104,13 +124,7 @@ const requestFilledRouteReveal = (
     return noteOnly(newState, `❌ Cross-j clear ${orderId} blocked: no source account with ${route.source.entityId}`);
   }
   const { sourcePull } = route;
-  const canRegisterOnChainReveal =
-    account.status === 'disputed'
-    && Boolean(account.activeDispute)
-    && Boolean(sourcePull)
-    && !isSourceRevealUnderway(newState, route)
-    && !isCrossJSourceRevealLate(account, Math.floor(Number(newState.timestamp) / 1000));
-  if ((account.status ?? 'active') !== 'active' && !canRegisterOnChainReveal) {
+  if ((account.status ?? 'active') !== 'active' && !canRevealOnChain(newState, route, account)) {
     return ignoreClear(newState, orderId, `deferred: source Account ${accountId.slice(-4)} is not active`);
   }
   if (!sourcePull || !account.state.pulls?.has(sourcePull.pullId)) {
@@ -124,28 +138,75 @@ const requestFilledRouteReveal = (
   return { newState, outputs: wakeLocalProposer(newState), accountTxs: [] };
 };
 
-/**
- * The order did not open in the other Entity of this side, which knows it already. A Hub then sends its own half alone,
- * so that the wallet refuses it, the person sees the reason and the Account is free again.
- */
+/** A sibling already knows the refusal. Do not echo it back or undo a fill that committed first. */
 const endOpeningOfSibling = (
   newState: EntityState,
   orderId: string,
   reason: CrossJurisdictionOpeningRefusal,
+  storageChanges: RuntimeOverlayRecord[],
 ): EntityTxReducerResult => {
-  endCrossJurisdictionOpening(newState, orderId, reason);
-  const route = newState.crossJurisdictionSwaps?.get(orderId);
-  const work = route?.openingRefusal === undefined ? undefined : openingAccountWork(newState, route);
-  return { newState, outputs: [], accountTxs: [], ...(work ? { accountInputWorks: [work] } : {}) };
+  endCrossJurisdictionOpening(newState, orderId, reason, undefined, storageChanges);
+  const routes = newState.crossJurisdictionSwaps;
+  const stored = routes?.get(orderId);
+  if (!routes || !stored) return { newState, outputs: [] };
+  if (stored.openingRefusal !== undefined) {
+    const work = openingAccountWork(newState, stored);
+    return { newState, outputs: [], accountTxs: [], ...(work ? { accountInputWorks: [work] } : {}) };
+  }
+
+  // A Hub can hear the refusal after it has already committed its own Pull.
+  const edge = crossJurisdictionRouteEdge(stored, newState.entityId);
+  if (!edge?.isHub || !stored.sourcePull || isCrossJurisdictionTerminalStatus(stored.status)) {
+    return { newState, outputs: [] };
+  }
+  const route = getEntityCollectionValueForWrite(routes, orderId);
+  if (!route) return { newState, outputs: [] };
+  removeCrossJurisdictionBookOrder(newState, route, storageChanges);
+  const leg = normalizeEntityRef(newState.entityId) === normalizeEntityRef(route.source.counterpartyEntityId)
+    ? 'source' : 'target';
+  const accountId = findAccountKey(newState, edge.partner);
+  const account = accountId ? newState.accounts.get(accountId) : undefined;
+  const hasFill = (route.fillSeq ?? 0) > 0 || getCrossJurisdictionCommittedFillAmounts(route).fillRatio > 0;
+  if (hasFill || route.status === 'clear_requested' || route.status === 'clearing') {
+    const reveal = leg === 'source' && hasFill
+      && (route.status === 'resting' || route.status === 'partially_filled')
+      && account && canRevealOnChain(newState, route, account);
+    if (reveal) transitionCrossJurisdictionRouteStatus(route, 'clear_requested', newState.timestamp);
+    addMessage(newState, `🌉 Cross-j opening refusal ${orderId}: preserved ${leg} leg state (${route.status})`);
+    return { newState, outputs: reveal ? wakeLocalProposer(newState) : [] };
+  }
+
+  transitionCrossJurisdictionRouteStatus(route, 'cancelled', newState.timestamp);
+  route.openingRefusal = reason;
+  addMessage(newState, `🌉 Cross-j opening refusal ${orderId}: cancelled committed ${leg} leg (${reason})`);
+  const pull = crossJurisdictionLegPull(route, leg);
+  if (!accountId || !account || (account.status ?? 'active') !== 'active' || !pull
+      || !account.state.pulls?.has(pull.pullId) || accountHasCrossPullCloseQueued(account, pull.pullId)) {
+    return { newState, outputs: [] };
+  }
+  return {
+    newState,
+    outputs: [],
+    accountTxs: [{
+      accountId,
+      tx: {
+        type: 'cross_pull_close',
+        data: { pullId: pull.pullId, crossJurisdiction: buildCrossJurisdictionPullBinding(route, leg), binary: '0x' },
+      },
+    }],
+  };
 };
 
 export const handleRequestCrossJurisdictionClearEntityTx: EntityTxHandler<'requestCrossJurisdictionClear'> = (
   newState,
   { data: { orderId, cancelRemainder = false, openingRefusal } },
   env,
-  { storageChanges },
+  { storageChanges, authorizedRuntimeOutput },
 ) => {
-  if (openingRefusal !== undefined) return endOpeningOfSibling(newState, orderId, openingRefusal);
+  if (openingRefusal !== undefined) {
+    if (!authorizedRuntimeOutput) throw refuse('CROSS_J_OPENING_REFUSAL_RUNTIME_OUTPUT_REQUIRED', orderId);
+    return endOpeningOfSibling(newState, orderId, openingRefusal, storageChanges);
+  }
   const routes = newState.crossJurisdictionSwaps;
   const stored = routes && getEntityCollectionValueForWrite(routes, orderId);
   // The command names an order: an unknown one is refused alone.
@@ -223,6 +284,10 @@ const validateClearMaterialization = (
   const account = accountId ? state.accounts.get(accountId) : undefined;
   if (!accountId || !account?.state.pulls?.has(route.sourcePull.pullId)) {
     throw refuse('CROSS_J_CLEAR_MATERIALIZE_SOURCE_PULL_MISSING', orderId);
+  }
+  if (account.status === 'dispute_preparing' || (account.status === 'disputed' && account.activeDispute
+    && isCrossJSourceRevealLate(account, Math.floor(Number(state.timestamp) / 1000)))) {
+    throw refuse('CROSS_J_CLEAR_MATERIALIZE_ACCOUNT_NOT_REVEALABLE', orderId, account.status);
   }
   if (accountHasCrossPullCloseQueued(account, route.sourcePull.pullId)) {
     throw refuse('CROSS_J_CLEAR_MATERIALIZE_ALREADY_QUEUED', orderId);

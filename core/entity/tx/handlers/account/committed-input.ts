@@ -245,10 +245,8 @@ export const buildInitialHubPolicyTargets = (
 };
 
 const applyRefusedAccountIntentFollowups = (
-  state: EntityState,
-  counterpartyId: string,
+  { state, counterpartyId, effects, options }: AccountInputContext,
   result: CommittedAccountResult,
-  effects: CommittedAccountEffects,
 ): void => {
   effects.candidateEffects.push(...refusedAccountIntentEvents(state.entityId, counterpartyId, result));
   for (const failure of result.failedHtlcLocks ?? []) {
@@ -263,7 +261,7 @@ const applyRefusedAccountIntentFollowups = (
     terminatePayment(state, failure.hashlock);
   }
   for (const { orderId, reason } of result.endedOpenings ?? []) {
-    effects.outputs.push(...endCrossJurisdictionOpening(state, orderId, reason, counterpartyId));
+    effects.outputs.push(...endCrossJurisdictionOpening(state, orderId, reason, counterpartyId, options.storageChanges));
   }
 };
 
@@ -338,7 +336,7 @@ export const applyCommittedAccountInput = (
   applyDirectPaymentForwardFollowups(htlc, directPaymentForwards);
   applyHtlcTimeoutFollowups(htlc, result.timedOutHashlocks ?? []);
   applyHtlcSecretFollowups(htlc, result.revealedSecrets ?? []);
-  applyRefusedAccountIntentFollowups(state, counterpartyId, result, effects);
+  applyRefusedAccountIntentFollowups(context, result);
   scheduleCommittedAccountWork(state, counterpartyId);
 
   if (result.response?.kind === 'dispute') {

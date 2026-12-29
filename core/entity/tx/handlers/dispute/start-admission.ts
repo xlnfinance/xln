@@ -44,7 +44,9 @@ export const validateCrossJurisdictionDisputeRoute = (
   if (isSourceAccount === isAccount(route.target)) {
     throw refuse('DISPUTE_START_CROSS_J_ROUTE_ROLE_MISMATCH', routeId);
   }
-  if (isCrossJurisdictionTerminalStatus(route.status)) {
+  // A late lock can leave a real Pull even though its opening was refused. Check the Account below.
+  const refusedOpening = route.status === 'cancelled' && route.openingRefusal !== undefined;
+  if (isCrossJurisdictionTerminalStatus(route.status) && !refusedOpening) {
     throw refuse('DISPUTE_START_CROSS_J_ROUTE_INACTIVE', routeId, route.status);
   }
   // Owner invariant: a cross-j swap leg is defined by paired registry pulls.

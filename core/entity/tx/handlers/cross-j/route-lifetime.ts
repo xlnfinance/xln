@@ -1,16 +1,16 @@
 import { halt } from '../../processing/failures';
 import {
   cloneCrossJurisdictionRoute,
-  isCrossJurisdictionTerminalStatus,
   transitionCrossJurisdictionRouteStatus,
 } from '../../../../extensions/cross-j/index';
 import { crossJurisdictionRouteEdge, crossJurisdictionRouteSigner } from '../../../../extensions/cross-j/boundary';
+import { crossJurisdictionBookOwnerRef } from '../../../../extensions/cross-j/market';
 import { CROSS_J_ROUTE_RECHECK_MS, crossJOpeningEnd } from '../../../../extensions/cross-j/deadlines';
-import { hasCrossJurisdictionBookOrder } from '../../../../books/swap/cross-j';
+import { hasCrossJurisdictionBookOrder, removeCrossJurisdictionBookOrder } from '../../../../books/swap/cross-j';
 import { uncommittedAccountTxs } from '../../../../account/input/mempool';
 import { openAccountProposal } from '../../../../account/consensus/dispute/policy';
 import { cloneIsolatedAccountInput } from '../../../../protocol/state/account-input-clone';
-import type { AccountInput, AccountReplica, AccountTx } from '../../../../types/account';
+import type { AccountInput, AccountReplica, AccountTx, RuntimeOverlayRecord } from '../../../../types/account';
 import type {
   CrossJurisdictionOpeningRefusal,
   CrossJurisdictionSwapRoute,
@@ -79,6 +79,9 @@ export const isCrossJurisdictionRouteNeeded = (
 ): boolean => {
   if (hasCrossJurisdictionBookOrder(state, route)) return true;
   const local = normalizeEntityRef(state.entityId);
+  // The book owner still owes the Source Hub the final traded amounts when removal arrives.
+  if (route.status === 'partially_filled' && local === normalizeEntityRef(route.target.entityId)
+    && crossJurisdictionBookOwnerRef(route) === local) return true;
   return [route.source, route.target].some(leg => {
     const [first, second] = [normalizeEntityRef(leg.entityId), normalizeEntityRef(leg.counterpartyEntityId)];
     if (first !== local && second !== local) return false;
@@ -98,7 +101,9 @@ export const isOpeningRefusalUnread = (state: EntityState, route: CrossJurisdict
 /** This Hub Entity registered its half of the order, and that half is neither committed here nor over. */
 export const isUnansweredHubOpening = (state: EntityState, route: CrossJurisdictionSwapRoute): boolean => {
   const edge = crossJurisdictionRouteEdge(route, state.entityId);
-  if (!edge?.isHub || !route.sourcePull || isCrossJurisdictionTerminalStatus(route.status)) return false;
+  if (!edge?.isHub || !route.sourcePull) return false;
+  if (route.status !== 'resting' && route.status !== 'target_prepared') return false;
+  if ((route.fillSeq ?? 0) > 0 || (route.cumulativeFillRatio ?? 0) > 0) return false;
   const accountId = findAccountKey(state, edge.partner);
   const account = accountId ? state.accounts.get(accountId) : undefined;
   return !account || !holdsPullOf(account, route);
@@ -119,6 +124,7 @@ export const endCrossJurisdictionOpening = (
   orderId: string,
   reason: CrossJurisdictionOpeningRefusal,
   accountId?: string,
+  storageChanges: RuntimeOverlayRecord[] = [],
 ): EntityInput[] => {
   const permission = state.crossJurisdictionAuthorizations?.get(orderId);
   const known = permission ?? state.crossJurisdictionSwaps?.get(orderId);
@@ -126,6 +132,7 @@ export const endCrossJurisdictionOpening = (
   if (!edge || (!permission && !isUnansweredHubOpening(state, known))) return [];
   if (accountId !== undefined && normalizeEntityRef(accountId) !== edge.partner) return [];
   const route = cloneCrossJurisdictionRoute(known);
+  if (edge.isHub) removeCrossJurisdictionBookOrder(state, route, storageChanges);
   transitionCrossJurisdictionRouteStatus(route, 'cancelled', state.timestamp);
   route.openingRefusal = reason;
   storeCrossJurisdictionRoute(state, route);
