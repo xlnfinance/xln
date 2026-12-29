@@ -1,7 +1,9 @@
 import { expect, test } from 'bun:test';
 import { createJAdapter } from '../../../jurisdiction/adapter';
 import { projectFoundationPrice } from '../../../runtime/j-submit/gas/foundation-fee';
-import { createEmptyBatch, initJBatch, J_BATCH_CONTRACT_LIMITS, type JBatch } from '../../../jurisdiction/machine/batch';
+import {
+  createEmptyBatch, initJBatch, J_BATCH_CONTRACT_LIMITS, simulateReserveSequence, type JBatch,
+} from '../../../jurisdiction/machine/batch';
 import { createEmptyEnv } from '../../../runtime';
 import { collectGasFacts, readGasCheck } from '../../../runtime/j-submit/gas/gas-check';
 import { addr, entity, makeJurisdiction, makeState } from '../../helpers/cross-j';
@@ -19,13 +21,15 @@ const deposit: JBatch = {
   }],
 };
 
-const collect = (batch: JBatch, ...recoveryBatches: JBatch[]) => {
+const collectWithReserve = (amount: bigint, batch: JBatch, ...recoveryBatches: JBatch[]) => {
   const state = makeState(entityId, signerId, makeJurisdiction('gas', 31337, 'aa', 'bb'));
-  state.reserves.set(1, 8n);
+  state.reserves.set(1, amount);
   state.jBatchState = { ...initJBatch(), batch, recoveryBatches };
   const replica = { entityId, signerId, state, mempool: [], isProposer: true };
   return collectGasFacts(createEmptyEnv('recovery-gas'), replica);
 };
+
+const collect = (batch: JBatch, ...recoveryBatches: JBatch[]) => collectWithReserve(8n, batch, ...recoveryBatches);
 
 test('only the first recovered call is quoted when there is no sent batch or unsigned draft', async () => {
   const facts = collect(createEmptyBatch(), transfer(6), transfer(6));
@@ -93,6 +97,38 @@ test('each recovered contract call counts once and its fees stay out of the draf
   });
   expect(quoted(facts, 3n).queue?.covered).toBe(false);
   expect(quoted(collect(transfer(3), transfer(6)), 1n).queue?.covered).toBeNull();
+});
+
+test('a debt-free payer can repay a settlement shortfall inside one call but not in the next', () => {
+  const settlement = (leftEntity: string, rightEntity: string, leftDiff: bigint): JBatch['settlements'][number] => ({
+    leftEntity, rightEntity, nonce: 1, sig: '[redacted]', forgiveDebts: [],
+    diffs: [{ tokenId: 1, leftDiff, rightDiff: -leftDiff, collateralDiff: 0n, ondeltaDiff: 0n }],
+  });
+  const debit = settlement(entityId, entity('22'), -90n);
+  const credit = settlement(entity('01'), entityId, -50n);
+  const others = ['44', '55', '66', '77'].map(peer => settlement(entityId, entity(peer), 0n));
+  const together = { ...createEmptyBatch(), settlements: [debit, credit, ...others] };
+  const facts = collectWithReserve(100n, together, transfer(6));
+  expect(quoted(facts, 10n)).toMatchObject({
+    estimate: { amount: 10n, insufficient: false },
+    queue: { tokenId: 1, signedAmount: 10n, draftAmount: 10n, covered: true },
+  });
+  expect(quoted(facts, 27n).queue?.covered).toBe(true);
+  expect(quoted(facts, 28n).queue?.covered).toBe(false);
+
+  // The first call leaves 100 - 6 - 10. A debit of 90 opens a deficit of 6 until the credit of 50.
+  const afterFirst = new Map([[1, 84n]]);
+  const repaid = simulateReserveSequence(entityId, afterFirst, [together], undefined);
+  expect(repaid.issues).toEqual([]);
+  expect(repaid.reservesByToken.get(1)).toBe(44n);
+
+  const early = { ...createEmptyBatch(), settlements: [debit] };
+  const later = { ...createEmptyBatch(), settlements: [credit, ...others] };
+  const split = collectWithReserve(100n, later, transfer(6), early);
+  expect(quoted(split, 10n).queue).toMatchObject({ signedAmount: 10n, draftAmount: 0n, covered: false });
+  expect(quoted(split, 4n).queue?.covered).toBe(true);
+  expect(simulateReserveSequence(entityId, afterFirst, [early, later], undefined).issues)
+    .toMatchObject([{ opType: 'settlement', unrepaidDeficit: 6n }]);
 });
 
 test('the live zero-rate schedule is read for a signed fee even with one draft row', async () => {

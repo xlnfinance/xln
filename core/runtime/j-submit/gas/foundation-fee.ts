@@ -108,7 +108,9 @@ const activeUnit = (config: FeeSchedule, blockTime: bigint) => {
   };
 };
 
-export const estimateFoundationFee = (draft: Draft, config: FeeSchedule, blockTime: bigint) => {
+type FeeInputs = Pick<Draft, 'charges' | 'blocked' | 'maxFeeByToken' | 'reserveChanges'>;
+
+export const estimateFoundationFee = (draft: FeeInputs, config: FeeSchedule, blockTime: bigint) => {
   const { tokenId, amount: unitFee } = activeUnit(config, blockTime);
   const amount = BigInt(draft.charges) * unitFee;
   const cannotCover = (id: number, fee: bigint) => !draft.blocked && (draft.maxFeeByToken.get(id) ?? 0n) < fee;

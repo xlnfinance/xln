@@ -4,7 +4,9 @@ import { createEmptyBatch, initJBatch, J_BATCH_CONTRACT_LIMITS, type JBatch } fr
 import { createJAdapter } from '../../../jurisdiction/adapter';
 import type { JAdapter } from '../../../jurisdiction/adapter/types';
 import { readGasCheck } from '../../../runtime/j-submit/gas/gas-check';
-import { estimateFoundationFee, foundationDraft, readFoundationFee } from '../../../runtime/j-submit/gas/foundation-fee';
+import {
+  estimateFoundationFee, foundationDraft, foundationQueue, projectFoundationPrice, readFoundationFee,
+} from '../../../runtime/j-submit/gas/foundation-fee';
 
 type Projection = ReturnType<typeof foundationDraft>;
 const gasFor = (draft: Projection, adapter?: JAdapter, sentDraft: Projection = null) =>
@@ -140,6 +142,39 @@ test('a later collateral release cannot pay a fee owed in an earlier call', () =
   };
   expect(quote(9n)).toMatchObject({ amount: 10n, insufficient: true });
   expect(quote(10n)).toMatchObject({ amount: 10n, insufficient: false });
+});
+
+test('a collateral release can repay a transfer after a fee only within the same call', () => {
+  const transfers = draftWithTransfers(6);
+  transfers.externalTokenToReserve = Array.from({ length: J_BATCH_CONTRACT_LIMITS.maxTotalOps - 6 }, deposit);
+  transfers.reserveToReserve.push({ receivingEntity: first, tokenId: 2, amount: 95n });
+  const release = createEmptyBatch();
+  release.collateralToReserve.push({ counterparty: entity(3), tokenId: 2, amount: 100n, nonce: 1, sig: '[redacted]' });
+  const state = { entityId: payer, height: 3, reserves: new Map([[1, 300_000n], [2, 100n]]) };
+  const config = { feeTokenId: 2n, feeAmount: 10n, pendingTokenId: 0n, pendingAmount: 0n, effectiveAt: 0n };
+
+  // Call one leaves 90 in token 2. Call two repays the 5 shortfall and leaves 95.
+  const together = foundationDraft(state, { ...transfers, collateralToReserve: release.collateralToReserve })!;
+  expect(together.charges).toBe(1);
+  expect(together.maxFeeByToken.get(2)).toBe(100n);
+  const estimate = estimateFoundationFee(together, config, 500n);
+  expect(estimate).toMatchObject({ amount: 10n, insufficient: false });
+  expect(estimate?.changes).toContainEqual({ tokenId: 2, delta: -5n });
+
+  // Sign the two transfer calls separately from the release. Call three is too late.
+  const { selected, recoveryBatches } = nextBroadcast({ batch: transfers }, 1_000, false)!;
+  expect(selected.reserveToReserve).toHaveLength(6);
+  expect(recoveryBatches).toHaveLength(1);
+  expect(recoveryBatches[0]?.reserveToReserve).toHaveLength(1);
+  const split = {
+    ...state, jBatchState: { ...initJBatch(), batch: release, recoveryBatches: [selected, ...recoveryBatches] },
+  };
+  const queue = foundationQueue(split);
+  expect(queue?.maxFeeByToken?.get(2)).toBe(5n);
+  const draft = foundationDraft(split);
+  const quote = (feeAmount: bigint) => projectFoundationPrice(draft, { ...config, feeAmount }, 500n, queue);
+  expect(quote(10n).queue).toMatchObject({ signedAmount: 10n, draftAmount: 0n, covered: false });
+  expect(quote(5n).queue?.covered).toBe(true);
 });
 
 test('a debt in another token blocks the operation before the fee and changes no reserves', async () => {
