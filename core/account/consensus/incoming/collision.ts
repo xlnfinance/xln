@@ -110,7 +110,8 @@ export const evictRefusedPendingFrame = (
       failed.failedLendingDisbursements.push(tx.data);
     } else if (isCrossJOpeningAccountTx(tx)) {
       continue;
-    } else if (isCreditRefusableAccountTx(tx) || isClockCreditRefusableAccountTx(tx)) {
+    } else if (tx.type === 'lending_rate' || isCreditRefusableAccountTx(tx) || isClockCreditRefusableAccountTx(tx)) {
+      // Demand renewals quote fresh terms after a delay. Never restore the refused rate to the queue.
       failed.refusedTransactions.push({ tx, reason });
     } else {
       restoredTxs.push(tx);

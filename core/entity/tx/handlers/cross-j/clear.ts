@@ -11,6 +11,7 @@ import {
   withCanonicalCrossJurisdictionRouteHash,
   cooperativeCrossJurisdictionSourceSpend,
 } from '../../../../extensions/cross-j/index';
+import { crossJurisdictionBookOwnerRef } from '../../../../extensions/cross-j/market';
 import { decodeHashLadderBinary, verifyHashLadderBinary } from '../../../../protocol/htlc/hash-ladder';
 import { crossJurisdictionRouteEdge } from '../../../../extensions/cross-j/boundary';
 import { removeBookOrderById, removeCrossJurisdictionBookOrder } from '../../../../books/swap/cross-j';
@@ -34,6 +35,7 @@ import {
   awaitsCrossJurisdictionBookRemoval,
   buildCrossJurisdictionBookRemovalOutput,
   buildCrossJurisdictionEntityOutput,
+  buildCrossJurisdictionFillNoticeOutput,
 } from '../../j-events-htlc/cross-j-outputs';
 import { isSourceRevealUnderway, queueSourceReveal } from '../../j-events-htlc';
 import { queueLocalJBatchBroadcast } from '../../j-events-batch';
@@ -166,11 +168,17 @@ const endOpeningOfSibling = (
     ? 'source' : 'target';
   const accountId = findAccountKey(newState, edge.partner);
   const account = accountId ? newState.accounts.get(accountId) : undefined;
-  const hasFill = (route.fillSeq ?? 0) > 0 || getCrossJurisdictionCommittedFillAmounts(route).fillRatio > 0;
+  const { fillRatio } = getCrossJurisdictionCommittedFillAmounts(route);
+  const hasFill = (route.fillSeq ?? 0) > 0 || fillRatio > 0;
   if (hasFill || route.status === 'clear_requested' || route.status === 'clearing') {
-    const reveal = leg === 'source' && hasFill
+    const reveal = leg === 'source' && fillRatio > 0
       && (route.status === 'resting' || route.status === 'partially_filled')
-      && account && canRevealOnChain(newState, route, account);
+      && account && route.sourcePull && account.state.pulls?.has(route.sourcePull.pullId)
+      && canRevealOnChain(newState, route, account);
+    // The remote book can still match the remainder. Wait for its final ratio before revealing.
+    if (reveal && awaitsCrossJurisdictionBookRemoval(newState.entityId, route)) {
+      return { newState, outputs: [buildCrossJurisdictionBookRemovalOutput(route)] };
+    }
     if (reveal) transitionCrossJurisdictionRouteStatus(route, 'clear_requested', newState.timestamp);
     addMessage(newState, `🌉 Cross-j opening refusal ${orderId}: preserved ${leg} leg state (${route.status})`);
     return { newState, outputs: reveal ? wakeLocalProposer(newState) : [] };
@@ -179,14 +187,17 @@ const endOpeningOfSibling = (
   transitionCrossJurisdictionRouteStatus(route, 'cancelled', newState.timestamp);
   route.openingRefusal = reason;
   addMessage(newState, `🌉 Cross-j opening refusal ${orderId}: cancelled committed ${leg} leg (${reason})`);
+  const outputs = leg === 'target' && crossJurisdictionBookOwnerRef(route) === normalizeEntityRef(newState.entityId)
+    ? [buildCrossJurisdictionFillNoticeOutput(route, true)]
+    : [];
   const pull = crossJurisdictionLegPull(route, leg);
   if (!accountId || !account || (account.status ?? 'active') !== 'active' || !pull
       || !account.state.pulls?.has(pull.pullId) || accountHasCrossPullCloseQueued(account, pull.pullId)) {
-    return { newState, outputs: [] };
+    return { newState, outputs };
   }
   return {
     newState,
-    outputs: [],
+    outputs,
     accountTxs: [{
       accountId,
       tx: {
@@ -204,7 +215,7 @@ export const handleRequestCrossJurisdictionClearEntityTx: EntityTxHandler<'reque
   { storageChanges, authorizedRuntimeOutput },
 ) => {
   if (openingRefusal !== undefined) {
-    if (!authorizedRuntimeOutput) throw refuse('CROSS_J_OPENING_REFUSAL_RUNTIME_OUTPUT_REQUIRED', orderId);
+    if (authorizedRuntimeOutput !== true) throw refuse('CROSS_J_OPENING_REFUSAL_RUNTIME_OUTPUT_REQUIRED', orderId);
     return endOpeningOfSibling(newState, orderId, openingRefusal, storageChanges);
   }
   const routes = newState.crossJurisdictionSwaps;

@@ -26,6 +26,7 @@ import { refusedAccountIntentEvents } from '../../processing/command-refusal';
 import { buildHubRebalancePolicyTxs } from './lifecycle/admin';
 import { entityTokenUsdAnchors, type EntityTokenUsdAnchors } from '../../../../jurisdiction/machine/jurisdiction-runtime';
 import { failOriginatedPayment, terminatePayment } from '../../../../books/pay/lifecycle';
+import { recordRefusedLendingRates } from '../../../../books/lend/renewals';
 import { applyRejectedLendingDraws, failedProposalHtlcFollowup } from '../../../consensus/account/failed-proposal-followups';
 import { findLiveSourcePull } from '../../../../extensions/cross-j/pull-binding';
 import { applyCommittedCrossJurisdictionAccountTxFollowup } from '../account-cross-j-followups';
@@ -249,6 +250,7 @@ const applyRefusedAccountIntentFollowups = (
   result: CommittedAccountResult,
 ): void => {
   effects.candidateEffects.push(...refusedAccountIntentEvents(state.entityId, counterpartyId, result));
+  recordRefusedLendingRates(state, result.refusedTransactions);
   for (const failure of result.failedHtlcLocks ?? []) {
     const followup = failedProposalHtlcFollowup(state, failure);
     if (followup.kind === 'absent') continue;

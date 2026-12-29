@@ -549,6 +549,7 @@ const withdrawnBefore = (withdrawal: AccountWithdrawal | undefined, result: Hand
     ...nonEmptyLists({
       endedOpenings: [...withdrawal.endedOpenings ?? [], ...result.endedOpenings ?? []],
       failedLendingDisbursements: [...withdrawal.failedLendingDisbursements ?? [], ...result.failedLendingDisbursements ?? []],
+      refusedTransactions: [...withdrawal.refusedTransactions ?? [], ...result.refusedTransactions ?? []],
     }),
   } : {};
 

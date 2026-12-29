@@ -1,5 +1,6 @@
 import { requireBigInt, requireBoundaryInteger, requireBoundaryRecord, requireExactBoundaryKeys } from '../../protocol/boundary-validation';
 import { UINT256_MAX } from '../../protocol/boundary/integer-ranges';
+import { compareStableText } from '../../protocol/serialization';
 import type { LendingRequest, LendingState, LendingTermId } from '../../types/finance/lending';
 
 const REASON_MAX_LENGTH = 280;
@@ -10,6 +11,7 @@ const NOT_KEPT: ReadonlySet<string> = new Set([
   'borrower authorization expired',
   'loan requires a fixed term',
   'bank terms unavailable',
+  'loan exceeds maximum protocol bounds',
 ]);
 
 /** Only a person at the bank can change these. Any other refusal follows from the terms or the Account and is itself the answer. */
@@ -79,7 +81,11 @@ export const approveCoveredRequest = (
 export const openLendingRequests = (lending: LendingState | undefined): LendingRequest[] =>
   [...lending?.requests?.values() ?? []]
     .filter(request => request.status === 'open')
-    .sort((left, right) => left.createdAt - right.createdAt)
+    .sort((left, right) =>
+      left.createdAt - right.createdAt
+      || compareStableText(left.requestId, right.requestId)
+      || compareStableText(left.borrowerEntityId, right.borrowerEntityId),
+    )
     .slice(0, OPEN_REQUESTS_SHOWN);
 
 export const decodeLendingRequest = (value: unknown): LendingRequest => {
@@ -90,7 +96,11 @@ export const decodeLendingRequest = (value: unknown): LendingRequest => {
   if (typeof requestId !== 'string' || !(termId === 'credit' ? /^credit-[0-9a-f]{16}$/ : /^borrow-[0-9a-f]{16}$/).test(requestId)) throw new Error('LENDING_REQUEST_ID_INVALID');
   if (typeof borrowerEntityId !== 'string' || !/^0x[0-9a-f]{64}$/.test(borrowerEntityId)) throw new Error('LENDING_REQUEST_BORROWER_INVALID');
   if (status !== 'open' && status !== 'approved' && status !== 'refused') throw new Error('LENDING_REQUEST_STATUS_INVALID');
-  if (typeof reason !== 'string' || (status === 'refused') !== (reason !== '')) throw new Error('LENDING_REQUEST_REASON_INVALID');
+  // Only a refused request carries a reason. Validate its text after checking that binding.
+  if (typeof reason !== 'string' || (status === 'refused') !== (reason !== '')) {
+    throw new Error('LENDING_REQUEST_REASON_INVALID');
+  }
+  if (status === 'refused') requireRefusalReason(reason);
   const amount = requireBigInt(data['amount'], 'LENDING_REQUEST_AMOUNT_INVALID', 1n);
   if (amount > UINT256_MAX) throw new Error('LENDING_REQUEST_AMOUNT_INVALID');
   return {

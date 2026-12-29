@@ -238,10 +238,10 @@ export const withdrawRefusedFrame = (
   ) return undefined;
   // Nothing resends a frame while both sides stay online, so a refused deposit does not wait. It is signed again once
   // and the second refusal drops it, so it cannot loop.
-  // A confirmed second refusal of a credit-refusable tx or lending_disburse after retry is terminal and must evict
-  // immediately instead of waiting REFUSED_FRAME_MIN_AGE_MS for another resend.
+  // The second refusal ends these terms immediately, even while the retried frame is fresh.
   const refusableTerms = clockRefusable
-    ? pending.accountTxs.some(tx => isClockCreditRefusableAccountTx(tx) || tx.type === 'lending_disburse')
+    ? pending.accountTxs.some(tx =>
+      isClockCreditRefusableAccountTx(tx) || tx.type === 'lending_disburse' || tx.type === 'lending_rate')
     : creditRefusable;
   if (
     !carriedByFrame
@@ -265,8 +265,7 @@ export const withdrawRefusedFrame = (
   if (refusableTerms && !belowOwn) {
     if (retriedAfterRefusal || (localIsLeft && !clockRefusable)) return evictPeerRefusedFrame(account, events);
     // The first refusal may be clock skew, and RIGHT can hit isBelowRefusal once when an older copy bumped LEFT's
-    // nonce. Roll back once to sign again at proof.nonce + 1, and keep the proof hash: a second refusal evicts
-    // request_collateral / lending_fund / lending_disburse instead of looping (W1-23 LEND-1).
+    // nonce. Roll back once to sign again at proof.nonce + 1, keeping the proof hash to recognize a second refusal.
     account.lastRollbackFrameHash = proof.hash;
   }
   rollbackPendingFrame(account, events);

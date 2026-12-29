@@ -2,6 +2,7 @@ import type { AccountStateDomain } from '../../types/account';
 import type { EntityTx } from '../../types/entity-tx';
 import type { LendingTermId } from '../../types/finance/lending';
 import { LENDING_YEAR_MS } from '../../protocol/dispute/lending-covenant';
+import { requireBoundaryInteger } from '../../protocol/boundary-validation';
 import { LENDING_TERM_MS } from './state';
 
 type DefaultRates = Readonly<{ savingsInterestBps: number; loanInterestBps: number }>;
@@ -33,17 +34,29 @@ export const buildDefaultBankTermsTxs = (
   now: number,
 ): EntityTx[] => {
   if (!Number.isSafeInteger(now) || now <= 0) throw new Error(`DEFAULT_BANK_TERMS_CLOCK_INVALID:${now}`);
-  const expiresAt = now + DEFAULT_OFFER_MS;
-  return tokenIds.flatMap(tokenId => DEFAULT_TERM_IDS.map((termId): EntityTx => ({
-    type: 'lendingSetTerms',
-    data: {
-      chainId: domain.chainId,
-      depositoryAddress: domain.depositoryAddress,
-      tokenId,
-      termId,
-      ...DEFAULT_BANK_RATES[termId],
-      loanLateMs: termId === 'demand' ? 0 : LENDING_TERM_MS[termId],
-      expiresAt,
-    },
-  })));
+  const expiresAt = requireBoundaryInteger(now + DEFAULT_OFFER_MS, 'DEFAULT_BANK_TERMS_CLOCK_OVERFLOW');
+  const uniqueTokenIds: number[] = [];
+  const seenTokens = new Set<number>();
+  for (const tokenId of tokenIds) {
+    const valid = requireBoundaryInteger(tokenId, 'DEFAULT_BANK_TERMS_TOKEN_INVALID', 1);
+    if (seenTokens.has(valid)) continue;
+    seenTokens.add(valid);
+    uniqueTokenIds.push(valid);
+  }
+  return uniqueTokenIds.flatMap(tokenId => DEFAULT_TERM_IDS.map((termId): EntityTx => {
+    const loanLateMs = termId === 'demand' ? 0 : LENDING_TERM_MS[termId];
+    requireBoundaryInteger(expiresAt + LENDING_TERM_MS[termId] + loanLateMs, 'DEFAULT_BANK_TERMS_CLOCK_OVERFLOW');
+    return {
+      type: 'lendingSetTerms',
+      data: {
+        chainId: domain.chainId,
+        depositoryAddress: domain.depositoryAddress,
+        tokenId,
+        termId,
+        ...DEFAULT_BANK_RATES[termId],
+        loanLateMs,
+        expiresAt,
+      },
+    };
+  }));
 };

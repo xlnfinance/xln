@@ -215,3 +215,61 @@ test('a sibling refusal permits an unpaired target close only when the source Pu
   expect(hasCrossJurisdictionBookOrder(fBook.targetHub, bookRoute)).toBe(false);
   expect(fBook.targetHub.crossJurisdictionSwaps?.has('book-unanswered')).toBe(false);
 });
+
+test('a disputed source waits for the target book to close before revealing its partial fill', async () => {
+  const f2t = buildFixture('source-filled-disputed-target-book', { sourceChainId: 8453, targetChainId: 1 });
+  const r2t = {
+    ...f2t.resting('early-src-fill-t'),
+    status: 'partially_filled' as const,
+    fillSeq: 1,
+    cumulativeFillRatio: 16_384,
+    executionSourceAmount: 250_000_000n,
+    executionTargetAmount: 225_000_000n,
+  };
+  expect(crossJurisdictionBookOwnerRef(r2t)).toBe(f2t.targetHubId);
+  storeCrossJurisdictionRoute(f2t.sourceHub, r2t);
+  const srcAccT = getTestAccountForWrite(f2t.sourceHub, f2t.sourceUserId);
+  putTestCrossPull(srcAccT, r2t, 'source');
+  srcAccT.status = 'disputed';
+  srcAccT.activeDispute = { disputeStartTimestamp: Math.floor(CREATED_AT / SEC) } as never;
+  const res2t = await handleRequestCrossJurisdictionClearEntityTx(f2t.sourceHub, {
+    type: 'requestCrossJurisdictionClear',
+    data: { orderId: 'early-src-fill-t', openingRefusal: 'above-limit' },
+  }, f2t.env, optionsFor(f2t.env, f2t.sourceHub, true));
+  expect(res2t.newState.crossJurisdictionSwaps?.get('early-src-fill-t')?.status).toBe('partially_filled');
+  expect(res2t.outputs).toHaveLength(1);
+  expect(res2t.outputs[0]).toMatchObject({
+    entityId: f2t.targetHubId,
+    entityTxs: [{ type: 'removeCrossJurisdictionBookOrder', data: { orderId: 'early-src-fill-t' } }],
+  });
+  expect(res2t.accountTxs).toBeUndefined();
+});
+
+test('a target book owner notifies the source when it cancels an unfilled order', async () => {
+  const f3b = buildFixture('target-book-refusal', { sourceChainId: 8453, targetChainId: 1 });
+  const r3b = f3b.resting('early-tgt-book');
+  expect(crossJurisdictionBookOwnerRef(r3b)).toBe(f3b.targetHubId);
+  storeCrossJurisdictionRoute(f3b.targetHub, r3b);
+  putTestCrossPull(getTestAccountForWrite(f3b.targetHub, f3b.targetUserId), r3b, 'target');
+  installCrossJBook(f3b.targetHub, r3b);
+  const res3b = await handleRequestCrossJurisdictionClearEntityTx(f3b.targetHub, {
+    type: 'requestCrossJurisdictionClear',
+    data: { orderId: 'early-tgt-book', openingRefusal: 'too-late' },
+  }, f3b.env, optionsFor(f3b.env, f3b.targetHub, true));
+  expect(hasCrossJurisdictionBookOrder(res3b.newState, r3b)).toBe(false);
+  expect(res3b.newState.crossJurisdictionSwaps?.get('early-tgt-book')?.status).toBe('cancelled');
+  expect(res3b.newState.crossJurisdictionSwaps?.get('early-tgt-book')?.openingRefusal).toBe('too-late');
+  expect(res3b.accountTxs).toHaveLength(1);
+  expect(res3b.accountTxs![0]!.tx).toMatchObject({
+    type: 'cross_pull_close',
+    data: { pullId: r3b.targetPull!.pullId, binary: '0x' },
+  });
+  expect(res3b.outputs).toHaveLength(1);
+  expect(res3b.outputs[0]).toMatchObject({
+    entityId: f3b.sourceHubId,
+    entityTxs: [{
+      type: 'crossJurisdictionFillNotice',
+      data: { orderId: 'early-tgt-book', fillSeq: 0, cancelRemainder: true },
+    }],
+  });
+});

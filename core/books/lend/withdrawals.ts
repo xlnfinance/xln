@@ -31,7 +31,8 @@ export const collectLendingWithdrawals = (
     const account = state.accounts.get(accountId);
     if (!account) throw new Error(`LENDING_WITHDRAWAL_ACCOUNT_MISSING:${position.positionId}`);
     if (account.status !== 'active' || account.pendingFrame || hasQueuedWork(account, stagedAccountTxs?.(accountId))) continue;
-    const amount = lendingPositionCloseAmount(position, state.timestamp, account.state);
+    const effectiveNow = Math.max(state.timestamp, account.currentFrame?.timestamp ?? 0);
+    const amount = lendingPositionCloseAmount(position, effectiveNow, account.state);
     if (getAccountOutCapacity(account.state, state.entityId, position.tokenId) < amount) continue;
     seen.add(accountId);
     outputs.push({

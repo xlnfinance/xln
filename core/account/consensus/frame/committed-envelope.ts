@@ -9,7 +9,9 @@ import type { AccountInputSession } from '../incoming/session';
  * Install one already-verified Account frame as the committed head.
  *
  * A committed resolve makes every queued retry of the corresponding lock
- * permanently stale. Pruning belongs to this Account commit boundary: doing
+ * permanently stale. A close request gives withdrawals priority over queued
+ * rates on the same Account. Renewals can quote fresh terms after payout.
+ * Pruning belongs to this Account commit boundary: doing
  * it later from Entity consensus bypasses resident Account workers and forks
  * their envelope from the inline transition.
  */
@@ -22,9 +24,11 @@ export const installCommittedAccountFrameHead = (
 
   const resolvedLockIds = new Set(frame.accountTxs.flatMap((tx) =>
     tx.type === 'htlc_resolve' ? [tx.data.lockId] : []));
-  if (resolvedLockIds.size === 0) return;
+  const closingSavings = frame.accountTxs.some(tx => tx.type === 'lending_close_request');
+  if (resolvedLockIds.size === 0 && !closingSavings) return;
   account.mempool = account.mempool.filter((tx) =>
-    tx.type !== 'htlc_lock' || !resolvedLockIds.has(tx.data.lockId));
+    (tx.type !== 'htlc_lock' || !resolvedLockIds.has(tx.data.lockId))
+    && (!closingSavings || tx.type !== 'lending_rate'));
 };
 
 /** A frame has both Hankos now, whichever side proposed it: it becomes the head, with the evidence that came with it. */

@@ -1,6 +1,7 @@
 import type { AccountFrame, AccountReplica, AccountTx } from '../../types/account';
 import type { EntityState } from '../../entity/types';
 import { addMessage } from '../../entity/frame-events';
+import { requireBoundaryInteger } from '../../protocol/boundary-validation';
 import { approvedLendingDraw } from './policy';
 import { lendingRequestKey, putDeclinedLoanRequest } from './requests';
 import type { LendingState } from '../../types/finance/lending';
@@ -161,7 +162,7 @@ function applyLendingRepay(
 
 export function applyCommittedLendingFollowup(
   state: EntityState,
-  counterpartyId: string,
+  rawCounterpartyId: string,
   tx: AccountTx,
   frame: AccountFrame,
   proposerIsLeft: boolean,
@@ -172,8 +173,11 @@ export function applyCommittedLendingFollowup(
   if (!('hubEntityId' in tx.data) || tx.data.hubEntityId !== hubEntityId) {
     return;
   }
+  const counterpartyId = rawCounterpartyId.toLowerCase();
   const account = state.accounts.get(counterpartyId);
   if (!account) throw new Error(`LENDING_ACCOUNT_MISSING:${counterpartyId}`);
+  const accountTimestamp = requireBoundaryInteger(frame.timestamp, 'LENDING_FRAME_CLOCK_INVALID', 0);
+  const entityTimestamp = requireBoundaryInteger(state.timestamp, 'LENDING_ENTITY_CLOCK_INVALID', 0);
   const context: LendingFollowupContext = {
     state,
     account,
@@ -181,11 +185,8 @@ export function applyCommittedLendingFollowup(
     hubEntityId,
     counterpartyId,
     proposer: proposerIsLeft ? account.state.leftEntity : account.state.rightEntity,
-    now: Math.max(
-      Math.floor(Number(frame.timestamp || 0)),
-      Math.floor(Number(state.timestamp || 0)),
-    ),
-    accountTimestamp: frame.timestamp,
+    now: Math.max(accountTimestamp, entityTimestamp),
+    accountTimestamp,
     accountTxs,
   };
   if (tx.type === 'lending_fund') return applyLendingFund(context, tx);
