@@ -55,12 +55,9 @@ const nextWireFitCandidate = (
   maxBytes: number,
 ): number => {
   const minCandidate = Math.max(1, requiredPrefixCount);
-  const ratio = Math.min(maxBytes / bytes, MAX_ENTITY_FRAME_TX_BYTES / txBytes);
-  const next = Math.min(candidate - 1, Math.floor(candidate * 0.9 * ratio));
-  if (next >= minCandidate) return next;
-  // Never declare the required prefix unfittable based on the 0.9 heuristic
-  // before measuring the exact requiredPrefixCount itself.
-  if (candidate > minCandidate) return minCandidate;
+  // A discarded context's byte size is unavailable on replay. Ceil-halving
+  // reaches 1 from 10,000 in 14 steps, measuring the required prefix exactly.
+  if (candidate > minCandidate) return Math.max(minCandidate, Math.ceil(candidate / 2));
   throw new Error(
     requiredPrefixCount > 0
       ? `ENTITY_REQUIRED_TX_PREFIX_UNFITTABLE:${requiredPrefixCount}:${bytes}:${txBytes}`
@@ -70,21 +67,31 @@ const nextWireFitCandidate = (
   );
 };
 
-/** A shorter live candidate must be measured with its own prepared context. */
+/**
+ * Both paths try the same counts. Replay skips candidates needing keys outside
+ * the saved context. Live reuses observations while the key set is unchanged
+ * (e.g. a retransmitted lock) so a gossip update cannot change the boundary.
+ * Only removing a key calls for a new live context.
+ */
 export const fitMeasuredEntityPrefix = (input: MeasuredPrefix): { count: number; fits: boolean } => {
   const { requiredPrefixCount, maxBytes, measure, txBytes, replayed } = input;
   let count = input.txs.length;
-  while (measure(count) > maxBytes || txBytes(count) > MAX_ENTITY_FRAME_TX_BYTES) {
-    count = nextWireFitCandidate(count, requiredPrefixCount, measure(count), txBytes(count), maxBytes);
-    if (!replayed) return { count, fits: false };
-  }
-  if (replayed) {
-    const range = contextPrefixRange(input);
-    count = Math.min(count, range.last);
-    const required = Math.max(requiredPrefixCount, range.first);
-    if (count < required) {
-      throw new Error(`ENTITY_REPLAY_HTLC_PREFIX_UNFITTABLE:required=${required}:fitted=${count}`);
+  // No second HTLC expansion when the first live candidate fits.
+  let range = replayed ? contextPrefixRange(input) : undefined;
+  while (true) {
+    const bytes = measure(count);
+    const transactionBytes = txBytes(count);
+    if ((!range || count <= range.last) && bytes <= maxBytes && transactionBytes <= MAX_ENTITY_FRAME_TX_BYTES) {
+      return { count, fits: true };
     }
+    range ??= contextPrefixRange(input);
+    const required = Math.max(1, requiredPrefixCount);
+    if (range.last < required) {
+      throw new Error(`ENTITY_REPLAY_HTLC_PREFIX_UNFITTABLE:required=${required}:fitted=${range.last}`);
+    }
+    count = nextWireFitCandidate(count, requiredPrefixCount, bytes, transactionBytes, maxBytes);
+    if (count >= range.first) continue;
+    if (!replayed) return { count, fits: false };
+    throw new Error(`ENTITY_REPLAY_HTLC_PREFIX_UNFITTABLE:required=${range.first}:fitted=${count}`);
   }
-  return { count, fits: true };
 };
