@@ -377,6 +377,26 @@ test(
   },
 );
 
+test('Swap asks before replacing an unavailable hub in a draft', { tag: '@functional' }, async ({ page }) => {
+  await enterStack(page);
+  const available = await page.getByTestId('account-row').getAttribute('data-counterparty-id');
+  if (!available) throw new Error('Expected an open hub Account');
+  await page.getByTestId('mode-pro').click();
+  await page.getByTestId('home-swap').click();
+  await expect(page.getByTestId('swap-screen')).toBeVisible();
+  const link = new URL(page.url());
+  link.search = `?hub=0x${'ab'.repeat(32)}&give=1&want=2&amount=10`;
+  await page.goto(link.href);
+  await expect(page.getByTestId('swap-give')).toHaveValue('10', { timeout: BOOT_TIMEOUT });
+  const picker = page.getByTestId('swap-hub');
+  await expect(picker).toHaveAttribute('data-value', '', { timeout: BOOT_TIMEOUT });
+  await expect(page.getByTestId('swap-disabled-reason')).toContainText('Choose another hub');
+  await expect(page.getByTestId('swap-submit')).toBeDisabled();
+  await choose(picker, available);
+  await expect(page.getByTestId('swap-give')).toHaveValue('10');
+  await expect(page.getByTestId('swap-disabled-reason')).not.toContainText('Choose another hub');
+});
+
 test('Home opens Swap and toggles between cross- and same-Jurisdiction modes', { tag: '@functional' }, async ({ page }) => {
   await enterStack(page);
   await flowStep('Open Swap from Home in Pro mode and switch to cross-Jurisdiction mode.');

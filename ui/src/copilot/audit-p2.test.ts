@@ -24,6 +24,14 @@ describe('Copilot audit P2 regressions (ui-2-002, ui-2-003, ui-2-004)', () => {
     expect(draft('pay', { to: 'alice', amount: '5' })).toMatchObject({ path: '/pay?to=alice', missing: expect.stringContaining('names no token') });
   });
 
+  test('a long amount is never shortened to a different payable number', () => {
+    const prefix = '7'.padStart(64, '0');
+    for (const amount of [prefix + '0', prefix + ' EUR']) {
+      expect(draft('pay', { to: 'alice', token: 'USDC', amount }).path).toBe('/pay?to=alice&token=1');
+    }
+    expect(draft('pay', { to: 'alice', token: 'USDC', amount: prefix }).path).toContain(`amount=${prefix}`);
+  });
+
   test('Swap, Move and Account drafts keep what they name', () => {
     expect(draft('swap', { fromToken: 'USDC', toToken: 'WETH', amount: '10', hubId: hub }).path).toBe(`/swap?hub=${hub}&give=1&want=2&amount=10`);
     expect(draft('move', { from: 'reserve', to: 'account', token: 'USDC', amount: '3', hubId: hub }).path)
