@@ -414,8 +414,8 @@ const requireReceipt = (receipt: ethers.TransactionReceipt | null, label: string
 };
 
 /**
- * Injects a Rabby EIP-6963 provider ONLY (no legacy `window.ethereum`), proving discovery uses
- * EIP-6963. The UI sends a 3-call EIP-5792 `wallet_sendCalls` bundle (approve + processBatch + gas);
+ * Rabby announces itself via EIP-6963 without setting `window.ethereum`.
+ * The UI sends a 3-call EIP-5792 `wallet_sendCalls` bundle (approve + processBatch + gas);
  * because plain Anvil has no EIP-7702 account delegation, the relay executes the 3 calls in order
  * from the EOA and returns real on-chain receipts in `wallet_getCallsStatus`.
  */
@@ -584,8 +584,7 @@ const injectRealTronLinkProvider = async (
   });
 
   await page.addInitScript(cfg => {
-    // Synthesized genesis blockID carrying chainId 31338 in its last 4 bytes so topup-xln's
-    // verifyTronNetwork checks genesis block binding rather than host-name fallback.
+    // Encode the chain ID in the last four bytes so verifyTronNetwork can identify the network by genesis.
     const genesisBlockId = `${'0'.repeat(56)}${BigInt(cfg.chainId).toString(16).padStart(8, '0')}`;
     const calls: string[] = [];
     (window as unknown as { __tronCalls: string[] }).__tronCalls = calls;
@@ -942,7 +941,7 @@ describe('Full-cycle browser Web3 experience (Owner Ruling #3)', () => {
 
     expect(pageErrors).toEqual([]);
     // Prove discovery used EIP-6963 only and topup-xln sent a single 3-call EIP-5792 bundle
-    // (approve + processBatch + gas transfer) with no sequential eth_sendTransaction fallback.
+    // (approve + processBatch + gas transfer) without individual eth_sendTransaction requests.
     expect(rabbyCalls).toContain('eip6963:announce');
     expect(rabbyCalls).toContain('wallet_getCapabilities');
     expect(rabbyCalls).toContain('wallet_sendCalls:3');
