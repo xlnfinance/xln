@@ -388,8 +388,8 @@ export function walletMovements(
 			!needsEarlierBatchMark(external, externalMarks.fromHeight, single.height)) {
 			return reserveMove(single, external, externalMarks.newest === false ? 'older' : 'all');
 		}
-		const ownCovered = externalMarks?.allowOwnFallback &&
-			!needsEarlierBatchMark(ownMarks, externalMarks.ownFromHeight ?? 1, single.height);
+		const ownCovered = externalMarks?.allowOwnFallback && externalMarks.ownFromHeight !== undefined &&
+			!needsEarlierBatchMark(ownMarks, externalMarks.ownFromHeight, single.height);
 		return reserveMove(single, ownMarks, ownCovered ? 'older' : 'none');
 	};
 	const ownBatches = ownTransactions(marksForOwnBatches);

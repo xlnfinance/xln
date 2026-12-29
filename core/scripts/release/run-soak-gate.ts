@@ -598,11 +598,15 @@ const runCommand = async (command: SoakCommand, iteration: number, streamOutput:
 
   let stopCode: number | undefined;
   let termination: Promise<void> | undefined;
+  let rejectExit: ((error: unknown) => void) | undefined;
   const stop = (signal: NodeJS.Signals, code: number) => {
     if (termination) return;
+    clearTimeout(timer);
     stopCode = code;
     // The shared helper sends the first signal and escalates only after the grace period.
     termination = terminateGateProcessGroup(proc, SOAK_KILL_GRACE_MS, signal);
+    // A failed stop may never produce an exit. If the shell already exited, the await below still sees the error.
+    void termination.catch(error => rejectExit?.(error));
   };
   const onSignal = (signal: NodeJS.Signals) => stop(signal, signal === 'SIGINT' ? 130 : 143);
   process.once('SIGTERM', onSignal);
@@ -613,6 +617,7 @@ const runCommand = async (command: SoakCommand, iteration: number, streamOutput:
   let rawCode: number | null;
   try {
     rawCode = await new Promise<number | null>((resolve, reject) => {
+      rejectExit = reject;
       proc.once('error', reject);
       proc.once('exit', resolve);
     });

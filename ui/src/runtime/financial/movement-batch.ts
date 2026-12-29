@@ -39,8 +39,8 @@ export function mergeBatchMarks(primary: BatchMarks, secondary: BatchMarks): Bat
 /** A queue entry may be a retry of a batch already in flight at the time of the move.
  * A refusal belongs to one settlement and says nothing about that queue. */
 export function needsEarlierBatchMark(marks: BatchMarks, fromHeight: number, moveHeight: number): boolean {
-	if (fromHeight > moveHeight) return true;
-	return fromHeight > 1 && !marks.some(mark => mark.height < moveHeight && !refused(mark));
+	if (fromHeight < 1 || fromHeight > moveHeight) return true;
+	return fromHeight > 1 && !marks.some(mark => mark.height >= fromHeight && mark.height < moveHeight && !refused(mark));
 }
 
 /** Transactions of the own batches. What they moved already has a row, the command that the person signed. */

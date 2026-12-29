@@ -1,5 +1,9 @@
 import { createAdapterReadCache } from '../read-cache';
-import { advanceBatchWindow, attachedBatchHistory, batchCoverage, historicalBatchCursor, type BatchWindow } from './movement-coverage';
+import {
+  advanceBatchWindow, attachBatchWindow, attachedBatchHistory, batchCoverage, earlierBatchCursor,
+  historicalBatchCursor, readEarlierBatchWindow, type BatchWindow,
+} from './movement-coverage';
+import { batchMarks } from './movement-batch';
 import { expect, test } from 'bun:test';
 import type { RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
 import { buildRuntimeActivityEvents } from '@xln/core/node/api/public/activity-history';
@@ -170,10 +174,11 @@ test('a withdrawal is one money row that follows its batch to the chain transact
   expect(money([processed, sent, withdraw])).toMatchObject([{ title: 'Withdrew', address, counterpartyId: null, txHash: '0xfeed', tone: 'settled' }]);
   // A search or an older page holds the move alone: its fate comes from the batch records, and without them nobody says "not sent yet".
   const alone = (fates: { events: RuntimeActivityEvent[]; fromHeight: number; newest: boolean }) => walletMovements([withdraw], 'self', [], { marks: fates.events, fromHeight: fates.fromHeight, toHeight: 100, newest: fates.newest }).map(row => row.state);
-  expect(alone({ events: [processed, sent], fromHeight: 0, newest: true })).toEqual(['done']);
+  expect(alone({ events: [processed, sent], fromHeight: 1, newest: true })).toEqual(['done']);
+  expect(alone({ events: [processed, sent], fromHeight: 0, newest: true })).toEqual(['state not known here']);
   // Records that stop below the newest frame can prove the end of a move, never that it has none.
-  expect(alone({ events: [processed, sent], fromHeight: 0, newest: false })).toEqual(['done']);
-  expect(alone({ events: [sent], fromHeight: 0, newest: false })).toEqual(['state not known here']);
+  expect(alone({ events: [processed, sent], fromHeight: 1, newest: false })).toEqual(['done']);
+  expect(alone({ events: [sent], fromHeight: 1, newest: false })).toEqual(['state not known here']);
   expect(alone({ events: [], fromHeight: withdraw.height + 1, newest: true })).toEqual(['state not known here']);
   // A fee bump and the end of a batch sent before this one prove nothing about it.
   const earlier = { ...sent, id: 'earlier', height: 5 };
@@ -504,6 +509,10 @@ test('filtered or older activity pages resolve withdrawal fate from external bat
   expect(safeMarksSlice({ ...range, fromHeight: 0 }).valid).toBe(false);
   expect(safeMarksSlice({ ...range, fromHeight: 101 }).valid).toBe(false);
   expect(safeMarksSlice({ ...range, events: [{ ...r2e, height: 100 }], limit: 1 }).valid).toBe(false);
+  expect(safeMarksSlice({ ...range, availability: 'complete', unavailableThroughHeight: 0 }).valid).toBe(true);
+  expect(safeMarksSlice({ ...range, availability: 'partial', unavailableThroughHeight: 100 }).valid).toBe(false);
+  expect(safeMarksSlice({ ...range, availability: 'partial', unavailableThroughHeight: 0 }).valid).toBe(false);
+  expect(safeMarksSlice({ ...range, availability: 'complete', unavailableThroughHeight: 0, nextBeforeHeight: 10 }).valid).toBe(false);
   expect(needsEarlierBatchMark([queued, processed], 6, 7)).toBe(true);
   expect(needsEarlierBatchMark([], 1, 7)).toBe(false);
   expect(needsEarlierBatchMark([{ ...queued, height: 5, rawType: 'SettlementRefused' }], 5, 7)).toBe(true);
@@ -541,11 +550,22 @@ test('filtered or older activity pages resolve withdrawal fate from external bat
     marks: [previousEnd, queued, processed], fromHeight: 6, toHeight: 20, allowOwnFallback: false,
   });
   expect(anchored.find(row => row.id === 'r2e-7')).toMatchObject({ tone: 'settled', state: 'done', txHash: '0xabc' });
-  // Unfiltered own-page marks resolve a withdrawal when allowOwnFallback is explicitly true.
-  const ownResolved = walletMovements([r2e, queued, processed], 'self', [], {
+  // The end of a restored page is not proof that an earlier send never happened.
+  const restored = safeMarksSlice({
+    ...range, availability: 'partial', unavailableThroughHeight: 6, events: [processed, queued, previousEnd],
+  });
+  expect(restored).toMatchObject({ valid: true, fromHeight: 7, events: [processed, queued], nextBeforeHeight: null });
+  expect(walletMovements([r2e], 'self', [], { ...restored, marks: restored.events })[0])
+    .toMatchObject({ tone: 'neutral', txHash: null });
+  const withoutOwnBoundary = walletMovements([r2e, queued, processed], 'self', [], {
     marks: [], fromHeight: 50, toHeight: 100, allowOwnFallback: true,
   });
+  expect(withoutOwnBoundary.find(row => row.id === 'r2e-7')).toMatchObject({ tone: 'neutral', txHash: null });
+  const ownResolved = walletMovements([previousEnd, r2e, queued, processed], 'self', [], {
+    marks: [], fromHeight: 50, toHeight: 100, allowOwnFallback: true, ownFromHeight: 6,
+  });
   expect(ownResolved.find(row => row.id === 'r2e-7')).toMatchObject({ tone: 'settled', state: 'done', txHash: '0xabc' });
+  expect(needsEarlierBatchMark([previousEnd], 7, 7)).toBe(true);
   // A missing marks head still permits a complete unfiltered page to prove a terminal state.
   const ownDuringRead = (ownFromHeight: number) => walletMovements([r2e, queued, processed], 'self', [], {
     marks: [], fromHeight: Number.POSITIVE_INFINITY, toHeight: 0, allowOwnFallback: true, ownFromHeight,
@@ -624,4 +644,60 @@ test('advancing the head preserves adjacent evidence and the lower cursor withou
   expect(advanceBatchWindow(initial, { ...next, fromHeight: 11 }).marks).toEqual([]);
   expect(advanceBatchWindow(initial, { ...next, scope: 'b' }).marks).toEqual([]);
   expect(advanceBatchWindow(advanced, initial)).toBe(initial);
+});
+
+test('six backward reads are shared by the same and newer moves until an older page is opened', async () => {
+  const reads: number[] = [];
+  const older = await readEarlierBatchWindow('self', 9_000, 3_100, async cursor => {
+    reads.push(cursor);
+    return { events: [], limit: 500, fromHeight: cursor - 999, toHeight: cursor, nextBeforeHeight: cursor - 1_000 };
+  }, batchMarks);
+  expect(reads).toEqual([9_000, 8_000, 7_000, 6_000, 5_000, 4_000]);
+  expect(older).toMatchObject({ fromHeight: 3_001, toHeight: 9_000, nextBeforeHeight: 3_000 });
+  expect(earlierBatchCursor(older, 3_100)).toBeNull();
+  expect(earlierBatchCursor(older, 4_000)).toBeNull();
+  expect(earlierBatchCursor(older, 3_050)).toBe(3_000);
+});
+
+test('a late success or failure joins only its original contiguous batch window', async () => {
+  const mark = (height: number, rawType: string) => ({ ...swap('swap'), id: String(height), height, rawType });
+  const prior = mark(6, 'HankoBatchProcessed');
+  const queued = mark(12, 'JBatchQueued');
+  const done = mark(18, 'HankoBatchProcessed');
+  const head: BatchWindow = {
+    scope: 'self', marks: [queued], fromHeight: 11, toHeight: 15, nextBeforeHeight: 10, attemptedFor: null, error: null,
+  };
+  const pending = readEarlierBatchWindow(head.scope, 10, 7, async () => ({
+    events: [prior], limit: 500, fromHeight: 6, toHeight: 10, nextBeforeHeight: 5,
+  }), batchMarks);
+  const failed = readEarlierBatchWindow(head.scope, 10, 7, async () => { throw new Error('offline'); }, batchMarks);
+  const slid = advanceBatchWindow(head, { ...head, marks: [done], fromHeight: 14, toHeight: 20, nextBeforeHeight: 13 });
+  const jump = { ...head, marks: [], fromHeight: 25, toHeight: 30, nextBeforeHeight: 24 };
+  const restarted = advanceBatchWindow(slid, jump);
+  const success = await pending;
+  const failure = await failed;
+  if (!success || !failure) throw new Error('Expected both reads to finish');
+  expect(attachBatchWindow(slid, success)).toMatchObject({ fromHeight: 6, toHeight: 20, marks: [prior, queued, done] });
+  expect(attachBatchWindow(slid, failure)).toMatchObject({ fromHeight: 11, toHeight: 20, marks: [queued, done], error: 'offline' });
+  expect(attachBatchWindow(restarted, success)).toBe(jump);
+  expect(attachBatchWindow(restarted, failure)).toBe(jump);
+  expect(earlierBatchCursor(restarted, 7)).toBe(24);
+  expect(attachBatchWindow(slid, { ...success, scope: 'another wallet' })).toBe(slid);
+});
+
+test('a gap, cancellation or restore boundary stops a backward scan immediately', async () => {
+  const reads: number[] = [];
+  const gap = await readEarlierBatchWindow('self', 20, 7, async cursor => {
+    reads.push(cursor);
+    return { events: [], limit: 500, fromHeight: 1, toHeight: 19, nextBeforeHeight: null, availability: 'complete', unavailableThroughHeight: 0 };
+  }, batchMarks);
+  expect(gap).toMatchObject({ fromHeight: 21, marks: [] });
+  expect(earlierBatchCursor(gap, 7)).toBeNull();
+  const restored = await readEarlierBatchWindow('self', 20, 7, async cursor => {
+    reads.push(cursor);
+    return { events: [], limit: 500, fromHeight: 5, toHeight: 20, nextBeforeHeight: 4, availability: 'partial', unavailableThroughHeight: 4 };
+  }, batchMarks);
+  expect(restored).toMatchObject({ fromHeight: 5, nextBeforeHeight: null });
+  expect(reads).toEqual([20, 20]);
+  expect(await readEarlierBatchWindow('self', 20, 7, async () => null, batchMarks)).toBeNull();
 });

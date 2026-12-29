@@ -1,8 +1,8 @@
 import { useCallback, useMemo } from 'react';
 import type { RuntimeAdapterReadQuery, RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
-import type { RuntimeAdapterActivityPage } from '@xln/core/node/api/runtime-adapter/types';
 import { useAdapterRead } from '../hooks';
 import { useBatchHistory } from './use-batch-history';
+import type { ActivityPage } from './movement-coverage';
 import { walletMovements, type Movement } from './movement-projection';
 import { useDirectTransfers, withDirectTransfers } from './direct-transfers';
 
@@ -13,7 +13,6 @@ export const USER_ACTIVITY_TYPES = ['payment', 'htlc', 'swap', 'cross_swap', 'le
 export { walletMovements } from './movement-projection';
 export type { Movement } from './movement-projection';
 
-type ActivityPage = RuntimeAdapterActivityPage & { availability: 'complete' | 'partial'; unavailableThroughHeight: number };
 type Cursored = { events: RuntimeActivityEvent[]; limit: number; nextBeforeHeight: number | null };
 
 /**
@@ -50,7 +49,7 @@ export function useMovements(
 	const query = useMemo(() => ({ ...filters, limit, types: [...types], ...(entityId ? { entityId } : {}) }), [entityId, limit, types, filters]);
 	const page = useAdapterRead<ActivityPage>(entityId ? 'activity' : null, query);
 	const data = useMemo(() => page.data && wholeFrames(page.data), [page.data]);
-	const { externalMarks, marksLoading, marksError, refreshMarks } = useBatchHistory(entityId, types, filters, page.data, data?.events);
+	const { externalMarks, marksLoading, marksError, refreshMarks } = useBatchHistory(entityId, types, filters, page.data, data?.events, page.refreshing);
 	const refresh = useCallback(() => {
 		page.refresh();
 		refreshMarks();

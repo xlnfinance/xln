@@ -1,16 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { RuntimeAdapterReadQuery, RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
-import type { RuntimeAdapterActivityPage } from '@xln/core/node/api/runtime-adapter/types';
 import {
-	advanceBatchWindow, attachedBatchHistory, buildMarksQuery, historicalBatchCursor,
-	MAX_BACKFILL_PAGES, safeMarksSlice, type BatchWindow,
+	advanceBatchWindow, attachBatchWindow, buildMarksQuery, earlierBatchCursor, historicalBatchCursor,
+	readEarlierBatchWindow, safeMarksSlice, type ActivityPage, type BatchWindow,
 } from './movement-coverage';
 import { getAdapterReadCache } from '../read-cache';
 import { getAdapter } from '../adapter';
 import { useAdapterRead } from '../hooks';
 import { useApp } from '../store';
 import type { ExternalBatchMarks } from './movement-projection';
-import { batchMarks, mergeBatchMarks, needsEarlierBatchMark, type BatchMarks } from './movement-batch';
+import { batchMarks, needsEarlierBatchMark } from './movement-batch';
 
 const RESERVE_MOVE_RAW_TYPES = new Set(['e2r', 'r2c', 'r2r', 'r2e', 'settle_propose']);
 
@@ -19,13 +18,14 @@ export function useBatchHistory(
 	entityId: string | null,
 	types: readonly string[],
 	filters: RuntimeAdapterReadQuery,
-	page: RuntimeAdapterActivityPage | null,
+	page: ActivityPage | null,
 	events: readonly RuntimeActivityEvent[] | undefined,
+	pageRefreshing: boolean,
 ) {
 	const status = useApp(s => s.adapterStatus);
 	const vaultId = useApp(s => s.activeVaultId);
+	const height = useApp(s => s.height);
 	const [backfillTick, setBackfillTick] = useState(0);
-	const [refreshing, setRefreshing] = useState<RuntimeAdapterActivityPage | null>(null);
 	const hasSearchOrTimeCut = Boolean(
 		filters.q
 		|| filters.query
@@ -43,7 +43,7 @@ export function useBatchHistory(
 	const allowOwnFallback = !hasSearchOrTimeCut && allTypes && !split;
 	// The unfiltered first page already starts at the head. A filtered, split or older page needs a separate marks query.
 	const marksQuery = useMemo<RuntimeAdapterReadQuery>(() => buildMarksQuery(entityId), [entityId]);
-	const marksHead = useAdapterRead<RuntimeAdapterActivityPage>(needsExternalMarks ? 'activity' : null, marksQuery);
+	const marksHead = useAdapterRead<ActivityPage>(needsExternalMarks ? 'activity' : null, marksQuery);
 	const head = needsExternalMarks ? marksHead.data : tracksBatches ? page : null;
 	const minMoveHeight = useMemo(() => {
 		let min: number | null = null;
@@ -54,23 +54,19 @@ export function useBatchHistory(
 		}
 		return min;
 	}, [events]);
-	// Manual refresh leaves the previous value visible in useAdapterRead until the new response arrives.
-	const waiting = head !== null && refreshing === head;
-	useEffect(() => {
-		if (refreshing && !waiting) setRefreshing(null);
-	}, [refreshing, waiting]);
+	const waiting = pageRefreshing || marksHead.refreshing;
 	const liveSlice = useMemo(() => head && !waiting ? safeMarksSlice(head) : null, [head, waiting]);
 	const target = historicalBatchCursor(liveSlice?.nextBeforeHeight ?? null, page?.toHeight ?? 0, minMoveHeight);
 	const source = target === null && liveSlice?.valid ? liveSlice : null;
-	const ownSlice = useMemo(() => needsExternalMarks && allowOwnFallback && page ? safeMarksSlice(page) : null,
-		[needsExternalMarks, allowOwnFallback, page]);
+	const ownSlice = useMemo(() => needsExternalMarks && allowOwnFallback && page && !pageRefreshing ? safeMarksSlice(page) : null,
+		[needsExternalMarks, allowOwnFallback, page, pageRefreshing]);
 	const marksOf = useCallback((rows: readonly RuntimeActivityEvent[]) => {
 		const self = entityId?.toLowerCase();
 		return batchMarks(rows.filter(event => !self || event.entityId?.toLowerCase() === self));
 	}, [entityId]);
 	const adapter = getAdapter();
 	const generation = adapter && status === 'connected' ? getAdapterReadCache(adapter).generation() : -1;
-	const scope = JSON.stringify([generation, vaultId, entityId, status, backfillTick, head?.runtimeId, target]);
+	const scope = JSON.stringify([generation, vaultId, entityId, status, backfillTick, head?.runtimeId, head?.unavailableThroughHeight, target]);
 	const latest = useMemo<BatchWindow | null>(() => {
 		// A distant read starts with an empty interval, separate from the live head.
 		const top = source?.toHeight ?? target;
@@ -88,44 +84,23 @@ export function useBatchHistory(
 	}, [latest]);
 
 	// Depend on the lower edge only. A new height at the top must not cancel an in-flight read.
-	const missing = history && minMoveHeight !== null && needsEarlierBatchMark(history.marks, history.fromHeight, minMoveHeight);
-	const firstCursor = missing && history?.attemptedFor !== minMoveHeight ? history?.nextBeforeHeight ?? null : null;
-	const headFrom = history?.fromHeight;
+	const firstCursor = earlierBatchCursor(history, minMoveHeight);
 	useEffect(() => {
-		if (!adapter || minMoveHeight === null || firstCursor === null || headFrom === undefined || status !== 'connected') return;
+		if (!adapter || minMoveHeight === null || firstCursor === null || status !== 'connected') return;
 		let cancelled = false;
-		void (async () => {
-			let cursor: number | null = firstCursor;
-			let coveredFrom = headFrom;
-			let previous: BatchMarks = [];
-			let error: string | null = null;
-			try {
-				for (let i = 0; i < MAX_BACKFILL_PAGES && cursor !== null; i += 1) {
-					if (cursor !== coveredFrom - 1) break;
-					const raw: RuntimeAdapterActivityPage = await adapter.read<RuntimeAdapterActivityPage>('activity', { ...marksQuery, beforeHeight: cursor });
-					if (cancelled) return;
-					const slice = safeMarksSlice(raw);
-					if (!slice.valid || slice.toHeight !== cursor || slice.fromHeight >= coveredFrom) break;
-					previous = mergeBatchMarks(previous, marksOf(slice.events));
-					coveredFrom = slice.fromHeight;
-					cursor = slice.nextBeforeHeight;
-					if (!needsEarlierBatchMark(previous, coveredFrom, minMoveHeight)) break;
-				}
-			} catch (cause) {
-				error = cause instanceof Error ? cause.message : String(cause);
-			}
-			if (cancelled) return;
-			setRetained(current => {
-				if (!current || !attachedBatchHistory({ scope, toHeight: headFrom - 1 }, current.scope, current)) return current;
-				return {
-					...current, fromHeight: coveredFrom, nextBeforeHeight: cursor, attemptedFor: minMoveHeight, error,
-					marks: mergeBatchMarks(current.marks, previous),
-				};
-			});
-		})();
+		void readEarlierBatchWindow(scope, firstCursor, minMoveHeight, async beforeHeight => {
+			const raw = await adapter.read<ActivityPage>('activity', { ...marksQuery, beforeHeight });
+			if (cancelled) return null;
+			if (raw.runtimeId !== head?.runtimeId) throw new Error('The wallet changed. Refresh Activity to read its history.');
+			return raw;
+		}, marksOf).then(older => {
+			if (!cancelled && older) setRetained(current => attachBatchWindow(current, older));
+		});
 		return () => { cancelled = true; };
-	}, [adapter, minMoveHeight, firstCursor, headFrom, status, marksQuery, marksOf, scope]);
+	}, [adapter, minMoveHeight, firstCursor, head?.runtimeId, status, marksQuery, marksOf, scope]);
 
+	// Both cached pages can still show the previous height while the next read is pending.
+	const tip = Math.max(height, page?.latestHeight ?? 0, head?.latestHeight ?? 0);
 	const externalMarks = useMemo<ExternalBatchMarks | undefined>(() => {
 		if (!tracksBatches) return undefined;
 		// The local unfiltered page can still prove a terminal outcome during a head read or after a failure.
@@ -135,18 +110,18 @@ export function useBatchHistory(
 			toHeight: history?.toHeight ?? 0,
 			allowOwnFallback: !!ownSlice?.valid,
 			...(ownSlice?.valid ? { ownFromHeight: ownSlice.fromHeight } : {}),
-			newest: !!history && target === null && history.toHeight >= Math.max(page?.latestHeight ?? 0, head?.latestHeight ?? 0),
+			newest: !!history && target === null && history.toHeight >= tip,
 		};
-	}, [tracksBatches, history, ownSlice, target, page?.latestHeight, head?.latestHeight]);
+	}, [tracksBatches, history, ownSlice, target, tip]);
 	const refreshMarks = useCallback(() => {
 		if (needsExternalMarks) marksHead.refresh();
-		if (tracksBatches) {
-			setRefreshing(head);
-			setBackfillTick(t => t + 1);
-		}
-	}, [needsExternalMarks, marksHead.refresh, tracksBatches, head]);
+		if (tracksBatches) setBackfillTick(t => t + 1);
+	}, [needsExternalMarks, marksHead.refresh, tracksBatches]);
 	const marksLoading = tracksBatches && minMoveHeight !== null &&
 		(waiting || marksHead.loading || (firstCursor !== null && adapter !== null && status === 'connected'));
-	const marksError = tracksBatches ? marksHead.error ?? (missing ? history?.error ?? null : null) : null;
+	const readError = history?.error && minMoveHeight !== null && needsEarlierBatchMark(history.marks, history.fromHeight, minMoveHeight)
+		? history.error : null;
+	const marksError = !waiting && tracksBatches && minMoveHeight !== null
+		? marksHead.error ?? (liveSlice && !liveSlice.valid ? 'Batch history is incomplete.' : readError) : null;
 	return { externalMarks, marksLoading, marksError, refreshMarks };
 }
