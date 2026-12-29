@@ -67,9 +67,6 @@ const sizesOf = (element: HTMLElement): Size & { brief: Size | null } => {
 	return { ...whole, brief: element.classList.contains('is-name') && brief.height > 0 && brief.height < whole.height ? brief : null };
 };
 
-/** More words of other accounts than this step back while a step speaks of its own. */
-const QUIET_FROM = 6;
-
 export class WordLayer {
 	readonly element = document.createElement('div');
 	private readonly shown = new Map<string, Shown>();
@@ -84,8 +81,6 @@ export class WordLayer {
 		const wanted = new Set(this.words.map(({ id }) => id));
 		for (const [id, { element, lead }] of this.shown) if (!wanted.has(id)) { element.remove(); lead.remove(); this.shown.delete(id); }
 		const busy = this.words.some(({ aside }) => aside);
-		const step = this.words.some(({ aside, on, along }) => along !== undefined && !aside && !on);
-		this.element.classList.toggle('is-hushed', step && this.words.filter(({ aside }) => aside).length > QUIET_FROM);
 		for (const { id, lines, aside, on, along } of this.words) {
 			const said = JSON.stringify(lines);
 			const known = this.shown.get(id);
@@ -216,6 +211,8 @@ export class WordLayer {
 			if (!from) continue;
 			const { x, y } = nearest(from, box);
 			taken.push(...lineOf(from, box));
+			// So near its thing a word needs no line: a dash of a few pixels reads as dirt.
+			shown.lead.hidden = Math.hypot(x - from.x, y - from.y) < 12;
 			shown.lead.style.width = `${Math.hypot(x - from.x, y - from.y)}px`;
 			shown.lead.style.transform = `translate(${from.x}px, ${from.y}px) rotate(${Math.atan2(y - from.y, x - from.x)}rad)`;
 		}
@@ -253,7 +250,7 @@ export class WordLayer {
 				// A little further off, all around, the nearest without a line.
 				...[8, 18, 30].flatMap(off => Array.from({ length: 16 }, (_, index) => {
 					const [right, below] = [Math.cos((index * Math.PI) / 8), Math.sin((index * Math.PI) / 8)];
-					return { ...boxAt(middle.x + right * (reach + off + width / 2 * Math.abs(right)), middle.y + below * (reach + off + height / 2 * Math.abs(below)), 60 + off * 3 + (index % 4 === 0 ? 0 : 24)), from: off > 8 ? { x: middle.x + right * reach, y: middle.y + below * reach } : null };
+					return { ...boxAt(middle.x + right * (reach + off + width / 2 * Math.abs(right)), middle.y + below * (reach + off + height / 2 * Math.abs(below)), 60 + off * 3 + (index % 4 === 0 ? 0 : 24)), from: off > 8 || index % 4 !== 0 ? { x: middle.x + right * reach, y: middle.y + below * reach } : null };
 				})),
 				// Beside the wide disc of a busy hub a name is far from its ball: a line leads there.
 				...[1, -1].flatMap(right => [1, -1].map(below => ({ ...boxAt(middle.x + right * (near + width / 2), middle.y + below * (near + height / 2), 70), from: reach > WIDE ? { x: middle.x + right * reach * 0.7, y: middle.y + below * reach * 0.7 } : null }))),

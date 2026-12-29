@@ -24,7 +24,7 @@ const STEP_MS = 1_300;
 const WHOLE_MS = 60_000;
 const LEAST_MS = 90;
 
-const LEGEND = [['reserve', 'Reserve'], ['hub', 'Hub'], ['member', 'Board member'], ['secured', 'Secured'], ['owed', 'Unsecured'], ['credit', 'Unused credit'], ['hold', 'On hold'], ['dispute', 'In dispute'], ['debt', 'Unpaid debt'], ['empty', 'No credit'], ['closed', 'Closed'], ['cut', 'Cut, not to scale'], ['link', 'Same person'], ['knob', 'Balance'], ['now', 'This step'], ['split', 'The gap holds no money'], ['scale', 'Each currency has its own scale']] as const satisfies ReadonlyArray<readonly [Kind, string]>;
+const LEGEND = [['reserve', 'Reserve'], ['hub', 'Hub'], ['member', 'Board member'], ['secured', 'Secured'], ['owed', 'Unsecured'], ['credit', 'Unused credit'], ['hold', 'On hold'], ['dispute', 'In dispute'], ['debt', 'Unpaid debt'], ['empty', 'No credit'], ['closed', 'Closed'], ['cut', 'Shortened to fit'], ['link', 'Same person'], ['knob', 'Balance'], ['now', 'This step'], ['split', 'The gap holds no money'], ['scale', 'Each currency has its own scale']] as const satisfies ReadonlyArray<readonly [Kind, string]>;
 /** The marks on the line of time. */
 const MARKS = [['chain', 'On-chain'], ['money', 'Signed'], ['dispute', 'Dispute'], ['none', 'No change']] as const;
 
@@ -215,7 +215,7 @@ function Table({ recording, playback, live, library, settings: { value: settings
 						{LEGEND.filter(([kind]) => drawn.split(' ').includes(kind)).map(([kind, words]) => <li key={kind} className={`of-${kind}`}>{kind !== 'scale' && <i className={`is-${kind}${kind === 'reserve' ? ` is-${settings.reserves}` : ''}`} />}{words}{kind === 'credit' && wide && drawn.split(' ').includes('short') && ', not to scale'}{kind === 'reserve' && wide && measureOf(composition.scale.fullReserve, composition.reserveToken, settings.reserves)}</li>)}
 					</ul>
 					<ul className="nv-legend" aria-label="What the marks in time mean">
-						{MARKS.filter(([kind]) => (wide || kind !== 'none') && steps.some(({ news }) => news === kind)).map(([kind, words]) => <li key={kind}><i className={`nv-dot is-${kind}${kind === 'none' || (kind === 'money' && isDense(steps)) ? ' is-tick' : ''}`} />{words}</li>)}
+						{MARKS.filter(([kind]) => steps.some(({ news }) => news === kind)).map(([kind, words]) => <li key={kind}><i className={`nv-dot is-${kind}${kind === 'none' || (kind === 'money' && isDense(steps)) ? ' is-tick' : ''}`} />{words}</li>)}
 					</ul>
 				</div>
 			</footer>

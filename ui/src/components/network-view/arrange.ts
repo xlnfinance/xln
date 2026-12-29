@@ -239,13 +239,16 @@ const arrangeBest = (standing: readonly Standing[], reach: number, aspect: numbe
 	const accounts = [...new Map(standing.flatMap(({ id, peers }) => peers.filter(peer => here.has(peer)).map((peer): [string, Account] => { const pair = [id, peer].sort() as [string, string]; return [pair.join(), pair]; }))).values()];
 	const [usual, between] = [arrangeNetwork(standing, reach), arrangeBetween(standing, reach)];
 	const cost = (spots: ReadonlyMap<string, Spot>): number => { const { wide, high } = spanOf(spots); return tangles(spots, accounts) * 10_000 + Math.max(wide / aspect, high); };
-	// A crowd is read around its hub, as it was gathered; a few are free to turn.
-	const choices = standing.length > 12 ? [usual] : [usual, turnedBy(usual), ...(between ? [between, turnedBy(between)] : [])];
+	// A crowd is read around its hub, as it was gathered, however few of it stand alone; a few are free to turn.
+	const fan = standing.length > 12 || standing.some(({ many, peers }) => many && peers.length === 1);
+	const choices = fan ? [usual] : [usual, turnedBy(usual), ...(between ? [between, turnedBy(between)] : [])];
 	const best = choices.reduce((chosen, next) => (cost(next) < cost(chosen) - 1 ? next : chosen));
 	if (tangles(best, accounts) === 0) return best;
 	// People with one account stay around their hub; whoever has several may move.
-	const loose = standing.filter(({ peers }) => standing.length <= 12 || peers.length > 1).map(({ id }) => id).slice(standing.length > 12 ? 1 : 0);
-	return loose.length > 1 && loose.length <= 10 ? untangled(best, accounts, loose, reach, aspect, standing.length > 12 ? reach * 0.3 : -Infinity, standing.length <= 12 ? 1 : tall ? 1.6 : 1.12) : best;
+	// The hub in the middle of a fan stays there, wherever the list names it.
+	const isMiddle = (id: string): boolean => { const spot = best.get(id); return fan && spot?.x === 0 && spot.y === 0; };
+	const loose = standing.filter(({ id, peers }) => (!fan || peers.length > 1) && !isMiddle(id)).map(({ id }) => id);
+	return loose.length > 1 && loose.length <= 10 ? untangled(best, accounts, loose, reach, aspect, fan ? reach * 0.3 : -Infinity, !fan ? 1 : tall ? 1.2 : 1.12) : best;
 };
 
 /** Networks beside each other, or on a narrow screen one under the other. */
@@ -258,7 +261,7 @@ const inRow = (networks: ReadonlyArray<ReadonlyMap<string, Spot>>, tall: boolean
 		const across = [...spots.values()].map(({ x, y }) => (tall ? x : y));
 		// They share a middle, whichever way they follow each other.
 		const middle = networks.length === 1 ? 0 : (Math.min(...across) + Math.max(...across)) / 2;
-		const shift = placed.size === 0 ? 0 : edge + BETWEEN_NETWORKS * (!tall ? 1 : spots.size > 8 || placed.size > 8 ? 1.42 : 1.24) - Math.min(...along);
+		const shift = placed.size === 0 ? 0 : edge + BETWEEN_NETWORKS * (!tall ? 1 : spots.size > 8 || placed.size > 8 ? 1.62 : 1.34) - Math.min(...along);
 		for (const [id, { x, y }] of spots) placed.set(id, tall ? { x: x - middle, y: y - shift } : { x: x + shift, y: y - middle });
 		edge = Math.max(...along) + shift;
 	}
