@@ -275,14 +275,18 @@ export const hasEntityLeaderWork = (replica: EntityReplica, env?: EntityRuntimeC
     isFrozenBaseJPrefixRollAuthorized(replica, replica.jPrefixRound?.certificate)
   ) return true;
   const { state, leaderVotes } = replica;
-  if (!hasQueuedOrPendingAccountWork(state) &&
-      !state.deferredAccountProposals?.size &&
-      !hasActionableSettlementContinuation(state)) return false;
-  // A peer that owes an ACK or a settlement signature costs the board one change in all.
-  // A later committed frame does not restart the wait. A queue that can propose now still needs the leader.
-  if (!state.leaderState?.view) return true;
-  if (env ? hasProposableAccount(env, state) : getQueuedAccountIds(state).size > 0) return true;
-  if (!leaderVotes?.size) return false;
+  const { leaderState } = state;
+  const accountWork = hasQueuedOrPendingAccountWork(state) || Boolean(state.deferredAccountProposals?.size);
+  if (accountWork) {
+    // A peer that owes an ACK or a settlement signature costs the board one change in all.
+    if (!leaderState?.view) return true;
+    if (env ? hasProposableAccount(env, state) : getQueuedAccountIds(state).size > 0) return true;
+  }
+  // A later frame can leave a signed settlement ready. The change itself retries it once.
+  // If a dependent move still cannot run, do not rotate again at the same height.
+  const continuation = Boolean(state.settlementContinuations?.size) && hasActionableSettlementContinuation(state);
+  if (continuation && (!leaderState?.view || leaderState.changedAtHeight < state.height)) return true;
+  if (!leaderVotes?.size || (!accountWork && !continuation)) return false;
   // A seat that has already abandoned this view may need our vote to finish the change.
   const key = leaderVoteCollectionKey(buildReplicaLeaderVoteBody(replica));
   return [...leaderVotes].some(([id, vote]) =>

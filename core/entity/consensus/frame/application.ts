@@ -743,11 +743,22 @@ async function materializeDeferredSettlementApprovals(
   }
 }
 
-function refreshStaleUncommittedSettlementHankos(context: ApplyEntityTxsInOrderContext, state: EntityState): void {
-  for (const accountId of [...getQueuedAccountIds(state)].sort(compareStableText)) {
+function refreshStaleUncommittedSettlementHankos(
+  context: ApplyEntityTxsInOrderContext,
+  state: EntityState,
+  phase: 'continuations' | 'approvals',
+): void {
+  const queued = getQueuedAccountIds(state);
+  const ids = phase === 'continuations'
+    ? [...state.settlementContinuations?.keys() ?? []].filter(id => queued.has(id))
+    : [...queued];
+  for (const accountId of ids.sort(compareStableText)) {
     const visible = state.accounts.get(accountId);
     if (!visible) throw new Error(`QUEUED_ACCOUNT_INDEX_STALE:${accountId}`);
     const workspace = visible.state.settlementWorkspace;
+    // A ready workspace already pins its nonce. Only remove orphan approvals here.
+    // Unsigned workspaces still refresh immediately before deferred approvals.
+    if (phase === 'continuations' && (workspace?.status !== 'ready_to_submit' || workspace.nonceAtSign === undefined)) continue;
     const stale = staleSettlementHankos(visible);
     if (stale.length === 0) continue;
     const shouldResign = Boolean(
@@ -1509,7 +1520,7 @@ const applyPostEntityTxPhases = async (
   );
   markFrameProfile(profile, 'orderbook');
   markEntityPhase(env, 'apply.entity.frame.post-orderbook');
-  refreshStaleUncommittedSettlementHankos(context, state);
+  refreshStaleUncommittedSettlementHankos(context, state, 'approvals');
   await materializeDeferredSettlementApprovals(context, state);
   await applyLocalAccountEffects(context, state, collectLendingWithdrawals(state, stagedAccountTxs));
   await applyLocalAccountEffects(
@@ -1638,6 +1649,11 @@ const applyEntityFrameWithIsolation = async (
   markEntityPhase(env, `apply.entity.frame.tx-loop:${entityTxs.map(tx => tx.type).join('+') || 'empty'}`);
   let state = await applyEntityTxsInOrder(context, preparedState);
   markEntityPhase(env, 'apply.entity.frame.settlement');
+  // Remove obsolete approvals before the first rollback checkpoint. Otherwise an
+  // orphan in the queue can hide a ready continuation until an unrelated frame.
+  if (!authorityTransitionOnly && state.settlementContinuations?.size) {
+    refreshStaleUncommittedSettlementHankos(context, state, 'continuations');
+  }
   state = await materializeSettlementContinuation(context, state);
   state = await resolveFrameBroadcast(context, state);
   markFrameProfile(context.profile, 'entityTxLoop');
