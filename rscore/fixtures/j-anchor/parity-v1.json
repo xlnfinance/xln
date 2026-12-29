@@ -1,13 +1,13 @@
 {
   "after": {
-    "root": "0x24f422bd1dce77285cb48a01ffd4963fba9accdd8d39d43a5750a60c3bf5b01e",
+    "root": "0xc08ae23f6fb6dabc1217af9cafc55b48ae2fbe5f9aeb3c4f5408f1cf8b73c13c",
     "sections": [
       {
         "digest": "0xb7c43769a6461ee6a2fdc4a61474aa1232f5e46fdad0dd33e654690a856b4dbd",
         "field": "accounts"
       },
       {
-        "digest": "0xb5dbc22f76f9877f6c36c33c408d90d3527b80553a06848b2ed71928e7053446",
+        "digest": "0x8f165c5541db5b83e0d1b791286078102609d7da7dd77ea10df3cb76df9b0141",
         "field": "certifiedBoardState"
       },
       {
@@ -39,7 +39,7 @@
         "field": "jBatchState"
       },
       {
-        "digest": "0x0ad3e6fd58ef1ff6ccb84582977a4bcb353396a05a727d090504b99a604bc9be",
+        "digest": "0x873a5a5bd6845ed6098081ef5335daf225f05ca2c6f15cc87a500f4c3bee81c8",
         "field": "jHistoryFinality"
       },
       {
@@ -170,9 +170,7 @@
               "boardHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
               "entityId": "0x000000000000000000000000000000000000000000000000000000000000002a",
               "previousBoardHash": "0x2222222222222222222222222222222222222222222222222222222222222222",
-              "previousBoardHash2": "0x1111111111111111111111111111111111111111111111111111111111111111",
               "previousBoardValidUntil": 2000,
-              "previousBoardValidUntil2": 1900,
               "source": "BoardActivated",
               "stackKey": "0xdfe2c19629bfb10b9858a0e70386fdf0becf13a61f841f136a48309160424c08"
             }
@@ -262,9 +260,7 @@
               "boardHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
               "entityId": "0x000000000000000000000000000000000000000000000000000000000000002a",
               "previousBoardHash": "0x2222222222222222222222222222222222222222222222222222222222222222",
-              "previousBoardHash2": "0x1111111111111111111111111111111111111111111111111111111111111111",
               "previousBoardValidUntil": 2000,
-              "previousBoardValidUntil2": 1900,
               "source": "BoardActivated",
               "stackKey": "0xdfe2c19629bfb10b9858a0e70386fdf0becf13a61f841f136a48309160424c08"
             }
@@ -337,7 +333,7 @@
     {
       "basis": "after",
       "patch": {
-        "signature": "0x7022948989f17da526ee948df6efd62a78223c4652c687a907f113f035b942384f2b9e69f2b6fa22fbfed16862357bae988629a920c70828cba11637b852b46101"
+        "signature": "0xbe3360d2d5d2ce4e0fc2dfbf02947baa0148146826d26ef3380df29a28b5d3eb06b161024492a86df7d6fa3ff27611aee4765e35868660dd7fb883d78d66079001"
       },
       "reason": "J_ANCHOR_PROPOSER_SIGNATURE_INVALID"
     },
@@ -349,8 +345,8 @@
         "baseHeight": 9,
         "from": "0xae3ffdd90d7c7ce92430ce72dffb47eed820f203",
         "jurisdictionRef": "stack:31337:0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "provenValuesRoot": "0xb5b7082f558642e02243cac7e8f25d00af7670329470f7c2ff9ef01d8b4fafd4",
-        "signature": "0x7022948989f17da526ee948df6efd62a78223c4652c687a907f113f035b942384f2b9e69f2b6fa22fbfed16862357bae988629a920c70828cba11637b852b46101",
+        "provenValuesRoot": "0x8d439f38d62354fde4cd3f063088361987d965a4a90cfe5c1e54376c954e692b",
+        "signature": "0xbe3360d2d5d2ce4e0fc2dfbf02947baa0148146826d26ef3380df29a28b5d3eb06b161024492a86df7d6fa3ff27611aee4765e35868660dd7fb883d78d66079001",
         "stateRoot": "0x5555555555555555555555555555555555555555555555555555555555555555",
         "values": {
           "actionNonce": {
@@ -367,9 +363,7 @@
               "boardHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
               "entityId": "0x000000000000000000000000000000000000000000000000000000000000002a",
               "previousBoardHash": "0x2222222222222222222222222222222222222222222222222222222222222222",
-              "previousBoardHash2": "0x1111111111111111111111111111111111111111111111111111111111111111",
               "previousBoardValidUntil": 2000,
-              "previousBoardValidUntil2": 1900,
               "source": "BoardActivated",
               "stackKey": "0xdfe2c19629bfb10b9858a0e70386fdf0becf13a61f841f136a48309160424c08"
             }
@@ -417,8 +411,8 @@
       "baseHeight": 9,
       "from": "0xae3ffdd90d7c7ce92430ce72dffb47eed820f203",
       "jurisdictionRef": "stack:31337:0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "provenValuesRoot": "0xb1e5106cd029564133a204aaea7cf730845ecdf8bbc42fa287bf1632ce17922d",
-      "signature": "0x58a01a7177d07298ef93e929bfd7bacb1d21327301fce0fe2b2160f10b026517479a2704aed62b6a6aa4a9c90042e1c98c749837fed90b971be9136a83ebcfd001",
+      "provenValuesRoot": "0x8f5db994be62b2a5bc53060b02450d074915d9d6d553296b4fbbd8901c8a7471",
+      "signature": "0x5ead4252602956aee00bb72d879c7c9799514f16be116d1db99137700dbc4ce15fcc2db13cca70dda72443bf4db61a7744145b4368eeb7eaff97380b7ca12f9700",
       "stateRoot": "0x5555555555555555555555555555555555555555555555555555555555555555",
       "values": {
         "actionNonce": {
@@ -435,9 +429,7 @@
             "boardHash": "0x3333333333333333333333333333333333333333333333333333333333333333",
             "entityId": "0x000000000000000000000000000000000000000000000000000000000000002a",
             "previousBoardHash": "0x2222222222222222222222222222222222222222222222222222222222222222",
-            "previousBoardHash2": "0x1111111111111111111111111111111111111111111111111111111111111111",
             "previousBoardValidUntil": 2000,
-            "previousBoardValidUntil2": 1900,
             "source": "BoardActivated",
             "stackKey": "0xdfe2c19629bfb10b9858a0e70386fdf0becf13a61f841f136a48309160424c08"
           }
