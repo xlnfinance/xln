@@ -271,6 +271,13 @@ const applyRefusedAccountIntentFollowups = (
   }
 };
 
+/** A withdrawal can release a suspended maker or taker without an ACK. Keep an actual ACK if one arrived. */
+const resumeOrdersAfterWithdrawal = ({ account, counterpartyId, options, state }: AccountInputContext): void => {
+  const frames = options.acknowledgedBookFrames;
+  if (!frames || account.pendingFrame || !state.orderbookExt || !account.state.swapOffers.size) return;
+  if (!frames.has(counterpartyId)) frames.set(counterpartyId, '');
+};
+
 export const applyCommittedAccountInput = (
   context: AccountInputContext,
   result: CommittedAccountResult,
@@ -334,16 +341,7 @@ export const applyCommittedAccountInput = (
     consumedPreparedHtlcBindings: new Set(),
   };
   applyCommittedFrameTransactions(context, committedFrames, swapOutputs, htlc);
-  // A refusal can release a suspended maker or taker without an ACK for the pending frame.
-  if (
-    result.pendingFrameWithdrawn
-    && !account.pendingFrame
-    && state.orderbookExt
-    && account.state.swapOffers.size > 0
-    && !options.acknowledgedBookFrames?.has(counterpartyId)
-  ) {
-    options.acknowledgedBookFrames?.set(counterpartyId, '');
-  }
+  if (result.pendingFrameWithdrawn) resumeOrdersAfterWithdrawal(context);
   if (genesis && state.hubRebalanceConfig) {
     effects.accountTxs.push(...buildInitialHubPolicyTargets(
       counterpartyId, state.hubRebalanceConfig, genesis, entityTokenUsdAnchors(state.config.jurisdiction),
