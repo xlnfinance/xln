@@ -1,6 +1,6 @@
 /** Any recording of the network, on one table: one Runtime or many merged into one time. */
 
-import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type DragEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { captionAt, compose, sceneAt } from './composition';
@@ -113,7 +113,7 @@ export function NetworkView({ connected }: { connected: boolean }) {
 			onDragLeave={event => { if (event.currentTarget === event.target) setDropping(false); }} onDrop={drop}
 		>
 			{loaded
-				? <Table key={`${loaded.recording.id}:${ownFile}`} {...loaded} live={live} library={library} settings={settings} onLeave={() => navigate('/')} />
+				? <Table key={live ? `live:${loaded.recording.runtimes[0]?.trail.runtimeId}` : `${loaded.recording.id}:${ownFile}`} {...loaded} live={live} library={library} settings={settings} onLeave={() => navigate('/')} />
 				: <div className="nv-top"><div className="nv-glass nv-bar-left">
 					<button type="button" className="nv-text" onClick={() => navigate('/')}>Back</button>
 					{library}
@@ -167,8 +167,8 @@ function Table({ recording, playback, live, library, settings: { value: settings
 	const dock = useRef<HTMLElement>(null);
 	const dockHeight = useHeight(dock);
 
-	const steps = useMemo(() => stepsOf(playback, settings.detail), [playback, settings.detail]);
-	const { at } = locateCursor(playback.steps, steps, cursor);
+	const visible = useMemo(() => stepsOf(playback, settings.detail), [playback, settings.detail]);
+	const { steps, at, expired } = useMemo(() => locateCursor(playback.steps, visible, cursor), [playback, visible, cursor]);
 	const setAt = (index: number): void => setCursor(cursorAt(steps, index, live));
 	const step = must(steps[at], 'step');
 	const moment = useMemo(() => playback.momentAt(step.position), [playback, step]);
@@ -206,20 +206,21 @@ function Table({ recording, playback, live, library, settings: { value: settings
 		stage.current?.show(sceneAt({ recording: recording.id, composition, moment, step, settings, notes, selected, hovered }), Math.min(520, beatMs * 0.8));
 	}, [ready, recording, composition, moment, step, settings, notes, selected, hovered, beatMs]);
 	useEffect(() => { stage.current?.turn(settings.turning ? 0.5 : 0); }, [ready, settings.turning]);
+	const atEnd = at === steps.length - 1;
+	const advance = useEffectEvent(() => setAt(Math.min(at + 1, steps.length - 1)));
 	useEffect(() => {
 		if (!playing) return;
-		if (at >= steps.length - 1) { setPlaying(false); return; }
-		const timer = setTimeout(() => setAt(at + 1), beatMs);
+		if (atEnd) { setPlaying(false); return; }
+		const timer = setTimeout(advance, beatMs);
 		return () => clearTimeout(timer);
-	}, [playing, at, steps.length, beatMs]);
+	}, [playing, cursor, atEnd, beatMs]);
 	useKeys({
 		' ': () => play(!playing), ArrowRight: () => { setPlaying(false); setAt(Math.min(steps.length - 1, at + 1)); }, ArrowLeft: () => { setPlaying(false); setAt(Math.max(0, at - 1)); },
 		Escape: () => setSelected(null),
 	});
 	const play = (next: boolean): void => { if (next && at >= steps.length - 1) setAt(0); setPlaying(next); };
 	const changeDetail = (detail: ViewSettings['detail']): void => {
-		const next = stepsOf(playback, detail);
-		setCursor(cursorAt(next, Math.max(0, next.findLastIndex(({ position }) => position <= step.position)), live));
+		if (!live) setCursor(Math.max(0, stepsOf(playback, detail).findLastIndex(({ position }) => position <= step.position)));
 		set({ detail });
 	};
 	const runtimeName = (id: string): string => recording.runtimes.find(({ trail }) => trail.runtimeId.toLowerCase() === id)?.name ?? id.slice(0, 8);
@@ -232,7 +233,7 @@ function Table({ recording, playback, live, library, settings: { value: settings
 				<div className="nv-glass nv-bar-left">
 					<button type="button" className="nv-round" aria-label="Back to the wallet" onClick={onLeave}><Glyph d="M15 6l-6 6 6 6" /></button>
 					{library}
-					{live && <button type="button" className={`nv-live${at === steps.length - 1 ? ' is-on' : ''}`} onClick={() => { setPlaying(false); setAt(steps.length - 1); }}>Live</button>}
+					{live && <button type="button" aria-pressed={cursor === 'latest'} className={`nv-live${cursor === 'latest' ? ' is-on' : ''}`} onClick={() => { setPlaying(false); setCursor('latest'); }}>Live</button>}
 				</div>
 				<div className="nv-glass nv-bar-right">
 					{wide && (['front', 'iso', 'top', 'side'] as const).map((preset: CameraPreset) => <button key={preset} type="button" className="nv-text" data-testid={`network-camera-${preset}`} onClick={() => stage.current?.look(preset)}>{preset === 'front' ? 'Fit' : preset === 'iso' ? 'Corner' : preset === 'top' ? 'Top' : 'Side'}</button>)}
@@ -251,7 +252,8 @@ function Table({ recording, playback, live, library, settings: { value: settings
 			)}
 			<footer ref={dock} className={`nv-dock nv-glass${inspecting && wide ? ' is-beside' : ''}`}>
 				<p className="nv-caption" data-testid="network-caption"><strong>{caption.title}</strong>{caption.subtitle && <span>{caption.subtitle}</span>}</p>
-				<TimeMachine steps={steps} at={Math.min(at, steps.length - 1)} playing={playing} speed={speed} onAt={setAt} onPlaying={play} onSpeed={setSpeed} />
+				{expired && <p role="status">The selected frame has left the live window. Showing the earliest available frame.</p>}
+				<TimeMachine steps={steps} at={at} playing={playing} speed={speed} onAt={setAt} onPlaying={play} onSpeed={setSpeed} />
 				<ul className="nv-legend" aria-label="What the shapes mean">
 					<li><i className="is-solid" />Actual money</li><li><i className="is-hatched" />Credit in use</li><li><i className="is-hollow" />Unused credit</li><li><i className="is-lifted" />On hold</li><li><i className="is-strap" />Balance between the two</li><li><i className="is-debt" />Dispute or debt</li>
 				</ul>

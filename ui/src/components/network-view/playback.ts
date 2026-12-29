@@ -37,14 +37,24 @@ export type Step = {
 /** What the table shows at one moment. */
 export type Moment = { graph: MergedRuntimeGraph; replicas: Map<string, GraphReplicaLike> };
 
-export type Cursor = number | 'latest';
+/** A file has fixed steps. A live window has one Runtime and its indices move as old frames drop out. */
+export type Cursor = number | 'latest' | { height: number };
 
 export function cursorAt(steps: readonly Step[], at: number, live: boolean): Cursor {
-	return live && at === steps.length - 1 ? 'latest' : at;
+	if (!live) return at;
+	return at === steps.length - 1 ? 'latest' : { height: must(steps[at], 'step').event.height };
 }
 
-export function locateCursor(_frames: readonly Step[], steps: readonly Step[], cursor: Cursor) {
-	return { steps, at: cursor === 'latest' ? steps.length - 1 : Math.min(cursor, steps.length - 1), expired: false };
+export function locateCursor(frames: readonly Step[], steps: readonly Step[], cursor: Cursor) {
+	if (cursor === 'latest') return { steps, at: steps.length - 1, expired: false };
+	if (typeof cursor === 'number') return { steps, at: Math.min(cursor, steps.length - 1), expired: false };
+
+	const held = frames.find(step => step.event.height === cursor.height);
+	const selected = held ?? must(frames[0], 'first frame');
+	const at = steps.findLastIndex(step => step.position < selected.position) + 1;
+	// A new grouping can skip the paused frame. Keep that single stop until the viewer moves.
+	const visible = steps[at]?.position === selected.position ? steps : [...steps.slice(0, at), selected, ...steps.slice(at)];
+	return { steps: visible, at, expired: !held };
 }
 
 export type Playback = {

@@ -43,7 +43,7 @@ export function Library(props: {
 			</button>
 			{open && (
 				<div className="nv-menu nv-glass" role="listbox" aria-label="Recordings">
-					{entries.length > 8 && <input autoFocus type="search" placeholder="Find a recording" value={wanted} onChange={event => setWanted(event.target.value)} />}
+					{entries.length > 8 && <input autoFocus type="search" aria-label="Find a recording" placeholder="Find a recording" value={wanted} onChange={event => setWanted(event.target.value)} />}
 					<div className="nv-menu-list">
 						{unlisted && (
 							<div role="alert">
@@ -85,7 +85,7 @@ export function Library(props: {
 						{!unlisted && found.length === 0 && drawn.length === 0 && <p>Nothing with these words.</p>}
 					</div>
 					<button type="button" className="nv-open" data-testid="network-open-file" onClick={() => file.current?.click()}>Open a file…</button>
-					<input ref={file} type="file" accept=".xln" hidden onChange={event => { const [picked] = event.target.files ?? []; event.target.value = ''; if (picked) { setOpen(false); onFile(picked); } }} />
+					<input ref={file} type="file" aria-label="Open a recording" accept=".xln" hidden onChange={event => { const [picked] = event.target.files ?? []; event.target.value = ''; if (picked) { setOpen(false); onFile(picked); } }} />
 				</div>
 			)}
 		</div>

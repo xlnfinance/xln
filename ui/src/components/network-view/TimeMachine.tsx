@@ -5,7 +5,10 @@ import { must } from './must';
 const SPEEDS = [0.5, 1, 2, 4] as const;
 
 type Shortcut = Pick<KeyboardEvent, 'key' | 'defaultPrevented' | 'isComposing' | 'altKey' | 'metaKey' | 'ctrlKey' | 'shiftKey'>;
-export const playbackKey = (event: Shortcut): string => event.key;
+
+/** Leave navigation, assistive shortcuts and text composition to the browser. */
+export const playbackKey = (event: Shortcut): string =>
+	event.defaultPrevented || event.isComposing || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey ? '' : event.key;
 
 const MOST_BARS = 140;
 const RANK: Record<NewsKind, number> = { none: 0, money: 1, chain: 2, dispute: 3 };
@@ -41,6 +44,7 @@ export function TimeMachine(props: {
 	const bars = useMemo(() => skyline(steps), [steps]);
 	const track = useRef<HTMLDivElement>(null);
 	const start = must(steps[0], 'first step').event.timestamp;
+	const current = must(steps[at], 'step').event;
 	const share = steps.length > 1 ? at / (steps.length - 1) : 1;
 	/** A scenario counts its frames instead of time. */
 	const timed = must(steps.at(-1), 'last step').event.timestamp > 1_000_000_000_000;
@@ -60,6 +64,22 @@ export function TimeMachine(props: {
 			</div>
 			<div
 				ref={track} className="nv-track" role="slider" tabIndex={0} aria-label="Time" aria-valuemin={1} aria-valuemax={steps.length} aria-valuenow={at + 1}
+				aria-valuetext={`Step ${at + 1} of ${steps.length}, frame ${current.height}`}
+				onKeyDown={event => {
+					const key = playbackKey(event.nativeEvent);
+					const last = steps.length - 1;
+					let next: number;
+					switch (key) {
+						case 'Home': next = 0; break;
+						case 'End': next = last; break;
+						case 'ArrowUp': case 'ArrowRight': next = Math.min(last, at + 1); break;
+						case 'ArrowDown': case 'ArrowLeft': next = Math.max(0, at - 1); break;
+						default: return;
+					}
+					event.preventDefault();
+					onPlaying(false);
+					onAt(next);
+				}}
 				onPointerDown={event => { event.currentTarget.setPointerCapture(event.pointerId); scrub(event); }}
 				onPointerMove={event => { if (event.buttons === 1) scrub(event); }}
 			>
@@ -70,10 +90,10 @@ export function TimeMachine(props: {
 			</div>
 			<div className="nv-count">
 				<strong>{at + 1}</strong> / {steps.length}
-				{timed && <span>{clock(must(steps[at], 'step').event.timestamp - start)}</span>}
+				{timed && <span>{clock(current.timestamp - start)}</span>}
 			</div>
 			<button
-				type="button" className="nv-speed" aria-label="Speed" data-testid="network-speed"
+				type="button" className="nv-speed" aria-label={`Speed ${speed}×`} data-testid="network-speed"
 				onClick={() => onSpeed(SPEEDS.find(faster => faster > speed) ?? SPEEDS[0])}
 			>{speed}×</button>
 		</div>
