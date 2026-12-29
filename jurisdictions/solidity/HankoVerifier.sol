@@ -78,9 +78,9 @@ library HankoVerifier {
     return _verify(entities, hankoData, hash, currentOnly, false);
   }
 
-  /// @notice Verify a Hanko proof strictly for counter-dispute defense, accepting
-  ///         the retired previous Board even after its 7-day grace period so an
-  ///         offline depositor can always counter an older state proof.
+  /// @notice For counter-disputes only, a proof from the immediately preceding Board
+  ///         remains valid after its seven-day grace period. The next rotation replaces
+  ///         that Board, so proofs from earlier Boards no longer qualify.
   function verifyCounterDispute(
     mapping(bytes32 => Entity) storage entities,
     bytes calldata hankoData,

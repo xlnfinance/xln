@@ -702,8 +702,8 @@ contract EntityRegistry is ERC1155 {
     return HankoVerifier.verify(entities, hankoData, hash, false);
   }
 
-  /// @notice Counter-dispute proof verification that accepts historically retired
-  ///         Boards even after grace expiry (never used for new disputes or batches).
+  /// @notice For counter-disputes, the previous Board remains eligible after grace
+  ///         until the next activation replaces it. New disputes and batches use the normal grace period.
   function verifyCounterDisputeHanko(
     bytes calldata hankoData,
     bytes32 hash

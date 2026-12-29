@@ -237,6 +237,46 @@ contract Wave2CContractUpgradesTest is XlnFixture {
     _submitRaw(userId, userPk, counter);
   }
 
+  function _proposeNextBoard(bytes32 hubId, uint256 currentPk, uint256 nextPk) private {
+    bytes memory nextBoard = _singleBoard(vm.addr(nextPk));
+    uint256 nonce = ep.boardActionNonces(hubId) + 1;
+    bytes32 proposal = ep.computeBoardProposalHash(hubId, keccak256(nextBoard), ProposerType.BOARD, nonce);
+    bytes[] memory auths = new bytes[](1);
+    auths[0] = _hanko(hubId, currentPk, proposal);
+    ep.proposeBoard(hubId, nextBoard, ProposerType.BOARD, auths);
+  }
+
+  function test_counterDisputeKeepsOnlyTheImmediatelyPreviousBoard() public {
+    uint256 boardC = uint256(keccak256("xln.wave2c.third"));
+    bytes32 hubId = bytes32(ep.registerNumberedEntity(_singleBoard(vm.addr(OLD_BOARD_PK))));
+    bytes32 digest = keccak256("xln.wave2c.counter-dispute");
+    bytes memory proofA = _hanko(hubId, OLD_BOARD_PK, digest);
+    uint256 firstActivation = block.timestamp + 1 days;
+    uint256 secondActivation = firstActivation + ep.BOARD_GRACE_PERIOD();
+
+    _proposeNextBoard(hubId, OLD_BOARD_PK, NEW_BOARD_PK);
+    vm.warp(firstActivation);
+    ep.activateBoard(hubId);
+    bytes memory proofB = _hanko(hubId, NEW_BOARD_PK, digest);
+    _proposeNextBoard(hubId, NEW_BOARD_PK, boardC);
+    vm.warp(secondActivation);
+    (, bool previousA) = ep.verifyCounterDisputeHanko(proofA, digest);
+    assertTrue(previousA);
+    ep.activateBoard(hubId);
+    (, bool retiredA) = ep.verifyCounterDisputeHanko(proofA, digest);
+    assertFalse(retiredA);
+
+    vm.warp(secondActivation + ep.BOARD_GRACE_PERIOD() + 1);
+    (bytes32 currentId, bool currentC) = ep.verifyCounterDisputeHanko(_hanko(hubId, boardC, digest), digest);
+    (bytes32 previousId, bool previousB) = ep.verifyCounterDisputeHanko(proofB, digest);
+    assertTrue(currentC);
+    assertEq(currentId, hubId);
+    assertTrue(previousB);
+    assertEq(previousId, hubId);
+    (, bool historicalA) = ep.verifyCounterDisputeHanko(proofA, digest);
+    assertFalse(historicalA);
+  }
+
   function test_estateWideDebtFreezeBlocksUnrelatedTokenOutflows() public {
     // Deploy and register a second ERC20 token (tokenId 2).
     ERC20Mock token2 = new ERC20Mock("Second", "T2", 18, 1e30);

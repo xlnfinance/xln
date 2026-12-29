@@ -430,8 +430,8 @@ library Court {
       proofbodyHash,
       watchSeed
     );
-    // Counter-dispute defenses may verify a retired Board past its 7-day grace
-    // so offline depositors can always refute an older state proof.
+    // Counter-disputes can use the immediately preceding Board after grace expires.
+    // A subsequent rotation replaces that Board, including during an open dispute.
     (bytes32 recoveredEntity, bool valid) = allowExpiredRetired
       ? IEntityRegistry(entityRegistry).verifyCounterDisputeHanko(hanko, hash)
       : IEntityRegistry(entityRegistry).verifyHankoSignature(hanko, hash);
