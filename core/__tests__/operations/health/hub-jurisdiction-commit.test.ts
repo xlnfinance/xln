@@ -7,7 +7,7 @@ import { importJurisdiction } from '../../../node/orchestrator/hub/node/import-j
 import type { JurisdictionConfig } from '../../../node/orchestrator/hub/node/hub-node-types';
 import type { RuntimeReplica } from '../../../runtime/types';
 import { createJAdapter, type JAdapter } from '../../../jurisdiction/adapter';
-import { attachLiveJAdapter } from '../../../runtime/j-submit/live-jadapters';
+import { bindScenarioJReplica } from '../../../scenarios/harness/boot';
 import { createTestJReplica } from '../../helpers/j-replica';
 
 const runtimes: RuntimeReplica[] = [];
@@ -19,16 +19,16 @@ const restoredRuntime = async (): Promise<{ env: RuntimeReplica; config: Jurisdi
   adapters.push(adapter);
   const config: JurisdictionConfig = {
     name: 'Testnet', chainId: adapter.chainId, rpc: 'http://localhost:8545',
-    entityRegistryDeploymentBlock: 1, blockTimeMs: 1000, contracts: adapter.addresses,
+    entityRegistryDeploymentBlock: adapter.entityRegistryDeploymentBlock, blockTimeMs: 1000, contracts: adapter.addresses,
   };
   const env = createEmptyEnv(`hub-jurisdiction-commit:${crypto.randomUUID()}`, 1);
   env.state.jReplicas.set(config.name, createTestJReplica({
     name: config.name, chainId: config.chainId, rpcs: [config.rpc],
-    contracts: config.contracts, entityRegistryDeploymentBlock: 1,
+    contracts: config.contracts,
   }));
   const replica = env.state.jReplicas.get(config.name)!;
   replica.stateRoot = await adapter.captureStateRoot!();
-  attachLiveJAdapter(env, config.name, adapter);
+  await bindScenarioJReplica(env, replica, adapter);
   runtimes.push(env);
   return { env, config };
 };
@@ -54,14 +54,17 @@ test('a committed importJ does not require unrelated ingress to become idle', as
       runtimeTxs: [{ type: 'importJ', data: {
         name: config.name, chainId: config.chainId, ticker: 'OTHER',
         rpcs: [config.rpc], contracts: config.contracts,
-        entityRegistryDeploymentBlock: 1, blockTimeMs: 1000,
+        entityRegistryDeploymentBlock: config.entityRegistryDeploymentBlock, blockTimeMs: 1000,
       } }], entityInputs: [],
     });
   });
   try {
     await importJurisdiction(env, config);
     expect(env.state.height).toBeGreaterThan(before);
-    expect(env.runtimeMempool.runtimeTxs).toHaveLength(1);
+    // The initial watcher scan can enqueue unrelated observations alongside the next import.
+    const waiting = env.runtimeMempool.runtimeTxs.filter(tx => tx.type === 'importJ');
+    expect(waiting).toHaveLength(1);
+    expect(waiting[0]).toMatchObject({ data: { ticker: 'OTHER' } });
   } finally { off(); }
   expect(env.infrastructure?.runtimeFrameCommitCallbacks?.size ?? 0).toBe(0);
 }, 15000);

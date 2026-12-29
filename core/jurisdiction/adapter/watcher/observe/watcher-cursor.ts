@@ -48,13 +48,13 @@ export const getWatcherStartBlock = (
     : 1;
 };
 
-export const updateWatcherJurisdictionCursor = (
+export const buildWatcherCursorTx = (
   env: RuntimeReplica,
   blockNumber: number,
   depositoryAddress?: string,
   chainId?: number,
   disputeReferences?: DisputeReferenceState,
-): void => {
+): Extract<RuntimeTx, { type: 'advanceJWatcherCursor' }> | undefined => {
   const replica = depositoryAddress || chainId !== undefined
     ? requireWatcherJurisdictionReplica(env, depositoryAddress, chainId, 'cursor-update')
     : findWatcherJurisdictionReplica(env, depositoryAddress, chainId);
@@ -85,9 +85,21 @@ export const updateWatcherJurisdictionCursor = (
       ...(disputeReferences ? { disputeReferences: referencesThrough(disputeReferences, blockNumber) } : {}),
     },
   };
+  return markLocalJAuthorityRuntimeTx(cursorTx);
+};
+
+export const updateWatcherJurisdictionCursor = (
+  env: RuntimeReplica,
+  blockNumber: number,
+  depositoryAddress?: string,
+  chainId?: number,
+  disputeReferences?: DisputeReferenceState,
+): void => {
+  const cursor = buildWatcherCursorTx(env, blockNumber, depositoryAddress, chainId, disputeReferences);
+  if (!cursor) return;
   enqueueRuntimeInput(env, {
     timestamp: blockNumber,
-    runtimeTxs: [markLocalJAuthorityRuntimeTx(cursorTx)],
+    runtimeTxs: [cursor],
     entityInputs: [],
   });
 };

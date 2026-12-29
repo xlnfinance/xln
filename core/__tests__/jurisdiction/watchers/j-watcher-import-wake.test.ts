@@ -217,7 +217,7 @@ const importInProcess = async (seed: string) => {
     queued.push(...Array.from({ length: LIMITS.MAX_RUNTIME_MEMPOOL_RUNTIME_TXS - queued.length }, () => importTx));
     return () => { queued.length = 0; };
   };
-  return { runtime, jadapter, commitImport, commitSecondImport, ranges, head, scanned, mine, reads, holdReads, fillQueue };
+  return { runtime, jadapter, commitImport, commitSecondImport, ranges, head, scanned, mine, reads, holdReads, fillQueue, importTx };
 };
 
 test('the in-process chain, which scans on its events alone, scans for an imported Entity too', async () => {
@@ -286,4 +286,37 @@ test('a full Runtime fails no transaction of the in-process chain, which is read
   makeRoom();
   await until(() => scanned() === head(), 'scan after the queue had room');
   expect(ranges()).toBeGreaterThan(0);
+}, 30_000);
+
+test('BrowserVM retries when the page fits but its watcher cursor needs one more slot', async () => {
+  const { runtime, importTx, commitImport, head, scanned, mine } = await importInProcess(`${SEED}-cursor-slot`);
+  const drain = () => commitRuntimeInput(runtime, { runtimeTxs: [], entityInputs: [] });
+  await commitImport();
+  await mine();
+  await drain(); // Clear deployment and import history before measuring one normal block.
+
+  const queued = () => runtime.runtimeMempool!.runtimeTxs;
+  expect(queued()).toHaveLength(0);
+  await mine();
+  const normal = queued().map(tx => tx.type);
+  expect(normal.at(-1)).toBe('advanceJWatcherCursor');
+  expect(normal.slice(0, -1)).toContain('observeJRange');
+  await drain();
+  expect(queued()).toHaveLength(0);
+
+  runtime.scenarioMode = false;
+  const free = normal.length - 1;
+  const padding = LIMITS.MAX_RUNTIME_MEMPOOL_RUNTIME_TXS - free;
+  enqueueRuntimeInput(runtime, {
+    runtimeTxs: Array.from({ length: padding }, () => importTx),
+    entityInputs: [],
+  });
+  expect(queued()).toHaveLength(padding);
+  const before = head();
+  await mine();
+  expect(head()).toBeGreaterThan(before);
+  queued().splice(0, padding); // Free only the filler, keeping any observation that the watcher admitted.
+  await until(() => scanned() === head(), 'scan including the cursor after room became available');
+  expect(queued().map(tx => tx.type)).toEqual(normal);
+  expect(queued().at(-1)).toMatchObject({ type: 'advanceJWatcherCursor', data: { blockNumber: head() } });
 }, 30_000);

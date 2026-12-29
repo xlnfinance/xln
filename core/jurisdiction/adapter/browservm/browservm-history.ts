@@ -13,7 +13,6 @@ import {
   processEventBatch,
   settleSeenLogs,
   stageSeenLogs,
-  updateWatcherJurisdictionCursor,
   type EventBatchCounter,
 } from '../watcher';
 import type { JEvent, JEventIngress } from '../types';
@@ -195,6 +194,28 @@ const assertRestoredTip = (options: BrowserVmHistoryOptions, env: RuntimeReplica
   }
 };
 
+/** Hold the committed head fixed while a page is being read. A newly imported seat can move its start back. */
+const readScanWindow = (options: BrowserVmHistoryOptions, env: RuntimeReplica) => {
+  const watcherReplica = findWatcherJurisdictionReplica(env, options.depositoryAddress, options.chainId);
+  if (!watcherReplica) {
+    throw new Error(`BROWSERVM_WATCHER_JURISDICTION_MISSING:${options.chainId}:${options.depositoryAddress}`);
+  }
+  const targetBlock = Number(options.browserVM.getBlockNumber());
+  const committedCursor = Number(watcherReplica.blockNumber ?? 0n);
+  const minimumLocalScan = getMinimumScannedSignerJHeight(env, watcherReplica);
+  if (!Number.isSafeInteger(targetBlock) || targetBlock < 0) {
+    throw new Error(`BROWSERVM_WATCHER_TARGET_INVALID:${String(targetBlock)}`);
+  }
+  if (!Number.isSafeInteger(committedCursor) || committedCursor < 0) {
+    throw new Error(`BROWSERVM_WATCHER_CURSOR_INVALID:${String(committedCursor)}`);
+  }
+  const firstUnreadBlock = (localHeight: number | null): number => Math.max(
+    options.browserVM.getEntityRegistryDeploymentBlock(),
+    Math.min(committedCursor + 1, localHeight === null ? committedCursor + 1 : localHeight + 1),
+  );
+  return { watcherReplica, targetBlock, committedCursor, minimumLocalScan, firstUnreadBlock };
+};
+
 /** Scan on events, imports and restarts. Scenarios use events and explicit polls without timers. */
 export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) => {
   let watcherUnsubscribe: (() => void) | null = null;
@@ -214,23 +235,8 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
     const stopped = () =>
       watcherUnsubscribe !== subscription || (env.infrastructure?.persistenceQuiescing && !env.scenarioMode);
     if (stopped()) return;
-    const watcherReplica = findWatcherJurisdictionReplica(env, options.depositoryAddress, options.chainId);
-    if (!watcherReplica) {
-      throw new Error(`BROWSERVM_WATCHER_JURISDICTION_MISSING:${options.chainId}:${options.depositoryAddress}`);
-    }
-    const targetBlock = Number(options.browserVM.getBlockNumber());
-    const committedCursor = Number(watcherReplica.blockNumber ?? 0n);
-    const minimumLocalScan = getMinimumScannedSignerJHeight(env, watcherReplica);
-    if (!Number.isSafeInteger(targetBlock) || targetBlock < 0) {
-      throw new Error(`BROWSERVM_WATCHER_TARGET_INVALID:${String(targetBlock)}`);
-    }
-    if (!Number.isSafeInteger(committedCursor) || committedCursor < 0) {
-      throw new Error(`BROWSERVM_WATCHER_CURSOR_INVALID:${String(committedCursor)}`);
-    }
-    const firstUnreadBlock = (localHeight: number | null): number => Math.max(
-      options.browserVM.getEntityRegistryDeploymentBlock(),
-      Math.min(committedCursor + 1, localHeight === null ? committedCursor + 1 : localHeight + 1),
-    );
+    const { watcherReplica, targetBlock, committedCursor, minimumLocalScan, firstUnreadBlock } =
+      readScanWindow(options, env);
     const fromBlock = firstUnreadBlock(minimumLocalScan);
     if (fromBlock > targetBlock) {
       // No outstanding range. Only report a tip already covered by this exact stack and every local seat.
@@ -264,10 +270,8 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
     // its dedup keys must not outlive it or those J events are dropped.
     stageSeenLogs(txCounter);
     let enqueued = false;
-    let observedInputs: ReturnType<typeof buildObservedInputs>;
-    let range: ReturnType<typeof enqueueJHistoryRange>;
     try {
-      observedInputs = buildObservedInputs(
+      const observedInputs = buildObservedInputs(
         options,
         env,
         byBlock,
@@ -275,7 +279,7 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
         txCounter,
         fromBlock <= committedCursor,
       );
-      range = enqueueJHistoryRange(
+      enqueueJHistoryRange(
         env,
         observedInputs,
         targetBlock,
@@ -283,6 +287,8 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
         options.depositoryAddress,
         buildHistoryHeaders(options.browserVM, fromBlock, targetBlock),
         options.chainId,
+        undefined,
+        'withRange',
       );
       enqueued = true;
     } catch (error) {
@@ -293,9 +299,6 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
       return;
     } finally {
       settleSeenLogs(txCounter, enqueued);
-    }
-    if (observedInputs.length > 0 || range.scannedReplicaKeys.length > 0) {
-      updateWatcherJurisdictionCursor(env, targetBlock, options.depositoryAddress, options.chainId);
     }
     progress = { scannedThroughHeight: Math.max(progress.scannedThroughHeight, targetBlock) };
   };

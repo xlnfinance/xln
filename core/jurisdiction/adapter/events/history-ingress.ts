@@ -28,6 +28,7 @@ import {
   needsSigningBoundaries,
   requireWatcherJurisdictionReplica,
 } from '../watcher/observe/watcher-replica';
+import { buildWatcherCursorTx } from '../watcher/observe/watcher-cursor';
 
 const log = createStructuredLogger('jadapter.history-ingress');
 
@@ -297,6 +298,7 @@ export function enqueueJHistoryRange(
   headers: Array<{ jHeight: number; jBlockHash: string }> = [],
   chainId?: number,
   coveredFrom?: number,
+  cursorMode: 'afterFinality' | 'withRange' = 'afterFinality',
 ): { scannedReplicaKeys: string[] } {
   // This is the final common boundary for both RPC and BrowserVM watchers.
   // Outer poll cancellation checks reduce wasted I/O, but only this guard can
@@ -322,7 +324,17 @@ export function enqueueJHistoryRange(
   const input = observedInput
     ? appendJHistoryRange(observedInput, built?.input ?? null)
     : built?.input ?? null;
-  if (input) enqueueRuntimeInput(env, input);
+  // BrowserVM observes an already mined block. Admit its history and cursor together or retry both.
+  // RPC commits its conservative cursor separately, only after Entity finality.
+  if (input) {
+    const advance = cursorMode === 'withRange' && (observedInput || built?.scannedReplicaKeys.length);
+    const cursor = advance ? buildWatcherCursorTx(env, scannedThroughHeight, depositoryAddress, chainId) : undefined;
+    enqueueRuntimeInput(env, cursor ? {
+      ...input,
+      ...(input.timestamp ? { timestamp: Math.max(input.timestamp, scannedThroughHeight) } : {}),
+      runtimeTxs: [...input.runtimeTxs, cursor],
+    } : input);
+  }
   if (!built) return { scannedReplicaKeys: [] };
   // An enqueued page starts at or below the carried page and reaches further.
   dropCarriedJScanTips(env, built.scannedReplicaKeys);

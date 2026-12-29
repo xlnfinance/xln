@@ -34,7 +34,7 @@ import type { EntityReplica, JurisdictionConfig } from '../../../entity/types';
 import type { RuntimeReplica } from '../../../runtime/types';
 import type { JurisdictionEvent } from '../../../types/jurisdiction-events';
 import { getPerfMs, getWallClockMs } from '../../../support/time';
-import { attachLiveJAdapter } from '../../../runtime/j-submit/live-jadapters';
+import { bindScenarioJReplica } from '../../../scenarios/harness/boot';
 import { collectDueScheduledWakeJobs, rebuildScheduledWakeIndex } from '../../../runtime/mempool/scheduled-wake';
 import { waitForPromiseBeforeTimeout } from '../../../runtime/loop/loop-drain';
 import { createJAdapter, type JAdapter } from '../../../jurisdiction/adapter';
@@ -98,7 +98,7 @@ const createWatcherAdapter = async (provided?: JAdapter) => {
   return { adapter, startCount: () => startCount };
 };
 
-const addTestJurisdiction = (env: RuntimeReplica, name = TEST_JURISDICTION.name, jadapter?: JAdapter): void => {
+const addTestJurisdiction = async (env: RuntimeReplica, name = TEST_JURISDICTION.name, jadapter?: JAdapter): Promise<void> => {
   env.activeJurisdiction = env.activeJurisdiction || name;
   env.state.jReplicas.set(name, {
     name,
@@ -108,16 +108,16 @@ const addTestJurisdiction = (env: RuntimeReplica, name = TEST_JURISDICTION.name,
     blockDelayMs: 0,
     lastBlockTimestamp: env.state.timestamp,
     position: { x: 0, y: 0, z: 0 },
-    contracts: {
+    contracts: jadapter?.addresses ?? {
       account: `0x${'33'.repeat(20)}`,
-      depository: jadapter?.addresses.depository ?? TEST_JURISDICTION.depositoryAddress,
-      entityRegistry: jadapter?.addresses.entityRegistry ?? TEST_JURISDICTION.entityRegistryAddress,
+      depository: TEST_JURISDICTION.depositoryAddress,
+      entityRegistry: TEST_JURISDICTION.entityRegistryAddress,
       clauseEvaluator: `0x${'44'.repeat(20)}`,
     },
     rpcs: ['http://localhost:8545'],
     chainId: TEST_JURISDICTION.chainId,
   });
-  if (jadapter) attachLiveJAdapter(env, name, jadapter);
+  if (jadapter) await bindScenarioJReplica(env, env.state.jReplicas.get(name)!, jadapter);
 };
 
 const makeReplica = (entityId: string, timestamp: number, signerId = '1', env?: RuntimeReplica): EntityReplica => {
@@ -182,7 +182,7 @@ describe('runtime ingress timestamp', () => {
     const env = createIsolatedEnv('sticky-halt');
     env.infrastructure = { halted: true, loopActive: false };
     const watcher = await createWatcherAdapter();
-    addTestJurisdiction(env, 'Testnet', watcher.adapter);
+    await addTestJurisdiction(env, 'Testnet', watcher.adapter);
 
     const stop = startRuntimeLoop(env);
     stop();
@@ -637,7 +637,7 @@ describe('runtime ingress timestamp', () => {
     env.quietRuntimeLogs = true;
     env.state.timestamp = getWallClockMs();
     const initialTimestamp = env.state.timestamp;
-    addTestJurisdiction(env);
+    await addTestJurisdiction(env);
     const committedScheduledWakePresence: boolean[] = [];
     registerRuntimeFrameCommitCallback(env, ({ runtimeInput }) => {
       committedScheduledWakePresence.push(
@@ -992,7 +992,7 @@ describe('runtime ingress timestamp', () => {
   test('default runtime cadence commits consecutive queued frames without a delay gate', async () => {
     const env = createIsolatedEnv('runtime-default-zero-delay');
     env.quietRuntimeLogs = true;
-    addTestJurisdiction(env);
+    await addTestJurisdiction(env);
 
     const importReplica = async (label: string): Promise<void> => {
       const signerId = deriveSignerAddressSync(env.runtimeSeed!, label).toLowerCase();
@@ -1030,7 +1030,7 @@ describe('runtime ingress timestamp', () => {
   test('runtime loop enforces minFrameDelayMs start-to-start and includes queued work', async () => {
     const env = createIsolatedEnv('runtime-frame-delay-seed');
     env.quietRuntimeLogs = true;
-    addTestJurisdiction(env);
+    await addTestJurisdiction(env);
 
     const firstSignerId = deriveSignerAddressSync(env.runtimeSeed!, 'delay-first').toLowerCase();
     const delayedSignerId = deriveSignerAddressSync(env.runtimeSeed!, 'delay-second').toLowerCase();
@@ -1154,7 +1154,7 @@ describe('runtime ingress timestamp', () => {
 
     const watcher = await createWatcherAdapter();
 
-    addTestJurisdiction(env, 'Testnet', watcher.adapter);
+    await addTestJurisdiction(env, 'Testnet', watcher.adapter);
 
     const stop = startRuntimeLoop(env, { tickDelayMs: 1 });
     try {
@@ -1182,7 +1182,7 @@ describe('runtime ingress timestamp', () => {
       await sleep(10);
       expect(watcher.startCount()).toBe(0);
 
-      addTestJurisdiction(env, 'Testnet', watcher.adapter);
+      await addTestJurisdiction(env, 'Testnet', watcher.adapter);
 
       enqueueRuntimeInput(env, {
         runtimeTxs: [],
@@ -1206,7 +1206,7 @@ describe('runtime ingress timestamp', () => {
       const adapterA = await createJAdapter({ mode: 'rpc', chainId: 31337, rpcUrl: rpc.rpcUrl });
       const watcherA = await createWatcherAdapter(adapterA);
       await adapterA.deployStack();
-      addTestJurisdiction(env, 'J1', adapterA);
+      await addTestJurisdiction(env, 'J1', adapterA);
       const replica = env.state.jReplicas.get('J1');
       if (!replica) throw new Error('WATCHER_JURISDICTION_MISSING');
       replica.rpcs = [rpc.rpcUrl];
@@ -1214,7 +1214,7 @@ describe('runtime ingress timestamp', () => {
       replica.entityRegistryDeploymentBlock = adapterA.entityRegistryDeploymentBlock;
       const adapterB = await createJAdapter({ mode: 'rpc', chainId: 31337, rpcUrl: rpc.rpcUrl, fromReplica: replica });
       const watcherB = await createWatcherAdapter(adapterB);
-      addTestJurisdiction(env, 'J2', adapterB);
+      await addTestJurisdiction(env, 'J2', adapterB);
       env.state.jReplicas.set('J2', { ...replica, name: 'J2' });
       expect(() => startRuntimeLoop(env, { tickDelayMs: 1 })).toThrow(
         `J_WATCHER_JURISDICTION_AMBIGUOUS:31337:${adapterA.addresses.depository.toLowerCase()}`,
