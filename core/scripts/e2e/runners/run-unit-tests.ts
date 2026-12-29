@@ -100,6 +100,9 @@ const ROOT_IGNORE_PATTERNS = ['**/lab/debates/**'];
 // share. A worker keeps one module registry across its files, as the single process did.
 const ROOT_JUNIT_REPORT = resolve(ROOT, '.logs/unit-tests/root.junit.xml');
 const ROOT_RSS_REPORT = resolve(ROOT, '.logs/unit-tests/root.rss');
+/** The default limit of AGENTS.md for one test. Bun's own five seconds fail tests that start processes whenever every core is busy.
+ * A test with a limit of its own keeps it. */
+const ROOT_TEST_TIMEOUT_MS = 30_000;
 const rootTestArgs = [
   'test',
   ...(explicitTargets
@@ -109,6 +112,7 @@ const rootTestArgs = [
         ...passthrough,
         ...ROOT_IGNORE_PATTERNS.map(pattern => `--path-ignore-patterns=${pattern}`),
         `--parallel=${localUnitTestWorkerCount(readUsableCores())}`,
+        `--timeout=${ROOT_TEST_TIMEOUT_MS}`,
         '--no-isolate',
         '--reporter=junit',
         `--reporter-outfile=${ROOT_JUNIT_REPORT}`,
