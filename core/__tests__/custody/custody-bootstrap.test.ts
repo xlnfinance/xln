@@ -322,7 +322,7 @@ describe('the hubs that the exchange opens its Accounts with', () => {
   const hubId = (digit: string) => `0x${digit.repeat(64)}`;
   const child = (digit: string, name = `H${digit}`): HubChild => ({
     name,
-    proc: { exitCode: null },
+    proc: { exitCode: null, signalCode: null },
     lastHealth: { entityId: hubId(digit) },
     lastInfo: {
       entityId: hubId(digit),

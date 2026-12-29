@@ -2,6 +2,7 @@ import type { ChildProcess } from 'node:child_process';
 import type { MarketMakerChild, MarketMakerHealthPayload, MarketMakerInfoPayload } from '../../orchestrator-types';
 import { normalizeMarketMakerHealthPayload } from './market-maker-health-payload';
 import { parseRuntimeSecurityIncidentTelemetry } from '../../health/runtime-security-telemetry';
+import { isChildAlive } from '../../../../support/process/child-alive';
 
 type FetchJson = (url: string, timeoutMs?: number) => Promise<Record<string, unknown> | null>;
 
@@ -35,7 +36,7 @@ export const createMarketMakerChildPoller = ({
     Boolean(
       proc &&
       child.proc === proc &&
-      proc.exitCode === null &&
+      isChildAlive(proc) &&
       child.exitCode === null &&
       child.exitSignal === null,
     );

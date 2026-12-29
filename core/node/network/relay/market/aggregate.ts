@@ -34,6 +34,8 @@ export type RelayMarketSnapshotPayload = Readonly<{
 }>;
 
 type TradeObservation = Readonly<{
+  /** The lowest height that this count was seen at. */
+  entityHeight: number;
   tradeCount: number;
   lastTradePrice: string;
   observedAt: number;
@@ -52,12 +54,16 @@ const observeTrade = (
 ): TradeObservation | null => {
   const key = observationKey(snapshot);
   const previous = store.get(key);
-  if (snapshot.tradeCount === 0) {
-    if (snapshot.lastTradePrice !== null) throw new Error(`MARKET_LAST_TRADE_WITHOUT_COUNT:${key}`);
+  if (snapshot.tradeCount === 0 && snapshot.lastTradePrice !== null) {
+    throw new Error(`MARKET_LAST_TRADE_WITHOUT_COUNT:${key}`);
+  }
+  if (snapshot.tradeCount > 0 && snapshot.lastTradePrice === null) throw new Error(`MARKET_LAST_TRADE_MISSING:${key}`);
+  // Viewers of other depths fetch their own snapshots, so one from before the last seen trade can arrive after it.
+  if (previous && snapshot.entityHeight < previous.entityHeight) return previous;
+  if (snapshot.lastTradePrice === null) {
     if (previous) throw new Error(`MARKET_TRADE_COUNT_ROLLBACK:${key}:${previous.tradeCount}:0`);
     return null;
   }
-  if (snapshot.lastTradePrice === null) throw new Error(`MARKET_LAST_TRADE_MISSING:${key}`);
   if (previous && snapshot.tradeCount < previous.tradeCount) {
     throw new Error(`MARKET_TRADE_COUNT_ROLLBACK:${key}:${previous.tradeCount}:${snapshot.tradeCount}`);
   }
@@ -68,6 +74,7 @@ const observeTrade = (
     return previous;
   }
   const next = {
+    entityHeight: snapshot.entityHeight,
     tradeCount: snapshot.tradeCount,
     lastTradePrice: snapshot.lastTradePrice,
     observedAt,
@@ -163,14 +170,14 @@ export const aggregateMarketSnapshots = (
   // Bids and asks of different hubs may cross, and so may those of one hub while its matched
   // orders wait for the peer's ACK. A crossed book has no spread.
   const spread = bestBid !== null && bestAsk !== null && bestAsk >= bestBid ? bestAsk - bestBid : null;
-  const trades = snapshots.flatMap(snapshot => {
-    const observation = observeTrade(observations, snapshot, observedAt);
-    return observation ? [{ hubEntityId: snapshot.hubEntityId, ...observation }] : [];
-  }).sort((left, right) =>
+  const observed = snapshots.map(snapshot => ({ snapshot, trade: observeTrade(observations, snapshot, observedAt) }));
+  const trades = observed.flatMap(({ snapshot, trade }) =>
+    trade ? [{ ...trade, hubEntityId: snapshot.hubEntityId }] : [],
+  ).sort((left, right) =>
     right.observedAt - left.observedAt || compareStableText(left.hubEntityId, right.hubEntityId)
   );
   const lastTrade = trades[0] ?? null;
-  const sources = snapshots.map(snapshot => ({
+  const sources = observed.map(({ snapshot, trade }) => ({
     hubEntityId: snapshot.hubEntityId,
     jurisdictionRef: snapshot.jurisdictionRef,
     entityHeight: snapshot.entityHeight,
@@ -178,8 +185,8 @@ export const aggregateMarketSnapshots = (
     hubUpdatedAt: snapshot.hubUpdatedAt,
     snapshotUpdatedAt: snapshot.updatedAt,
     minTradeSize: snapshot.minTradeSize,
-    tradeCount: snapshot.tradeCount,
-    lastTradePrice: snapshot.lastTradePrice,
+    tradeCount: trade?.tradeCount ?? 0,
+    lastTradePrice: trade?.lastTradePrice ?? null,
   })).sort((left, right) => compareStableText(left.hubEntityId, right.hubEntityId));
   return {
     format: 'exact-price-levels',

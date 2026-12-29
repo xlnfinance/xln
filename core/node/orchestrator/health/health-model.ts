@@ -1,3 +1,4 @@
+import { isChildAlive } from '../../../support/process/child-alive';
 import type { HubChild } from '../orchestrator-types';
 
 export type HubRuntimeHealthInput = {
@@ -19,8 +20,7 @@ export type ResetHealthInput = {
 
 // Process monitoring and discovery may run before the first health payload.
 export const hubProcessAvailable = (child: HubChild): boolean =>
-  child.proc?.exitCode === null &&
-  (child.proc.signalCode ?? null) === null &&
+  isChildAlive(child.proc) &&
   (child.exitSignal ?? null) === null &&
   (child.consecutiveHealthFailures ?? 0) < 3 &&
   child.lastHealth?.runtime?.halted !== true;

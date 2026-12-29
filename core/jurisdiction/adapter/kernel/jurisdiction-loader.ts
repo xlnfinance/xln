@@ -449,15 +449,17 @@ export function loadJurisdictions(): JurisdictionsData {
   }
 }
 
-/** An operator API that does not answer is an outage: a wallet must still open without it. */
-const fetchBrowserJurisdictions = async (signal: AbortSignal): Promise<Response> => {
+/** An operator API that does not answer, or not to the end, is an outage: a wallet must still open without it. */
+const fetchBrowserJurisdictions = async (signal: AbortSignal): Promise<string> => {
   let response: Response;
+  let body: string;
   try {
     response = await fetch(`${siteOrigin()}/api/jurisdictions?ts=${Date.now()}`, {
       signal,
       cache: 'no-store',
       headers: { 'cache-control': 'no-cache' },
     });
+    body = await response.text();
   } catch (error: unknown) {
     throw new RpcTransportUnavailableError(
       `JURISDICTIONS_BROWSER_FETCH_FAILED:${signal.aborted ? 'timeout' : errorMessage(error)}`,
@@ -465,7 +467,7 @@ const fetchBrowserJurisdictions = async (signal: AbortSignal): Promise<Response>
     );
   }
   if (!response.ok) throw new RpcTransportUnavailableError(`JURISDICTIONS_BROWSER_HTTP_STATUS:${response.status}`);
-  return response;
+  return body;
 };
 
 const BROWSER_JURISDICTIONS_CACHE_MS = 15_000;
@@ -501,9 +503,9 @@ export const loadJurisdictionsAsync = async (): Promise<JurisdictionsData> => {
   let request: Promise<JurisdictionsData> | null = null;
   request = (async (): Promise<JurisdictionsData> => {
     try {
-      const response = await fetchBrowserJurisdictions(controller.signal);
+      const body = await fetchBrowserJurisdictions(controller.signal);
       try {
-        const data = decodeJurisdictionsData(await response.json());
+        const data = decodeJurisdictionsData(JSON.parse(body));
         if (epoch === browserJurisdictionsEpoch) {
           browserJurisdictionsCache = { at: Date.now(), data };
         }

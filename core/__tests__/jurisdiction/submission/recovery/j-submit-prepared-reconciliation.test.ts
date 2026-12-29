@@ -1022,6 +1022,26 @@ for (const refusal of ['cancel', 'signer-rejected', 'wrong-payer']) test(`q61: $
   expect(inputs).toHaveLength(0);
 });
 
+test('a gas key changed under a pending batch keeps the signed wire and sends it again', async () => {
+  const { env, replica, batch, attempt, adapter, raw } = await prepareThroughDriver();
+  const broadcasts: string[] = [];
+  Object.assign(adapter, {
+    signer: ethers.Wallet.createRandom(),
+    broadcastPreparedTransaction: async (wire: string) => { broadcasts.push(wire); return ethers.keccak256(wire); },
+  });
+  env.state.timestamp += 24 * 60 * 60_000;
+  const queued = await submit(env, [{ jurisdictionName, jTxs: [batch] }]);
+  expect(broadcasts).toEqual([raw]);
+  expect(queued).toHaveLength(1);
+  expect(queued[0]).toMatchObject({ type: 'recordJSubmitResult', data: { outcome: 'transientFailure' } });
+  await applyRuntimeTx(env, queued[0]!, { isReplay: true });
+  expect(replica.jSubmitState!.terminalFailure).toBeUndefined();
+  expect(attempt.rawTransaction).toBe(raw);
+  // The person's own speed-up still hears that this key cannot pay.
+  batch.data.feeOverrides = { ...batch.data.feeOverrides, gasBumpBps: 2_000 };
+  await expect(prepareEvmFeeReplacement(env, adapter, jurisdictionName, batch)).rejects.toThrow('EVM_REPLACEMENT_PAYER_UNAVAILABLE');
+});
+
 test('q61: remote authorization control validates exact current-attempt request fields', () => {
   const action = { type: 'authorize-evm-fees', entityId: `0x${'31'.repeat(32)}`, signerId: payer.address.toLowerCase(),
     attemptId: `0x${'22'.repeat(32)}`, transactionHash: `0x${'33'.repeat(32)}`, ceilingWei: '16' };

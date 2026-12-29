@@ -234,6 +234,20 @@ const admitRegistration = async (
   counts.byRuntime.set(runtimeId, runtimeCount + 1);
 };
 
+const hasLiveRegistration = async (
+  context: PushStoreContext,
+  chainId: number,
+  depository: string,
+): Promise<boolean> => {
+  const prefix = `reg:${normTarget(chainId, depository)}:`;
+  const cutoff = context.now() - context.registrationTtlMs;
+  for await (const [key, raw] of context.db.iterator({ gte: prefix, lte: `${prefix}\xff` })) {
+    const registration = decodeScannedRegistration(key, String(raw), null);
+    if (registration && registration.updatedAt >= cutoff) return true;
+  }
+  return false;
+};
+
 const unregisterTombstoneKey = (runtimeId: string, tokenHash: string): string =>
   `unreg:${String(runtimeId || '').toLowerCase()}:${String(tokenHash).toLowerCase()}`;
 
@@ -279,8 +293,13 @@ const registerToken = async (
   }
   const stored: StoredPushRegistration = { ...registration, updatedAt: context.now() };
   await admitRegistration(context, registration.runtimeId, existing?.runtimeId ?? null);
+  // Nobody was watched since the cursor stopped, so this registration begins at the head like the first one.
+  const watched = await hasLiveRegistration(context, registration.chainId, registration.depositoryAddress);
   try {
-    await context.db.put(key, serializeTaggedJson(stored));
+    await context.db.batch([
+      { type: 'put', key, value: serializeTaggedJson(stored) },
+      ...(watched ? [] : [{ type: 'del' as const, key: cursorKey(registration.chainId, registration.depositoryAddress) }]),
+    ]);
   } catch (error) {
     context.registrationCounts = null;
     throw error;

@@ -10,6 +10,7 @@ import type { JTx } from '../../../types/jurisdiction-runtime';
 import { getLocalSignerPrivateKey } from '../../../account/crypto';
 import { findSubmitReplica } from '../../command/submit-identity';
 import { markLocalJSubmitRuntimeTx } from '../j-submit-state';
+import { createStructuredLogger } from '../../../support/logger';
 import { evidenceDeadlines } from './evidence-deadline';
 import {
   EVM_PENDING_BUMP_MS,
@@ -17,6 +18,8 @@ import {
   suggestReplacementFees,
   validateEvmReplacement,
 } from './evm-fees';
+
+const replacementLog = createStructuredLogger('runtime.jsubmit');
 
 type Batch = Extract<JTx, { type: 'batch' }>;
 export type JFeeQuote = {
@@ -102,13 +105,10 @@ const readFeeRpc = async <T>(read: () => Promise<T>): Promise<T> => {
 };
 
 const signReplacement = async (
-  env: RuntimeReplica,
-  adapter: JAdapter,
-  batch: Batch,
+  signer: ethers.Signer,
   old: SignedEvmTransaction,
   fees: { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint },
 ): Promise<string> => {
-  const signer = await evmPayerSigner(env, adapter, batch, old);
   const unsigned = ethers.Transaction.from({ ...old.toJSON(), signature: null, ...fees });
   return (await signer.signTransaction(unsigned)).toLowerCase();
 };
@@ -165,13 +165,13 @@ export const prepareEvmFeeReplacement = async (
   const fees = suggestReplacementFees(old, market, minimumBumpBps);
   // Cap exhaustion retains every signed sibling for ordinary inclusion reconciliation.
   if (!withinEvmFeeLimits(fees, limits)) return null;
-  const rawTransaction = await signReplacement(
-    env,
-    adapter,
-    batch,
-    old,
-    fees,
-  );
+  const signer = await (manual ? evmPayerSigner : findPayerSigner)(env, adapter, batch, old);
+  if (!signer) {
+    // The operator changed the gas key. The signed wire is still valid, so it goes out again at its own fee.
+    replacementLog.warn('replacement.payer_unavailable', { jurisdictionName, attemptId: attempt.attemptId, payer: old.from });
+    return null;
+  }
+  const rawTransaction = await signReplacement(signer, old, fees);
   validateEvmReplacement(old, rawTransaction, previousTransactionHash, minimumBumpBps);
   return markLocalJSubmitRuntimeTx({
     type: 'replaceJPreparedTransaction',
@@ -186,13 +186,20 @@ export const prepareEvmFeeReplacement = async (
 };
 
 /** Select the actual signed wire's payer, never substitute an Entity signer. */
-export const evmPayerSigner = async (
+const findPayerSigner = async (
   env: RuntimeReplica, adapter: JAdapter, batch: Batch, signed: SignedEvmTransaction,
-): Promise<ethers.Signer> => {
+): Promise<ethers.Signer | null> => {
   const payer = signed.from.toLowerCase();
   const key = batch.data.signerId ? getLocalSignerPrivateKey(env, batch.data.signerId) : null;
   const local = key ? new ethers.Wallet(ethers.hexlify(key)) : null;
   const signer = local && local.address.toLowerCase() === payer ? local : adapter.signer;
-  if ((await signer.getAddress()).toLowerCase() !== payer) throw new Error('EVM_REPLACEMENT_PAYER_UNAVAILABLE');
+  return (await signer.getAddress()).toLowerCase() === payer ? signer : null;
+};
+
+export const evmPayerSigner = async (
+  env: RuntimeReplica, adapter: JAdapter, batch: Batch, signed: SignedEvmTransaction,
+): Promise<ethers.Signer> => {
+  const signer = await findPayerSigner(env, adapter, batch, signed);
+  if (!signer) throw new Error('EVM_REPLACEMENT_PAYER_UNAVAILABLE');
   return signer;
 };

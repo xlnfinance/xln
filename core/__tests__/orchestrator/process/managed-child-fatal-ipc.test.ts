@@ -201,3 +201,20 @@ test('consequences retain the original fatal root fingerprint', () => {
   expect(store.debugIncidents).toHaveLength(1);
   expect(store.debugIncidents.get(root!.fingerprint)?.count).toBe(2);
 });
+
+test('an answer to a child that is gone does not end the orchestrator', async () => {
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1_000)'], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+  const errors: Error[] = [];
+  child.on('error', error => errors.push(error));
+  let saved = 0;
+  attachManagedChildFatalIpc(child, () => { saved += 1; return 'fingerprint'; });
+  const exited = new Promise(resolve => child.once('exit', resolve));
+  child.kill('SIGKILL');
+  await exited;
+  if (child.connected) child.disconnect();
+  child.emit('message', { type: 'xln:managed-child-fatal', reportId: 'late', code: 'RUNTIME_LOOP_ERROR', message: 'boom' });
+  await new Promise(resolve => setTimeout(resolve, 50));
+  expect(saved).toBe(1);
+  // With no listener each of these would be an uncaught exception.
+  expect(errors).toEqual([]);
+});

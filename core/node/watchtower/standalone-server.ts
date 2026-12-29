@@ -26,7 +26,7 @@ import { readMaxWatchtowerFeePerGasWei } from './fee-replacement';
 import { createWatchtowerStore, type WatchtowerStore } from './store';
 import { WatchtowerIpNewKeyQuotaError } from './store/db';
 import { parseWatchtowerTronChainIds } from './submission-support';
-import { runDisputeWatchSweep } from './dispute-watch';
+import { runDisputeWatchSweep, type DisputeWatchOptions } from './dispute-watch';
 import { parseFeeRpcs, startFeeWatch, type FeeWatch } from './fee-balance';
 import { createPushStore, type PushStore } from './push/store';
 import { createPushSender, type PushSenderConfig } from './push/sender';
@@ -63,6 +63,8 @@ export type StandaloneWatchtowerOptions = {
   enablePushWake?: boolean;
   pushDbPath?: string;
   pushSweepIntervalMs?: number;
+  /** What a push sweep does with a cursor too far behind the head: stop (default) or skip the lost range. */
+  pushBackfillOverflow?: DisputeWatchOptions['backfillOverflowPolicy'];
   pushSender?: PushSenderConfig;
   maxWritesPerMinute?: number;
   maxNewLookupKeysPerIp?: number;
@@ -266,6 +268,12 @@ const startLastResortSweep = (
   });
 };
 
+export const parsePushBackfillOverflow = (raw: string | undefined): 'fail' | 'advance-to-retained' => {
+  const policy = raw || 'fail';
+  if (policy !== 'fail' && policy !== 'advance-to-retained') throw new Error(`XLN_PUSH_BACKFILL_OVERFLOW_INVALID:${policy}`);
+  return policy;
+};
+
 const startPushWatchSweep = (
   store: PushStore,
   options: StandaloneWatchtowerOptions,
@@ -278,6 +286,7 @@ const startPushWatchSweep = (
   prune: () => store.pruneExpired(),
   run: async () => {
     const result = await runDisputeWatchSweep(store, sender, {
+      ...(options.pushBackfillOverflow ? { backfillOverflowPolicy: options.pushBackfillOverflow } : {}),
       ...(options.allowedRpcUrls ? { allowedRpcUrls: options.allowedRpcUrls } : {}),
     });
     return {
@@ -290,6 +299,7 @@ const startPushWatchSweep = (
         notificationsFailed: result.notificationsFailed,
         notificationsDropped: result.notificationsDropped,
         errors: result.errors,
+        backfillGapsSkipped: result.backfillGapsSkipped ?? 0,
       },
     };
   },
@@ -666,6 +676,7 @@ if (import.meta.main) {
     || process.env['XLN_PUSH_ENABLE'] === '1';
   const pushDbPath = process.env['XLN_PUSH_DB_PATH'];
   const pushSweepIntervalMs = Number(process.env['XLN_PUSH_SWEEP_INTERVAL_MS'] || 15_000);
+  const pushBackfillOverflow = parsePushBackfillOverflow(process.env['XLN_PUSH_BACKFILL_OVERFLOW']);
   const pushWebhookEndpoint = String(process.env['XLN_PUSH_WEBHOOK_URL'] || '').trim();
   const pushWebhookAuthToken = String(process.env['XLN_PUSH_WEBHOOK_TOKEN'] || '').trim();
   const pushSender: PushSenderConfig = pushWebhookEndpoint
@@ -708,6 +719,7 @@ if (import.meta.main) {
     enablePushWake,
     ...(pushDbPath ? { pushDbPath } : {}),
     ...(Number.isFinite(pushSweepIntervalMs) && pushSweepIntervalMs > 0 ? { pushSweepIntervalMs } : {}),
+    pushBackfillOverflow,
     pushSender,
   });
 }

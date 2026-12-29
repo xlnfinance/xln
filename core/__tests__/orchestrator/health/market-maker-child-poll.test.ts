@@ -12,7 +12,7 @@ const createDeferred = <T>() => {
 };
 
 const createChild = (): MarketMakerChild => {
-  const proc = { exitCode: null } as ChildProcess;
+  const proc = { exitCode: null, signalCode: null } as ChildProcess;
   return {
     name: 'MM',
     seed: 'mm-seed',
@@ -119,7 +119,7 @@ test('a late answer from a replaced child process never reaches its successor', 
     },
   });
   const poll = poller.pollHealthOnce();
-  child.proc = { exitCode: null } as ChildProcess;
+  child.proc = { exitCode: null, signalCode: null } as ChildProcess;
   answer.resolve({ runtimeId: 'runtime-old', startupPhase: 'offers-ready' });
   await poll;
   expect(requests).toEqual([['http://127.0.0.1:21040/api/health', 30]]);
@@ -139,4 +139,17 @@ test('health without a startup phase keeps the last reported phase', async () =>
   await poller.pollHealthOnce();
   expect(child.lastInfo).toMatchObject({ runtimeId: 'runtime-health', startupPhase: 'bootstrap-cross' });
   expect(child.lastStartupPhase).toBe('bootstrap-cross');
+});
+
+test('a market maker that a signal killed is not asked for its health', async () => {
+  const child = createChild();
+  child.proc = { exitCode: null, signalCode: 'SIGKILL' } as ChildProcess;
+  let requests = 0;
+  const poller = createMarketMakerChildPoller({
+    child, host: '127.0.0.1', healthTimeoutMs: 30, fullHealthTimeoutMs: 50,
+    fetchJson: async () => { requests += 1; return null; },
+  });
+  await poller.pollHealthOnce();
+  expect(await poller.fetchFullHealthForResponse()).toBeNull();
+  expect(requests).toBe(0);
 });

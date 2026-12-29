@@ -110,3 +110,20 @@ test('a crossed book, of one hub or of two, aggregates without a spread', () => 
   expect(aggregate(book('1', '90', '100'), book('2', '105', '110'))).toMatchObject({ spread: null, spreadPercent: '-' });
   expect(aggregate(book('1', '100', '100'))).toMatchObject({ spread: '0', spreadPercent: '0.000' });
 });
+
+test('a snapshot from before the last seen trade is late, not a rollback', () => {
+  for (const [tradeCount, lastTradePrice] of [[0, null], [1, '99']] as const) {
+    const observations = new Map();
+    const book = { bid: '90', ask: '110' };
+    aggregateMarketSnapshots([
+      { ...snapshot(hubId('1'), { ...book, lastTradePrice: '100', tradeCount: 2 }), entityHeight: 9 },
+    ], 20, 1_000, observations);
+    const late = { ...snapshot(hubId('1'), { ...book, lastTradePrice, tradeCount }), entityHeight: 8 };
+    const payload = aggregateMarketSnapshots([late], 20, 2_000, observations);
+    expect(payload).toMatchObject({ lastTradePrice: '100', lastTradeObservedAt: 1_000, sources: [{ tradeCount: 2 }] });
+    const message = { type: 'market_snapshot' as const, id: '1', timestamp: 1, payload };
+    expect(decodeMarketWireMessage(encodeMarketWireMessage(message))).toEqual(message);
+    expect(() => aggregateMarketSnapshots([{ ...late, entityHeight: 10 }], 20, 3_000, observations))
+      .toThrow('MARKET_TRADE_COUNT_ROLLBACK');
+  }
+});
