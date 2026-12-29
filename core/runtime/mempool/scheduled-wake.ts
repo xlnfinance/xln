@@ -153,16 +153,17 @@ const earliestLeaderJob = (state: EntityState): number => {
 /**
  * Since when this replica waits for the leader. Null: nothing here needs one.
  *
- * INVARIANT: a passive Account proposal (its peer owes the answer) costs the board at most one leader change per
- * committed height after view 0, or a healthy leader would be voted out forever. An overdue deadline has no such limit:
- * a healthy leader signs it at once, so it proves that this one is gone, and a payment may depend on it.
+ * INVARIANT: passive work (a peer owes the answer, or a settlement waits for one) costs the board one leader change in
+ * all, from view 0. It proves nothing about the leader, and no leader can finish it, so a second change would be the
+ * first of an endless row. An Account that can propose now, and an overdue deadline, have no such limit: a healthy
+ * leader signs both at once, so they prove that this one is gone, and a payment may depend on it.
  */
 const leaderWaitedSince = (env: RuntimeReplica, replica: EntityReplica, hasVoters: boolean): number | null => {
   const { state } = replica;
   const progressAt = replica.lastConsensusProgressAt ?? state.timestamp;
   if (hasActiveEntityLeaderWork(replica)) return progressAt;
-  const changedHere = (state.leaderState?.view ?? 0) > 0 && state.leaderState?.changedAtHeight === state.height;
-  if (hasEntityLeaderWork(replica) && (hasVoters || !changedHere || hasProposableAccount(env, state))) return progressAt;
+  const replacedOnce = (state.leaderState?.view ?? 0) > 0;
+  if (hasEntityLeaderWork(replica) && (hasVoters || !replacedOnce || hasProposableAccount(env, state))) return progressAt;
   const jobAt = earliestLeaderJob(state);
   return Number.isFinite(jobAt) ? Math.max(progressAt, jobAt) : null;
 };

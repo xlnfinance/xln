@@ -71,95 +71,95 @@ const nextWireFitCandidate = (
   );
 };
 
-const fitTxPrefixToMeasuredBytes = (
-  allTxs: EntityTx[],
-  measure: (count: number) => number,
-  measureTxs: (count: number) => number,
-  initialCandidate: number,
-  requiredPrefixCount = 0,
-): EntityTx[] => {
-  const maxBytes = proposalWireMaxBytes();
-  let candidate = Math.min(
-    allTxs.length,
-    Math.max(1, initialCandidate, requiredPrefixCount),
+type FramePrefixInput = Readonly<{
+  env: EntityRuntimeContext;
+  replica: EntityReplica;
+  proposalTxs: EntityTx[];
+  jPrefixCertificate: JPrefixCertificate | undefined;
+  meter: EntityFrameWirePrefixMeter;
+  requiredPrefixCount: number;
+  standingVotes: ReadonlySet<EntityTx>;
+}>;
+
+/** The longest prefix whose exact bytes fit next to this context. Bytes only grow with the count. */
+const countTxsWithinWire = (input: FramePrefixInput, entityContext: EntityInfraContext): number => {
+  const measure = input.meter.forRest(
+    proposalWireTemplate(input.env, input.replica, entityContext, input.jPrefixCertificate),
   );
-  for (let attempt = 0; attempt < MAX_FIT_ATTEMPTS; attempt += 1) {
-    const bytes = measure(candidate);
-    const txBytes = measureTxs(candidate);
-    if (bytes <= maxBytes && txBytes <= MAX_ENTITY_FRAME_TX_BYTES) {
-      return allTxs.slice(0, candidate);
-    }
-    candidate = nextWireFitCandidate(candidate, requiredPrefixCount, bytes, txBytes, maxBytes);
+  const maxBytes = proposalWireMaxBytes();
+  let low = 0;
+  let high = input.proposalTxs.length;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (measure(middle) <= maxBytes && input.meter.txBytes(middle) <= MAX_ENTITY_FRAME_TX_BYTES) low = middle;
+    else high = middle - 1;
   }
-  throw new Error('ENTITY_FRAME_WIRE_BUDGET_FIT_EXHAUSTED');
+  return low;
 };
 
-/** Replay already has the WAL context; still drop the tail that exceeded the live wire budget. */
-const fitTxsToPersistedWireContext = (
-  env: EntityRuntimeContext,
-  replica: EntityReplica,
-  allTxs: EntityTx[],
-  entityContext: EntityInfraContext,
-  jPrefixCertificate: JPrefixCertificate | undefined,
-  wirePrefixMeter?: EntityFrameWirePrefixMeter,
-  requiredPrefixCount = 0,
-): EntityTx[] => {
-  if (allTxs.length === 0) return allTxs;
-  const wire = proposalWireTemplate(env, replica, entityContext, jPrefixCertificate);
-  const measurePrefix = wirePrefixMeter ?? createEntityFrameWirePrefixMeter(allTxs);
-  measurePrefix.txBytes(allTxs.length);
-  const measureBoundPrefix = measurePrefix.forRest(wire);
-  const fitted = timePerfPhase('entity.wireFit.measure', () =>
-    fitTxPrefixToMeasuredBytes(
-      allTxs,
-      measureBoundPrefix,
-      measurePrefix.txBytes,
-      allTxs.length,
-      requiredPrefixCount,
-    ),
-  );
-  const persistedKeys = new Set([
-    ...entityContext.htlc.entries.map(entry => preparedHtlcBindingKey(entry.binding)),
-    ...entityContext.htlc.originated.map(payment => payment.txHash),
-  ]);
-  const keysByOwner = new Map<EntityTx, string[]>();
-  // Expand the full frame once in order so cumulative yes-votes crossing quorum
-  // attribute their HTLC keys to the vote transaction that released them.
-  for (const { tx: effectiveTx, owner } of expandEffectiveHtlcFrameTxsWithOwners(replica.state, allTxs)) {
-    const keys = collectHtlcContextKeys(replica.state, [effectiveTx]);
+type ContextNeed = { payments: string[]; inbound: string[]; mayBeUnprepared: boolean };
+
+/** HTLC facts that each top-level transaction needs, one entry for each draft that it approves. */
+const readContextNeeds = (input: FramePrefixInput): ReadonlyMap<EntityTx, ReadonlyMap<string, ContextNeed>> => {
+  const needs = new Map<EntityTx, Map<string, ContextNeed>>();
+  // Expand the whole list once and in order: the votes that fill a quorum bring the payments of the draft.
+  for (const { tx, owner, draftId } of expandEffectiveHtlcFrameTxsWithOwners(input.replica.state, input.proposalTxs)) {
+    const keys = collectHtlcContextKeys(tx);
     if (keys.length === 0) continue;
-    const bucket = keysByOwner.get(owner);
-    if (bucket) bucket.push(...keys);
-    else keysByOwner.set(owner, keys);
+    const ofOwner = needs.get(owner) ?? new Map<string, ContextNeed>();
+    needs.set(owner, ofOwner);
+    const need = ofOwner.get(draftId ?? '')
+      ?? { payments: [], inbound: [], mayBeUnprepared: draftId !== undefined && input.standingVotes.has(owner) };
+    ofOwner.set(draftId ?? '', need);
+    (tx.type === 'htlcPayment' ? need.payments : need.inbound).push(...keys);
   }
-  const observedKeys = new Set<string>();
-  let compatiblePrefixCount = 0;
-  let completePrefixCount = persistedKeys.size === 0 ? 0 : -1;
-  for (let index = 0; index < allTxs.length; index += 1) {
-    const tx = allTxs[index];
-    if (!tx) throw new Error(`ENTITY_REPLAY_TX_PREFIX_GAP:${index}`);
-    const keys = keysByOwner.get(tx) ?? [];
-    if (keys.some(key => !persistedKeys.has(key))) break;
-    for (const key of keys) observedKeys.add(key);
-    compatiblePrefixCount = index + 1;
-    if (completePrefixCount < 0 && observedKeys.size === persistedKeys.size) {
-      completePrefixCount = compatiblePrefixCount;
+  return needs;
+};
+
+/**
+ * The longest prefix that needs nothing outside of this context, and the shortest one that uses all of it.
+ * An inbound lock may arrive twice, as an exact repeat. An originated payment pays once: its second copy starts the
+ * part that this context was not made for.
+ */
+const countTxsWithinContext = (
+  input: FramePrefixInput,
+  { htlc }: EntityInfraContext,
+): Readonly<{ compatible: number; complete: number }> => {
+  const inbound = new Set(htlc.entries.map(entry => preparedHtlcBindingKey(entry.binding)));
+  const originated = new Set(htlc.originated.map(payment => payment.txHash));
+  const unseen = new Set([...inbound, ...originated]);
+  const expected = unseen.size;
+  const needs = readContextNeeds(input);
+  let compatible = 0;
+  let complete = 0;
+  prefix: for (const owner of input.proposalTxs) {
+    for (const { payments, inbound: locks, mayBeUnprepared } of needs.get(owner)?.values() ?? []) {
+      const available = new Set(payments).size === payments.length
+        && payments.every(key => originated.has(key)) && locks.every(key => inbound.has(key));
+      if (!available && mayBeUnprepared) continue;
+      if (!available) break prefix;
+      for (const key of payments) originated.delete(key);
+      for (const key of [...payments, ...locks]) if (unseen.delete(key)) complete = compatible + 1;
     }
+    compatible += 1;
   }
-  if (observedKeys.size !== persistedKeys.size || completePrefixCount < 0) {
-    throw new Error(
-      `ENTITY_REPLAY_HTLC_PREFIX_MISSING:` +
-      `expected=${persistedKeys.size}:observed=${observedKeys.size}`,
-    );
+  if (unseen.size > 0) {
+    throw new Error(`ENTITY_REPLAY_HTLC_PREFIX_MISSING:expected=${expected}:observed=${expected - unseen.size}`);
   }
-  const replayCount = Math.min(fitted.length, compatiblePrefixCount);
-  if (replayCount < Math.max(requiredPrefixCount, completePrefixCount)) {
-    throw new Error(
-      `ENTITY_REPLAY_HTLC_PREFIX_UNFITTABLE:` +
-      `required=${Math.max(requiredPrefixCount, completePrefixCount)}:fitted=${replayCount}`,
-    );
-  }
-  return allTxs.slice(0, replayCount);
+  return { compatible, complete };
+};
+
+/**
+ * Which transactions a frame with this context holds. The journal keeps the context but not the count, so the live
+ * proposer and replay must both get it from here: a live frame that stopped at any other prefix has another hash.
+ */
+const fitTxsToContext = (input: FramePrefixInput, entityContext: EntityInfraContext): EntityTx[] => {
+  if (input.proposalTxs.length === 0) return input.proposalTxs;
+  const { compatible, complete } = countTxsWithinContext(input, entityContext);
+  const count = Math.min(countTxsWithinWire(input, entityContext), compatible);
+  const required = Math.max(1, input.requiredPrefixCount, complete);
+  if (count < required) throw new Error(`ENTITY_REPLAY_HTLC_PREFIX_UNFITTABLE:required=${required}:fitted=${count}`);
+  return input.proposalTxs.slice(0, count);
 };
 
 type EntityProposalWireBudgetParams = {
@@ -171,11 +171,14 @@ type EntityProposalWireBudgetParams = {
   wirePrefixMeter?: EntityFrameWirePrefixMeter;
   /** Exact FIFO prefix ending at a Runtime-tagged atomic AccountInput. */
   requiredPrefixCount?: number;
+  /** Votes that stay in the frame although the payments of their draft cannot be prepared. */
+  standingVotes?: ReadonlySet<EntityTx>;
 };
 
 const fitLiveEntityProposal = async (
   params: EntityProposalWireBudgetParams,
   requiredPrefixCount: number,
+  standingVotes: ReadonlySet<EntityTx>,
 ): Promise<{ txs: EntityTx[]; entityContext: EntityInfraContext; replayed: false }> =>
   timePerfPhase('entity.wireFit', async () => {
     const { env, replica } = params;
@@ -204,7 +207,7 @@ const fitLiveEntityProposal = async (
       countOp('entity.wireFit.attempt', slice.length);
       const entityContext = await timePerfPhase(
         'entity.wireFit.materialize',
-        () => materializeEntityInfraContext(env, replica, slice, { usePersistedReplayContext: false }),
+        () => materializeEntityInfraContext(env, replica, slice, { usePersistedReplayContext: false, standingVotes }),
       );
       const measureBoundPrefix = timePerfPhase(
         'entity.wireFit.measure',
@@ -213,11 +216,16 @@ const fitLiveEntityProposal = async (
       const bytes = measureBoundPrefix(candidate);
       const txBytes = measurePrefix.txBytes(candidate);
       if (bytes <= maxBytes && txBytes <= MAX_ENTITY_FRAME_TX_BYTES) {
+        // The search only finds a context that fits. The context then says which transactions go with it.
+        const txs = candidate === allTxs.length ? slice : fitTxsToContext({
+          env, replica, proposalTxs: allTxs, jPrefixCertificate: params.jPrefixCertificate,
+          meter: measurePrefix, requiredPrefixCount, standingVotes,
+        }, entityContext);
         if (requiredPrefixCount > 0 || slice.length >= 100 || slice.length < allTxs.length) {
           entityLog.info('proposal.wire_budget_fit', {
             entityId: replica.state.entityId,
-            txs: slice.length,
-            deferred: allTxs.length - slice.length,
+            txs: txs.length,
+            deferred: allTxs.length - txs.length,
             requiredPrefixCount,
             bytes,
             contextBytes: measureBoundPrefix(0),
@@ -226,7 +234,7 @@ const fitLiveEntityProposal = async (
             profiles: entityContext.gossipProfiles.length,
           });
         }
-        return { txs: slice, entityContext, replayed: false };
+        return { txs, entityContext, replayed: false };
       }
       candidate = nextWireFitCandidate(candidate, requiredPrefixCount, bytes, txBytes, maxBytes);
     }
@@ -246,6 +254,7 @@ export const fitEntityProposalToWireBudget = async (
 ): Promise<{ txs: EntityTx[]; entityContext: EntityInfraContext; replayed: boolean }> => {
   const { env, replica, jPrefixCertificate, usePersistedReplayContext } = params;
   const requiredPrefixCount = params.requiredPrefixCount ?? 0;
+  const standingVotes = params.standingVotes ?? new Set<EntityTx>();
   if (
     !Number.isSafeInteger(requiredPrefixCount) ||
     requiredPrefixCount < 0 ||
@@ -266,18 +275,14 @@ export const fitEntityProposalToWireBudget = async (
       usePersistedReplayContext: true,
     });
     return {
-      txs: fitTxsToPersistedWireContext(
-        env,
-        replica,
-        params.proposalTxs,
-        entityContext,
-        jPrefixCertificate,
-        params.wirePrefixMeter,
-        requiredPrefixCount,
-      ),
+      txs: fitTxsToContext({
+        env, replica, proposalTxs: params.proposalTxs, jPrefixCertificate,
+        meter: params.wirePrefixMeter ?? createEntityFrameWirePrefixMeter(params.proposalTxs),
+        requiredPrefixCount, standingVotes,
+      }, entityContext),
       entityContext,
       replayed: true,
     };
   }
-  return fitLiveEntityProposal(params, requiredPrefixCount);
+  return fitLiveEntityProposal(params, requiredPrefixCount, standingVotes);
 };

@@ -17,6 +17,7 @@ import {
 import { requireEntityEncryptionPrivateKey } from '../../auth/crypto';
 import {
   assertEntityInfraContextAuthority,
+  getProfileAuthorityRefusal,
   validateEntityInfraContext,
 } from '../frame/infra-context-validation';
 
@@ -153,7 +154,7 @@ const selectInfraProfiles = (
   htlcTxs: readonly EntityTx[],
   getProfile: (entityId: string) => InfraProfile | undefined,
   allProfiles: readonly InfraProfile[],
-): { profiles: InfraProfile[]; routeEntityIds: Set<string>; needsRouteResolution: boolean } => {
+): { profiles: InfraProfile[]; needsRouteResolution: boolean } => {
   const routeEntityIds = new Set(htlcTxs.flatMap(tx =>
     tx.type === 'htlcPayment' ? tx.data.route.map(value => String(value).toLowerCase()) : []));
   const needsRouteResolution = htlcTxs.some(
@@ -161,7 +162,6 @@ const selectInfraProfiles = (
   );
   const originatedPeerIds = new Set<string>([entityId, ...routeEntityIds]);
   return {
-    routeEntityIds,
     needsRouteResolution,
     profiles: needsRouteResolution
       ? [...allProfiles]
@@ -192,6 +192,7 @@ const materializeFreshEntityInfraContext = async (
   env: EntityRuntimeContext,
   replica: EntityReplica,
   proposalTxs: readonly EntityTx[],
+  standingVotes: ReadonlySet<EntityTx>,
 ): Promise<EntityInfraContext> => {
   const entityId = replica.entityId.trim().toLowerCase();
   const proposerSignerId = replica.signerId.trim().toLowerCase();
@@ -225,6 +226,17 @@ const materializeFreshEntityInfraContext = async (
     if (!route) throw rejectFailure('HTLC_PAYMENT_INVALID', `HTLC_PAYMENT_ROUTE_NOT_FOUND:${entityId}:${tx.data.targetEntityId}`);
     return route;
   };
+  // Asked per payment, so the one that is routed through a bad Profile is refused and not the whole attempt.
+  const profileRefusals = new Map<string, Promise<string | undefined>>();
+  const profileRefusal = (routeEntityId: string): Promise<string | undefined> => {
+    const known = profileRefusals.get(routeEntityId);
+    if (known) return known;
+    const profile = selected.profiles.find(entry => entry.entityId.toLowerCase() === routeEntityId);
+    if (!profile) throw new Error(`ENTITY_INFRA_ROUTE_PROFILE_MISSING:${routeEntityId}`);
+    const refusal = getProfileAuthorityRefusal(env, profile, replica.state);
+    profileRefusals.set(routeEntityId, refusal);
+    return refusal;
+  };
   const htlc = needsHtlcInfra
     ? await timePerfPhase('entity.infraMaterialize.htlc', () => materializeHtlcPreparedInfraContext({
         state: { ...replica.state, timestamp: resolveEntityProposalTimestamp(env, replica.state) },
@@ -236,23 +248,32 @@ const materializeFreshEntityInfraContext = async (
         parentFrameHash: getPrevFrameHash(replica.state),
         height: replica.state.height + 1,
         resolveRoute,
+        assertRouteAuthority: async route => {
+          for (const routeEntityId of new Set(route)) {
+            const refusal = await profileRefusal(routeEntityId);
+            if (refusal !== undefined) throw rejectFailure('HTLC_PAYMENT_INVALID', refusal);
+          }
+        },
+        standingVotes,
       }))
     : { version: 1 as const, entries: [], originated: [] };
+  const routeEntityIds = new Set<string>();
   for (const originated of htlc.originated) {
-    for (const routeEntityId of originated.route) selected.routeEntityIds.add(routeEntityId);
+    for (const routeEntityId of originated.route) routeEntityIds.add(routeEntityId);
     online.isOnline(originated.nextHopEntityId);
   }
   requestMissingProfiles(env, entityId, online.missing);
   const gossipProfiles = selected.profiles
-    .filter(profile => selected.routeEntityIds.has(profile.entityId.toLowerCase()))
+    .filter(profile => routeEntityIds.has(profile.entityId.toLowerCase()))
     .sort((left, right) => compareStableText(left.entityId, right.entityId));
   if (
-    gossipProfiles.length !== selected.routeEntityIds.size ||
+    gossipProfiles.length !== routeEntityIds.size ||
     new Set(gossipProfiles.map(profile => profile.entityId)).size !== gossipProfiles.length
   ) throw new Error('ENTITY_INFRA_PROFILE_SET_INCOMPLETE');
   const peerAssertions = [...online.observed]
     .sort(([left], [right]) => compareStableText(left, right))
     .map(([peerEntityId, isOnline]) => ({ entityId: peerEntityId, online: isOnline }));
+  // This also enforces MAX_FRAME_SIZE_BYTES on the canonical encoding.
   return timePerfPhase('entity.infraMaterialize.validate', () => validateEntityInfraContext({
     version: 1,
     proposerReplicaId: `${entityId}:${proposerSignerId}`,
@@ -275,7 +296,7 @@ export const materializeEntityInfraContext = async (
   // input recorded by the WAL or to a Runtime-derived follow-up frame. A
   // default is unsafe: an omitted flag previously made multi-signer H+1
   // account-work reuse the external H context during replay.
-  options: { usePersistedReplayContext: boolean },
+  options: { usePersistedReplayContext: boolean; standingVotes?: ReadonlySet<EntityTx> },
 ): Promise<EntityInfraContext> => timePerfPhase('entity.infraMaterialize', async () => {
   const entityId = replica.entityId.trim().toLowerCase();
   const proposerSignerId = replica.signerId.trim().toLowerCase();
@@ -289,10 +310,6 @@ export const materializeEntityInfraContext = async (
     await assertEntityInfraContextAuthority(env, decodedReplayContext, replica.state, proposalTxs);
     return structuredClone(decodedReplayContext);
   }
-  const context = await materializeFreshEntityInfraContext(env, replica, proposalTxs);
-  // validateEntityInfraContext already enforces MAX_FRAME_SIZE_BYTES on the
-  // canonical encoding; re-encoding a multi-MB Hub context here was pure cost.
-  await timePerfPhase('entity.infraMaterialize.authority', () =>
-    assertEntityInfraContextAuthority(env, context, replica.state, proposalTxs));
-  return context;
+  // Every Profile in it was authenticated with the payment that needs it.
+  return materializeFreshEntityInfraContext(env, replica, proposalTxs, options.standingVotes ?? new Set());
 });

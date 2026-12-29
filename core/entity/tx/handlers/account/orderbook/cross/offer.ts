@@ -16,7 +16,7 @@ import {
   rejectEventsForOrder,
 } from '../helpers';
 import { prepareCrossOrderbookOffer } from './admission';
-import { classifyCrossBookMaker } from './book';
+import { classifyCrossBookMaker, removeCrossBookOrderAfterFill } from './book';
 import { getWorkingCrossBook, queueCrossOfferCancellation, requireCrossMarketOffer } from './pass';
 import type {
   CrossOrderbookPass,
@@ -49,6 +49,7 @@ const crossExecutionQtyMultiple = (
 const applySpeculativeCrossCommand = (
   pass: CrossOrderbookPass,
   offer: PreparedCrossOffer,
+  removedMakers: Set<string>,
   bookOverride?: ReturnType<typeof getWorkingCrossBook>,
 ): ReturnType<typeof applyCommand> | null => {
   try {
@@ -66,11 +67,11 @@ const applySpeculativeCrossCommand = (
       },
       {
         suspendedOrderIds: pass.suspendedOrderIds,
-        makerDisposition: maker => classifyCrossBookMaker(
-          pass,
-          offer.marketOffer.pairId,
-          maker,
-        ),
+        makerDisposition: maker => {
+          const disposition = classifyCrossBookMaker(pass, offer.marketOffer.pairId, maker);
+          if (disposition === 'cancel') removedMakers.add(maker.orderId);
+          return disposition;
+        },
         executionPriceTicksForMatch: crossExecutionPriceTicks,
         executionQtyMultipleAtPrice: (priceTicks) => crossExecutionQtyMultiple(offer, priceTicks),
       },
@@ -163,7 +164,8 @@ export const processCrossOrderbookOffer = (
 ): void => {
   const offer = prepareCrossOrderbookOffer(pass, rawOffer);
   if (!offer) return;
-  const result = applySpeculativeCrossCommand(pass, offer);
+  const removedMakers = new Set<string>();
+  const result = applySpeculativeCrossCommand(pass, offer, removedMakers);
   if (!result) return;
   const rejects = rejectEventsForOrder(result.events, offer.namespacedOrderId);
   const trades = canonicalCrossTradeEvents(pass, collectTradeEvents(result.events));
@@ -199,7 +201,7 @@ export const processCrossOrderbookOffer = (
       // bookCache BEFORE publishing into workingBookCache so a capacity/reject
       // failure never leaves a cancelled order matchable in workingBookCache.
       const committedBook = pass.bookCache.get(offer.marketOffer.pairId) ?? offer.committedBook;
-      const committedResult = applySpeculativeCrossCommand(pass, offer, committedBook);
+      const committedResult = applySpeculativeCrossCommand(pass, offer, removedMakers, committedBook);
       if (!committedResult) return;
       const committedRejects = rejectEventsForOrder(committedResult.events, offer.namespacedOrderId);
       if (committedRejects.length > 0) {
@@ -222,6 +224,11 @@ export const processCrossOrderbookOffer = (
   } else {
     pass.workingBookCache.set(offer.marketOffer.pairId, forkBookState(working));
     pass.speculativeTradePairs.add(offer.marketOffer.pairId);
+    // The trades reach the published book only as fills, and a maker that may not trade any more has none. It leaves
+    // here, or the remainder of this offer finds a full book although the match had freed the place.
+    for (const orderId of removedMakers) {
+      removeCrossBookOrderAfterFill(pass, offer.marketOffer.pairId, orderId, 'maker-not-working');
+    }
   }
   aggregateCrossTrades(
     pass,

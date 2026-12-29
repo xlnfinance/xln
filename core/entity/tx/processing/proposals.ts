@@ -1,9 +1,13 @@
-import type { EntityState, Proposal, ProposalAction } from '../../types';
+import type { ConsensusConfig, EntityState, Proposal, ProposalAction } from '../../types';
 import type { EntityRuntimeContext } from '../../runtime-context';
 import { createHash } from '../../../support/platform-crypto';
 import { safeStringify } from '../../../protocol/serialization';
 import { createStructuredLogger, shortHash } from '../../../support/logger';
-import { canonicalEntityBoardSignerId, hashEntityProposalAction } from '../../auth/authorization';
+import {
+  canonicalEntityBoardSignerId,
+  hashEntityProposalAction,
+  resolveCanonicalEntityBoardShares,
+} from '../../auth/authorization';
 import { addMessage } from '../../frame-events';
 import { nextEntityCommandNonce, resolveEntityCommandBoard } from '../../command';
 import { LIMITS } from '../../../config/constants';
@@ -11,36 +15,66 @@ import { rejectFailure } from '../../../protocol/errors/failure-taxonomy';
 
 const proposalLog = createStructuredLogger('entity.basic');
 
+export type ProposalVote = Proposal['votes'] extends Map<string, infer Vote> ? Vote : never;
+
+/**
+ * What the votes of one proposal decide. The reducer and every reader that looks ahead at a frame ask this one rule,
+ * so a payment is prepared for exactly the vote that releases it.
+ */
+export const tallyProposalVotes = (
+  votes: ReadonlyMap<string, ProposalVote>,
+  config: ConsensusConfig,
+): Readonly<{ outcome: 'approved' | 'voted_down' | 'open'; yes: bigint; no: bigint; abstain: bigint; blockingPower: bigint }> => {
+  const shares = resolveCanonicalEntityBoardShares(config);
+  const power = { yes: 0n, no: 0n, abstain: 0n };
+  for (const [signerId, vote] of votes) {
+    power[typeof vote === 'object' ? vote.choice : vote] += shares.bySigner.get(signerId) ?? 0n;
+  }
+  // Voted down as soon as the power that is left cannot reach the threshold any more.
+  const blockingPower = shares.total - config.threshold + 1n;
+  const outcome = power.yes >= config.threshold
+    ? 'approved'
+    : power.no + power.abstain >= blockingPower ? 'voted_down' : 'open';
+  return { outcome, ...power, blockingPower };
+};
+
+/**
+ * Timestamp is shared by every transaction in an Entity frame. It therefore
+ * cannot distinguish two intentional same-action commands in that frame.
+ * The signed per-board-epoch command nonce is already the exact replay fence: an
+ * exact retry is skipped before the proposal is made, while a new nonce is a new
+ * governance intent even when its action bytes are identical.
+ */
+export const deriveProposalIdentity = (input: Readonly<{
+  action: ProposalAction;
+  proposer: string;
+  boardHash: string;
+  boardEpoch: number;
+  commandNonce: bigint;
+}>): Readonly<{ proposalId: string; actionHash: string }> => {
+  const actionHash = hashEntityProposalAction(input.action);
+  const proposalData = safeStringify({
+    actionHash,
+    proposer: canonicalEntityBoardSignerId(input.proposer),
+    boardHash: input.boardHash,
+    boardEpoch: input.boardEpoch,
+    commandNonce: input.commandNonce,
+  });
+  const hash = createHash('sha256').update(proposalData).digest('hex');
+  return { proposalId: `prop_${hash}`, actionHash };
+};
+
 export const generateProposalIdentity = (
   env: EntityRuntimeContext,
   action: ProposalAction,
   proposer: string,
   entityState: EntityState,
 ): Readonly<{ proposalId: string; actionHash: string }> => {
-  const actionHash = hashEntityProposalAction(action);
-  const canonicalProposer = canonicalEntityBoardSignerId(proposer);
-  const board = resolveEntityCommandBoard(env, entityState);
-  // Timestamp is shared by every transaction in an Entity frame. It therefore
-  // cannot distinguish two intentional same-action commands in that frame.
-  // The signed per-board-epoch command nonce is already the exact replay fence: an
-  // exact retry is skipped before this function, while a new nonce is a new
-  // governance intent even when its action bytes are identical.
+  const { boardHash, boardEpoch } = resolveEntityCommandBoard(env, entityState);
   const commandNonce = nextEntityCommandNonce(
-    entityState,
-    board.boardHash,
-    board.boardEpoch,
-    canonicalProposer,
+    entityState, boardHash, boardEpoch, canonicalEntityBoardSignerId(proposer),
   );
-  const proposalData = safeStringify({
-    actionHash,
-    proposer: canonicalProposer,
-    boardHash: board.boardHash,
-    boardEpoch: board.boardEpoch,
-    commandNonce,
-  });
-
-  const hash = createHash('sha256').update(proposalData).digest('hex');
-  return { proposalId: `prop_${hash}`, actionHash };
+  return deriveProposalIdentity({ action, proposer, boardHash, boardEpoch, commandNonce });
 };
 
 export const generateProposalId = (

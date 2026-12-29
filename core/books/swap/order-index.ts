@@ -60,12 +60,11 @@ export const replaceOrderbookPair = (
     if (book !== previous) throw new Error('ORDERBOOK_PAIR_DIRTY_DELTA_REQUIRED');
     return;
   }
-  for (const orderId of book.orders.deletedKeys()) removePair(index, orderId, pairId);
-  for (const [orderId] of book.orders.changedEntries()) {
-    // The frame may publish the same active Book overlay more than once. Its
-    // own base view already sees earlier additions, so comparing against
-    // `previous` can hide a newly indexed order. addPair is idempotent.
-    addPair(index, orderId, pairId);
+  // A matching pass stacks one overlay per offer and publishes only the top one, so the changes since `previous` lie in
+  // every layer above it. The layer of `previous` is read too: a frame may publish the same active overlay twice.
+  for (const orderId of book.orders.touchedKeysDownTo(previous.orders)) {
+    if (book.orders.has(orderId)) addPair(index, orderId, pairId);
+    else removePair(index, orderId, pairId);
   }
   ext.books.set(pairId, book);
 };

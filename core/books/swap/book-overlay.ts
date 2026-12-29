@@ -140,9 +140,21 @@ export class BookBranchMap<Value> implements Map<string, Value> {
     for (const [key, value] of this.entries()) callback.call(thisArg, value, key, this);
   }
   hasOwnValue(key: string): boolean { return this.#changes.has(key); }
+  deletedKeys(): SetIterator<string> { return this.#deleted.values(); }
   hasChanges(): boolean { return this.#changes.size > 0 || this.#deleted.size > 0; }
   changedEntries(): MapIterator<[string, Value]> { return this.#changes.entries(); }
-  deletedKeys(): SetIterator<string> { return this.#deleted.values(); }
+  /** Every key set or deleted in the overlays from this one down to `floor`, `floor` included. */
+  touchedKeysDownTo(floor: ReadonlyMap<string, Value>): Set<string> {
+    const touched = new Set<string>();
+    let layer: ReadonlyMap<string, Value> = this;
+    while (layer instanceof BookBranchMap) {
+      for (const key of layer.#deleted) touched.add(key);
+      for (const key of layer.#changes.keys()) touched.add(key);
+      if (layer === floor) break;
+      layer = layer.#base;
+    }
+    return touched;
+  }
   commitInto(target: BookBranchMap<Value>): void {
     for (const key of this.#deleted) target.delete(key);
     for (const [key, value] of this.#changes) target.set(key, value);

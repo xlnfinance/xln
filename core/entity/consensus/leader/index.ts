@@ -277,6 +277,7 @@ export const getEntityQuorumSafetyWarning = (config: ConsensusConfig): string | 
   return null;
 };
 
+/** Work that a healthy leader finishes alone, so a leader that leaves it undone is gone. */
 export const hasActiveEntityLeaderWork = (replica: EntityReplica): boolean => {
   const certifiedJPrefixAhead = Boolean(
     replica.jPrefixRound?.certificate &&
@@ -285,7 +286,6 @@ export const hasActiveEntityLeaderWork = (replica: EntityReplica): boolean => {
   const frozenBaseJPrefixRoll = isFrozenBaseJPrefixRollAuthorized(replica, replica.jPrefixRound?.certificate);
   return Boolean(
     replica.mempool.length > 0 ||
-    (replica.state.deferredAccountProposals?.size ?? 0) > 0 ||
     replica.proposal ||
     replica.lockedFrame ||
     replica.lockedQC ||
@@ -298,6 +298,8 @@ export const hasActiveEntityLeaderWork = (replica: EntityReplica): boolean => {
 
 export const hasEntityLeaderWork = (replica: EntityReplica): boolean => {
   if (hasActiveEntityLeaderWork(replica)) return true;
+  // Passive: every committed frame already tried these. What is left waits for a peer or for the chain.
   return hasQueuedOrPendingAccountWork(replica.state) ||
+    (replica.state.deferredAccountProposals?.size ?? 0) > 0 ||
     hasActionableSettlementContinuation(replica.state);
 };

@@ -379,14 +379,18 @@ describe('runtime scheduled wake', () => {
     leading.leaderVotes = new Map([[follower, given]]);
     expect(votesAgainstLeader(leading)).toBe(1);
 
-    // Passive Account proposal work stops rotating once the leader already changed at this height (entity-1-01).
+    // A peer that owes an answer costs the board one leader change in all, not one for every later frame (entity-1-01).
     const passive = board([leader, follower, third], follower);
     passive.mempool = [];
     const peerAccount = passive.state.accounts;
     const origWorkCount = peerAccount.workCount.bind(peerAccount);
     peerAccount.workCount = flag => (flag === 2 ? 1 : origWorkCount(flag));
-    passive.state.leaderState = { activeValidatorId: leader, view: 1, changedAtHeight: passive.state.height - 1 };
     expect(votesAgainstLeader(passive)).toBe(1);
+    passive.state.leaderState = { activeValidatorId: leader, view: 1, changedAtHeight: passive.state.height - 1 };
+    expect(votesAgainstLeader(passive)).toBe(0);
+    // The same for an approved settlement: every frame tries it, so what is left waits for that peer.
+    passive.state.deferredAccountProposals = new Map([[entityId('32'), `0x${'77'.repeat(32)}`]]);
+    expect(votesAgainstLeader(passive)).toBe(0);
     passive.state.leaderState = { activeValidatorId: leader, view: 2, changedAtHeight: passive.state.height };
     expect(votesAgainstLeader(passive)).toBe(0);
 

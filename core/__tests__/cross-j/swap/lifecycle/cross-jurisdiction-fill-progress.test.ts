@@ -40,9 +40,11 @@ import {
   getSwapLotScaleForDecimals,
   getSwapPairDimensions,
 } from '../../../../books/swap';
-import { replaceOrderbookPair } from '../../../../books/swap/order-index';
+import { commitEntityFrameCandidateState, createEntityFrameCandidateState } from '../../../../entity/state-clone';
+import { rebuildOrderbookPairIndex, replaceOrderbookPair } from '../../../../books/swap/order-index';
 import { resizeCrossJurisdictionBookOrder } from '../../../../books/swap/cross-j';
-import { normalizeSwapOfferForOrderbook, swapKey } from '../../../../books/swap/swap-execution';
+import { processOrderbookSwaps } from '../../../../entity/tx/handlers/account/orderbook';
+import { markWorkingOrderbookOffer, normalizeSwapOfferForOrderbook, swapKey } from '../../../../books/swap/swap-execution';
 import type { EntityCandidateEffect, EntityInput, EntityState } from '../../../../entity/types';
 import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdiction';
 import {
@@ -89,7 +91,12 @@ const prepareRoute = (orderId: string, bookOwner: string, runtimeSeed = `fill-pr
 });
 
 /** Book-owner Entity state with the open route, its live book and (on the source Hub) the Account's source Pull. */
-const bookOwnerState = (route: CrossJurisdictionSwapRoute, ownerId: string, signerId: string): {
+const bookOwnerState = (
+  route: CrossJurisdictionSwapRoute,
+  ownerId: string,
+  signerId: string,
+  maxOrders = 10_000,
+): {
   state: EntityState;
   namespacedOrderId: string;
 } => {
@@ -112,7 +119,7 @@ const bookOwnerState = (route: CrossJurisdictionSwapRoute, ownerId: string, sign
     usdQuoteAuthorityEntityId: ownerId,
     minTradeSize: 0n,
   });
-  replaceOrderbookPair(state.orderbookExt, meta.pairId, createBook({ bucketWidthTicks: 10_000n, maxOrders: 10_000, stpPolicy: 1 }));
+  replaceOrderbookPair(state.orderbookExt, meta.pairId, createBook({ bucketWidthTicks: 10_000n, maxOrders, stpPolicy: 1 }));
   return { state, namespacedOrderId };
 };
 
@@ -519,5 +526,55 @@ describe('cross-j ratio-only fill progress', () => {
     expect(getBookOrder(afterBook, takerOrderId)).not.toBeNull();
     expect(outputs).toHaveLength(1);
     expect(outputs[0]?.entityTxs[0]?.type).toBe('requestCrossJurisdictionClear');
+  });
+
+  test('a match takes an order that may not trade any more out of the published book too', () => {
+    const over = prepareRoute('match-over', sourceHub);
+    const maker = prepareRoute('match-maker', sourceHub);
+    const start = bookOwnerState(over, sourceHub, sourceHubSigner, 2);
+    const { namespacedOrderId } = start;
+    let { state } = start;
+    const { pairId } = buildCrossMarketOfferFromBookOrder(state, namespacedOrderId)!;
+    const takerUser = entity('b1');
+    const opposite = (orderId: string, pays: bigint, buys: bigint): CrossJurisdictionSwapRoute => ({
+      ...buildPreparedCrossJurisdictionRoute({
+        orderId,
+        sourceHubSignerId: targetHubSigner,
+        targetHubSignerId: sourceHubSigner,
+        source: { jurisdiction: jref(base), entityId: takerUser, counterpartyEntityId: targetHub, tokenId: 1, amount: pays },
+        target: { jurisdiction: jref(eth), entityId: sourceHub, counterpartyEntityId: entity('b2'), tokenId: 1, amount: buys },
+        status: 'resting',
+        createdAt: NOW,
+        updatedAt: NOW,
+      }, { runtimeSeed: orderId, now: NOW }),
+      status: 'resting',
+    });
+    /** One Entity frame of this Hub: its offers are matched, its books installed, its fills applied. */
+    const frame = (routes: CrossJurisdictionSwapRoute[], changed: CrossJurisdictionSwapRoute[] = []): void => {
+      const next = createEntityFrameCandidateState(state);
+      for (const route of [...changed, ...routes]) next.crossJurisdictionSwaps!.set(route.orderId, route);
+      const offers = routes.map(route =>
+        markWorkingOrderbookOffer(normalizeSwapOfferForOrderbook(crossJurisdictionRouteOffer(route), route.source.entityId)));
+      const matched = processOrderbookSwaps(next, offers, { tokenRegistry: [] });
+      for (const { pairId: id, book } of matched.bookUpdates) replaceOrderbookPair(next.orderbookExt!, id, book);
+      applyCrossJurisdictionOrderbookFills(next, matched.crossJurisdictionFills, [], []);
+      state = commitEntityFrameCandidateState(next);
+    };
+    frame([over, maker]);
+    expect(state.orderbookExt!.books.get(pairId)!.orders.size).toBe(2);
+    // The index of a restarted Hub is built from the book, so the live one must name every order of the book too.
+    const live = new Map(state.orderbookExt!.orderPairs);
+    expect(live).toEqual(rebuildOrderbookPairIndex(state.orderbookExt!));
+
+    // The first taker passes `over`, consumes the live maker and rests with the remainder. The second one asks for a
+    // lower price and meets nobody: it rests in the place of `over`, or it would be closed for a full book.
+    const first = opposite('match-first', TARGET_TOTAL * 2n, SOURCE_TOTAL * 2n);
+    const second = opposite('match-second', TARGET_TOTAL / 2n, SOURCE_TOTAL);
+    frame([first, second], [{ ...over, status: 'clearing' }]);
+    const book = state.orderbookExt!.books.get(pairId)!;
+    expect(getBookOrder(book, namespacedOrderId)).toBeNull();
+    expect(getBookOrder(book, swapKey(takerUser, first.orderId))).not.toBeNull();
+    expect(getBookOrder(book, swapKey(takerUser, second.orderId))).not.toBeNull();
+    expect(book.orders.size).toBe(2);
   });
 });

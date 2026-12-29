@@ -105,6 +105,7 @@ describe('offline HTLC forwarding from committed Entity context', () => {
         parentFrameHash: state.prevFrameHash,
         height: state.height + 1,
         resolveRoute: async () => { throw new Error('test route resolver must not run'); },
+        assertRouteAuthority: async () => {}, standingVotes: new Set(),
       });
       expect(prepared.entries).toHaveLength(1);
       const committedContext = {
@@ -227,6 +228,7 @@ describe('offline HTLC forwarding from committed Entity context', () => {
       parentFrameHash: state.prevFrameHash,
       height: state.height + 1,
       resolveRoute: async () => { throw new Error('test route resolver must not run'); },
+      assertRouteAuthority: async () => {}, standingVotes: new Set(),
     }).then(() => null, (caught: unknown) => caught);
     expect(error).toBeInstanceOf(MalformedEntityFrameInputError);
     expect((error as MalformedEntityFrameInputError).disposition).toBe('reject');
@@ -263,6 +265,7 @@ test('fixpay-3 final recovery evidence must hash to the committed lock before it
     entityEncryptionPublicKey: state.entityEncryptionPublicKey, entityEncryptionPrivateKey: privateKey,
     isEntityOnline: () => true, profiles: [], parentFrameHash: state.prevFrameHash, height: state.height + 1,
     resolveRoute: async () => { throw new Error('unused'); },
+    assertRouteAuthority: async () => {}, standingVotes: new Set(),
   });
   expect(prepared.entries[0]?.outcome).toEqual({ kind: 'reject', reason: 'ciphertext_invalid' });
 
@@ -347,6 +350,7 @@ test.each([0, 1])('htlc forwarding rejects with next_hop_busy before Paybook mut
     parentFrameHash: state.prevFrameHash,
     height: state.height + 1,
     resolveRoute: async () => { throw new Error('test route resolver must not run'); },
+    assertRouteAuthority: async () => {}, standingVotes: new Set(),
   });
   // A dispute drops every new lock, so a forward would leave the payer waiting for the deadline.
   openWritableEntityAccounts(state).set(target, { ...targetAccount, status: 'disputed' });

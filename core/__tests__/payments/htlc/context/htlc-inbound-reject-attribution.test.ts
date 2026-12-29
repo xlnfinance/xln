@@ -70,6 +70,8 @@ const fixture = (override: Record<string, bigint | number>) => {
       profiles: [],
       parentFrameHash: state.prevFrameHash,
       height: state.height + 1,
+      assertRouteAuthority: async () => {},
+      standingVotes: new Set(),
       resolveRoute: async () => {
         throw new Error('Inbound preparation never resolves an origin route');
       },

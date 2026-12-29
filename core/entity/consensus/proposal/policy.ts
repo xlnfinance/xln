@@ -1,6 +1,6 @@
 import { canProcessAccountTxForDisputeStatus } from '../../../account/consensus/dispute/policy';
 import { hasSignedSettlement } from '../../../account/consensus/incoming/refused-frame';
-import { getEffectiveHtlcFrameTxs } from '../../../books/pay/materialize-context';
+import { createEffectiveFrameReader, getEffectiveHtlcFrameTxs } from '../../../books/pay/materialize-context';
 import {
   committedAvailableOutboundCapacity,
   hopTokenReservationKey,
@@ -404,48 +404,6 @@ const containsCapacityOrDisputeEscapeTx = (state: EntityState, tx: EntityTx): bo
   return nestedEntityTxs(tx).some(nested => containsCapacityOrDisputeEscapeTx(state, nested));
 };
 
-const expandCandidateWithStagedVotes = (
-  state: EntityState,
-  tx: EntityTx,
-  stagedProposalVotes: ReadonlyMap<string, ReadonlySet<string>>,
-): EntityTx[] => {
-  if (stagedProposalVotes.size === 0) return getEffectiveHtlcFrameTxs(state, [tx]);
-  const proposals = new Map(state.proposals);
-  for (const [proposalId, voters] of stagedProposalVotes.entries()) {
-    const proposal = state.proposals.get(proposalId);
-    if (!proposal) continue;
-    const votes = new Map(proposal.votes);
-    for (const voter of voters) {
-      if (!votes.has(voter)) votes.set(voter, { choice: 'yes', comment: '' });
-    }
-    proposals.set(proposalId, { ...proposal, votes });
-  }
-  return getEffectiveHtlcFrameTxs({ ...state, proposals }, [tx]);
-};
-
-const recordSelectedVote = (
-  state: EntityState,
-  tx: EntityTx,
-  stagedProposalVotes: Map<string, Set<string>>,
-): void => {
-  if (tx.type === 'vote' && tx.data.choice === 'yes') {
-    const proposal = state.proposals.get(tx.data.proposalId);
-    if (!proposal) return;
-    const voter = tx.data.voter.trim().toLowerCase();
-    if (proposal.votes.has(voter)) return;
-    let staged = stagedProposalVotes.get(tx.data.proposalId);
-    if (!staged) {
-      staged = new Set<string>();
-      stagedProposalVotes.set(tx.data.proposalId, staged);
-    }
-    staged.add(voter);
-    return;
-  }
-  for (const nested of nestedEntityTxs(tx)) {
-    recordSelectedVote(state, nested, stagedProposalVotes);
-  }
-};
-
 const evaluateCandidateLocalCapacity = (
   state: EntityState,
   totals: ReadonlyMap<string, PaymentDebitEstimate>,
@@ -529,7 +487,7 @@ const deferPaymentsBlockedByLocalAccountQueues = (
     : state.timestamp;
   const batchReserved = new Map<string, bigint>();
   const deferredAuthors = new Set<string>();
-  const stagedProposalVotes = new Map<string, Set<string>>();
+  const frame = createEffectiveFrameReader(state);
   const selected: EntityTx[] = [];
   let deferredCount = 0;
   let nextHoldRetryAt: number | null = null;
@@ -541,11 +499,12 @@ const deferPaymentsBlockedByLocalAccountQueues = (
       deferredCount += 1;
       continue;
     }
-    const effectiveTxs = expandCandidateWithStagedVotes(state, tx, stagedProposalVotes);
+    // A deferred vote is not kept: it counts for nothing in this frame.
+    const effectiveTxs = frame.read(tx).map(entry => entry.tx);
     const { totals, hasUnfundableLeg } = collectTxPaymentDebits(effectiveTxs);
     if (totals.size === 0 || hasUnfundableLeg) {
       selected.push(tx);
-      recordSelectedVote(state, tx, stagedProposalVotes);
+      frame.keep();
       continue;
     }
     const authorHasDisputeEscape =
@@ -568,7 +527,7 @@ const deferPaymentsBlockedByLocalAccountQueues = (
       continue;
     }
     selected.push(tx);
-    recordSelectedVote(state, tx, stagedProposalVotes);
+    frame.keep();
     for (const [key, estimate] of totals.entries()) {
       const committedAvail = committedByKey.get(key) ?? 0n;
       if (committedAvail >= estimate.amount) {

@@ -600,20 +600,22 @@ const materializeSettlementContinuation = async (
   state: EntityState,
 ): Promise<EntityState> => {
   const stage = context.env.accountAuthorityEntityStage;
-  const disposition = selectSettlementContinuation(
+  const select = () => selectSettlementContinuation(
     state,
     stage ? accountId => stage.stagedAccountTxs(accountId).some(tx => tx.type === 'settle_transition') : undefined,
   );
-  if (disposition.kind === 'none' || disposition.kind === 'wait') return state;
-  if (disposition.kind === 'discard') {
+  let disposition = select();
+  // One that is over does not take the turn of the next: nothing wakes the board for a withdrawal that is ready.
+  while (disposition.kind === 'discard') {
     state.settlementContinuations?.delete(disposition.counterpartyId);
     addMessages(state, [`Settlement continuation cleared: ${disposition.reason.replaceAll('_', ' ')}`]);
     // Two proposals can cross on the way, and the peer may clear ours: the person learns that the withdrawal is over.
     context.candidateEffects.push({ kind: 'runtimeEvent', eventName: 'SettlementRefused', data: {
       entityId: state.entityId, counterpartyId: disposition.counterpartyId, reason: disposition.reason,
     } });
-    return state;
+    disposition = select();
   }
+  if (disposition.kind !== 'execute') return state;
   const manualBroadcastInInput = assertEntityJBroadcastOrder(disposition.txs);
   const stagedState = createEntityFrameCandidateState(state);
   const stagedContext = createStagedContinuationContext(context, stagedState, disposition.txs);

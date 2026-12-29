@@ -14,6 +14,7 @@ import { handleSettleApprove, handleSettleExecute } from '../../../entity/tx/han
 import { applyEntityTx } from '../../../entity/tx/apply';
 import { applyDebtCreated } from '../../../entity/tx/j-events-observations/debt';
 import type { PendingSettlementContinuation } from '../../../types/entity-tx';
+import { makeAccount } from '../../helpers/cross-j';
 import { createSettlementWorkspaceHash } from '../../../account/tx/handlers/settlement/transition';
 
 test('initially ready settle_execute is idempotent within one and across two signed outer commands', async () => {
@@ -286,6 +287,37 @@ test('a withdrawal that cannot start, or whose settlement was replaced, is repor
     expect(crossed.outcome.kind).toBe('committed');
     expect(crossed.workingReplica.state.settlementContinuations?.has(right.entityId) ?? false).toBe(false);
     expect(crossed.candidateEffects).toContainEqual(refused('workspace_changed'));
+  });
+});
+
+test('a continuation that is over does not take the turn of one that is ready', async () => {
+  await withReadySettlement(async (left, right) => {
+    const baseReplica = [...left.env.state.eReplicas.values()].find(row => row.entityId === left.entityId)!;
+    const account = baseReplica.state.accounts.get(right.entityId)!;
+    const env = { ...left.env, accountAuthorityExecutionMode: undefined, accountAuthorityEntityStageProvider: undefined };
+    const over = `0x${'00'.repeat(31)}01`;
+    const committed = await applyEntityInput(env, {
+      ...baseReplica,
+      state: {
+        ...baseReplica.state,
+        accounts: baseReplica.state.accounts.updated(over, makeAccount(left.entityId, over, account.state.domain)),
+        settlementContinuations: new Map([
+          [over, { workspaceHash: `0x${'77'.repeat(32)}`, actions: [], broadcast: false }],
+          [right.entityId, {
+            workspaceHash: createSettlementWorkspaceHash(account.state, account.state.settlementWorkspace!),
+            actions: [], broadcast: false,
+          }],
+        ]),
+      },
+    }, {
+      entityId: left.entityId,
+      signerId: left.signerId,
+      entityTxs: [{ type: 'chat' as const, data: { from: left.signerId, message: 'wake' } }],
+    });
+    expect(committed.outcome.kind).toBe('committed');
+    // Nothing wakes the board for the second one, so a frame may not leave it ready.
+    expect([...committed.workingReplica.state.settlementContinuations?.keys() ?? []]).toEqual([]);
+    expect(committed.workingReplica.state.jBatchState?.batch.settlements).toHaveLength(1);
   });
 });
 

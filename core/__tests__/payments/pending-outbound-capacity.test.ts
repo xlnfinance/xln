@@ -450,6 +450,7 @@ describe('pending outbound payment capacity accounting', () => {
       parentFrameHash: hubState.prevFrameHash!,
       height: hubState.height + 1,
       resolveRoute: async () => { throw new Error('unexpected route resolve'); },
+      assertRouteAuthority: async () => {}, standingVotes: new Set(),
     });
     expect(matRetransmit.entries).toHaveLength(2);
     const byHash = new Map(matRetransmit.entries.map(entry => [entry.binding.hashlock, entry.outcome]));
@@ -467,6 +468,7 @@ describe('pending outbound payment capacity accounting', () => {
       parentFrameHash: hubState.prevFrameHash!,
       height: hubState.height + 1,
       resolveRoute: async () => { throw new Error('unexpected route resolve'); },
+      assertRouteAuthority: async () => {}, standingVotes: new Set(),
     });
     expect(matWithDirect.entries[0]?.outcome).toEqual({ kind: 'reject', reason: 'insufficient_capacity' });
     await assertHtlcPreparedInfraContext({
@@ -974,6 +976,7 @@ describe('pending outbound payment capacity accounting', () => {
         parentFrameHash: hubState.prevFrameHash ?? '',
         height: hubState.height + 1,
         resolveRoute: async () => { throw new Error('unexpected route resolve'); },
+        assertRouteAuthority: async () => {}, standingVotes: new Set(),
       });
       await assertHtlcPreparedInfraContext({
         state: hubState,

@@ -42,6 +42,9 @@ import type { AccountTx } from '../../../../types/account';
 import type { EntityTx } from '../../../../types/entity-tx';
 import { entity, makeAccount, makeJurisdiction, makeState } from '../../../helpers/cross-j';
 
+/** Every Profile is genuine and no draft may close unprepared. */
+const untroubled = { assertRouteAuthority: async () => {}, refusableDrafts: new Map<EntityTx, string>() };
+
 // The range certificate is checked by Entity consensus before this boundary.
 // Exercise actual onion preparation and validator economics, with a catch-up
 // greater than the complete instant-payment enforcement window.
@@ -101,7 +104,7 @@ test('htlcPayment uses preceding certified catch-up height for preparation and v
     },
   };
   const prepare = async (proposalTxs: EntityTx[]) => {
-    const input = { state, proposalTxs, profiles, height: 1, resolveRoute: async () => [source, target] };
+    const input = { state, proposalTxs, profiles, height: 1, resolveRoute: async () => [source, target], ...untroubled };
     const originated = await materializeOriginatedHtlcPayments(input);
     expect(() => assertOriginatedHtlcPayments({ ...input, originated })).not.toThrow();
     return { input, originated };
@@ -117,6 +120,7 @@ test('htlcPayment uses preceding certified catch-up height for preparation and v
       profiles,
       height: 1,
       resolveRoute: async () => [source, target],
+      ...untroubled,
     }),
   ).rejects.toMatchObject({
     disposition: 'reject',
@@ -136,6 +140,7 @@ test('htlcPayment uses preceding certified catch-up height for preparation and v
       profiles,
       height: 1,
       resolveRoute: async () => [source, target],
+      ...untroubled,
     }),
   ).rejects.toMatchObject({
     disposition: 'reject',
@@ -223,7 +228,7 @@ test('co-validators reject a proposed payment over a hop that does not advertise
   const advertisedProfiles = await profilesWith(1);
   frame.entityContext.htlc.originated = await materializeOriginatedHtlcPayments({
     state: { ...validator.replica.state, timestamp: frame.timestamp }, proposalTxs: [payment],
-    profiles: advertisedProfiles, height: 1, resolveRoute: async () => [],
+    profiles: advertisedProfiles, height: 1, resolveRoute: async () => [], ...untroubled,
   });
   // Replay has only the context of the committed frame, which is smaller than the one live measured.
   // The payments that context prepared must bound the prefix, or replay takes the deferred tail too.
@@ -611,6 +616,7 @@ test('WAL replay wire-budget accepts cumulative yes-votes crossing quorum in one
     profiles: sortedProfiles,
     height: proposer.replica.state.height + 1,
     resolveRoute: async () => [board.entityId, target],
+    ...untroubled,
   });
   const persistedContext = {
     version: 1 as const,
