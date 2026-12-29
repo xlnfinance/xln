@@ -1,6 +1,6 @@
 import { ethers } from 'ethers';
 
-import type { AccountLendingCovenant, AccountState } from '../../types/account';
+import type { AccountLendingCovenant, AccountReplica, AccountState } from '../../types/account';
 import type { EntityState } from '../../entity/types';
 import type { LendingBankTerms, LendingFacility, LendingLoan, LendingPrincipalTotals, LendingRequest, LendingSavings, LendingState, LendingTermId } from '../../types/finance/lending';
 import { lendingMaximumAmount, lendingExitAmount, assertLendingCovenant, LENDING_YEAR_MS, type LendingClock } from '../../protocol/dispute/lending-covenant';
@@ -164,25 +164,32 @@ export const summarizeLendingState = (
     loan.requestId.toLowerCase() === normalizedRequestId && loan.borrowerEntityId === userEntityId) : undefined;
   const requestStatus = !normalizedRequestId ? null : requestedLoan?.status ??
     (state.accounts.get(userEntityId)?.state.lendingIntents?.get(`borrow:${normalizedRequestId}`) === 'borrow' ? 'not-funded' : 'unseen');
+  // Match the time used to schedule payouts and renewals for this Account.
+  const quoteTime = (account: AccountReplica | undefined): number =>
+    Math.max(state.timestamp, account?.currentFrame?.timestamp ?? 0);
   const savings = Array.from(lending.savings.values())
     .filter(ofToken)
     .filter(position => !userEntityId || position.lenderEntityId.toLowerCase() === userEntityId)
     .toSorted((left, right) => right.updatedAt - left.updatedAt || compareStableText(left.positionId, right.positionId))
     .map(position => {
-      const account = state.accounts.get(position.lenderEntityId)?.state;
+      const account = state.accounts.get(position.lenderEntityId);
+      const now = quoteTime(account);
       const claim = position.termId === 'demand' && (position.status === 'open' || position.status === 'queued')
-        ? demandSavingsClaim(position, account) : undefined;
+        ? demandSavingsClaim(position, account?.state) : undefined;
       return { ...position, interestBps: claim?.interestBps ?? position.interestBps,
-        closeAmount: lendingPositionCloseAmount(position, state.timestamp, account),
-        matured: position.termId !== 'demand' && lendingPositionMatured(position, state.timestamp),
+        closeAmount: lendingPositionCloseAmount(position, now, account?.state),
+        matured: position.termId !== 'demand' && lendingPositionMatured(position, now),
         rateExpiresAt: claim ? claim.openedAt + claim.termMs : null };
     });
   const loans = Array.from(lending.loans.values())
     .filter(ofToken)
     .filter(loan => !userEntityId || loan.borrowerEntityId.toLowerCase() === userEntityId)
     .sort((left, right) => right.updatedAt - left.updatedAt || compareStableText(left.loanId, right.loanId))
-    .map(loan => loan.status === 'active' || loan.status === 'defaulted'
-      ? { ...loan, repaymentAmount: loan.repaidAmount + lendingLoanRepaymentAmount(loan, state.timestamp) } : loan);
+    .map(loan => {
+      if (loan.status !== 'active' && loan.status !== 'defaulted') return loan;
+      const now = quoteTime(state.accounts.get(loan.borrowerEntityId));
+      return { ...loan, repaymentAmount: loan.repaidAmount + lendingLoanRepaymentAmount(loan, now) };
+    });
   const requests = [...lending.requests?.values() ?? []]
     .filter(value => value.borrowerEntityId === userEntityId && ofToken(value))
     .sort((left, right) =>

@@ -277,6 +277,31 @@ describe('Wave 5B lending audit P1/P2/P3 regressions', () => {
     expect(lending.requests!.get(`${USER}:1:1h`)?.reason).toBe('loan amount below minimum interest threshold');
   });
 
+  test('the wallet quotes term savings and outstanding loans at the later committed clock', () => {
+    const { state, account, lending } = setupBank();
+    const termMs = LENDING_TERM_MS['1h'];
+    const loan = makeValidLoan();
+    lending.loans.set(loan.loanId, loan);
+    lending.savings.set(POS_1, makeValidSavings(POS_1, { termId: '1h', termMs }));
+    lending.savings.set(POS_2, makeValidSavings(POS_2, {
+      termId: '1h', termMs, status: 'queued', closeOrder: 1, updatedAt: loan.dueAt - 1,
+    }));
+
+    for (const accountAhead of [true, false]) {
+      state.timestamp = accountAhead ? loan.dueAt - 1 : loan.dueAt;
+      account.currentFrame = { ...account.currentFrame, timestamp: accountAhead ? loan.dueAt : loan.dueAt - 1 };
+      const summary = summarizeLendingState(state, { userEntityId: USER, tokenId: 1 });
+      expect(summary.savings.find(row => row.positionId === POS_1)).toMatchObject({ matured: true, closeAmount: 10_300n });
+      // A fixed-term withdrawal signed before maturity keeps its original quote.
+      expect(summary.savings.find(row => row.positionId === POS_2)?.closeAmount).toBe(10_000n);
+      expect(summary.loans[0]?.repaymentAmount).toBe(10_001n);
+    }
+
+    loan.status = 'defaulted';
+    account.currentFrame = { ...account.currentFrame, timestamp: loan.dueAt + loan.lateMs };
+    expect(summarizeLendingState(state).loans[0]?.repaymentAmount).toBe(10_002n);
+  });
+
   test('P2-3: collectLendingWithdrawals and demandSavingsRenewals quote at effectiveNow when account clock is ahead', async () => {
     const baseTime = 10_000;
     const skewedTime = baseTime + LENDING_YEAR_MS / 2;
@@ -311,6 +336,8 @@ describe('Wave 5B lending audit P1/P2/P3 regressions', () => {
     account.currentFrame = { ...account.currentFrame, timestamp: skewedTime };
     state.timestamp = baseTime;
 
+    const summary = summarizeLendingState(state, { userEntityId: USER, tokenId: 1 });
+    expect(summary.savings.find(row => row.positionId === POS_1)?.closeAmount).toBe(quoteAtSkew);
     const withdrawals = collectLendingWithdrawals(state);
     expect(withdrawals).toHaveLength(1);
     expect(withdrawals[0]!.tx).toMatchObject({ type: 'lending_close_payout', data: { positionId: POS_2 } });
