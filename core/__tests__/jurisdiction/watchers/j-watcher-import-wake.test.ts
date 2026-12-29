@@ -5,7 +5,6 @@ import { Depository__factory, EntityRegistry__factory } from '../../../../jurisd
 import { deriveSignerAddressSync, getSignerPrivateKey } from '../../../account/crypto';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { createJAdapter, type JAdapter } from '../../../jurisdiction/adapter';
-import { setJHistoryRangeIngressTransform } from '../../../jurisdiction/adapter/events/ingress-transform';
 import { getJWatcherDrainStatus, isJWatcherDrainComplete } from '../../../jurisdiction/adapter/operations/backlog-drain-status';
 import { createRpcWatcherController } from '../../../jurisdiction/adapter/rpc/watcher/rpc-watcher-controller';
 import { isTransientRpcUnavailableError } from '../../../jurisdiction/adapter/rpc-public';
@@ -383,43 +382,5 @@ test('a full Runtime fails no transaction of the in-process chain, which is read
   expect(ranges()).toBe(0);
   makeRoom();
   await until(() => ranges() > 0, 'scan after the queue had room');
-  // It reads on in smaller parts, each after the commit of the one before.
-  for (let frame = 0; scanned() < head() && frame < 100; frame += 1) {
-    await commitRuntimeInput(runtime, { runtimeTxs: [], entityInputs: [] });
-    await Bun.sleep(20);
-  }
   expect(scanned()).toBe(head());
-}, 30_000);
-
-test('a range that the queue refuses is read in smaller parts to the head', async () => {
-  const { runtime, jadapter, commitImport, mine, scans, head, scanned, reads, fillQueue } = await importInProcess(`${SEED}-parts`);
-  await commitImport();
-  await jadapter.stopWatchingAndWait();
-  for (let block = 0; block < 4; block += 1) await mine();
-  let refusals = 0;
-  // The queue has room for a range of eight blocks and is full for a longer one.
-  const restore = setJHistoryRangeIngressTransform(ingress => {
-    if (ingress.headers.length > 8) {
-      refusals += 1;
-      queueMicrotask(fillQueue());
-    }
-    return ingress;
-  });
-  try {
-    runtime.scenarioMode = false;
-    jadapter.startWatching(runtime);
-    await until(() => scans() === 1, 'the first part');
-    await Bun.sleep(350); // Three looks at a part that no frame has taken yet.
-    expect(scans()).toBe(1);
-    expect(scanned()).toBeLessThan(head());
-    for (let frame = 0; scanned() < head() && frame < 100; frame += 1) {
-      await commitRuntimeInput(runtime, { runtimeTxs: [], entityInputs: [] });
-      await Bun.sleep(20);
-    }
-    expect(scanned()).toBe(head());
-    expect(refusals).toBeGreaterThan(0);
-    expect(new Set(reads).size).toBeGreaterThan(1);
-  } finally {
-    restore();
-  }
 }, 30_000);
