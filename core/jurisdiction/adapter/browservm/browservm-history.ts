@@ -169,6 +169,14 @@ const buildObservedInputs = (
   return inputs;
 };
 
+/**
+ * Reads the in-process chain into its Runtime. What holds:
+ * - every mined block is read, also one mined while a scan runs;
+ * - a full Runtime delays a scan and never fails the transaction whose event asked for it;
+ * - a start reads what a stop left unread, and nothing enters a Runtime after its stop;
+ * - an Entity imported during a scan is read from its own first block;
+ * - a scenario drives its scans by hand: there no timer and no wake starts one.
+ */
 export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) => {
   let watcherUnsubscribe: (() => void) | null = null;
   let watcherEnv: RuntimeReplica | null = null;
@@ -266,6 +274,12 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
           wakePending = false;
           await poll();
         } while (wakePending);
+      } catch (error) {
+        // Any other fault reaches the caller; from a wake it surfaces as an unhandled rejection.
+        if (!watcherEnv || watcherEnv.scenarioMode || !isRuntimeMempoolCapacityError(error)) throw error;
+        // Full for now. The blocks stay on the chain, and the range is read again.
+        if (retry) clearTimeout(retry);
+        retry = setTimeout(wake, RETRY_WHEN_FULL_MS);
       } finally {
         // At once after the last look at the flag: a wake a moment later must start a scan of its own.
         pollInFlight = null;
@@ -278,12 +292,7 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
   const wake = (): void => {
     if (!watcherEnv || watcherEnv.scenarioMode) return;
     wakePending = true;
-    void pollSerialized().catch(error => {
-      // Any other fault of the in-process chain has no caller here. It surfaces as an unhandled rejection.
-      if (!isRuntimeMempoolCapacityError(error)) throw error;
-      // The Runtime is full for now, and the range is read again.
-      if (watcherEnv) retry = setTimeout(wake, RETRY_WHEN_FULL_MS);
-    });
+    void pollSerialized();
   };
 
   const stopWatching = (): void => {
@@ -300,8 +309,12 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
       if (watcherUnsubscribe) return;
       watcherEnv = env;
       watcherUnsubscribe = options.browserVM.onAny(async () => {
-        if (watcherEnv) await pollSerialized();
+        if (!watcherEnv) return;
+        // A scan under way may end before this block.
+        wakePending = true;
+        await pollSerialized();
       });
+      wake();
     },
     wakeWatcher: wake,
     isWatching: (): boolean => watcherUnsubscribe !== null,
