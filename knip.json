@@ -17,7 +17,6 @@
     "cli/scripts/**/*.ts",
     "tools/*.ts",
     "tools/checks/xlnrs-live-user-hub.ts",
-    "tools/advisor/kaizen.ts",
     "tools/**/*.test.ts",
     "tools/xlnc/prototype.ts",
     "tools/xlnc/devnet.ts",

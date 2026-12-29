@@ -148,7 +148,7 @@ const requireTowerInteger = (value: unknown, label: string, minimum = 0): number
 const optionalTowerInteger = (value: unknown, label: string): number | undefined =>
   value === undefined ? undefined : requireTowerInteger(value, label);
 
-const quotaExceededStatus = (error: unknown, _message: string): number => {
+const quotaExceededStatus = (error: unknown): number => {
   const code = getErrorCode(error);
   if (error instanceof WatchtowerIpNewKeyQuotaError || code === 'TOWER_IP_NEW_KEY_QUOTA_EXCEEDED') {
     return 429;
@@ -312,26 +312,30 @@ const verifyTowerAppointment = (
   };
 };
 
-const errorResponse = (error: unknown): Response => {
-  const message = error instanceof Error ? error.message : String(error);
-  return new Response(
-    serializeTaggedJson({ ok: false, error: message }),
-    {
-      status: quotaExceededStatus(error, message),
-      headers: { 'content-type': 'application/json' },
-    },
-  );
+const jsonResponse = (body: unknown, status = 200): Response =>
+  new Response(serializeTaggedJson(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+
+const withTowerErrors = async (respond: () => Promise<Response>): Promise<Response> => {
+  try {
+    return await respond();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return jsonResponse({ ok: false, error: message }, quotaExceededStatus(error));
+  }
 };
 
-export const handleTowerAppointment = async (
+export const handleTowerAppointment = (
   req: Request,
   store: WatchtowerStore,
   assertActionRpcUrl?: TowerActionRpcPolicy,
   requireDepositoryAllowlist = false,
   onNewLookupKey?: (lookupKey: string) => (() => void) | void,
   allowedDepositories?: Readonly<Record<number, string>>,
-): Promise<Response> => {
-  try {
+): Promise<Response> =>
+  withTowerErrors(async () => {
     // The HTTP envelope must be able to carry any bundle that the configured
     // storage quota can accept. Keep a bounded allowance for signatures and
     // appointment metadata; the store still enforces the authoritative quota.
@@ -347,58 +351,37 @@ export const handleTowerAppointment = async (
           verifyTowerAppointment(body, assertActionRpcUrl, requireDepositoryAllowlist, allowedDepositories),
           writeOptions,
         );
-    return new Response(serializeTaggedJson({ ok: true, receipt }), {
-      headers: { 'content-type': 'application/json' },
-    });
-  } catch (error) {
-    return errorResponse(error);
-  }
-};
+    return jsonResponse({ ok: true, receipt });
+  });
 
-export const handleTowerRestore = async (req: Request, store: WatchtowerStore): Promise<Response> => {
-  try {
+export const handleTowerRestore = (req: Request, store: WatchtowerStore): Promise<Response> =>
+  withTowerErrors(async () => {
     const body = decodeTowerRestoreRequest(await parseJsonBody(req));
     const lookupKey = body.lookupKey;
     const restored = await store.getLatest(lookupKey);
     if (!restored) {
-      return new Response(serializeTaggedJson({ ok: false, error: 'TOWER_BUNDLE_NOT_FOUND' }), {
-        status: 404,
-        headers: { 'content-type': 'application/json' },
-      });
+      return jsonResponse({ ok: false, error: 'TOWER_BUNDLE_NOT_FOUND' }, 404);
     }
     const response: TowerRestoreResponseV1 = {
       ok: true,
       receipt: restored.receipt,
       bundles: restored.bundles,
     };
-    return new Response(serializeTaggedJson(response), {
-      headers: { 'content-type': 'application/json' },
-    });
-  } catch (error) {
-    return errorResponse(error);
-  }
-};
+    return jsonResponse(response);
+  });
 
-export const handleTowerReceipt = async (lookupKey: string, store: WatchtowerStore): Promise<Response> => {
-  try {
+export const handleTowerReceipt = (lookupKey: string, store: WatchtowerStore): Promise<Response> =>
+  withTowerErrors(async () => {
     const normalized = normalizeLookupKey(lookupKey);
     const receipt = await store.getLatestReceipt(normalized);
     if (!receipt) {
-      return new Response(serializeTaggedJson({ ok: false, error: 'TOWER_RECEIPT_NOT_FOUND' }), {
-        status: 404,
-        headers: { 'content-type': 'application/json' },
-      });
+      return jsonResponse({ ok: false, error: 'TOWER_RECEIPT_NOT_FOUND' }, 404);
     }
-    return new Response(serializeTaggedJson({ ok: true, receipt }), {
-      headers: { 'content-type': 'application/json' },
-    });
-  } catch (error) {
-    return errorResponse(error);
-  }
-};
+    return jsonResponse({ ok: true, receipt });
+  });
 
-export const handleRecoveryDiscover = async (req: Request, store: WatchtowerStore): Promise<Response> => {
-  try {
+export const handleRecoveryDiscover = (req: Request, store: WatchtowerStore): Promise<Response> =>
+  withTowerErrors(async () => {
     const body = decodeTowerRestoreRequest(await parseJsonBody(req));
     const lookupKey = body.lookupKey;
     const latestReceipt = await store.getLatestReceipt(lookupKey);
@@ -408,24 +391,16 @@ export const handleRecoveryDiscover = async (req: Request, store: WatchtowerStor
       available: !!latestReceipt,
       latestReceipt,
     };
-    return new Response(serializeTaggedJson(response), {
-      headers: { 'content-type': 'application/json' },
-    });
-  } catch (error) {
-    return errorResponse(error);
-  }
-};
+    return jsonResponse(response);
+  });
 
 export const handleRecoveryState = async (req: Request, store: WatchtowerStore): Promise<Response> =>
   handleTowerRestore(req, store);
 
-export const handleRecoveryComplaint = async (req: Request, store: WatchtowerStore): Promise<Response> => {
-  try {
+export const handleRecoveryComplaint = (req: Request, store: WatchtowerStore): Promise<Response> =>
+  withTowerErrors(async () => {
     if (process.env['XLN_WATCHTOWER_ACCEPT_COMPLAINTS'] !== '1') {
-      return new Response(serializeTaggedJson({ ok: false, error: 'TOWER_COMPLAINTS_DISABLED' }), {
-        status: 404,
-        headers: { 'content-type': 'application/json' },
-      });
+      return jsonResponse({ ok: false, error: 'TOWER_COMPLAINTS_DISABLED' }, 404);
     }
     const body = decodeTowerRecord(await parseJsonBody(req, SMALL_MAX_JSON_BODY_BYTES), 'TOWER_COMPLAINT_BODY_INVALID');
     await store.appendComplaint({
@@ -434,49 +409,34 @@ export const handleRecoveryComplaint = async (req: Request, store: WatchtowerSto
       reason: typeof body['reason'] === 'string' ? body['reason'] : 'unspecified',
       details: body['details'] && typeof body['details'] === 'object' ? body['details'] as Record<string, unknown> : undefined,
     });
-    return new Response(serializeTaggedJson({ ok: true }), {
-      headers: { 'content-type': 'application/json' },
-    });
-  } catch (error) {
-    return errorResponse(error);
-  }
-};
+    return jsonResponse({ ok: true });
+  });
 
 /** The caller owns the sweep: its key, RPC allowlist and single-flight lock. */
-export const handleWatchtowerSweep = async (
+export const handleWatchtowerSweep = (
   req: Request,
   runSweep: (lookupKey: string | undefined) => Promise<WatchtowerSweepResult>,
-): Promise<Response> => {
-  try {
+): Promise<Response> =>
+  withTowerErrors(async () => {
     const body = decodeTowerRecord(await parseJsonBody(req), 'TOWER_SWEEP_BODY_INVALID');
     const lookupKey = typeof body['lookupKey'] === 'string' ? normalizeLookupKey(body['lookupKey']) : undefined;
     const result = await runSweep(lookupKey);
-    return new Response(serializeTaggedJson({ ok: true, ...result }), {
-      headers: { 'content-type': 'application/json' },
-    });
-  } catch (error) {
-    return errorResponse(error);
-  }
-};
+    return jsonResponse({ ok: true, ...result });
+  });
 
-export const handleWatchtowerActions = async (lookupKey: string, store: WatchtowerStore): Promise<Response> => {
-  try {
+export const handleWatchtowerActions = (lookupKey: string, store: WatchtowerStore): Promise<Response> =>
+  withTowerErrors(async () => {
     const normalized = normalizeLookupKey(lookupKey);
     const receipts = await store.listActionReceipts(normalized);
-    return new Response(serializeTaggedJson({ ok: true, receipts }), {
-      headers: { 'content-type': 'application/json' },
-    });
-  } catch (error) {
-    return errorResponse(error);
-  }
-};
+    return jsonResponse({ ok: true, receipts });
+  });
 
-export const handlePushRegister = async (
+export const handlePushRegister = (
   req: Request,
   store: PushStore,
   assertWatchRpcUrl?: (rpcUrl: string) => void,
-): Promise<Response> => {
-  try {
+): Promise<Response> =>
+  withTowerErrors(async () => {
     const body = await parseJsonBody(req, SMALL_MAX_JSON_BODY_BYTES);
     const registration = verifyPushRegistration(body, {
       now: Date.now(),
@@ -485,26 +445,16 @@ export const handlePushRegister = async (
     // The sweep watches only through operator-allowlisted RPCs.
     assertWatchRpcUrl?.(registration.rpcUrl);
     const stored = await store.registerToken(registration);
-    return new Response(serializeTaggedJson({ ok: true, updatedAt: stored.updatedAt }), {
-      headers: { 'content-type': 'application/json' },
-    });
-  } catch (error) {
-    return errorResponse(error);
-  }
-};
+    return jsonResponse({ ok: true, updatedAt: stored.updatedAt });
+  });
 
-export const handlePushUnregister = async (req: Request, store: PushStore): Promise<Response> => {
-  try {
+export const handlePushUnregister = (req: Request, store: PushStore): Promise<Response> =>
+  withTowerErrors(async () => {
     const body = await parseJsonBody(req, SMALL_MAX_JSON_BODY_BYTES);
     const { runtimeId, tokenHash, signedAt } = verifyPushUnregister(body, {
       now: Date.now(),
       maxClockSkewMs: PUSH_REGISTRATION_MAX_CLOCK_SKEW_MS,
     });
     const removed = await store.removeToken(runtimeId, tokenHash, signedAt);
-    return new Response(serializeTaggedJson({ ok: true, removed }), {
-      headers: { 'content-type': 'application/json' },
-    });
-  } catch (error) {
-    return errorResponse(error);
-  }
-};
+    return jsonResponse({ ok: true, removed });
+  });
