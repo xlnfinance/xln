@@ -1,4 +1,5 @@
-import { batchCoverage } from './movement-coverage';
+import { createAdapterReadCache } from '../read-cache';
+import { attachedBatchHistory, batchCoverage, historicalBatchCursor } from './movement-coverage';
 import { expect, test } from 'bun:test';
 import type { RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
 import { buildRuntimeActivityEvents } from '@xln/core/node/api/public/activity-history';
@@ -570,4 +571,28 @@ test('batch status excludes unscanned frames, a split frame and a tip newer than
   expect(batchCoverage({ ...page, limit: 2 }, 40)).toEqual({ events: [first], fromHeight: 39, newest: true });
   expect(batchCoverage({ ...page, limit: 1, events: [first] }, 40).fromHeight).toBe(41);
   expect(batchCoverage({ ...page, events: [], fromHeight: 0 }, 40).fromHeight).toBeGreaterThan(40);
+});
+
+test('after rollback a prior batch window cannot block the next read or shadow the new head', () => {
+  const cache = createAdapterReadCache();
+  cache.observeHeight(3_000);
+  const scope = String(cache.generation());
+  const prior = { scope, fromHeight: 1, toHeight: 2_000 };
+  const head = { fromHeight: 2_001, toHeight: 3_000 };
+  expect(attachedBatchHistory(prior, scope, head)).toBe(prior);
+  expect(attachedBatchHistory(prior, scope, { fromHeight: 901, toHeight: 1_900 })).toBeNull();
+  expect(attachedBatchHistory(prior, scope, { fromHeight: 2_002, toHeight: 3_000 })).toBeNull();
+  cache.observeHeight(1_900);
+  cache.observeHeight(3_000);
+  expect(attachedBatchHistory(prior, String(cache.generation()), head)).toBeNull();
+});
+
+test('a distant page uses the same six reads around the activity, with no claim over the gap', () => {
+  // Inclusive cursor 6,006 can reach H7 on the last read. H6,007 cannot.
+  expect(historicalBatchCursor(6_006, 20, 7)).toBeNull();
+  expect(historicalBatchCursor(6_007, 20, 7)).toBe(520);
+  expect(historicalBatchCursor(30_000, 20, null)).toBeNull();
+  const event = { ...swap('swap'), height: 7 };
+  const window = batchCoverage({ events: [event], fromHeight: 1, toHeight: 520, latestHeight: 30_000, limit: 500 }, 30_000);
+  expect(window.newest).toBe(false);
 });

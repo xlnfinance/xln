@@ -30,9 +30,19 @@ const markIdentity = (event: RuntimeActivityEvent): string =>
 /** Merge two batch-mark sets without duplicating identical records. */
 export function mergeBatchMarks(primary: BatchMarks, secondary: BatchMarks): BatchMarks {
 	const seen = new Map<string, RuntimeActivityEvent>();
-	for (const event of primary) seen.set(markIdentity(event), event);
 	for (const event of secondary) seen.set(markIdentity(event), event);
+	// At an overlap the freshly read head is authoritative for that id.
+	for (const event of primary) seen.set(markIdentity(event), event);
 	return batchMarks([...seen.values()]);
+}
+
+/** A queue entry can also be a retry of a batch already in flight when the move was drafted.
+ * One previous batch mark, the beginning of history, or a processed first mark settles that ambiguity. */
+export function needsEarlierBatchMark(marks: BatchMarks, fromHeight: number, moveHeight: number): boolean {
+	if (fromHeight > moveHeight) return true;
+	if (fromHeight <= 1) return false;
+	const first = marks.find(mark => !refused(mark));
+	return !!first && first.height >= moveHeight && (first.rawType === 'JBatchQueued' || first.status === 'cleared');
 }
 
 /** Transactions of the own batches. What they moved already has a row, the command that the person signed. */

@@ -1,5 +1,5 @@
 import { originatedRecipient } from './payment-receipt-view';
-import { batchMarks, mergeBatchMarks, ownTransactions, reserveMove, type BatchMarks } from './movement-batch';
+import { batchMarks, mergeBatchMarks, needsEarlierBatchMark, ownTransactions, reserveMove, type BatchMarks } from './movement-batch';
 
 export type ExternalBatchMarks = Readonly<{
 	marks: BatchMarks;
@@ -7,6 +7,7 @@ export type ExternalBatchMarks = Readonly<{
 	toHeight: number;
 	/** True only when the page itself has no search/time filter and includes all mark types. */
 	allowOwnFallback?: boolean;
+	ownFromHeight?: number;
 	newest?: boolean;
 }>;
 import { cancelledByOwner, closeReasonText, recordedReason, refusedTitle } from './outcomes';
@@ -379,13 +380,17 @@ export function walletMovements(
 	const order: string[] = [];
 	const singles = new Map<string, Movement>();
 	const ownMarks = batchMarks(events.filter(event => !self || normalizeId(event.entityId) === self));
-	const marksForOwnBatches = externalMarks ? mergeBatchMarks(ownMarks, externalMarks.marks) : ownMarks;
+	const external = externalMarks && batchMarks(externalMarks.marks);
+	const marksForOwnBatches = external ? mergeBatchMarks(external, ownMarks) : ownMarks;
 	const resolveMove = (single: Movement): Movement | null => {
 		if (externalMarks === undefined) return reserveMove(single, ownMarks);
-		if (externalMarks && single.height >= externalMarks.fromHeight && single.height <= externalMarks.toHeight) {
-			return reserveMove(single, externalMarks.marks, externalMarks.newest === false ? 'older' : 'all');
+		if (externalMarks && external && single.height <= externalMarks.toHeight &&
+			!needsEarlierBatchMark(external, externalMarks.fromHeight, single.height)) {
+			return reserveMove(single, external, externalMarks.newest === false ? 'older' : 'all');
 		}
-		return reserveMove(single, ownMarks, externalMarks?.allowOwnFallback ? 'older' : 'none');
+		const ownCovered = externalMarks?.allowOwnFallback &&
+			!needsEarlierBatchMark(ownMarks, externalMarks.ownFromHeight ?? 1, single.height);
+		return reserveMove(single, ownMarks, ownCovered ? 'older' : 'none');
 	};
 	const ownBatches = ownTransactions(marksForOwnBatches);
 	const orders = new Map(events.filter(event => event.rawType === 'placeSwapOffer').map(event => [event.orderId, event]));
