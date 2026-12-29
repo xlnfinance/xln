@@ -20,9 +20,9 @@ type Shown = { /** Its words are of the step itself. */ leads: boolean; element:
 const GAP = 9;
 /** Words keep this far from everything that is not theirs. */
 const CLEAR = 5;
-/** While the picture moves, a place is kept until another one is twice this much better, so words do not jump. At rest every
- * word has its best place, whatever was on the table before. */
-const STAYS = 20;
+/** While the picture moves, a place is kept until another one is this much better, so words do not jump: a name may lie on
+ * the edge of an account for a moment. At rest every word has its best place, whatever was on the table before. */
+const STAYS = 400;
 /** So many pixels of something else may lie under words before they look for a place further off. */
 const COVERS = 30;
 /** A place this bad is worth looking for a shorter form, and what leaving the amount out costs. */
@@ -178,13 +178,17 @@ export class WordLayer {
 				return { box, from, over, foreign: foreign > 0, cost: over + offGround + extra + crossed * 1200 + astray + foreign * (word.along ? 400 : 700) + crammed * (word.along ? 190 : 60) + (titles.some(title => overlap(near, title) > 0) ? 400 : 0) };
 			};
 			const nearFor = (shown: Size): Place[] => line !== null && !word.edges ? [{ box: { left: line, right: line + shown.width, top: middle.y - shown.height / 2, bottom: middle.y + shown.height / 2 }, extra: 0, from: null }] : this.places(word, middle, reach, shown, window, project, centre);
-			const rated = nearFor(shown).map(measured);
+			const near = nearFor(shown);
+			const withFurther = (some: readonly Rated[]): Rated[] => [...some, ...this.further(word, middle, reach, shown, project, centre).map(measured)];
+			// Words that stand further off are asked about that place again, or they would hop from frame to frame.
+			let rated = near.map(measured);
+			if (moving && shown.side >= near.length && word.rank >= 0) rated = withFurther(rated);
 			const kept = rated[shown.side];
 			const best = (some: readonly Rated[]): Rated => some.reduce((least, next) => (next.cost < least.cost ? next : least));
 			let chosen = best(rated);
-			if (kept && kept.cost <= chosen.cost + (moving ? STAYS * 2 : 0) && !(word.along && chosen.cost === 0)) chosen = kept;
+			if (kept && kept.cost <= chosen.cost + (moving ? STAYS : 0) && !(word.along && chosen.cost === 0)) chosen = kept;
 			// No free place beside it: the words stand further off, and a thin line leads back.
-			if (chosen.over > COVERS && word.rank >= 0 && word.rank < 4) chosen = best([chosen, ...this.further(word, middle, reach, shown, project, centre).map(measured)]);
+			if (chosen.over > COVERS && word.rank >= 0 && word.rank < 4 && rated.length === near.length) { rated = withFurther(rated); chosen = best([chosen, ...rated]); }
 			// Where nothing fits, the reserve is left to the ball in the glass, and the name stays with its owner.
 			const least = shown.brief && chosen.cost > TIGHT ? best(nearFor(shown.brief).map(measured)) : null;
 			const brief = least !== null && least.cost + SAYS_LESS < chosen.cost;
