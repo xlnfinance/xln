@@ -16,9 +16,7 @@ const moneyReserve = (ctx: TourContext): bigint => {
 };
 
 function secondHub(ctx: TourContext): Guidance {
-  const hub = newHub(ctx);
-  const choose = hub && ctx.dom.has('open-account-submit') ? pick(ctx, 'open-account-choice', hub.entityId, hub.label) : null;
-  return choose ? { ...choose, waiting: 'Waiting for the hub to sign the Account' } : openAccount(ctx);
+  return openAccount(ctx, newHub(ctx));
 }
 
 function credit(ctx: TourContext): Guidance {

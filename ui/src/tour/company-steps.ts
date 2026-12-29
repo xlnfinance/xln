@@ -99,8 +99,7 @@ function companyAccount(ctx: TourContext): Guidance {
   const elsewhere = asCompany(ctx, waiting);
   if (elsewhere) return elsewhere;
   const hub = sharedHub(ctx);
-  const choose = hub && ctx.dom.has('open-account-submit') ? pick(ctx, 'open-account-choice', hub, ctx.wallet.names.get(hub) ?? 'the hub of your own wallet') : null;
-  return choose ? { ...choose, waiting } : openAccount(ctx);
+  return openAccount(ctx, hub ? { entityId: hub, label: ctx.wallet.names.get(hub) ?? 'the hub of your own wallet' } : undefined);
 }
 
 /** Move, up to the operation in the J-batch. Every part of the form is one press. */

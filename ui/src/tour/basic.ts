@@ -3,7 +3,7 @@ import { t } from '../i18n';
 import { accountSafety, formatDuration, walletCanCloseSafely } from '../runtime/financial/sovereignty';
 import { formatUsd } from '../runtime/format';
 import type { AccountView, WalletView } from '../runtime/views';
-import { empty, fromHome, happened, hubAccount, hubName, inToken, money, needGas, signOnBatch, sum, wayTo, type Guidance, type TourContext, type TourStep } from './step';
+import { empty, fromHome, happened, hubAccount, hubName, inToken, money, needGas, pick, signOnBatch, sum, wayTo, type Guidance, type TourContext, type TourStep } from './step';
 import { RESTORE_STEPS } from './restore-steps';
 import { inRow } from './target';
 
@@ -20,13 +20,16 @@ const payee = (ctx: TourContext): string => {
   return (other && ctx.wallet.names.get(other.entityId)) || hubName(ctx);
 };
 
-export function openAccount(ctx: TourContext): Guidance {
+/** `hub` is the one that this step needs. It is asked for only while no request is on its way. */
+export function openAccount(ctx: TourContext, hub?: { entityId: string; label: string }): Guidance {
   const waiting = 'Waiting for the hub to sign the Account';
   if (ctx.openingHub) return { target: '', text: 'Your Account with the hub is being opened. This takes a few seconds.', waiting };
   // A row without a signed frame is a request on its way. Asking the person to open the Account again would only confuse them.
   if (ctx.wallet.accounts.some(account => account.isHub && account.dispute === 'none' && account.frameHeight === 0))
     return { target: '', text: 'The hub still has to sign your Account. This usually takes a few seconds. If it does not answer, open an Account with another hub.', waiting };
   if (ctx.dom.has('open-account-submit')) {
+    const choose = hub && pick(ctx, 'open-account-choice', hub.entityId, hub.label);
+    if (choose) return { ...choose, waiting };
     return ctx.dom.ready('open-account-submit')
       ? { target: 'open-account-submit', text: 'Check the hub, then press Open account yourself. The hub answers in a few seconds.', waiting }
       : empty(ctx, 'open-account-choice')

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { prepareDom } from '../testing/dom';
 import { owner, wallet } from '../testing/wallet';
-import { BASIC_STEPS } from '../tour/basic';
+import { BASIC_STEPS, openAccount } from '../tour/basic';
 import type { TourContext } from '../tour/step';
 
 prepareDom();
@@ -31,6 +31,16 @@ test('a form that sends the request does not ask for the hub a second time', () 
   const chosen = { ...sending, dom: { ...sending.dom, value: () => 'hub', ready: () => false } };
   expect(step('account').guide(chosen)).toMatchObject({ target: 'open-account-submit', look: true });
   expect(step('account').guide({ ...chosen, dom: { ...chosen.dom, value: () => '' } }).target).toBe('open-account-choice');
+});
+
+test('a step that needs one certain hub names it once and stays quiet while that hub signs', () => {
+  const h1 = { entityId: 'hub', label: 'H1' };
+  const form = screen(['open-account-submit']);
+  expect(openAccount(form, h1)).toMatchObject({ target: 'open-account-choice', text: 'Open this list and choose H1.' });
+  // The list of the form forgets the hub as soon as the request makes a row.
+  const row = { counterpartyId: 'hub', label: 'H1', isHub: true, dispute: 'none', frameHeight: 0, tokens: [] } as unknown as TourContext['wallet']['accounts'][number];
+  expect(openAccount({ ...form, wallet: wallet({ accounts: [row] }) }, h1).target).toBe('');
+  expect(openAccount({ ...form, openingHub: true }, h1).target).toBe('');
 });
 
 test('a control on another screen is reached through the entry that this screen shows', () => {
