@@ -53,6 +53,7 @@ const startFixtureServer = (overrides: {
   watchtowerStatus?: number;
   hangHealth?: boolean;
   oversizedHealth?: boolean;
+  chunkedOversizedHealth?: boolean;
   redirectUi?: string;
 } = {}) => {
   const server = Bun.serve({
@@ -73,6 +74,24 @@ const startFixtureServer = (overrides: {
         }
         if (overrides.oversizedHealth) {
           return new Response('x'.repeat(MAX_RESPONSE_BYTES + 128), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (overrides.chunkedOversizedHealth) {
+          const chunk = new Uint8Array(512 * 1024).fill(0x78);
+          let sent = 0;
+          const stream = new ReadableStream<Uint8Array>({
+            pull(controller) {
+              if (sent >= MAX_RESPONSE_BYTES + 512 * 1024) {
+                controller.close();
+                return;
+              }
+              sent += chunk.byteLength;
+              controller.enqueue(chunk);
+            },
+          });
+          return new Response(stream, {
             status: 200,
             headers: { 'content-type': 'application/json' },
           });
@@ -208,15 +227,19 @@ describe('pure helpers', () => {
     expect(canonicalJson({ b: 1, a: [{ z: 2, y: 3 }] })).toBe(canonicalJson({ a: [{ y: 3, z: 2 }], b: 1 }));
     expect(canonicalJson({ a: [{ x: 1 }] })).not.toBe(canonicalJson({ a: [{ x: 2 }] }));
     expect(canonicalJson({ a: undefined, b: [1, undefined, 2] })).toBe('{"b":[1,null,2]}');
+    expect(canonicalJson(undefined)).toBe('null');
   });
 
   test('normalizeBaseHttpUrl rejects query, hash, credentials, whitespace, and non-HTTP schemes', () => {
     expect(normalizeBaseHttpUrl('https://xln.finance///', 'SITE_URL')).toBe('https://xln.finance');
     expect(() => normalizeBaseHttpUrl('https://xln.finance?a=1', 'SITE_URL')).toThrow('DISALLOWED_URL_PARTS');
+    expect(() => normalizeBaseHttpUrl('https://xln.finance?', 'SITE_URL')).toThrow('DISALLOWED_URL_PARTS');
+    expect(() => normalizeBaseHttpUrl('https://xln.finance#', 'SITE_URL')).toThrow('DISALLOWED_URL_PARTS');
     expect(() => normalizeBaseHttpUrl('https://xln.finance#frag', 'SITE_URL')).toThrow('DISALLOWED_URL_PARTS');
     expect(() => normalizeBaseHttpUrl('https://u:p@xln.finance', 'SITE_URL')).toThrow('DISALLOWED_URL_PARTS');
     expect(() => normalizeBaseHttpUrl('ftp://xln.finance', 'SITE_URL')).toThrow('UNSUPPORTED_PROTOCOL');
     expect(() => normalizeBaseHttpUrl(' https://xln.finance', 'SITE_URL')).toThrow('INVALID_URL');
+    expect(() => normalizeBaseHttpUrl('https://xln.finance/a b', 'SITE_URL')).toThrow('INVALID_URL');
   });
 });
 
@@ -305,6 +328,53 @@ describe('runLiveReadinessChecks', () => {
     expect(statusChecks.find(c => c.id === 'site-health')?.summary).toContain('RESPONSE_TOO_LARGE');
     expect(statusChecks.find(c => c.id === 'site-ui-headers')?.status).toBe('fail');
 
+    const chunkedOrigin = startFixtureServer({
+      chunkedOversizedHealth: true,
+      tokens: { tokens: [{ symbol: 'BAD', address: ZERO_ADDR, decimals: 6 }] },
+      uiHeaders: { ...SEC_HEADERS, 'content-security-policy': "default-src 'self' *" },
+      topupHeaders: { ...SEC_HEADERS, 'content-security-policy': "default-src  ; script-src 'self'" },
+      watchtowerBody: { ok: true, service: 'other' },
+    });
+    const chunkedChecks = await runLiveReadinessChecks({
+      siteUrl: chunkedOrigin,
+      topupUrl: `${chunkedOrigin}/topup`,
+      watchtowerUrl: chunkedOrigin,
+      timeoutMs: 2_000,
+    });
+    const cById = new Map(chunkedChecks.map(c => [c.id, c]));
+    expect(cById.get('site-health')?.summary).toContain('RESPONSE_TOO_LARGE');
+    expect(cById.get('site-hub-tokens')?.summary).toContain('token[0]:invalid-entry');
+    expect(cById.get('site-ui-headers')?.summary).toContain('content-security-policy');
+    expect(cById.get('topup-headers')?.summary).toContain('content-security-policy');
+    expect(cById.get('watchtower-health')?.summary).toContain('service=other');
+
+    const badTokensOrigin = startFixtureServer({ tokens: { tokens: [null] } });
+    const badTokensChecks = await runLiveReadinessChecks({
+      siteUrl: badTokensOrigin,
+      topupUrl: `${badTokensOrigin}/topup`,
+      watchtowerUrl: badTokensOrigin,
+      timeoutMs: 2_000,
+    });
+    expect(badTokensChecks.find(c => c.id === 'site-hub-tokens')?.summary).toContain('not-an-object');
+
+    const emptyTokensOrigin = startFixtureServer({ tokens: { tokens: [] } });
+    const emptyTokensChecks = await runLiveReadinessChecks({
+      siteUrl: emptyTokensOrigin,
+      topupUrl: `${emptyTokensOrigin}/topup`,
+      timeoutMs: 2_000,
+    });
+    expect(emptyTokensChecks.find(c => c.id === 'site-hub-tokens')?.summary).toContain(':empty');
+
+    const missingServiceOrigin = startFixtureServer({ watchtowerBody: { ok: true } });
+    const missingServiceChecks = await runLiveReadinessChecks({
+      siteUrl: missingServiceOrigin,
+      topupUrl: `${missingServiceOrigin}/topup`,
+      watchtowerUrl: missingServiceOrigin,
+      timeoutMs: 2_000,
+    });
+    expect(missingServiceChecks.find(c => c.id === 'watchtower-health')?.status).toBe('fail');
+    expect(missingServiceChecks.find(c => c.id === 'watchtower-health')?.summary).toContain('service=undefined');
+
     const hangOrigin = startFixtureServer({ hangHealth: true });
     const timeoutChecks = await runLiveReadinessChecks({
       siteUrl: hangOrigin,
@@ -375,6 +445,8 @@ describe('global-launch-readiness CLI & API', () => {
       ['--live-only', '--local-only'],
       ['--site-url=https://xln.finance?foo=1'],
       ['--timeout-ms=10'],
+      ['--timeout-ms=1e2'],
+      ['--timeout-ms=50.0'],
     ]) {
       const bad = await runCli(badArgs);
       expect(bad.exitCode).toBe(2);

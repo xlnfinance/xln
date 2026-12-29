@@ -71,6 +71,7 @@ export const parseArgs = (argv: readonly string[]): ParsedArgs => {
       repoRoot = resolve(value);
     } else if (arg.startsWith('--timeout-ms=')) {
       const raw = arg.slice('--timeout-ms='.length);
+      if (!/^\d+$/.test(raw)) throw new Error(`INVALID_TIMEOUT_MS:${raw}`);
       const parsed = Number(raw);
       if (!Number.isInteger(parsed) || parsed < MIN_TIMEOUT_MS || parsed > MAX_TIMEOUT_MS) {
         throw new Error(`INVALID_TIMEOUT_MS:${raw}`);

@@ -20,7 +20,7 @@ to sequential EOA transactions otherwise.
 **Impact.** Single signature and single transaction on EIP-7702 wallets; removes failed-gas edge
 cases after `processBatch`; ~21k gas saved per avoided standalone tx overhead.
 **Contract changes.** None for EIP-7702. Permit2 pull would require a standalone external helper
-wrapper (or an optional `Depository.sol` change, avoided unless EIP-170 headroom permits).
+wrapper outside `Depository.sol`.
 
 ## 2. ERC-7683 Cross-Chain Intents for Cross-J Liquidity
 
@@ -34,8 +34,8 @@ independent `Depository.sol` instances.
   funds all the way into `Account` collateral (`[E2R, R2C]`) binds the order output to a
   pre-signed recipient `R2C` authorization (or uses an ephemeral batch key like `topup-xln`).
 - **Escrow unlock.** Destination fill emits an order-fulfilled receipt verified by the origin
-  escrow (optimistic challenge window or canonical message bridge) before releasing the filler's
-  escrowed funds.
+  escrow (optimistic challenge window or canonical message bridge) before releasing the escrowed
+  origin funds to the filler.
 
 **Impact.** External liquidity fills cross-chain deposits in seconds without custody or hub
 rebalancing lag; XLN stays strictly non-custodial.

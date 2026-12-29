@@ -104,7 +104,7 @@ const isValidRpcEndpoint = (value: unknown): value is string => {
 };
 
 export const normalizeBaseHttpUrl = (raw: string, label: string): string => {
-  if (typeof raw !== 'string' || raw.length === 0 || raw.trim() !== raw) {
+  if (typeof raw !== 'string' || raw.length === 0 || /\s/.test(raw)) {
     throw new Error(`INVALID_URL_FOR_${label}:${raw}`);
   }
   let parsed: URL;
@@ -116,7 +116,7 @@ export const normalizeBaseHttpUrl = (raw: string, label: string): string => {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error(`UNSUPPORTED_PROTOCOL_FOR_${label}:${parsed.protocol}`);
   }
-  if (parsed.search || parsed.hash || parsed.username || parsed.password) {
+  if (raw.includes('?') || raw.includes('#') || parsed.search || parsed.hash || parsed.username || parsed.password) {
     throw new Error(`DISALLOWED_URL_PARTS_FOR_${label}:${parsed.origin}${parsed.pathname}`);
   }
   return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
@@ -174,7 +174,7 @@ const readBoundedText = async (response: Response, maxBytes: number): Promise<st
       if (!value) continue;
       total += value.byteLength;
       if (total > maxBytes) {
-        await reader.cancel();
+        await reader.cancel().catch(() => {});
         throw new Error(`RESPONSE_TOO_LARGE:${total}>${maxBytes}`);
       }
       chunks.push(value);
@@ -228,7 +228,7 @@ export const canonicalJson = (value: unknown): string => {
     const keys = Object.keys(value).filter(k => value[k] !== undefined).sort();
     return `{${keys.map(k => `${JSON.stringify(k)}:${canonicalJson(value[k])}`).join(',')}}`;
   }
-  return JSON.stringify(value);
+  return JSON.stringify(value) ?? 'null';
 };
 
 const validateSecurityHeaderValue = (header: (typeof REQUIRED_SECURITY_HEADERS)[number], value: string): string | null => {
@@ -242,7 +242,8 @@ const validateSecurityHeaderValue = (header: (typeof REQUIRED_SECURITY_HEADERS)[
   }
   if (header === 'content-security-policy') {
     const hasDefaultSrc = /(?:^|;)\s*default-src\s+([^;]+)/i.exec(value);
-    if (!hasDefaultSrc || hasDefaultSrc[1]!.trim() === '*') return `${header}=${value.slice(0, 64)}`;
+    const sources = hasDefaultSrc?.[1]?.trim().split(/\s+/).filter(Boolean) ?? [];
+    if (sources.length === 0 || sources.includes('*')) return `${header}=${value.slice(0, 64)}`;
     return null;
   }
   const tokens = value.split(',').map(part => part.trim().toLowerCase()).filter(Boolean);
@@ -305,7 +306,7 @@ export async function runLiveReadinessChecks(options: LiveReadinessOptions): Pro
   const timeoutMs = assertValidTimeoutMs(options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const siteUrl = normalizeBaseHttpUrl(options.siteUrl, 'SITE_URL');
   const topupUrl = normalizeBaseHttpUrl(options.topupUrl, 'TOPUP_URL');
-  const watchtowerUrl = options.watchtowerUrl ? normalizeBaseHttpUrl(options.watchtowerUrl, 'WATCHTOWER_URL') : undefined;
+  const watchtowerUrl = options.watchtowerUrl !== undefined ? normalizeBaseHttpUrl(options.watchtowerUrl, 'WATCHTOWER_URL') : undefined;
   const checks: ReadinessCheckResult[] = [];
 
   // 1. site-health
@@ -404,14 +405,16 @@ export async function runLiveReadinessChecks(options: LiveReadinessOptions): Pro
       const { body } = await fetchJson(fetchFn, `${siteUrl}/api/hubs`, timeoutMs);
       if (!isRecord(body) || !Array.isArray(body['hubs'])) throw new Error('INVALID_HUBS_PAYLOAD');
       const hubs: JsonRecord[] = [];
+      const parsedHubIds = new Set<string>();
       for (const entry of body['hubs']) {
         if (!isRecord(entry)) throw new Error('INVALID_HUB_ENTRY');
         hubs.push(entry);
         const rawId = typeof entry['entityId'] === 'string' ? entry['entityId'].trim() : '';
         if (entry['online'] === true && rawId.length > 0) {
-          onlineHubIdSet.add(rawId);
+          parsedHubIds.add(rawId);
         }
       }
+      for (const id of parsedHubIds) onlineHubIdSet.add(id);
       const missingForJurisdiction: string[] = [];
       for (const j of activeJurisdictions) {
         const matched = hubs.some(hub => {
@@ -542,11 +545,11 @@ export async function runLiveReadinessChecks(options: LiveReadinessOptions): Pro
     try {
       const { body } = await fetchJson(fetchFn, `${watchtowerUrl}/healthz`, timeoutMs);
       if (!isRecord(body)) throw new Error('EXPECTED_JSON_OBJECT');
-      const healthy = body['ok'] === true && (body['service'] === undefined || body['service'] === 'xln-watchtower');
+      const healthy = body['ok'] === true && body['service'] === 'xln-watchtower';
       checks.push(
         healthy
-          ? { id: 'watchtower-health', scope: 'live', status: 'pass', summary: `${watchtowerUrl}/healthz healthy (ok=true)` }
-          : { id: 'watchtower-health', scope: 'live', status: 'fail', summary: `${watchtowerUrl}/healthz unhealthy (ok=${String(body['ok'])})` },
+          ? { id: 'watchtower-health', scope: 'live', status: 'pass', summary: `${watchtowerUrl}/healthz healthy (ok=true, service=xln-watchtower)` }
+          : { id: 'watchtower-health', scope: 'live', status: 'fail', summary: `${watchtowerUrl}/healthz unhealthy (ok=${String(body['ok'])}, service=${String(body['service'])})` },
       );
     } catch (error) {
       checks.push({ id: 'watchtower-health', scope: 'live', status: 'fail', summary: `Watchtower health failed: ${formatError(error)}` });
