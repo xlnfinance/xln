@@ -61,6 +61,14 @@
   release set including GLM, Grok, Kimi, and Astra resumes when authorized for mainnet promotion).
   Verify exact versions in provider receipts.
   All other changes require green tests. Honor additional requested reviews.
+- **Latest models only (strict owner ruling, 2026-12-29):** ALWAYS use the newest generation of each
+  vendor; ALL older, cheaper, or `flash`/`mini`/`nano`/`haiku` tiers are strictly forbidden with no
+  silent fallbacks or downgrades. Canonical allowed versions (verify in provider JSON `modelUsage` receipts):
+  - **Claude (`claude-cli 2.1.358`):** `claude-opus-5-6`, `claude-sonnet-5-6` (`--model opus` / `--model sonnet`). Forbidden: `claude-opus-5-5`/`5`/`4-*`, `claude-sonnet-5-5`/`5`/`4-*`, `claude-haiku-*`, `claude-3-*`.
+  - **Gemini (Antigravity):** `Gemini Neon (XHigh)` / `(High)` (`gemini-4-neon`), `Gemini Helium (High)` / `(XHigh)` (`gemini-helium`), `Gemini Carbon (High)` (`gemini-4-carbon`). Forbidden: `flash`, `flash_lite`, `gemini-3.8-flash`, `gemini-3.*`, `gemini-2.5-*`, `gemini-4-hydrogen`, `gemini-4-argon`.
+  - **OpenAI / Codex (`codex-cli 0.180.0-alpha.5.1`):** `gpt-6.3-astra` (`model_reasoning_effort = ultra`). Forbidden: `gpt-6.2-astra` and older, `gpt-5.*`, `gpt-4.*`, `o1`/`o3`/`o4-mini`.
+  - **xAI / Grok (`grok 2.0.25`):** `grok-4.7`. Forbidden: `grok-4.6`, `grok-4.5`, and older.
+  - **Multi-vendor (when authorized):** `kimi-k3` (forbid `kimi-k2.7-code`), `glm-5p3` (forbid `glm-5p3-flash`, `glm-5.2`).
 - Silence is never approval. Reproduce findings. After a second AMEND write invariants and
   counterexample tests before changing the implementation again. Follow the [review procedure
   and shared budget](docs/agent-workflow.md). Never redeem usage resets without explicit approval.
