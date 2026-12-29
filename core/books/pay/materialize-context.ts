@@ -7,7 +7,7 @@ import { deriveDelta } from '../../account/utils';
 import { getAccountPerspective } from '../../account/state/perspective';
 import { accountInputProposal } from '../../account/consensus/flush';
 import type { AccountTx } from '../../types/account';
-import type { EntityTx } from '../../types/entity-tx';
+import type { EntityTx, SignedEntityCommandV1 } from '../../types/entity-tx';
 import {
   preparedHtlcBindingKey,
   type HtlcPreparedInfraContext,
@@ -24,7 +24,6 @@ import {
 } from '../../protocol/htlc/multi-recipient';
 import { encryptedHtlcLayer, hashEncryptedHtlcLayer } from '../../protocol/htlc/codec/onion-layer';
 import type { EntityState, ProposalAction } from '../../entity/types';
-import type { SignedEntityCommandV1 } from '../../types/entity-tx';
 import { deriveProposalIdentity, tallyProposalVotes, type ProposalVote } from '../../entity/tx/processing/proposals';
 import { findAccountKey } from '../../entity/tx/account-key';
 import { FINANCIAL, resolveHtlcTimingProfile } from '../../config/constants';
