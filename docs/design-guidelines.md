@@ -82,7 +82,7 @@ per node, where `k = y * sin(pitch) + rz * cos(pitch)`. Take the largest per-nod
   - 1024×600 stage: node U8 lands at x ≈ 857, but the drawer starts at x = 758.
   - 390×420 stage: U8 lands at x ≈ 419, outside the canvas.
 
-**Fix:** pass `F` to `projectPoint3D` in place of `width, height`. Recompute `distance` on scenario, preset, resize and drawer changes. Manual zoom wins until the next one.
+**Fix:** pass `F` (from `freeRect` in `camera.ts`) to `projectPoint` in place of `width, height`. Recompute `distance` on scenario, preset, resize and drawer changes. Manual zoom wins until the next one.
 
 ## 5. Line up the prices
 
@@ -155,7 +155,7 @@ const edge = round ? trim : gapDeg / 2;    // arcPath(cx, cy, ringR, cursor + ed
 ## 10. Keep the bag centered
 
 **Formula:** `c = (1/n) * sum(position[i])`, then project `R(yaw, pitch) * (p - c)`. Compute `c` once per scenario or topology, so playback and selection never move the pivot.
-**Maps to:** `projectPoint3D`, `MonochromeGraph3D`, the floor grid.
+**Maps to:** `projectPoint` / `freeRect` (`camera.ts`), `MonochromeGraph3D`, the floor grid.
 
 - ✗ Points rotate around the world origin (`components/graph3d/scenarios.ts:581-584`). Actual centroids:
   - Bank M&A: (1.54, 0.50, −0.22) (`scenarios.ts:401-405`). The scene swings about 100px each way on a 720px-high stage.
@@ -163,7 +163,7 @@ const edge = round ? trim : gapDeg / 2;    // arcPath(cx, cy, ringR, cursor + ed
   - Live mode with one Account: (1.70, 0.13, 0) (`screens/Graph3D.tsx:66,78`).
 - ✓ Bank Run and multihop are already centred on x and z.
 
-**Fix:** add `target: Vec3` to `projectPoint3D` and subtract it before rotation. Pass the same target at all seven call sites in `MonochromeGraph3D.tsx`, and centre the grid on `c.x, c.z`. Ship together with rule 4.
+**Fix:** add `target: Vec3` to `projectPoint` and subtract it before rotation. Pass the same target at all call sites, and centre the grid on `c.x, c.z`. Ship together with rule 4.
 
 ## Reviewer checklist
 
@@ -180,4 +180,4 @@ Report each item as pass or fail with `file:line`. Check rendered items at 390px
 - [ ] **9** `margin: 4`, no frame padding, one background, and a real phone scans it in dark mode.
 - [ ] **10** A full yaw turn keeps the projected centroid at the centre of the free area (±1px).
 
-Start with `rg -n "strokeLinecap|margin:|size = |curve|projectPoint3D\(" ui/src`.
+Start with `rg -n "strokeLinecap|margin:|size = |curve|projectPoint\(" ui/src`.

@@ -723,16 +723,26 @@ test('GraphCanvas buttons===0 recovery clears drag/pointer/inertia and vector EM
 		h.flushFrame(performance.now() + 20);
 		expect(h.canvasEl.dataset['still']).toBe('false');
 
-		// A buttons===0 mouse event from a DIFFERENT pointerId must NOT abort the active drag.
+		// A buttons===0 mouse event, hover move, pointerup, or pointercancel from a DIFFERENT pointerId must NOT abort drag, hover, or pick.
+		const hoversDuringDrag = h.events.hovers.length;
+		const picksDuringDrag = h.events.picks.length;
 		h.emit('pointermove', { pointerId: 99, pointerType: 'mouse', buttons: 0, clientX: 100, clientY: 100, button: 0 });
+		h.emit('pointermove', { pointerId: 99, pointerType: 'mouse', buttons: 0, clientX: 500, clientY: 300, button: 0 });
+		h.emit('pointerup', { pointerId: 99, pointerType: 'mouse', buttons: 0, clientX: 500, clientY: 300, button: 0 });
+		h.emit('pointercancel', { pointerId: 99, pointerType: 'mouse', buttons: 0, clientX: 500, clientY: 300, button: 0 });
 		const midInternal = h.view as unknown as { drag: unknown; pointers: Map<number, unknown> };
 		expect(midInternal.drag).not.toBeNull();
 		expect(midInternal.pointers.size).toBe(1);
+		expect(h.events.hovers.length).toBe(hoversDuringDrag);
+		expect(h.events.picks.length).toBe(picksDuringDrag);
 
-		// Swipe -> pause >80ms -> 1px jitter must NOT carry 35% of the old 10 rad/s speed.
+		// Fresh fast swipe -> verify high pre-pause speed (>5 rad/s) -> pause >80ms -> 1px jitter must NOT carry 35% of old speed (>=1.75 rad/s).
 		const stateWithClock = h.view as unknown as { lastMoveAt: number; angVel: { speed: number } };
+		stateWithClock.lastMoveAt = performance.now() - 4;
+		h.emit('pointermove', { pointerId: 1, pointerType: 'mouse', buttons: 1, clientX: 560, clientY: 300, button: 0 });
+		expect(stateWithClock.angVel.speed).toBeGreaterThan(5);
 		stateWithClock.lastMoveAt = performance.now() - 250;
-		h.emit('pointermove', { pointerId: 1, pointerType: 'mouse', buttons: 1, clientX: 480, clientY: 300, button: 0 });
+		h.emit('pointermove', { pointerId: 1, pointerType: 'mouse', buttons: 1, clientX: 561, clientY: 300, button: 0 });
 		expect(stateWithClock.angVel.speed).toBeLessThan(0.5);
 
 		// Lost pointerup followed by mouse return with buttons===0 (same pointerId) clears drag, pointers, inertia, and wakes to settle data-still.

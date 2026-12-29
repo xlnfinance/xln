@@ -1204,7 +1204,8 @@ export class GraphCanvas {
 			return;
 		}
 		if (this.pointers.size >= 2) return;
-		if (this.drag && event.pointerId === this.drag.pointerId) {
+		if (this.drag) {
+			if (event.pointerId !== this.drag.pointerId) return;
 			const prevX = this.drag.x;
 			const prevY = this.drag.y;
 			const dx = event.clientX - prevX;
@@ -1267,10 +1268,12 @@ export class GraphCanvas {
 	}
 
 	private handlePointerUp(event: PointerEvent): void {
-		this.pointers.delete(event.pointerId);
+		const hadPointer = this.pointers.delete(event.pointerId);
+		const isDragPointer = this.drag?.pointerId === event.pointerId;
+		if (!hadPointer && !isDragPointer) return;
 		this.resetPinch();
-		const drag = this.drag;
-		this.drag = null;
+		const drag = isDragPointer ? this.drag : null;
+		if (isDragPointer) this.drag = null;
 		if (performance.now() - this.lastMoveAt > 80) {
 			this.angVel = { axis: { x: 0, y: 1, z: 0 }, speed: 0 };
 		}
@@ -1282,9 +1285,11 @@ export class GraphCanvas {
 	}
 
 	private handlePointerCancel(event: PointerEvent): void {
-		this.pointers.delete(event.pointerId);
+		const hadPointer = this.pointers.delete(event.pointerId);
+		const isDragPointer = this.drag?.pointerId === event.pointerId;
+		if (!hadPointer && !isDragPointer) return;
 		this.resetPinch();
-		this.drag = null;
+		if (isDragPointer) this.drag = null;
 		this.angVel = { axis: { x: 0, y: 1, z: 0 }, speed: 0 };
 		this.wake();
 	}
