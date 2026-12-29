@@ -91,20 +91,29 @@ export const applyCrossJurisdictionOrderbookFills = (
   storageChanges: RuntimeOverlayRecord[],
 ): void => {
   if (instructions.length === 0) return;
-  const finalRoutes = new Map<string, CrossJurisdictionSwapRoute>();
-  const pendingOutputs: EntityOutput[] = [];
+  type Step = { route: CrossJurisdictionSwapRoute; cancelRemainder: boolean; notice: EntityOutput | undefined };
+  const steps: Step[] = [];
+  const last = new Map<string, Step>();
   for (const instruction of instructions) {
     const route = recordCrossJurisdictionProgress(state, buildCrossJurisdictionFillProgressData(instruction), halt);
     if (!route) continue;
-    finalRoutes.set(route.orderId, route);
-    if (normalizeEntityRef(route.source.counterpartyEntityId) === normalizeEntityRef(state.entityId)) {
-      requestClearWhenOver(state, route, instruction.cancelRemainder, pendingOutputs);
-    } else {
-      pendingOutputs.push(buildCrossJurisdictionFillNoticeOutput(route, instruction.cancelRemainder));
-    }
+    const { cancelRemainder } = instruction;
+    const local = normalizeEntityRef(route.source.counterpartyEntityId) === normalizeEntityRef(state.entityId);
+    const notice = local ? undefined : buildCrossJurisdictionFillNoticeOutput(route, cancelRemainder);
+    const step = { route, cancelRemainder, notice };
+    steps.push(step);
+    last.set(route.orderId, step);
   }
-  updateBookOrderForProgress(state, finalRoutes.values(), storageChanges);
-  outputs.push(...pendingOutputs);
+  const finalRoutes = Array.from(last.values(), step => step.route);
+  const cancelled = updateBookOrderForProgress(state, finalRoutes, storageChanges);
+  // Keep every intermediate notice in order. Only the final step can lose its resting slot.
+  for (const step of steps) {
+    const { route, notice, cancelRemainder } = step;
+    const final = last.get(route.orderId) === step;
+    const lostSlot = final && cancelled.has(route.orderId);
+    if (notice) outputs.push(lostSlot ? buildCrossJurisdictionFillNoticeOutput(route, true) : notice);
+    else if (final) requestClearWhenOver(state, route, cancelRemainder || lostSlot, outputs);
+  }
 };
 
 export const applyCrossJurisdictionOrderbookFill = (

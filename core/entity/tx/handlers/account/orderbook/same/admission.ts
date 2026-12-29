@@ -14,6 +14,7 @@ import { swapKey, type SameJurisdictionWorkingOrderbookOffer } from '../../../..
 import { createEmptyPairBook, deriveSameOrderbookMaterialization, evaluateSameOrderbookPriceBand, workingBook } from '../helpers';
 import { hasQueuedSwapResolveForEntityState } from '../queue';
 import {
+  awaitsTokenDebit,
   cancelSameOffer,
   remainingSameAccountHeadroom,
   sameMakerOptions,
@@ -113,6 +114,15 @@ export const prepareSameOffer = (pass: SameOrderbookPass, offer: SameOfferCandid
   const prepared = { ...offer, ...opened };
   // A sweep can retire this row. Never recreate it or change its FIFO position on an ACK.
   if (offer.resting) return opened.book.orders.has(offer.namespacedOrderId) ? prepared : null;
+  // Defer only crossing takers while an un-ACKed debit or settlement hides their capacity;
+  // non-crossing makers still rest on the book suspended until ACK.
+  const crossesEligible = offer.side === 1
+    ? opened.bestBid !== null && offer.priceTicks <= opened.bestBid
+    : opened.bestAsk !== null && offer.priceTicks >= opened.bestAsk;
+  if (crossesEligible) {
+    const account = pass.hubState.accounts.get(accountId);
+    if (account && awaitsTokenDebit(pass, accountId, account, offer.offer.wantTokenId)) return null;
+  }
   const band = evaluateSameOrderbookPriceBand(prepared);
   if (band.rejectReason) {
     orderbookSameLog.debug('offer.reject_price_band', {

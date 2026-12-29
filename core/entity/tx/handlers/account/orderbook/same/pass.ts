@@ -211,6 +211,7 @@ export const outboundDebit = (
     case 'request_collateral':
       return { tokenId: tx.data.tokenId, amount: tx.data.feeAmount };
     case 'set_credit_limit':
+    case 'lending_rate':
       return { tokenId: tx.data.tokenId, amount: 0n };
     case 'swap_offer':
       return { tokenId: tx.data.giveTokenId, amount: tx.data.giveAmount };
@@ -313,13 +314,13 @@ export const classifySameBookMaker = (
   if (!account) {
     throw halt('ORDERBOOK_SAME_SNAPSHOT_MISSING', ` pair=${pairId} order=${order.orderId}`);
   }
+  if (account.status !== undefined && account.status !== 'active') return 'cancel';
   if (remainingSameAccountHeadroom(pass, accountId, commandPendingResolves) <= 0) {
     if (remainingSameAccountHeadroom(pass, accountId) <= 0) {
       pass.awaitingAckOrderIds.add(order.orderId);
     }
     return 'suspended';
   }
-  if (account.status !== undefined && account.status !== 'active') return 'cancel';
   const meta = requireSameOfferMeta(pass, order.orderId);
   if (
     hasQueuedSwapResolveForEntityState(pass.hubState, pass.queuedSwapResolutions, meta.accountId, meta.offerId)

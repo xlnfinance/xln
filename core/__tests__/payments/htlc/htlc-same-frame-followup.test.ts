@@ -1,10 +1,13 @@
 import { describe, expect, test } from 'bun:test';
-import { applyCommittedHtlcLockFollowup, applyHtlcSecretFollowups, applyHtlcTimeoutFollowups } from '../../../entity/tx/handlers/account/committed-htlc-followups';
+import { applyCommittedHtlcLockFollowup, applyHtlcSecretFollowups, applyHtlcTimeoutFollowups, type HtlcFollowupContext } from '../../../entity/tx/handlers/account/committed-htlc-followups';
 import { hashOpaqueHtlcCiphertext } from '../../../protocol/htlc/multi-recipient';
 import { quoteHtlcPaymentRoute } from '../../../pathfinding/htlc-quote';
 import { collectDerivedDeadlines } from '../../../entity/scheduler/derived-deadlines';
 import { failOriginatedPayment, HTLC_SECRET_ACK_TIMEOUT_MS } from '../../../books/pay/lifecycle';
 import { applyBookIntentProgram, createBookIntentProgram, type BookIntentProgram } from '../../../entity/books/book-intents';
+import { createEmptyEnv } from '../../../runtime';
+import { getPrevFrameHash } from '../../../entity/consensus/frame/lineage';
+import type { AccountFrame, AccountInput } from '../../../types/account';
 import type { EntityState, PaybookEntry } from '../../../entity/types';
 import { handleHtlcResolve } from '../../../account/tx/handlers/htlc/resolve';
 import { isLocallySentHtlcFailure } from '../../../account/tx/apply-result';
@@ -13,7 +16,7 @@ import { isLeftEntity } from '../../../protocol/identity/entity-id';
 import { hashHtlcSecret } from '../../../protocol/htlc/utils';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
 import { beginAccountCollectionOverlay } from '../../../account/state/account-overlay-map';
-import { addr, makeAccount, makeJurisdiction, makeState } from '../../helpers/cross-j';
+import { addr, makeAccount, makeJurisdiction, makeState, openWritableEntityAccounts } from '../../helpers/cross-j';
 
 const id = (byte: string): string => `0x${byte.repeat(64)}`;
 const domain = { chainId: 31337, depositoryAddress: `0x${'11'.repeat(20)}` };
@@ -27,6 +30,12 @@ const paymentState = (entries: Array<[string, PaybookEntry]> = []): EntityState 
   return state;
 };
 
+const peerInput = (fromEntityId: string, frame: AccountFrame): AccountInput => ({
+  kind: 'ack_frame', fromEntityId, toEntityId: id('2'), domain,
+  disputeConfig: { leftResponseSeconds: 10, rightResponseSeconds: 10 },
+  proposal: { frame },
+});
+
 const setup = (kind: 'forward' | 'reject' | 'final', overrides: {
   from?: string; next?: string; frameHash?: string; state?: EntityState; program?: BookIntentProgram;
 } = {}) => {
@@ -35,32 +44,40 @@ const setup = (kind: 'forward' | 'reject' | 'final', overrides: {
   const next = overrides.next ?? id('3');
   const frameHash = overrides.frameHash ?? id('6');
   const envelopeHash = hashOpaqueHtlcCiphertext(opaque);
-  const lock = { lockId: hashlock, hashlock, tokenId: 1, amount: 10n, timelock: 100_000n, revealBeforeHeight: 100, envelopeHash };
-  const tx = { type: 'htlc_lock' as const, data: { ...lock, envelope: opaque } };
-  const frame = { stateHash: frameHash, height: 2, timestamp: 1, accountTxs: [tx] };
-  const binding = { fromEntityId: from, toEntityId: to, domain, accountFrameHash: frameHash, accountHeight: 2, ...lock };
+  const lock = { hashlock, tokenId: 1, amount: 10n, timelock: 100_000n, revealBeforeHeight: 100 };
+  const tx = { type: 'htlc_lock' as const, data: { ...lock, lockId: hashlock, envelope: opaque } };
+  const frame: AccountFrame = { stateHash: frameHash, height: 2, timestamp: 1, jHeight: 0, prevFrameHash: id('4'), accountStateRoot: id('5'), accountTxs: [tx] };
+  const binding = { fromEntityId: from, toEntityId: to, domain, accountFrameHash: frameHash, accountHeight: 2, envelopeHash, ...lock };
   const outcome = kind === 'forward'
     ? { kind: 'forward' as const, nextHopEntityId: next, forwardAmount: 9n, innerEnvelope: opaque }
     : kind === 'final' ? { kind: 'final' as const, secret }
       : { kind: 'reject' as const, reason: 'insufficient_capacity' as const };
   const preparedEntry = { binding, outcome };
   const state = overrides.state ?? paymentState();
+  if (kind === 'forward' && !state.accounts.has(next)) {
+    const accounts = openWritableEntityAccounts(state);
+    accounts.set(next, makeAccount(to, next, domain));
+    state.accounts = accounts;
+  }
   const program = overrides.program ?? createBookIntentProgram();
-  const accountTxs: Array<{ accountId: string; tx: unknown }> = [];
-  const context = {
-    env: {}, state, newState: state, input: { fromEntityId: from, toEntityId: to, domain },
-    // A committed Rust Account output is authoritative before TS body materialization.
-    account: { state: { locks: new Map() } }, outputs: [], accountTxs, candidateEffects: [],
-    consumedPreparedHtlcBindings: new Set<string>(),
-    infraContext: { htlc: { entries: [preparedEntry] } },
-    preparedHtlcEntriesByBinding: new Map([[`${frameHash}:${hashlock}`, preparedEntry]]),
+  const accountTxs: HtlcFollowupContext['accountTxs'] = [];
+  const proposerSignerId = state.config.validators[0]!;
+  const context: HtlcFollowupContext = {
+    env: createEmptyEnv('same-frame-htlc'), newState: state, input: peerInput(from, frame),
+    accountTxs, candidateEffects: [], consumedPreparedHtlcBindings: new Set(),
+    infraContext: {
+      version: 1, entityId: to, proposerSignerId, proposerReplicaId: [to, proposerSignerId].join(':'),
+      parentFrameHash: getPrevFrameHash(state), height: state.height + 1, gossipProfiles: [], peerAssertions: [],
+      htlc: { version: 1, entries: [preparedEntry], originated: [] },
+    },
+    preparedHtlcEntriesByBinding: new Map([[frameHash + ':' + hashlock, preparedEntry]]),
     bookIntentSlot: program.openSlot(),
   };
   return { context, tx, frame, accountTxs, state, program, from, next, proposerIsLeft: from.toLowerCase() < to.toLowerCase() };
 };
 
 const applyLock = (fixture: ReturnType<typeof setup>, committedViaNewFrame = true) =>
-  applyCommittedHtlcLockFollowup(fixture.context as never, fixture.tx, fixture.frame as never, fixture.proposerIsLeft, committedViaNewFrame);
+  applyCommittedHtlcLockFollowup(fixture.context, fixture.tx, fixture.frame, fixture.proposerIsLeft, committedViaNewFrame);
 
 /**
  * Commit the hub's queued collision rejection on the colliding peer's Account
@@ -145,7 +162,7 @@ describe('same-frame incoming HTLC followup', () => {
 
   test('ACK replay commits the sender frame without consuming recipient onion context', async () => {
     const fixture = setup('forward');
-    delete (fixture.context as { infraContext?: unknown }).infraContext;
+    delete fixture.context.infraContext;
     await applyLock(fixture, false);
     applyBookIntentProgram(fixture.state, fixture.program);
     expect(fixture.accountTxs).toEqual([]);
@@ -166,7 +183,7 @@ describe('same-frame incoming HTLC followup', () => {
     expect(collision.context.bookIntentSlot.getPaybookEntry(first.state, hashlock)).toBe(original);
     expect(original).toMatchObject({ inboundEntity: first.from, outboundEntity: first.next });
     first.accountTxs.length = 0;
-    applyHtlcSecretFollowups({ ...first.context, bookIntentSlot: first.program.openSlot() } as never, [{ secret, hashlock }]);
+    applyHtlcSecretFollowups({ ...first.context, input: peerInput(first.next, first.frame), bookIntentSlot: first.program.openSlot() }, [{ secret, hashlock }]);
     expect(first.accountTxs).toEqual([secretResolve(first.from)]);
     applyBookIntentProgram(first.state, first.program);
     expect(first.state.paybook.entries.size).toBe(1);
@@ -237,10 +254,15 @@ describe('same-frame incoming HTLC followup', () => {
     // Only an active inbound Account can consume the secret-ACK deadline.
     state.accounts.set(id('1'), makeAccount(id('1'), state.entityId));
     const program = createBookIntentProgram();
-    const accountTxs: Array<{ accountId: string; tx: unknown }> = [];
-    const context = { env: {}, state, newState: state, outputs: [], accountTxs, candidateEffects: [] };
-    applyHtlcSecretFollowups({ ...context, bookIntentSlot: program.openSlot() } as never, [{ secret, hashlock }]);
-    applyHtlcSecretFollowups({ ...context, bookIntentSlot: program.openSlot() } as never, [{ secret, hashlock }]);
+    const accountTxs: HtlcFollowupContext['accountTxs'] = [];
+    const peer = id('3');
+    const context = {
+      env: createEmptyEnv('committed-htlc-secret'), newState: state,
+      input: peerInput(peer, makeAccount(peer, state.entityId, domain).currentFrame),
+      accountTxs, candidateEffects: [], consumedPreparedHtlcBindings: new Set<string>(),
+    };
+    applyHtlcSecretFollowups({ ...context, bookIntentSlot: program.openSlot() }, [{ secret, hashlock }]);
+    applyHtlcSecretFollowups({ ...context, bookIntentSlot: program.openSlot() }, [{ secret, hashlock }]);
     applyBookIntentProgram(state, program);
     const deadline = 10 + HTLC_SECRET_ACK_TIMEOUT_MS;
     expect(accountTxs).toEqual([secretResolve(id('1'))]);
@@ -251,7 +273,7 @@ describe('same-frame incoming HTLC followup', () => {
     }]);
     state.timestamp = 20;
     const replay = createBookIntentProgram();
-    applyHtlcSecretFollowups({ ...context, bookIntentSlot: replay.openSlot() } as never, [{ secret, hashlock }]);
+    applyHtlcSecretFollowups({ ...context, bookIntentSlot: replay.openSlot() }, [{ secret, hashlock }]);
     applyBookIntentProgram(state, replay);
     expect(accountTxs).toHaveLength(1);
     expect(state.paybook.entries.get(hashlock)?.secretAckDeadlineAt).toBe(deadline);
@@ -311,8 +333,8 @@ describe('same-frame incoming HTLC followup', () => {
       const timedOut = await commitHubRejection(first.state.entityId, colliding, rejection!.tx);
       expect(timedOut).toEqual([]);
       const program = createBookIntentProgram();
-      const accountTxs: Array<{ accountId: string; tx: unknown }> = [];
-      const candidateEffects: unknown[] = [];
+      const accountTxs: HtlcFollowupContext['accountTxs'] = [];
+      const candidateEffects: HtlcFollowupContext['candidateEffects'] = [];
       const context = { state: first.state, newState: first.state, input: { fromEntityId: colliding }, accountTxs, candidateEffects };
       // Bound by counterparty too: even a reported hashlock from a non-outbound
       // Account must not touch the route.
@@ -324,7 +346,7 @@ describe('same-frame incoming HTLC followup', () => {
       expect(first.state.paybook.entries.get(hashlock)).toBe(route);
       // The colluding recipient's downstream reveal still pays the hub upstream.
       const secretProgram = createBookIntentProgram();
-      applyHtlcSecretFollowups({ ...context, bookIntentSlot: secretProgram.openSlot() } as never, [{ secret, hashlock }]);
+      applyHtlcSecretFollowups({ ...first.context, input: peerInput(first.next, first.frame), accountTxs, candidateEffects, bookIntentSlot: secretProgram.openSlot() }, [{ secret, hashlock }]);
       expect(accountTxs).toEqual([secretResolve(first.from)]);
     });
   }

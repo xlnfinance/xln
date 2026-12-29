@@ -1,7 +1,8 @@
-import type { HtlcLock } from '../../types/account';
+import type { AccountTx, HtlcLock } from '../../types/account';
 import type { EntityCandidateEffect, EntityState, PaybookEntry } from '../../entity/types';
 import { hasInboundPayment } from './views';
 import type { BookIntentSlotWriter } from '../../entity/books/book-intents';
+import { canProcessAccountTxForDisputeStatus } from '../../account/consensus/dispute/policy';
 
 export const HTLC_SECRET_ACK_TIMEOUT_MS = 120_000;
 
@@ -31,7 +32,10 @@ export function inboundPaymentTimeoutError(
   // L1's registry cutoff is a timestamp; the certified J head has only height.
   // Height alone cannot exclude a timely reveal on a faster-than-planned chain.
   // Resolve the downstream obligation first instead of guessing chain time.
-  return outbound?.state.locks.has(hashlock) || pendingLock ? `HTLC_INBOUND_TIMEOUT_AWAITING_DOWNSTREAM_RESOLUTION:${hashlock}` : undefined;
+  const disputeOpen = Boolean(outbound?.activeDispute) || outbound?.status === 'dispute_preparing';
+  return outbound?.state.locks.has(hashlock) || pendingLock || disputeOpen
+    ? `HTLC_INBOUND_TIMEOUT_AWAITING_DOWNSTREAM_RESOLUTION:${hashlock}`
+    : undefined;
 }
 
 /**
@@ -57,6 +61,46 @@ export function paymentTimeoutHoldReason(
     : inboundPaymentTimeoutError(state, counterpartyId, hashlock, bookIntentSlot);
 }
 
+/** Callers can refuse conflicting input before the Book slot stages a write. */
+export function paymentSecretConflict(
+  entry: PaybookEntry,
+  counterpartyId: string,
+  lock: HtlcLock,
+  secret: string,
+  localSentLock: boolean,
+): string | undefined {
+  if (entry.secret && entry.secret.toLowerCase() !== secret.toLowerCase()) {
+    return `PAYBOOK_SECRET_CONFLICT:${lock.hashlock}`;
+  }
+  if (entry.tokenId !== undefined && entry.tokenId !== lock.tokenId) {
+    return `PAYBOOK_TOKEN_CONFLICT:${lock.hashlock}`;
+  }
+  // An outbound lock includes route fees at the origin and excludes the
+  // forwarding fee at a hub. Only an inbound lock must match entry.amount.
+  if (!localSentLock && entry.amount !== undefined && entry.amount !== lock.amount) {
+    return `PAYBOOK_AMOUNT_CONFLICT:${lock.hashlock}`;
+  }
+  const known = localSentLock ? entry.outboundEntity : entry.inboundEntity;
+  if (known && known.toLowerCase() !== counterpartyId.toLowerCase()) {
+    return `PAYBOOK_ENTITY_CONFLICT:${lock.hashlock}`;
+  }
+  return undefined;
+}
+
+/** Every reveal path earns a forwarding fee once, on first learning the secret. */
+export function recordPaymentSecret(
+  state: EntityState,
+  entry: PaybookEntry,
+  secret: string,
+  bookIntentSlot: BookIntentSlotWriter,
+): void {
+  if (!entry.secret && entry.pendingFee) {
+    bookIntentSlot.addPaybookFees(state, entry.pendingFee);
+    delete entry.pendingFee;
+  }
+  entry.secret = secret.toLowerCase();
+}
+
 export function persistVerifiedPaymentSecret(
   state: EntityState,
   counterpartyId: string,
@@ -67,8 +111,14 @@ export function persistVerifiedPaymentSecret(
   if (lock.lockId.toLowerCase() !== lock.hashlock.toLowerCase()) {
     throw new Error(`PAYBOOK_LOCK_ID_MUST_EQUAL_HASHLOCK:${lock.lockId}:${lock.hashlock}`);
   }
-  secret = secret.toLowerCase();
+  const account = state.accounts.get(counterpartyId);
+  if (!account) throw new Error(`PAYBOOK_COUNTERPARTY_ACCOUNT_MISSING:${counterpartyId}`);
+  const localSentLock = lock.senderIsLeft === (account.state.leftEntity.toLowerCase() === state.entityId.toLowerCase());
   const existing = bookIntentSlot.getPaybookEntry(state, lock.hashlock);
+  if (existing) {
+    const conflict = paymentSecretConflict(existing, counterpartyId, lock, secret, localSentLock);
+    if (conflict) throw new Error(conflict);
+  }
   const entry: PaybookEntry | undefined = existing
     ? bookIntentSlot.getPaybookEntryForWrite(state, lock.hashlock)
     : {
@@ -78,30 +128,8 @@ export function persistVerifiedPaymentSecret(
         createdTimestamp: state.timestamp,
       };
   if (!entry) throw new Error(`PAYBOOK_ENTRY_WRITE_MISSING:${lock.hashlock}`);
-  if (entry.secret && entry.secret.toLowerCase() !== secret) {
-    throw new Error(`PAYBOOK_SECRET_CONFLICT:${lock.hashlock}`);
-  }
-  if (entry.tokenId !== undefined && entry.tokenId !== lock.tokenId) {
-    throw new Error(`PAYBOOK_TOKEN_CONFLICT:${lock.hashlock}`);
-  }
-  const account = state.accounts.get(counterpartyId);
-  if (!account) throw new Error(`PAYBOOK_COUNTERPARTY_ACCOUNT_MISSING:${counterpartyId}`);
-  const localSentLock = lock.senderIsLeft === (account.state.leftEntity.toLowerCase() === state.entityId.toLowerCase());
-  // entry.amount is the inbound lock amount (forwarder, final recipient) or the
-  // recipient amount (originator). Our own outbound lock carries that minus
-  // the forwarding fee, or plus the route fees, so only an inbound lock must
-  // match it. Checking the outbound leg let a next hop that revealed late,
-  // inside the enforcement reserve, halt every fee-charging forwarder.
-  if (!localSentLock && entry.amount !== undefined && entry.amount !== lock.amount) {
-    throw new Error(`PAYBOOK_AMOUNT_CONFLICT:${lock.hashlock}`);
-  }
-  const endpoint = localSentLock ? 'outboundEntity' : 'inboundEntity';
-  const known = entry[endpoint];
-  if (known && known.toLowerCase() !== counterpartyId.toLowerCase()) {
-    throw new Error(`PAYBOOK_ENTITY_CONFLICT:${lock.hashlock}`);
-  }
-  entry.secret = secret;
-  entry[endpoint] = counterpartyId;
+  recordPaymentSecret(state, entry, secret, bookIntentSlot);
+  entry[localSentLock ? 'outboundEntity' : 'inboundEntity'] = counterpartyId;
   if (!existing) bookIntentSlot.putPaybookEntry(state, lock.hashlock, entry);
   return entry;
 }
@@ -156,4 +184,72 @@ export function failOriginatedPayment(
   candidateEffects.push(htlcFailedEvent(state.entityId, entry, reason));
   terminatePayment(state, hashlock);
   return true;
+}
+
+const compareHashlocks = (a: PaybookEntry, b: PaybookEntry): number =>
+  a.hashlock < b.hashlock ? -1 : a.hashlock > b.hashlock ? 1 : 0;
+
+/**
+ * Retire or unwind paybook entries touching a counterparty whose dispute just
+ * finalized on chain (after Account finality has cleared `account.state.locks`).
+ */
+export function retireDisputedPaybookEntries(
+  state: EntityState,
+  counterpartyId: string,
+  accountTxs: Array<{ accountId: string; tx: AccountTx }>,
+  bookIntentSlot: BookIntentSlotWriter,
+): void {
+  const counterparty = counterpartyId.toLowerCase();
+  // Stage updates only after the overlay walk. The order of any upstream
+  // cancellations must be independent of the underlying map's insertion order.
+  const entries: PaybookEntry[] = [];
+  for (const entry of bookIntentSlot.entriesOverlay(state)) {
+    if (entry.inboundEntity?.toLowerCase() === counterparty || entry.outboundEntity?.toLowerCase() === counterparty) {
+      entries.push(entry);
+    }
+  }
+  const writable = (hashlock: string): PaybookEntry => {
+    const entry = bookIntentSlot.getPaybookEntryForWrite(state, hashlock);
+    if (!entry) throw new Error(`PAYBOOK_ENTRY_WRITE_MISSING:${hashlock}`);
+    return entry;
+  };
+
+  for (const entry of entries.sort(compareHashlocks)) {
+    const { hashlock } = entry;
+    if (entry.outboundEntity?.toLowerCase() !== counterparty) {
+      // Only the inbound side closed. Its peer owes no ACK, but the outbound
+      // Account may still commit or settle the forwarded lock.
+      const outbound = entry.outboundEntity ? state.accounts.get(entry.outboundEntity) : undefined;
+      if (outbound && !entry.outboundSettled && (
+        outbound.state.locks.has(hashlock)
+        || (!entry.secret && outbound.status === 'active')
+        || outbound.activeDispute
+        || outbound.status === 'dispute_preparing'
+      )) {
+        const pending = writable(hashlock);
+        pending.inboundSettled = true;
+        delete pending.secretAckPending;
+        delete pending.secretAckStartedAt;
+        delete pending.secretAckDeadlineAt;
+      } else {
+        programPaymentTermination(state, hashlock, bookIntentSlot);
+      }
+      continue;
+    }
+
+    if (hasInboundPayment(entry) && !entry.inboundSettled && entry.inboundEntity.toLowerCase() !== counterparty) {
+      if (entry.secret) {
+        writable(hashlock).outboundSettled = true;
+        continue;
+      }
+      const inbound = state.accounts.get(entry.inboundEntity);
+      if (inbound && canProcessAccountTxForDisputeStatus(inbound.status) && inbound.state.locks.has(hashlock)) {
+        accountTxs.push({
+          accountId: entry.inboundEntity,
+          tx: { type: 'htlc_resolve', data: { lockId: hashlock, outcome: 'error', reason: 'downstream_error' } },
+        });
+      }
+    }
+    programPaymentTermination(state, hashlock, bookIntentSlot);
+  }
 }

@@ -50,6 +50,13 @@ import { MalformedEntityFrameInputError } from '../../entity/tx/processing/invar
 
 type HtlcPaymentTx = Extract<EntityTx, { type: 'htlcPayment' }>;
 
+/** Only J inputs earlier in this frame can raise the height a payment sees. */
+export const paymentJHeightAfter = (height: number, tx: EntityTx): number => {
+  if (tx.type === 'j_event') return Math.max(height, tx.data.scannedThroughHeight);
+  if (tx.type === 'j_anchor') return Math.max(height, tx.data.anchorHeight);
+  return height;
+};
+
 /** The certified J input is applied before the payment in the same frame.
  * Using the parent height expires a new lock when catch-up exceeds its window.
  * Consensus authenticates the J range; later inputs cannot influence earlier payments.
@@ -57,7 +64,7 @@ type HtlcPaymentTx = Extract<EntityTx, { type: 'htlcPayment' }>;
 function* originatedPaymentInputs(state: EntityState, txs: readonly EntityTx[]) {
   let jHeight = state.lastFinalizedJHeight;
   for (const tx of txs) {
-    if (tx.type === 'j_event') jHeight = tx.data.scannedThroughHeight;
+    jHeight = paymentJHeightAfter(jHeight, tx);
     if (tx.type === 'htlcPayment') yield { tx, jHeight };
   }
 }
@@ -166,7 +173,7 @@ const originHopDomains = (
     rejectHtlcPayment('HTLC_PAYMENT_SOURCE_PROFILE_KEY_MISMATCH');
   }
   for (const hop of hops.slice(0, -1)) {
-    if (lookupUniqueRoutingProfile(profileIndex, hop).metadata?.isHub !== true) {
+    if (uniqueProfile(profileIndex, hop).metadata?.isHub !== true) {
       rejectHtlcPayment(`HTLC_PAYMENT_ROUTE_NON_HUB_INTERMEDIATE:${hop}`);
     }
   }

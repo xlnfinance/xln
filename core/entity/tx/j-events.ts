@@ -103,6 +103,7 @@ import { queuedForPeer } from './handlers/dispute/shared';
 import { proofBodyRevealDeadline } from './handlers/dispute/start-admission';
 import type { BookIntentSlotWriter } from '../books/book-intents';
 import { retireDisputedLendingClaims } from '../../books/lend/lifecycle';
+import { retireDisputedPaybookEntries } from '../../books/pay/lifecycle';
 
 const jEventLog = createStructuredLogger('j.event');
 
@@ -814,6 +815,7 @@ const applyDisputeFinalizedJEvent = (
   retireDisputedLendingClaims(newState, account);
   const accountFinality = applyEntityAccountEnvelopeUpdate(env, peer, account, { type: 'applyDisputeFinality', finality });
   if (!accountFinality) throw new Error(`ACCOUNT_DISPUTE_FINALITY_RESULT_MISSING:${peer}`);
+  retireDisputedPaybookEntries(newState, peer, context.accountTxs, context.bookIntentSlot);
   // A finalized dispute changes the authoritative Account epoch. Any
   // settlement drafted or Hanko-authorized against the previous epoch is unusable even
   // when its numeric nonce is higher; retaining it would strand holds or let a

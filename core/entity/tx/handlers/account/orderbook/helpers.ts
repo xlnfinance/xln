@@ -203,6 +203,12 @@ export const deriveSameOrderbookMaterialization = (
 
   const priceTicks = offer.priceTicks;
   const qtyLots = baseAmount / lotScale;
+  if (qtyLots === 0n || qtyLots > MAX_ORDERBOOK_QTY_LOTS || priceTicks <= 0n) {
+    return reject(
+      `invalid-order:${qtyLots}:${priceTicks}`,
+      `invalid order offer=${offer.offerId} qty=${qtyLots} price=${priceTicks}`,
+    );
+  }
   const exactQuoteLots = getSwapExactQuoteLotMultipleAtPriceForDimensions(
     baseTokenDecimals,
     quoteTokenDecimals,
@@ -212,12 +218,6 @@ export const deriveSameOrderbookMaterialization = (
     return reject(
       `quote-lot-misaligned:${qtyLots}:${exactQuoteLots}`,
       `quote amount is not integral offer=${offer.offerId} qty=${qtyLots} multiple=${exactQuoteLots}`,
-    );
-  }
-  if (qtyLots === 0n || qtyLots > MAX_ORDERBOOK_QTY_LOTS || priceTicks <= 0n) {
-    return reject(
-      `invalid-order:${qtyLots}:${priceTicks}`,
-      `invalid order offer=${offer.offerId} qty=${qtyLots} price=${priceTicks}`,
     );
   }
 
@@ -413,8 +413,9 @@ export const buildSameFillResolvePlan = (input: SameFillResolveInput) => {
   }
   assertSwapNetAuthorization(offer, giveAmount, wantAmount, resolveEnqueueData.feeAmount, cancelRemainder);
 
+  const tenths = (giveAmount * 1_000n) / offer.giveAmount;
   return {
-    fillPct: (Number((giveAmount * 1_000n) / offer.giveAmount) / 10).toFixed(1),
+    fillPct: `${tenths / 10n}.${tenths % 10n}`,
     cancelRemainder,
     resolveEnqueueData,
   };

@@ -95,7 +95,7 @@ export function processOrderbookSwaps(
   const minTradeSize = ext.hubProfile?.minTradeSize ?? 0n;
   const swapTakerFeeBpsRaw = hubState.hubRebalanceConfig?.swapTakerFeeBps;
   const swapTakerFeeBps = Number.isFinite(Number(swapTakerFeeBpsRaw))
-    ? Math.max(0, Math.min(10_000, Math.floor(Number(swapTakerFeeBpsRaw))))
+    ? Math.max(0, Math.min(9_999, Math.floor(Number(swapTakerFeeBpsRaw))))
     : 0;
   // Pair books stay hot within this pass so same-tick offers see each other's exact fills.
   // The book is a deterministic projection of Account offers and admitted cross routes, not a second owner of order lifecycle.

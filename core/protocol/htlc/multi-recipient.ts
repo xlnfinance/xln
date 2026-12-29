@@ -6,6 +6,7 @@ import { concatBytes } from '@noble/hashes/utils.js';
 import { bytesToHex, hexToBytes } from '../../support/bytes/hex-bytes';
 import { decodeBase64Bytes, encodeBase64Bytes } from '../serialization/base64';
 import { MAX_HTLC_BINARY_LAYER_BYTES } from './codec/binary';
+import { clearHtlcSecretHashes } from './utils';
 import { MEMO_GENERATION_BYTES, RecencyMemo } from '../../support/collections/recency-memo';
 import { computeIntegrityDigest } from '../../support/bytes/integrity-checksum';
 import { countOp } from '../../support/performance/op-counters';
@@ -234,4 +235,5 @@ export const clearHtlcSecrets = (): void => {
   }
   decryptedLayerMemo.clear();
   derivedPublicKeys.clear();
+  clearHtlcSecretHashes();
 };

@@ -6,6 +6,7 @@ import type { EntityRuntimeContext } from '../../runtime-context';
 import { selectCrossJOpeningAccountProposalTxs } from '../../transition/cross-j-proposer-materialization';
 import type { EntityState } from '../../types';
 import { hasInboundPayment } from '../../../books/pay/views';
+import { canProcessAccountTxForDisputeStatus } from '../../../account/consensus/dispute/policy';
 import { ACCOUNT_WORK_QUEUED } from '../../account/account-work-flags';
 import { markProposableAccount, type ProposableAccountMap } from './canonical-worklist';
 import { accountHasProposableMempool } from './mempool-eligibility';
@@ -120,6 +121,7 @@ export const wakeBackpressuredHtlcDownstreamAccounts = (
 
 export type FailedProposalHtlcFollowup =
   | Readonly<{ kind: 'absent' }>
+  | Readonly<{ kind: 'inbound_settled'; hashlock: string; reason: string }>
   | Readonly<{ kind: 'originated'; hashlock: string; reason: string }>
   | Readonly<{
       kind: 'forwarded';
@@ -137,6 +139,14 @@ export const failedProposalHtlcFollowup = (
   const route = state.paybook.entries.get(failure.hashlock);
   if (!route) return { kind: 'absent' };
   if (!hasInboundPayment(route)) return { kind: 'originated', ...failure };
+  const inboundAccount = state.accounts.get(route.inboundEntity);
+  if (
+    route.inboundSettled
+    || !inboundAccount
+    || !canProcessAccountTxForDisputeStatus(inboundAccount.status)
+  ) {
+    return { kind: 'inbound_settled', ...failure };
+  }
   return {
     kind: 'forwarded',
     ...failure,

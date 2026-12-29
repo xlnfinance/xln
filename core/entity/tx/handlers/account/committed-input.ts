@@ -254,6 +254,10 @@ const applyRefusedAccountIntentFollowups = (
   for (const failure of result.failedHtlcLocks ?? []) {
     const followup = failedProposalHtlcFollowup(state, failure);
     if (followup.kind === 'absent') continue;
+    if (followup.kind === 'inbound_settled') {
+      terminatePayment(state, failure.hashlock);
+      continue;
+    }
     if (followup.kind === 'originated') {
       failOriginatedPayment(state, effects.candidateEffects, failure.hashlock, failure.reason);
       continue;
@@ -330,6 +334,16 @@ export const applyCommittedAccountInput = (
     consumedPreparedHtlcBindings: new Set(),
   };
   applyCommittedFrameTransactions(context, committedFrames, swapOutputs, htlc);
+  // A refusal can release a suspended maker or taker without an ACK for the pending frame.
+  if (
+    result.pendingFrameWithdrawn
+    && !account.pendingFrame
+    && state.orderbookExt
+    && account.state.swapOffers.size > 0
+    && !options.acknowledgedBookFrames?.has(counterpartyId)
+  ) {
+    options.acknowledgedBookFrames?.set(counterpartyId, '');
+  }
   if (genesis && state.hubRebalanceConfig) {
     effects.accountTxs.push(...buildInitialHubPolicyTargets(
       counterpartyId, state.hubRebalanceConfig, genesis, entityTokenUsdAnchors(state.config.jurisdiction),

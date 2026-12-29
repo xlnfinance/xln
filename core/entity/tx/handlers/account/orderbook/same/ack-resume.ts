@@ -7,6 +7,7 @@ import { swapKey } from '../../../../../../books/swap/swap-execution';
 import { halt } from '../../../../processing/failures';
 import type { SwapOfferEvent } from '../offers';
 import { outboundDebit } from './pass';
+import { hasPendingSettlementTransition } from '../../../../../../account/tx/handlers/settlement/transition';
 
 const pendingDebits = (account: AccountReplica): Set<number | 'all'> => {
   const debits = new Set<number | 'all'>();
@@ -65,7 +66,7 @@ const collectResolvingOfferIds = (
 };
 
 /**
- * Only an ACK for our suspended proposal can release these resting rows.
+ * An ACK or withdrawal of our pending frame can release these resting rows.
  * Newly admitted offers have their own path. Matching still owns both legs'
  * eligibility, capacity and settlement, including any same-pass resolves.
  */
@@ -87,10 +88,14 @@ export const releasedSamePairs = (
     const staged = stagedAccountTxs(id);
     const effectiveHeadroom = accountMempoolHeadroom(current) - staged.length;
     if (effectiveHeadroom <= 0) continue;
-    const ackClearedPending = Boolean(previous?.pendingFrame && previous.pendingFrame.stateHash === hash);
+    const ackClearedPending = Boolean(
+      previous?.pendingFrame
+      && (previous.pendingFrame.stateHash === hash || (hash === '' && !current.pendingFrame)),
+    );
     const headroomFreed = Boolean(previous && accountMempoolHeadroom(previous) <= 0 && effectiveHeadroom > 0);
     if (!ackClearedPending && !headroomFreed) continue;
     if (current.status !== undefined && current.status !== 'active') continue;
+    if (hasPendingSettlementTransition(current, staged)) continue;
     const blocked = current.pendingFrame ? pendingDebits(current) : undefined;
     const resolving = collectResolvingOfferIds(current, staged);
     for (const [offerId, offer] of current.state.swapOffers) {
@@ -104,7 +109,7 @@ export const releasedSamePairs = (
 
 /**
  * Re-emit committed same-j offers that are absent from the canonical orderbook
- * (e.g. deferred while headroom was 0) on the next ACK for that Account once
+ * (e.g. deferred while headroom was 0) on the next ACK or withdrawal once
  * it has effective headroom and no queued cancel/resolve.
  */
 export const releasedDeferredSameOffers = (
@@ -125,11 +130,14 @@ export const releasedDeferredSameOffers = (
     const effectiveHeadroom = accountMempoolHeadroom(current) - staged.length;
     if (effectiveHeadroom <= 0) continue;
     if (current.status !== undefined && current.status !== 'active') continue;
+    if (hasPendingSettlementTransition(current, staged)) continue;
+    const blocked = current.pendingFrame ? pendingDebits(current) : undefined;
     const resolving = collectResolvingOfferIds(current, staged);
     const { leftEntity: fromEntity, rightEntity: toEntity } = current.state;
     if (!fromEntity || !toEntity) throw halt('ORDERBOOK_ACCOUNT_ENDPOINTS_MISSING');
     for (const [offerId, offer] of current.state.swapOffers) {
       if (!previous.state.swapOffers.has(offerId) || resolving.has(offerId)) continue;
+      if (blocked?.has('all') || blocked?.has(offer.wantTokenId)) continue;
       if (normalizeEntityRef(offer.makerIsLeft ? fromEntity : toEntity) === hubEntity) continue;
       if (ext.orderPairs.has(swapKey(id, offerId))) continue;
       released.push({ ...offer, offerId, fromEntity, toEntity });

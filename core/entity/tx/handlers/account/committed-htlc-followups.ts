@@ -1,3 +1,4 @@
+import { hashHtlcSecret } from '../../../../protocol/htlc/utils';
 import { canProcessAccountTxForDisputeStatus } from '../../../../account/consensus/dispute/policy';
 import { paymentRevealHeightDeltaBlocks } from '../../../../types/finance/payment';
 import type {
@@ -15,6 +16,7 @@ import {
   armPaymentSecretAckTimeout,
   htlcFailedEvent,
   programPaymentTermination,
+  recordPaymentSecret,
 } from '../../../../books/pay/lifecycle';
 import { buildHtlcFinalizedEventPayload, buildHtlcReceivedEventPayload } from '../../../../protocol/htlc/events';
 import { createStructuredLogger } from '../../../../support/logger';
@@ -114,12 +116,8 @@ export const settleRevealedPayment = (
   secret: string,
   bookIntentSlot: BookIntentSlotWriter,
 ): void => {
-  route.secret = secret;
-  if (route.pendingFee) {
-    bookIntentSlot.addPaybookFees(state, route.pendingFee);
-    delete route.pendingFee;
-  }
-  if (!hasInboundPayment(route)) return;
+  recordPaymentSecret(state, route, secret, bookIntentSlot);
+  if (!hasInboundPayment(route) || route.inboundSettled) return;
   accountTxs.push(htlcSecret(route.inboundEntity, hashlock, secret));
   // Never also resolve an originated self-cycle's outbound lock here.
   // The same entity may be both route origin and terminal recipient, but
@@ -189,6 +187,9 @@ const applyPreparedHtlcOutcome = (
     return;
   }
   if (outcome.kind === 'final') {
+    if (hashHtlcSecret(outcome.secret).toLowerCase() !== lock.hashlock.toLowerCase()) {
+      throw new MalformedEntityFrameInputError('htlc_lock', `HTLC_PREPARED_FINAL_SECRET_MISMATCH:${lock.hashlock}`);
+    }
     const route: PaybookEntry | undefined = closesOriginatedSelfCycle
       ? bookIntentSlot.getPaybookEntryForWrite(newState, lock.hashlock)
       : {
@@ -214,10 +215,9 @@ const applyPreparedHtlcOutcome = (
     newState.config.jurisdiction?.chainId,
   );
   if (outboundTimelock <= 0n || outboundRevealBeforeHeight <= 0n) {
-    throw new MalformedEntityFrameInputError(
-      'htlc_lock',
-      `HTLC_FORWARD_TIMELOCK_EXHAUSTED:${lock.hashlock}:${outboundTimelock}:${outboundRevealBeforeHeight}`,
-    );
+    accountTxs.push(htlcError(inboundEntity, lock.lockId, 'deadline_unsafe'));
+    countOp('htlc.inbound.reject.deadline_unsafe');
+    return;
   }
   const nextHopAccount = newState.accounts.get(outcome.nextHopEntityId);
   // Work staged by this Account frame enters a mempool only after its last tx; overflowing there rejects the whole
@@ -226,7 +226,7 @@ const applyPreparedHtlcOutcome = (
     (ctx.env.accountAuthorityEntityStage?.stagedAccountTxs(outcome.nextHopEntityId).length ?? 0) +
     (nextHopAccount?.mempool.length ?? 0) + (nextHopAccount?.pendingFrame?.accountTxs.length ?? 0);
   // The context saw the next hop before this frame, and a dispute may have closed it since.
-  const refusal = nextHopAccount && !canProcessAccountTxForDisputeStatus(nextHopAccount.status) ? 'next_hop_account_missing'
+  const refusal = !nextHopAccount || !canProcessAccountTxForDisputeStatus(nextHopAccount.status) ? 'next_hop_account_missing'
     : nextHopOutstanding >= LIMITS.ACCOUNT_MEMPOOL_SIZE ? 'next_hop_busy' : undefined;
   if (refusal) {
     accountTxs.push(htlcError(inboundEntity, lock.lockId, refusal));
@@ -356,6 +356,15 @@ export function applyHtlcTimeoutFollowups(
   for (const { hashlock: timedOutHashlock, reason: written } of timedOutHashlocks) {
     const route = bookIntentSlot.getPaybookEntry(newState, timedOutHashlock);
     if (!route || route.outboundEntity?.toLowerCase() !== counterparty) continue;
+    if (hasInboundPayment(route) && (route.secret || route.inboundSettled)) {
+      if (route.inboundSettled) {
+        programPaymentTermination(newState, timedOutHashlock, bookIntentSlot);
+      } else {
+        const writable = bookIntentSlot.getPaybookEntryForWrite(newState, timedOutHashlock);
+        if (writable) writable.outboundSettled = true;
+      }
+      continue;
+    }
     // The peer can write any text into its release, so only a known refusal is repeated. `timeout` never goes
     // upstream: there it would claim that the upstream lock, which lives longer, has expired as well.
     const repeated = isHtlcRefusalReason(written) || (written === 'timeout' && !hasInboundPayment(route));
@@ -372,11 +381,21 @@ export function applyHtlcSecretFollowups(ctx: HtlcFollowupContext, revealedSecre
   if (revealedSecrets.length === 0) return;
   if (HEAVY_LOGS) accountFollowupLog.debug('htlc.secret_check', { secrets: revealedSecrets.length });
 
+  const counterparty = ctx.input?.fromEntityId.toLowerCase();
   for (const { secret, hashlock } of revealedSecrets) {
+    const existing = bookIntentSlot.getPaybookEntry(newState, hashlock);
+    if (!existing || existing.secret) continue;
+    if (!hasInboundPayment(existing) && (!counterparty || existing.outboundEntity?.toLowerCase() !== counterparty)) continue;
+    if (existing.originated && counterparty && existing.outboundEntity?.toLowerCase() !== counterparty) continue;
     const route = bookIntentSlot.getPaybookEntryForWrite(newState, hashlock);
-    if (!route || route.secret) continue;
+    if (!route) throw new Error(`PAYBOOK_ENTRY_WRITE_MISSING:${hashlock}`);
     settleRevealedPayment(newState, accountTxs, route, hashlock, secret, bookIntentSlot);
-    if (hasInboundPayment(route)) continue;
+    if (hasInboundPayment(route)) {
+      if (route.inboundSettled && route.outboundEntity?.toLowerCase() === counterparty) {
+        programPaymentTermination(newState, hashlock, bookIntentSlot);
+      }
+      continue;
+    }
     programPaymentTermination(newState, hashlock, bookIntentSlot);
     candidateEffects.push(htlcFinalizedEvent(env, newState, route, hashlock, secret));
   }

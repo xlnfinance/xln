@@ -21,6 +21,8 @@ import {
 } from './pass';
 import { uncommittedAccountTxs } from '../../../../../../account/input/mempool';
 import { getAccountPerspective } from '../../../../../../account/state/perspective';
+import { lendingCovenantHash } from '../../../../../../protocol/dispute/lending-covenant';
+import { swapKey } from '../../../../../../books/swap/swap-execution';
 
 /** One side of an Account that pays one token: every reservation here is counted per payer. */
 type Payer = { key: string; account: AccountReplica; accountId: string; tokenId: number; payerIsLeft: boolean };
@@ -68,7 +70,25 @@ const initSubcontractObligations = (
     owed.offersTotal += offer.wantAmount;
   }
   const { iAmLeft } = getAccountPerspective(account.state, account.proofHeader.fromEntity);
+  const seenRateExtra = new Map<string, bigint>();
   for (const tx of queuedTxs) {
+    if (tx.type === 'lending_rate') {
+      const { tokenId: renewedToken, positionId, claimHash, interestBps } = tx.data;
+      if (renewedToken !== tokenId || iAmLeft !== payerIsLeft) continue;
+      if (!Number.isSafeInteger(interestBps) || interestBps <= 0 || interestBps > 10_000) continue;
+      const claim = account.state.subcontracts?.get(positionId);
+      if (!claim || !('kind' in claim) || claim.kind !== 'demand' || claim.tokenId !== tokenId
+        || claim.creditorIsLeft === payerIsLeft || claimHash !== lendingCovenantHash(claim)) continue;
+      // A renewal can add one full coupon and carry fractional interest. Only one proposal
+      // for this covenant revision can commit, so reserve the largest increase once.
+      const extra = (claim.principal * BigInt(interestBps)) / 10_000n + 1n;
+      const previous = seenRateExtra.get(positionId) ?? 0n;
+      if (extra > previous) {
+        owed.nonOfferQueued += extra - previous;
+        seenRateExtra.set(positionId, extra);
+      }
+      continue;
+    }
     if (tx.type === 'swap_resolve') {
       if (tx.data.wantAmount <= 0n) continue;
       const resting = account.state.swapOffers?.get(tx.data.offerId);
@@ -130,7 +150,8 @@ const syncPassQueuedDebits = (pass: SameOrderbookPass): void => {
     const { accountId, tx } = entry;
     if (tx.type !== 'swap_resolve' || tx.data.wantAmount === 0n) continue;
     const account = pass.hubState.accounts.get(accountId);
-    const queuedOffer = account?.state.swapOffers.get(tx.data.offerId);
+    const queuedOffer = account?.state.swapOffers.get(tx.data.offerId)
+      ?? pass.orderbookOfferMeta.get(swapKey(accountId, tx.data.offerId));
     if (!account || !queuedOffer) continue;
     const payer = payerOf(account, accountId, queuedOffer.wantTokenId, !queuedOffer.makerIsLeft);
     pass.queuedDebits.set(payer.key, queuedDebitOf(pass, payer) + tx.data.wantAmount);

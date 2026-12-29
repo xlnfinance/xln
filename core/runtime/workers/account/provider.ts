@@ -749,7 +749,7 @@ export class TsAccountWorkerAuthority {
     for (const { hashlock, reason } of failures) {
       if (terminatedHashlocks.has(hashlock)) continue;
       const followup = failedProposalHtlcFollowup(batch.entityState, { hashlock, reason });
-      if (followup.kind === 'originated') {
+      if (followup.kind === 'originated' || followup.kind === 'inbound_settled') {
         terminatedHashlocks.add(hashlock);
         continue;
       }

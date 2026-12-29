@@ -2,7 +2,8 @@ import {
   isHtlcRefusalReason, preparedHtlcBindingKey, type HtlcPreparedInfraContext, type PreparedHtlcEntry,
 } from '../../types/entity/htlc-infra-context';
 import { assertOpaqueHtlcCiphertext } from '../../protocol/htlc/multi-recipient';
-import { routeHasLoop } from '../../protocol/htlc/utils';
+import { hashHtlcSecret, routeHasLoop } from '../../protocol/htlc/utils';
+import { UINT256_MAX } from '../../protocol/boundary/integer-ranges';
 import { cloneIsolatedProtocolValue } from '../../protocol/state/isolated-value-clone';
 import { LIMITS, TOKENS } from '../../config/constants';
 import { normalizeAccountStateDomain } from '../../account/commitment/state-root';
@@ -22,7 +23,8 @@ const requireExactKeys = (value: object, keys: readonly string[], code: string):
 const isIntegerFrom = (value: unknown, minimum: number, maximum = Number.MAX_SAFE_INTEGER): boolean =>
   Number.isSafeInteger(value) && Number(value) >= minimum && Number(value) <= maximum;
 
-const isPositiveAmount = (value: unknown): boolean => typeof value === 'bigint' && value > 0n;
+const isPositiveAmount = (value: unknown): boolean =>
+  typeof value === 'bigint' && value > 0n && value <= UINT256_MAX;
 
 const isPaymentNote = (value: unknown): boolean => typeof value === 'string'
   && new TextEncoder().encode(value).byteLength <= LIMITS.MAX_ENTITY_HTLC_NOTE_LENGTH;
@@ -61,6 +63,7 @@ const validatePreparedOutcome = ({ binding, outcome }: PreparedHtlcEntry): void 
     const allowed = new Set(['kind', 'secret', 'description', 'startedAtMs']);
     if (Object.keys(outcome).some(keyName => !allowed.has(keyName))) throw new Error('HTLC_PREPARED_FINAL_FIELDS_INVALID');
     bytes32(outcome.secret, 'HTLC_PREPARED_FINAL_SECRET_INVALID');
+    if (hashHtlcSecret(outcome.secret) !== binding.hashlock) throw new Error('HTLC_PREPARED_FINAL_SECRET_MISMATCH');
     if (outcome.description !== undefined && !isPaymentNote(outcome.description)) throw new Error('HTLC_PREPARED_DESCRIPTION_INVALID');
     if (outcome.startedAtMs !== undefined && !isIntegerFrom(outcome.startedAtMs, 0)) throw new Error('HTLC_PREPARED_STARTED_AT_INVALID');
   } else if (outcome.kind === 'reject') {
@@ -96,8 +99,8 @@ const validateOriginEconomics = (origin: HtlcPreparedInfraContext['originated'][
   if (!isIntegerFrom(origin.tokenId, 0, TOKENS.MAX_TOKEN_ID)) throw new Error('HTLC_PREPARED_ORIGIN_TOKEN_INVALID');
   if (
     !isPositiveAmount(origin.recipientAmount)
-    || typeof origin.senderLockAmount !== 'bigint' || origin.senderLockAmount < origin.recipientAmount
-    || typeof origin.maxSenderDebit !== 'bigint' || origin.maxSenderDebit < origin.senderLockAmount
+    || !isPositiveAmount(origin.senderLockAmount) || origin.senderLockAmount < origin.recipientAmount
+    || !isPositiveAmount(origin.maxSenderDebit) || origin.maxSenderDebit < origin.senderLockAmount
     || typeof origin.totalFee !== 'bigint' || origin.totalFee !== origin.senderLockAmount - origin.recipientAmount
     || !isPositiveAmount(origin.timelock)
   ) throw new Error('HTLC_PREPARED_ORIGIN_ECONOMICS_INVALID');

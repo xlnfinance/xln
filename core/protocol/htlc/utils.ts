@@ -47,6 +47,9 @@ export const routeHasLoop = (route: readonly string[]): boolean => {
 const htlcSecretHashes = new Map<string, string>();
 const HTLC_SECRET_HASH_MEMO_MAX = 65_536;
 
+/** Drop references to the secrets used as memo keys when the wallet locks. */
+export const clearHtlcSecretHashes = (): void => htlcSecretHashes.clear();
+
 export function hashHtlcSecret(secret: string): string {
   const memoized = htlcSecretHashes.get(secret);
   if (memoized !== undefined) return memoized;

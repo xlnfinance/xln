@@ -16,6 +16,8 @@ import {
   applyCommittedHtlcLockFollowup,
   applyHtlcSecretFollowups,
 } from '../../../entity/tx/handlers/account/committed-htlc-followups';
+import { createEmptyEnv } from '../../../runtime';
+import { getPrevFrameHash } from '../../../entity/consensus/frame/lineage';
 import type { EntityState } from '../../../entity/types';
 import { resolveHtlcTimingProfile } from '../../../config/constants';
 import { paymentRevealHeightDeltaBlocks } from '../../../types/finance/payment';
@@ -23,7 +25,7 @@ import { hashOpaqueHtlcCiphertext } from '../../../protocol/htlc/multi-recipient
 import { hashHtlcSecret } from '../../../protocol/htlc/utils';
 import { isLeftEntity } from '../../../protocol/identity/entity-id';
 import type { AccountFrame, AccountReplica, AccountTx } from '../../../types/account';
-import { addr, makeAccount as makeCanonicalAccount, makeJurisdiction, makeState } from '../../helpers/cross-j';
+import { addr, makeAccount as makeCanonicalAccount, makeJurisdiction, makeState, openWritableEntityAccounts } from '../../helpers/cross-j';
 
 const SLA_MAX_MS = 500;
 const TOKEN_ID = 1;
@@ -67,8 +69,6 @@ const makeSeededAccount = async (leftEntity: string, rightEntity: string): Promi
     prevFrameHash: 'genesis',
     accountStateRoot: `0x${'00'.repeat(32)}`,
     stateHash: '',
-    byLeft: true,
-    deltas: [{ ...delta }],
   };
   frame.stateHash = await computeFrameHash(frame);
   account.currentFrame = frame;
@@ -77,7 +77,7 @@ const makeSeededAccount = async (leftEntity: string, rightEntity: string): Promi
 
 const commitAccountTx = async (
   account: AccountReplica,
-  tx: AccountTx,
+  tx: Extract<AccountTx, { type: 'direct_payment' | 'htlc_lock' | 'htlc_resolve' }>,
   byLeft: boolean,
   source: string,
 ): Promise<AccountFrame> => {
@@ -101,8 +101,6 @@ const commitAccountTx = async (
     prevFrameHash: account.currentFrame.stateHash,
     accountStateRoot: commit.accountStateRoot,
     stateHash: '',
-    byLeft,
-    deltas: Array.from(account.state.deltas.values(), delta => ({ ...delta })),
   };
   frame.stateHash = await computeFrameHash(frame);
   account.currentFrame = frame;
@@ -142,6 +140,11 @@ const runHubRoutedHtlcPayment = async (seed: number): Promise<number> => {
   const hubBob = await makeSeededAccount(HUB, BOB);
   const hubState: EntityState = makeState(HUB, addr('22'), makeJurisdiction('Ethereum', 31337, '44', '55'));
   hubState.timestamp = NOW_MS;
+  const env = createEmptyEnv('payment-latency');
+  env.state.timestamp = NOW_MS;
+  const hubAccounts = openWritableEntityAccounts(hubState);
+  hubAccounts.set(BOB, hubBob);
+  hubState.accounts = hubAccounts;
 
   const lockTx: Extract<AccountTx, { type: 'htlc_lock' }> = {
     type: 'htlc_lock',
@@ -152,7 +155,6 @@ const runHubRoutedHtlcPayment = async (seed: number): Promise<number> => {
       amount: ROUTED_IN_AMOUNT,
       timelock: TIMELOCK_MS,
       revealBeforeHeight: REVEAL_BEFORE_HEIGHT,
-      envelopeHash,
       envelope: OPAQUE,
     },
   };
@@ -169,7 +171,6 @@ const runHubRoutedHtlcPayment = async (seed: number): Promise<number> => {
     domain: DOMAIN,
     accountFrameHash: inboundFrame.stateHash,
     accountHeight: inboundFrame.height,
-    lockId: hashlock,
     hashlock,
     tokenId: TOKEN_ID,
     amount: ROUTED_IN_AMOUNT,
@@ -177,25 +178,29 @@ const runHubRoutedHtlcPayment = async (seed: number): Promise<number> => {
     revealBeforeHeight: REVEAL_BEFORE_HEIGHT,
     envelopeHash,
   };
+  const prepared = {
+    binding: preparedBinding,
+    outcome: { kind: 'forward' as const, nextHopEntityId: BOB, forwardAmount: ROUTED_OUT_AMOUNT, innerEnvelope: OPAQUE },
+  };
+  const proposerSignerId = hubState.config.validators[0]!;
   applyCommittedHtlcLockFollowup(
     {
-      env: {},
-      state: hubState,
-      newState: hubState,
-      input: { fromEntityId: ALICE, toEntityId: HUB, domain: DOMAIN },
-      account: { state: { locks: new Map() } },
-      outputs: [],
-      accountTxs: forwardedTxs,
-      candidateEffects: [],
-      consumedPreparedHtlcBindings: new Set<string>(),
-      infraContext: { htlc: { entries: [{ binding: preparedBinding, outcome: { kind: 'forward', nextHopEntityId: BOB, forwardAmount: ROUTED_OUT_AMOUNT, innerEnvelope: OPAQUE } }] } },
-      preparedHtlcEntriesByBinding: new Map([
-        [`${inboundFrame.stateHash}:${hashlock}`, { binding: preparedBinding, outcome: { kind: 'forward', nextHopEntityId: BOB, forwardAmount: ROUTED_OUT_AMOUNT, innerEnvelope: OPAQUE } }],
-      ]),
+      env, newState: hubState,
+      input: {
+        kind: 'ack_frame', fromEntityId: ALICE, toEntityId: HUB, domain: DOMAIN,
+        disputeConfig: aliceHub.state.disputeConfig, proposal: { frame: inboundFrame },
+      },
+      accountTxs: forwardedTxs, candidateEffects: [], consumedPreparedHtlcBindings: new Set(),
+      infraContext: {
+        version: 1, entityId: HUB, proposerSignerId, proposerReplicaId: [HUB, proposerSignerId].join(':'),
+        parentFrameHash: getPrevFrameHash(hubState), height: hubState.height + 1, gossipProfiles: [], peerAssertions: [],
+        htlc: { version: 1, entries: [prepared], originated: [] },
+      },
+      preparedHtlcEntriesByBinding: new Map([[inboundFrame.stateHash + ':' + hashlock, prepared]]),
       bookIntentSlot: program.openSlot(),
-    } as never,
+    },
     lockTx,
-    inboundFrame as never,
+    inboundFrame,
     isLeftEntity(ALICE, HUB),
     true,
   );
@@ -213,21 +218,21 @@ const runHubRoutedHtlcPayment = async (seed: number): Promise<number> => {
     type: 'htlc_resolve',
     data: { lockId: hashlock, outcome: 'secret', secret },
   };
-  await commitAccountTx(hubBob, bobResolveTx, isLeftEntity(BOB, HUB), 'sla-htlc-out-resolve');
+  const revealFrame = await commitAccountTx(hubBob, bobResolveTx, isLeftEntity(BOB, HUB), 'sla-htlc-out-resolve');
 
   // Hub propagates secret back to Alice leg
   const secretProgram = createBookIntentProgram();
   const inboundResolves: Array<{ accountId: string; tx: AccountTx }> = [];
   applyHtlcSecretFollowups(
     {
-      env: {},
-      state: hubState,
-      newState: hubState,
-      outputs: [],
-      accountTxs: inboundResolves,
-      candidateEffects: [],
+      env, newState: hubState,
+      input: {
+        kind: 'ack_frame', fromEntityId: BOB, toEntityId: HUB, domain: DOMAIN,
+        disputeConfig: hubBob.state.disputeConfig, proposal: { frame: revealFrame },
+      },
+      accountTxs: inboundResolves, candidateEffects: [], consumedPreparedHtlcBindings: new Set(),
       bookIntentSlot: secretProgram.openSlot(),
-    } as never,
+    },
     [{ secret, hashlock }],
   );
   applyBookIntentProgram(hubState, secretProgram);

@@ -10,7 +10,7 @@ import { applyCommittedLendingFollowup } from '../../../../books/lend/committed'
 import { applyCommittedCreditRequestFollowup } from './credit-request';
 import { collateralRequestedEvents, committedOutcomeEvents, receivedFrameEvents } from '../../processing/committed-outcomes';
 import type { BookIntentSlotWriter } from '../../../books/book-intents';
-import { hasInboundPayment } from '../../../../books/pay/views';
+import { hasInboundPayment, isForwardingPayment } from '../../../../books/pay/views';
 import { htlcFinalizedEvent, htlcReceivedEvent } from './committed-htlc-followups';
 
 const accountFollowupLog = createStructuredLogger('account.followup');
@@ -42,9 +42,17 @@ const applyCommittedHtlcResolveFollowup = (
     candidateEffects.push(htlcReceivedEvent(env, newState, route, counterpartyId, hashlock, accountTx.data.lockId));
   }
   if (resolvesOutbound) {
-    // Propagation still needs the inbound lock reference; the secret followup
-    // terminates this route after it queues the upstream resolve.
-    if (!route.originated && hasInboundPayment(route)) return;
+    // Keep the route until the other leg commits or its dispute ends.
+    if (!route.originated && hasInboundPayment(route)) {
+      if (route.inboundSettled) {
+        programPaymentTermination(newState, hashlock, bookIntentSlot);
+      } else {
+        const writable = bookIntentSlot.getPaybookEntryForWrite(newState, hashlock);
+        if (!writable) throw new Error(`PAYBOOK_ENTRY_WRITE_MISSING:${hashlock}`);
+        writable.outboundSettled = true;
+      }
+      return;
+    }
     // Both self-cycle legs share the canonical hashlock. Only the committed
     // outbound leg authorizes origin finalization; inbound commits emit receive.
     if (route.hashlock === accountTx.data.lockId) {
@@ -57,6 +65,26 @@ const applyCommittedHtlcResolveFollowup = (
     if (resolvesInbound) writableRoute.inboundSettled = true;
     if (resolvesOutbound) writableRoute.outboundSettled = true;
     if (!writableRoute.inboundSettled || !writableRoute.outboundSettled) return;
+  }
+  if (resolvesInbound && isForwardingPayment(route) && !route.originated) {
+    const outboundAccount = newState.accounts.get(route.outboundEntity);
+    const outboundLockOpen = route.outboundSettled !== true && Boolean(
+      outboundAccount
+      && (
+        outboundAccount.state.locks.has(hashlock)
+        || Boolean(outboundAccount.activeDispute)
+        || outboundAccount.status === 'dispute_preparing'
+      ),
+    );
+    if (outboundLockOpen) {
+      const writableRoute = bookIntentSlot.getPaybookEntryForWrite(newState, hashlock);
+      if (!writableRoute) throw new Error(`PAYBOOK_ENTRY_WRITE_MISSING:${hashlock}`);
+      writableRoute.inboundSettled = true;
+      delete writableRoute.secretAckPending;
+      delete writableRoute.secretAckStartedAt;
+      delete writableRoute.secretAckDeadlineAt;
+      return;
+    }
   }
   programPaymentTermination(newState, hashlock, bookIntentSlot);
 };

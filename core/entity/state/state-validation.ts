@@ -1,5 +1,8 @@
 import { validateAccountReplica } from '../../account/validation/state-validation';
 import { validateLendingPolicies } from '../../books/lend/policy';
+import { TOKENS } from '../../config/constants';
+import { UINT256_MAX } from '../../protocol/boundary/integer-ranges';
+import { hashHtlcSecret } from '../../protocol/htlc/utils';
 import {
   FinancialDataCorruptionError,
   validateMapInstance,
@@ -8,6 +11,7 @@ import {
   validateString,
 } from '../../protocol/boundary/validation-primitives';
 import { PersistentEntityAccountMap } from './persistent-account-map';
+import { isPersistentEntityCollectionMap } from './persistent-collection-map';
 import type { ConsensusConfig, EntityState } from '../types';
 import { validateCounter } from '../integer-validation';
 import { validateEntityAccountMetadata } from '../account/account-metadata-validation';
@@ -181,7 +185,96 @@ function assertEntityState(
     validateMapInstance(lending['loans'], `${context}.lending.loans`);
     validateLendingPolicies(lending);
   }
+  if (entity['paybook'] !== undefined) {
+    validatePaybookState(entity['paybook'], context);
+  }
 }
+
+const CANONICAL_BYTES32_RE = /^0x[0-9a-f]{64}$/;
+
+const validatePaybookState = (value: unknown, context: string): void => {
+  const paybook = validateObject(value, `${context}.paybook`);
+  const feesEarned = paybook['feesEarned'];
+  if (typeof feesEarned !== 'bigint' || feesEarned < 0n) {
+    throw new FinancialDataCorruptionError(`${context}.paybook.feesEarned must be a non-negative bigint`);
+  }
+  const rawEntries = paybook['entries'];
+  const entries: Iterable<[unknown, unknown]> = isPersistentEntityCollectionMap(rawEntries)
+    ? rawEntries
+    : validateMapInstance(rawEntries, `${context}.paybook.entries`);
+  for (const [rawKey, rawEntry] of entries) {
+    if (typeof rawKey !== 'string' || !CANONICAL_BYTES32_RE.test(rawKey)) {
+      throw new FinancialDataCorruptionError(`${context}.paybook.entries key must be canonical lowercase bytes32`);
+    }
+    const entry = validateObject(rawEntry, `${context}.paybook.entries[${rawKey}]`);
+    if (entry['hashlock'] !== rawKey) {
+      throw new FinancialDataCorruptionError(`${context}.paybook.entries[${rawKey}].hashlock must match key`);
+    }
+    if (entry['tokenId'] !== undefined) {
+      const tokenId = entry['tokenId'];
+      if (typeof tokenId !== 'number' || !Number.isSafeInteger(tokenId) || tokenId < 0 || tokenId > TOKENS.MAX_TOKEN_ID) {
+        throw new FinancialDataCorruptionError(`${context}.paybook.entries[${rawKey}].tokenId invalid`);
+      }
+    }
+    for (const amountField of ['amount', 'senderLockAmount'] as const) {
+      const v = entry[amountField];
+      if (v !== undefined && (typeof v !== 'bigint' || v <= 0n || v > UINT256_MAX)) {
+        throw new FinancialDataCorruptionError(`${context}.paybook.entries[${rawKey}].${amountField} invalid`);
+      }
+    }
+    const pendingFee = entry['pendingFee'];
+    if (pendingFee !== undefined && (typeof pendingFee !== 'bigint' || pendingFee < 0n || pendingFee > UINT256_MAX)) {
+      throw new FinancialDataCorruptionError(`${context}.paybook.entries[${rawKey}].pendingFee invalid`);
+    }
+    for (const entityField of ['inboundEntity', 'outboundEntity'] as const) {
+      const v = entry[entityField];
+      if (v !== undefined && (typeof v !== 'string' || !CANONICAL_BYTES32_RE.test(v))) {
+        throw new FinancialDataCorruptionError(`${context}.paybook.entries[${rawKey}].${entityField} invalid`);
+      }
+    }
+    const secret = entry['secret'];
+    if (secret !== undefined) {
+      if (typeof secret !== 'string' || !CANONICAL_BYTES32_RE.test(secret)) {
+        throw new FinancialDataCorruptionError(`${context}.paybook.entries[${rawKey}].secret invalid`);
+      }
+      if (hashHtlcSecret(secret).toLowerCase() !== rawKey) {
+        throw new FinancialDataCorruptionError(`${context}.paybook.entries[${rawKey}].secret hashlock mismatch`);
+      }
+    }
+    for (const tsField of ['createdTimestamp', 'startedAtMs'] as const) {
+      const v = entry[tsField];
+      if (v !== undefined && (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 0)) {
+        throw new FinancialDataCorruptionError(`${context}.paybook.entries[${rawKey}].${tsField} invalid`);
+      }
+    }
+    for (const flagField of ['originated', 'inboundSettled', 'outboundSettled', 'revealedOnChain'] as const) {
+      const v = entry[flagField];
+      if (v !== undefined && typeof v !== 'boolean') {
+        throw new FinancialDataCorruptionError(`${context}.paybook.entries[${rawKey}].${flagField} invalid`);
+      }
+    }
+    const description = entry['description'];
+    if (description !== undefined && typeof description !== 'string') {
+      throw new FinancialDataCorruptionError(`${context}.paybook.entries[${rawKey}].description invalid`);
+    }
+    const secretAckPending = entry['secretAckPending'];
+    if (secretAckPending !== undefined && typeof secretAckPending !== 'boolean') {
+      throw new FinancialDataCorruptionError(`${context}.paybook.entries[${rawKey}].secretAckPending invalid`);
+    }
+    if (secretAckPending === true) {
+      const startedAt = entry['secretAckStartedAt'];
+      const deadlineAt = entry['secretAckDeadlineAt'];
+      if (
+        typeof entry['inboundEntity'] !== 'string'
+        || typeof entry['secret'] !== 'string'
+        || typeof startedAt !== 'number' || !Number.isSafeInteger(startedAt) || startedAt < 0
+        || typeof deadlineAt !== 'number' || !Number.isSafeInteger(deadlineAt) || deadlineAt < startedAt
+      ) {
+        throw new FinancialDataCorruptionError(`${context}.paybook.entries[${rawKey}].secretAck fields invalid`);
+      }
+    }
+  }
+};
 
 export const validateEntityState = (
   value: unknown,

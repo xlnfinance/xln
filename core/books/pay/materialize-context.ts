@@ -31,7 +31,9 @@ import { normalizeEntityRef } from '../../support/boundary-guards';
 import { FINANCIAL, resolveHtlcTimingProfile } from '../../config/constants';
 import { requiredHubFee } from '../../pathfinding/fees';
 import type { Profile } from '../../entity/profile';
-import { assertOriginatedHtlcPayments, hashRawHtlcPaymentTx, materializeOriginatedHtlcPayments } from './payment-admission';
+import {
+  assertOriginatedHtlcPayments, hashRawHtlcPaymentTx, materializeOriginatedHtlcPayments, paymentJHeightAfter,
+} from './payment-admission';
 import type { EntityInfraContext } from '../../types/entity/infra-context';
 import { canonicalConsensusValuesEqual } from '../../protocol/serialization/binary-codec';
 import { validateHtlcPreparedInfraContext, validatePreparedHtlcBinding } from './prepared-context-validation';
@@ -222,13 +224,28 @@ type InboundLock = Readonly<{
   layer: OpaqueHtlcCiphertext;
 }>;
 
+const malformedInbound = (tx: AccountInputTx, error: unknown): MalformedEntityFrameInputError => {
+  const rejected = new MalformedEntityFrameInputError(tx.type, error instanceof Error ? error.message : String(error));
+  rejected.frameTx = tx;
+  return rejected;
+};
+
 /** The inbound locks of one transaction that carry an onion layer for this Entity. */
 function* inboundLocks(tx: EntityTx): Generator<InboundLock> {
   const proposal = tx.type === 'accountInput' ? accountInputProposal(tx.data) : undefined;
   if (tx.type !== 'accountInput' || !proposal) return;
   for (const lock of proposal.frame.accountTxs) {
     if (lock.type !== 'htlc_lock' || lock.data.envelope === undefined) continue;
-    yield { tx, frame: proposal.frame, lock, layer: assertOpaqueHtlcCiphertext(lock.data.envelope) };
+    if (!Number.isSafeInteger(proposal.frame.timestamp) || proposal.frame.timestamp < 0) {
+      throw malformedInbound(tx, 'HTLC_PREPARED_FRAME_TIMESTAMP_INVALID');
+    }
+    let layer: OpaqueHtlcCiphertext;
+    try {
+      layer = assertOpaqueHtlcCiphertext(lock.data.envelope);
+    } catch (error) {
+      throw malformedInbound(tx, error);
+    }
+    yield { tx, frame: proposal.frame, lock, layer };
   }
 }
 
@@ -248,19 +265,16 @@ const inboundBindingWithContext = (inbound: InboundLock): InboundBindingMemo => 
     // Every entry owns its binding (see buildInboundBinding on shared references).
     return { binding: { ...hit.binding, domain: { ...hit.binding.domain } }, contextHash: hit.contextHash };
   }
-  const binding = buildInboundBinding(inbound);
+  const envelopeHash = hashOpaqueHtlcCiphertext(inbound.layer);
+  let binding: PreparedHtlcEntry['binding'];
   // Peer-controlled terms are prepared before Account signature/semantic checks.
   // Attribute invalid bindings to their exact input so they cannot poison an
   // honest sibling transaction; cryptographic and storage failures still halt.
   try {
+    binding = buildInboundBinding(inbound, envelopeHash);
     validatePreparedHtlcBinding(binding);
   } catch (error) {
-    const rejected = new MalformedEntityFrameInputError(
-      tx.type,
-      error instanceof Error ? error.message : String(error),
-    );
-    rejected.frameTx = tx;
-    throw rejected;
+    throw malformedInbound(tx, error);
   }
   const contextHash = computeHtlcEnvelopeContextHash(binding);
   const entry = { binding, contextHash };
@@ -268,7 +282,7 @@ const inboundBindingWithContext = (inbound: InboundLock): InboundBindingMemo => 
   return entry;
 };
 
-const buildInboundBinding = ({ tx, frame, lock, layer }: InboundLock): PreparedHtlcEntry['binding'] => {
+const buildInboundBinding = ({ tx, frame, lock }: InboundLock, envelopeHash: string): PreparedHtlcEntry['binding'] => {
   const { lockId, hashlock, tokenId, amount, timelock, revealBeforeHeight } = lock.data;
   if (lockId.toLowerCase() !== hashlock.toLowerCase()) {
     throw new Error(`PAYBOOK_LOCK_ID_MUST_EQUAL_HASHLOCK:${lockId}:${hashlock}`);
@@ -282,7 +296,7 @@ const buildInboundBinding = ({ tx, frame, lock, layer }: InboundLock): PreparedH
     domain: normalizeAccountStateDomain(tx.data.domain, 'HTLC_PREPARED_DOMAIN'),
     accountFrameHash: frame.stateHash.toLowerCase(),
     accountHeight: frame.height,
-    envelopeHash: hashOpaqueHtlcCiphertext(layer),
+    envelopeHash,
     hashlock: hashlock.toLowerCase(),
     tokenId,
     amount,
@@ -316,22 +330,34 @@ const openInboundLayer = (
   }
 };
 
-/**
- * True when a secret revealed now may reach the payer inside its enforcement
- * reserve. One hop delta covers that trip. Counterexample without it: the
- * recipient reveals at timelock - reserve - 1ms, the payer reads the secret 1ms
- * later and must dispute an Account that both sides were settling.
- */
-const revealTooLate = (state: EntityState, timelock: bigint): boolean => {
-  const { enforcementReserveMs, minTimelockDeltaMs } = resolveHtlcTimingProfile(state.config.jurisdiction?.chainId);
-  return timelock <= BigInt(state.timestamp + enforcementReserveMs + minTimelockDeltaMs);
-};
-
 /** One walk over the frame; both maps grow while the walk reserves outbound capacity. */
 type InboundPass = MaterializeHtlcPreparedContextInput & {
+  jHeight: number;
   readCapacity: ReturnType<typeof createInboundCapacityReader>;
   reservedByHopToken: Map<string, bigint>;
   extraReservedByHashlock: Map<string, bigint>;
+};
+
+/**
+ * The reveal must reach the payer before its enforcement reserve begins.
+ * Allow one delta for that trip. A hub also spends one delta forwarding the lock,
+ * so judge the shorter outbound deadline against the latest Account clock.
+ */
+const deadlineUnsafe = (
+  { state, jHeight }: InboundPass,
+  binding: PreparedHtlcEntry['binding'],
+  proposalTimestamp: number,
+  outbound?: AccountReplica,
+): boolean => {
+  const { chainId, blockTimeMs } = state.config.jurisdiction ?? {};
+  if (binding.timelock > BigInt(state.timestamp) + BigInt(maxHtlcHorizonMs(chainId))) return true;
+  const { enforcementReserveMs, minTimelockDeltaMs } = resolveHtlcTimingProfile(chainId);
+  const now = Math.max(state.timestamp, proposalTimestamp, outbound?.currentFrame?.timestamp ?? 0);
+  const delta = BigInt(minTimelockDeltaMs);
+  const timelock = outbound ? binding.timelock - delta : binding.timelock;
+  if (timelock <= BigInt(now) + BigInt(enforcementReserveMs) + delta) return true;
+  const heightDelta = outbound ? paymentRevealHeightDeltaBlocks(blockTimeMs, chainId) : 0;
+  return binding.revealBeforeHeight - heightDelta <= jHeight;
 };
 
 /** An Account in a dispute takes no new lock or payment. */
@@ -344,6 +370,7 @@ const materializeForwardOutcome = (
   input: InboundPass,
   binding: PreparedHtlcEntry['binding'],
   envelope: Exclude<DecodedOnionLayer, { finalRecipient: unknown }>,
+  proposalTimestamp: number,
 ): PreparedHtlcEntry => {
   const { nextHop: nextHopEntityId } = envelope;
   const account = openAccount(input.state, nextHopEntityId);
@@ -369,13 +396,7 @@ const materializeForwardOutcome = (
   if (available < forwardAmount) return reject(binding, 'insufficient_capacity');
   const requiredFee = requiredHubFee(input.state.hubRebalanceConfig, binding.amount, capacity);
   if (binding.amount - forwardAmount < requiredFee) return reject(binding, 'fee_below_policy');
-  const jurisdiction = input.state.config.jurisdiction;
-  if (
-    binding.timelock > BigInt(input.state.timestamp) + BigInt(maxHtlcHorizonMs(jurisdiction?.chainId))
-    || revealTooLate(input.state, binding.timelock)
-    || binding.revealBeforeHeight - paymentRevealHeightDeltaBlocks(jurisdiction?.blockTimeMs, jurisdiction?.chainId)
-      <= input.state.lastFinalizedJHeight
-  ) return reject(binding, 'deadline_unsafe');
+  if (deadlineUnsafe(input, binding, proposalTimestamp, account)) return reject(binding, 'deadline_unsafe');
   const newExtra = forwardAmount > existingObligation ? forwardAmount - existingObligation : 0n;
   if (newExtra > priorExtra) {
     input.extraReservedByHashlock.set(hashlockKey, newExtra);
@@ -394,7 +415,7 @@ const materializeForwardOutcome = (
 
 const materializeInboundEntry = (
   input: InboundPass,
-  layer: OpaqueHtlcCiphertext,
+  { layer, frame }: InboundLock,
   { binding, contextHash }: InboundBindingMemo,
 ): PreparedHtlcEntry => {
   const envelope = openInboundLayer(input, layer, contextHash);
@@ -405,9 +426,7 @@ const materializeInboundEntry = (
     if (hashHtlcSecret(secret) !== binding.hashlock) return reject(binding, 'ciphertext_invalid');
     // A late lock is already committed. Keep its secret: the payer gets the
     // cancel, its upstream is refunded, and no reveal can land out of time.
-    if (revealTooLate(input.state, binding.timelock) || binding.revealBeforeHeight <= input.state.lastFinalizedJHeight) {
-      return reject(binding, 'deadline_unsafe');
-    }
+    if (deadlineUnsafe(input, binding, frame.timestamp)) return reject(binding, 'deadline_unsafe');
     return {
       binding,
       outcome: {
@@ -417,7 +436,7 @@ const materializeInboundEntry = (
       },
     };
   }
-  return materializeForwardOutcome(input, binding, envelope);
+  return materializeForwardOutcome(input, binding, envelope, frame.timestamp);
 };
 
 const validDirectPaymentReservation = (
@@ -475,6 +494,7 @@ const materializeInboundEntries = (
 ): PreparedHtlcEntry[] => {
   const input: InboundPass = {
     ...request,
+    jHeight: request.state.lastFinalizedJHeight,
     readCapacity: createInboundCapacityReader(request.state),
     reservedByHopToken: new Map(),
     extraReservedByHashlock: new Map(),
@@ -482,6 +502,7 @@ const materializeInboundEntries = (
   const originatedByTxHash = new Map(originated.map(origin => [origin.txHash, origin]));
   const decided = new Map<string, { entry: PreparedHtlcEntry; conflicts: AccountInputTx[] }>();
   for (const tx of input.proposalTxs) {
+    input.jHeight = paymentJHeightAfter(input.jHeight, tx);
     if (tx.type === 'htlcPayment') {
       const origin = originatedByTxHash.get(hashRawHtlcPaymentTx(tx));
       if (!origin || !openAccount(input.state, origin.nextHopEntityId)) continue;
@@ -494,7 +515,7 @@ const materializeInboundEntries = (
       const bound = inboundBindingWithContext(inbound);
       const key = preparedHtlcBindingKey(bound.binding);
       const existing = decided.get(key);
-      if (!existing) decided.set(key, { entry: materializeInboundEntry(input, inbound.layer, bound), conflicts: [] });
+      if (!existing) decided.set(key, { entry: materializeInboundEntry(input, inbound, bound), conflicts: [] });
       else if (!canonicalConsensusValuesEqual(existing.entry.binding, bound.binding)) existing.conflicts.push(inbound.tx);
     }
   }
@@ -621,16 +642,16 @@ export const materializeHtlcPreparedInfraContext = async (
   assertEntityEncryptionKeypair(input.entityEncryptionPublicKey, input.entityEncryptionPrivateKey);
   const expanded = expandEffectiveHtlcFrameTxsWithOwners(input.state, input.proposalTxs);
   const effectiveInput = { ...input, proposalTxs: expanded.map(entry => entry.tx) };
-  refuseInvalidInboundBindings(effectiveInput.proposalTxs);
-  const inflight = inflightLayerPriming;
-  if (inflight) await timePerfPhase('htlc.materialize.awaitPrime', () => inflight.done);
-  // A fitted prefix of the candidate set is already covered by that pass.
-  if (!inflight || !isPrefixOf(effectiveInput.proposalTxs, inflight.txs)) {
-    await timePerfPhase('htlc.materialize.prime', () => primeInboundLayerDecryption(effectiveInput));
-  }
   let entries: HtlcPreparedInfraContext['entries'];
   let originated: HtlcPreparedInfraContext['originated'];
   try {
+    refuseInvalidInboundBindings(effectiveInput.proposalTxs);
+    const inflight = inflightLayerPriming;
+    if (inflight) await timePerfPhase('htlc.materialize.awaitPrime', () => inflight.done);
+    // A fitted prefix of the candidate set is already covered by that pass.
+    if (!inflight || !isPrefixOf(effectiveInput.proposalTxs, inflight.txs)) {
+      await timePerfPhase('htlc.materialize.prime', () => primeInboundLayerDecryption(effectiveInput));
+    }
     originated = await timePerfPhase('htlc.materialize.originated', () =>
       materializeOriginatedHtlcPayments({
         ...effectiveInput,

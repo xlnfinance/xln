@@ -6,6 +6,8 @@ import type { CrossJurisdictionSwapRoute } from '../../../../types/cross-jurisdi
 import type { EntityState } from '../../../types';
 import type { RuntimeOverlayRecord } from '../../../../types/account';
 import { getEntityCollectionValueForWrite } from '../../../state/persistent-collection-map';
+import { OrderbookCapacityError } from '../../../../books/swap';
+import { BookPageSequenceExhaustedError } from '../../../../books/swap/pages/page';
 import { crossMarketOfferLots } from '../account/orderbook/helpers';
 import {
   hasCrossJurisdictionBookOrder,
@@ -56,17 +58,27 @@ export const updateBookOrderForProgress = (
   state: EntityState,
   routes: Iterable<CrossJurisdictionSwapRoute>,
   storageChanges: RuntimeOverlayRecord[],
-): void => {
+): ReadonlySet<string> => {
+  const cancelled = new Set<string>();
   const pending: Array<{ route: CrossJurisdictionSwapRoute; terms: Remainder }> = [];
   for (const route of routes) {
     const terms = resizeRestingOrder(state, route, storageChanges);
     if (terms) pending.push({ route, terms });
   }
   for (const { route, terms } of pending) {
-    if (!materializeCrossJurisdictionBookRemainder(state, route, terms, storageChanges)) {
-      throw halt('CROSS_J_BOOK_PROGRESS_ORDER_MISSING', ` order=${route.orderId}`);
+    try {
+      if (!materializeCrossJurisdictionBookRemainder(state, route, terms, storageChanges)) {
+        throw halt('CROSS_J_BOOK_PROGRESS_ORDER_MISSING', ` order=${route.orderId}`);
+      }
+    } catch (error) {
+      if (!(error instanceof BookPageSequenceExhaustedError || error instanceof OrderbookCapacityError)) throw error;
+      // A committed fill stands even when its remainder can no longer rest.
+      transitionCrossJurisdictionRouteStatus(route, 'clear_requested', state.timestamp);
+      cancelled.add(route.orderId);
+      addMessage(state, `Cross-j remainder cancelled (${error.name}) for ${route.orderId}`);
     }
   }
+  return cancelled;
 };
 
 /** The source Hub proved both answers to the opening, so the order this Hub registered may trade. */
