@@ -177,7 +177,7 @@ test('a stop cancels a wake, during a scan and before the scan it asked for', as
 });
 
 /** An Entity on the in-process chain, imported but not yet scanned for: the caller decides what comes first. */
-const importInProcess = async (seed: string) => {
+const prepareInProcess = async (seed: string) => {
   const booted = await bootScenario({ name: seed, seed, signerIds: ['1', '2'], storageEnabled: false, mode: 'browservm' });
   const { env: runtime, jadapter, jurisdiction } = booted;
   adapter = jadapter;
@@ -202,12 +202,21 @@ const importInProcess = async (seed: string) => {
   /** Scans in the queue: each has one range with the headers of all its blocks. */
   const scans = (): number => (runtime.runtimeMempool?.runtimeTxs ?? []).filter(tx => tx.type === 'observeJRange' && (tx.data.headers?.length ?? 0) > 0).length;
   /** Blocks with events of the Entity that wait in the queue. */
-  const eventBlocks = (): number => (runtime.runtimeMempool?.runtimeTxs ?? []).reduce((sum, tx) => sum + (tx.type === 'observeJRange' && tx.data.entityId === entityId ? tx.data.blocks.length : 0), 0);
+  const eventBlocks = (height?: number): number => (runtime.runtimeMempool?.runtimeTxs ?? []).reduce((sum, tx) => {
+    if (tx.type !== 'observeJRange' || tx.data.entityId !== entityId) return sum;
+    return sum + tx.data.blocks.filter(block => height === undefined || block.jHeight === height).length;
+  }, 0);
   const browserVM = jadapter.getBrowserVM();
   if (!browserVM) throw new Error('IN_PROCESS_CHAIN_MISSING');
   const head = (): number => Number(browserVM.getBlockNumber());
   const scanned = (): number => jadapter.getWatcherScanProgress?.()?.scannedThroughHeight ?? 0;
   const mine = () => jadapter.debugFundReserves(entityId, 1, 5n);
+  return { runtime, jadapter, browserVM, commitImport, commitSecondImport, ranges, scans, eventBlocks, head, scanned, mine, importTx };
+};
+
+const importInProcess = async (seed: string) => {
+  const fixture = await prepareInProcess(seed);
+  const { runtime, browserVM, importTx } = fixture;
   // The real reads of the chain, counted, and held back while the test wants it.
   const read = browserVM.getAuthenticatedLogsForRange.bind(browserVM);
   const reads: number[] = [];
@@ -228,7 +237,7 @@ const importInProcess = async (seed: string) => {
     // What the watcher queued in the meantime stays.
     return () => { queued.splice(0, queued.length, ...queued.filter(tx => tx !== importTx)); };
   };
-  return { runtime, jadapter, commitImport, commitSecondImport, ranges, scans, eventBlocks, head, scanned, mine, reads, holdReads, fillQueue, importTx };
+  return { ...fixture, reads, holdReads, fillQueue };
 };
 
 test('the in-process chain, which scans on its events alone, scans for an imported Entity too', async () => {
@@ -352,6 +361,74 @@ test('a scenario that imports an Entity after its events were read gets them wit
   expect(eventBlocks()).toBe(0);
   await jadapter.pollNow!();
   expect(eventBlocks()).toBeGreaterThan(0);
+}, 30_000);
+
+for (const trigger of ['startup', 'wake'] as const) {
+  test(`BrowserVM retries a failed ${trigger} scan after the jurisdiction returns without another block`, async () => {
+    const { runtime, jadapter, commitImport, mine, head, scanned, eventBlocks } = await prepareInProcess(`${SEED}-retry-${trigger}`);
+    await commitImport();
+    await jadapter.stopWatchingAndWait();
+    await mine();
+    const idleHead = head();
+    // A scenario starts without reading, so a wake can be tested in isolation.
+    if (trigger === 'wake') jadapter.startWatching(runtime);
+    runtime.scenarioMode = false;
+    const jurisdictions = runtime.state.jReplicas;
+    runtime.state.jReplicas = new Map();
+    try {
+      if (trigger === 'startup') jadapter.startWatching(runtime);
+      else jadapter.wakeWatcher();
+      await Bun.sleep(0); // Let the deferred startup and the failed scan settle.
+      expect(scanned()).toBe(0);
+      expect(eventBlocks()).toBe(0);
+    } finally {
+      runtime.state.jReplicas = jurisdictions;
+    }
+    await until(() => scanned() === idleHead, 'automatic retry on the idle chain');
+    expect(head()).toBe(idleHead);
+    // The initial scan can include earlier registration blocks. Count the funded block itself.
+    expect(eventBlocks(idleHead)).toBe(1);
+  }, 30_000);
+}
+
+test('stopping an idle BrowserVM reports a failed background read that no caller observed', async () => {
+  const { runtime, jadapter, commitImport } = await prepareInProcess(`${SEED}-idle-error`);
+  await commitImport();
+  await jadapter.stopWatchingAndWait();
+  runtime.scenarioMode = false;
+  const jurisdictions = runtime.state.jReplicas;
+  runtime.state.jReplicas = new Map();
+  try {
+    jadapter.startWatching(runtime);
+    await Bun.sleep(0);
+    await expect(jadapter.stopWatchingAndWait()).rejects.toThrow('BROWSERVM_WATCHER_JURISDICTION_MISSING');
+  } finally {
+    runtime.state.jReplicas = jurisdictions;
+  }
+  await jadapter.stopWatchingAndWait();
+}, 30_000);
+
+test('stopping BrowserVM reports the read error of its current session', async () => {
+  const { runtime, jadapter, commitImport } = await prepareInProcess(`${SEED}-own-error`);
+  await commitImport();
+  runtime.scenarioMode = false;
+  const jurisdictions = runtime.state.jReplicas;
+  runtime.state.jReplicas = new Map();
+  try {
+    // Capture the failing read before it settles and clears the session slot.
+    const read = jadapter.pollNow!();
+    const stop = jadapter.stopWatchingAndWait();
+    const results = await Promise.allSettled([read, stop]);
+    for (const result of results) {
+      expect(result.status).toBe('rejected');
+      if (result.status === 'rejected') {
+        expect(result.reason).toBeInstanceOf(Error);
+        expect(result.reason.message).toContain('BROWSERVM_WATCHER_JURISDICTION_MISSING');
+      }
+    }
+  } finally {
+    runtime.state.jReplicas = jurisdictions;
+  }
 }, 30_000);
 
 test('a read that fails after its session ended costs the next session nothing', async () => {

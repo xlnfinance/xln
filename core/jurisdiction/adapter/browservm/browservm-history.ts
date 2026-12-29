@@ -1,5 +1,6 @@
 import { resolveDisputeLogReferences, disputeReferenceFilter } from '../events/dispute/log-reference';
 import type { Depository, EntityRegistry } from '../../../../jurisdictions/typechain-types/index';
+import { createStructuredLogger } from '../../../support/logger';
 import type { RuntimeReplica, RuntimeTx } from '../../../runtime/types';
 import { isRuntimeMempoolCapacityError } from '../../../runtime/mempool/input-queue';
 import { getJScanHistory } from '../../../runtime/mempool/j-scan-carry';
@@ -27,7 +28,9 @@ import { decodeJEventLog } from '../../machine/events/log-decoder';
 import { getJEventJurisdictionRef } from '../../machine/event-observation';
 import { getEntityCertifiedJAnchor, getValidatorJExpectedBlockHash } from '../../machine/local-history';
 
+const historyLog = createStructuredLogger('jadapter.browservm.history');
 const RETRY_WHEN_FULL_MS = 100;
+const MAX_READ_RETRY_MS = 5_000;
 
 type BrowserVmHistoryOptions = {
   chainId: number;
@@ -227,6 +230,9 @@ type Session = {
   wakeJoined: boolean;
   reading: Promise<void> | null;
   retry: ReturnType<typeof setTimeout> | null;
+  readRetryMs: number;
+  /** Retain an unclaimed background failure until the next read or an orderly stop. */
+  background?: Promise<void>;
 };
 
 /** Restart immediately if a new seat needs earlier blocks. A full queue needs time to drain. */
@@ -319,9 +325,9 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
   // Closing the chain waits for reads from stopped sessions too.
   const underWay = new Set<Promise<void>>();
 
-  const wakeSoon = (current: Session): void => {
+  const wakeSoon = (current: Session, delayMs = RETRY_WHEN_FULL_MS): void => {
     if (current.retry) clearTimeout(current.retry);
-    current.retry = setTimeout(() => scan(current), RETRY_WHEN_FULL_MS);
+    current.retry = setTimeout(() => scan(current), delayMs);
   };
 
   const readAll = async (current: Session): Promise<void> => {
@@ -333,6 +339,7 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
         if (current.retry) clearTimeout(current.retry);
         current.retry = null;
         const result = await readChain(options, current, isCurrent);
+        current.readRetryMs = RETRY_WHEN_FULL_MS;
         if (result === 'retry') {
           if (isCurrent()) wakeSoon(current);
           break;
@@ -358,12 +365,26 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
     return reading;
   };
 
+  // Startup and idle wakes have no caller to observe a rejection. Keep the
+  // original promise for pollNow and stopWatchingAndWait, including its error.
+  const readInBackground = (current: Session, startup = false): void => {
+    const reading = poll(current, startup);
+    current.background = reading;
+    void reading.catch((error: unknown) => {
+      if (session !== current) return;
+      historyLog.error('scan.failed', { chainId: options.chainId, error });
+      if (current.env.scenarioMode || current.reading || current.retry) return;
+      wakeSoon(current, current.readRetryMs);
+      current.readRetryMs = Math.min(MAX_READ_RETRY_MS, current.readRetryMs * 2);
+    });
+  };
+
   const scan = (current: Session): void => {
     if (session !== current || current.env.scenarioMode) return;
     current.wakePending = true;
     // A scan under way sees the flag. Its fault belongs to its own caller.
     if (current.reading) current.wakeJoined = true;
-    else void poll(current);
+    else readInBackground(current);
   };
 
   const wake = (): void => {
@@ -377,6 +398,7 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
   const pollNow = async (): Promise<void> => {
     if (!session) return;
     session.wakePending = true;
+    delete session.background;
     await poll(session);
   };
 
@@ -394,16 +416,16 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
       if (watcherUnsubscribe) return;
       session = {
         env, txCounter: { value: 0 }, progress: { scannedThroughHeight: 0 },
-        wakePending: false, wakeJoined: false, reading: null, retry: null,
+        wakePending: false, wakeJoined: false, reading: null, retry: null, readRetryMs: RETRY_WHEN_FULL_MS,
       };
       watcherUnsubscribe = options.browserVM.onAny(pollNow);
-      if (!env.scenarioMode) void poll(session, true);
+      if (!env.scenarioMode) readInBackground(session, true);
     },
     wakeWatcher: wake,
     isWatching: (): boolean => watcherUnsubscribe !== null,
     stopWatching,
     async stopWatchingAndWait(): Promise<void> {
-      const own = session?.reading;
+      const own = session?.reading ?? session?.background;
       stopWatching();
       await Promise.allSettled(underWay);
       // The fault of an earlier session went to whoever asked for its scan.
