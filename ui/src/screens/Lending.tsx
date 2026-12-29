@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { LENDING_TERM_MS } from '@xln/core/books/lend/state';
 import type { LendingRequest } from '@xln/core/types/finance/lending';
 import { HOME, PageHead } from '../components/PageHead';
@@ -61,6 +61,9 @@ const BROWSER_LENDING_SUBMIT_DEPS: LendingSubmitDeps = {
 
 export function Lending() {
 	const { t } = useI18n();
+	const amountId = useId();
+	const rateId = useId();
+	const rateErrorId = useId();
 	const externalWallet = useApp(s => s.externalWallet);
 	const rawCatalog = useApp(s => s.tokenCatalog);
 	const entityId = useApp(s => s.activeEntityId);
@@ -391,7 +394,7 @@ export function Lending() {
 							</div>
 							<div className="field">
 								<div className="field-head">
-									<span className="field-label">{side === 'lend' ? 'Amount to lend' : 'Amount to borrow'}</span>
+									<label className="field-label" htmlFor={amountId}>{side === 'lend' ? 'Amount to lend' : 'Amount to borrow'}</label>
 									{side === 'lend' && tokenMetadataVerified && saveable > 0n ? (
 										<button
 											type="button"
@@ -404,7 +407,7 @@ export function Lending() {
 									) : null}
 								</div>
 								<div className="field-row">
-									<input className="input big" placeholder="0.00" inputMode="decimal" value={amountText} onChange={event => setAmountText(event.target.value)} data-testid="lend-amount" />
+									<input id={amountId} className="input big" placeholder="0.00" inputMode="decimal" value={amountText} onChange={event => setAmountText(event.target.value)} data-testid="lend-amount" />
 									<span className="muted">{displaySymbol}</span>
 								</div>
 							</div>
@@ -420,21 +423,21 @@ export function Lending() {
 							</div>
 							<div className="field">
 								<div className="field-head">
-									<span className="field-label">{side === 'lend' ? 'Rate' : 'Highest rate you accept'}</span>
+									<label className="field-label" htmlFor={rateId}>{side === 'lend' ? 'Rate' : 'Highest rate you accept'}</label>
 									{side === 'borrow' && bankTerms ? <span className="note" data-testid="lending-bank-approval">The hub charges {percentOf(bankTerms.loanInterestBps)} for this term</span> : null}
 								</div>
 								<div className="field-row">
-									<input className="input" inputMode="decimal" readOnly={side === 'lend'} placeholder={!state && !stateError ? '' : bankOffer.kind === 'not-lending' ? 'Not offered' : 'No offer'}
+									<input id={rateId} className="input" inputMode="decimal" readOnly={side === 'lend'} placeholder={!state && !stateError ? '' : bankOffer.kind === 'not-lending' ? 'Not offered' : 'No offer'}
 										value={side === 'borrow' ? rateText ?? '' : quotedRate && String(Number(quotedRate) / 100)} data-testid="lend-rate"
 										aria-invalid={ceiling?.ok === false}
-										aria-describedby={ceiling?.ok === false ? 'lending-rate-error' : undefined}
+										aria-describedby={ceiling?.ok === false ? rateErrorId : undefined}
 										onChange={event => {
 											const next = event.target.value.replace(',', '.');
 											setCeilings(previous => ({ ...previous, [rateKey]: next }));
 										}} />
 									<span className="muted">{termId === 'demand' ? '% per year' : '% for the term'}</span>
 								</div>
-								{ceiling?.ok === false && <p role="alert" id="lending-rate-error">{ceiling.error}</p>}
+								{ceiling?.ok === false && <p role="alert" id={rateErrorId}>{ceiling.error}</p>}
 							</div>
 							{bankOfferUnavailable && <p className="note" data-testid="lending-bank-terms">{!state
 								? stateError ? 'The hub does not answer right now, so its offer is not known.' : <Loading size="line" label="Reading the offer of the hub…" />

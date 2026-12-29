@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { DEFAULT_MAX_REBALANCE_FEE_BPS } from '@xln/core/account/credit-policy/types';
 import { wholeUsdToTokenAmount } from '@xln/core/jurisdiction/machine/config/usd-reference-rate';
 import type { TokenId } from '@xln/core/protocol/units';
@@ -79,6 +79,7 @@ type Props = {
 };
 
 export function OpeningTerms({ terms, busy, collateralId }: Props) {
+  const creditId = useId();
   const {
     meta, limits, creditText, autoCollateral, useDefaults,
     verifiedHub, invitation, listedHub, eligible, collateralNote,
@@ -87,9 +88,10 @@ export function OpeningTerms({ terms, busy, collateralId }: Props) {
   return (
     <>
       <div className="field">
-        <span className="field-label">Credit line you extend · optional</span>
+        <label className="field-label" htmlFor={creditId}>Credit line you extend · optional</label>
         <div className="field-row">
           <input
+            id={creditId}
             className="input"
             placeholder="0.00"
             inputMode="decimal"

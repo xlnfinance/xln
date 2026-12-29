@@ -1,6 +1,6 @@
 import type { TokenDecimals } from '@xln/core/account/tx/units';
 import { LIMITS } from '@xln/core/config/constants';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { explainWalletError } from '@xln/frontend/lib/utils/ui/walletError';
 import { HOME, PageHead } from '../components/PageHead';
@@ -70,6 +70,8 @@ const without = (total: bigint, taken: bigint): bigint => (total > taken ? total
 
 export function Swap() {
   const { t } = useI18n();
+  const giveId = useId();
+  const wantId = useId();
   const [params, setParams] = useSearchParams();
   const entityId = useApp(s => s.activeEntityId);
   const toast = useApp(s => s.toast);
@@ -732,7 +734,7 @@ export function Swap() {
         <div className="card form">
           <div className="field">
             <div className="field-head">
-              <span>{t('swap.youPay')}</span>
+              <label htmlFor={giveId}>{t('swap.youPay')}</label>
               <button
                 type="button"
                 className="btn quiet num"
@@ -745,6 +747,7 @@ export function Swap() {
             </div>
             <div className="field-row">
               <input
+                id={giveId}
                 className="input big"
                 placeholder="0.00"
                 inputMode="decimal"
@@ -827,7 +830,7 @@ export function Swap() {
           )}
           <div className="field">
             <div className="field-head">
-              <span>{mode === 'cross' ? 'Minimum to receive' : 'You receive'}</span>
+              <label htmlFor={wantId}>{mode === 'cross' ? 'Minimum to receive' : 'You receive'}</label>
               <span className="num">
                 {mode === 'cross' && targetEntity
                   ? `${targetEntity.jurisdiction?.name || 'other'}${roomText}`
@@ -838,8 +841,8 @@ export function Swap() {
             </div>
             <div className="field-row">
               <input
+                id={wantId}
                 className="input big"
-
                 placeholder={
                   impliedWantText
                     ? amountInputText(parseAmount(impliedWantText, wantMeta.decimals), wantMeta.decimals).replace(

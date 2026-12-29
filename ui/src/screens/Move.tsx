@@ -1,6 +1,6 @@
 import type { TokenDecimals } from '@xln/core/account/tx/units';
 import { asTokenId } from '@xln/core/protocol/units';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { HOME, PageHead } from '../components/PageHead';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { cashPosition, tokenPosition, type Position } from '../components/rcpan/position';
@@ -113,6 +113,8 @@ const isPlace = (value: string | null): value is MoveEndpoint => value === 'exte
  */
 export function Move() {
 	const { t } = useI18n();
+	const amountId = useId();
+	const receivingAddressId = useId();
 	const navigate = useNavigate();
 	const [params] = useSearchParams();
 	const entityId = useApp(s => s.activeEntityId);
@@ -410,12 +412,12 @@ export function Move() {
 
 					<div className="field">
 						<div className="field-head">
-							<span>{t('move.amount')}</span>
+							<label htmlFor={amountId}>{t('move.amount')}</label>
 							<button type="button" className="more" disabled={Boolean(funding) || fee === 'unavailable'} onClick={() => setAmountText(amountInputText(available, meta.decimals))}>
 								{fee === 'unavailable' ? 'Before fees' : 'up to'} {formatExactMoney(available, meta.decimals)} {meta.symbol}
 							</button>
 						</div>
-						<input className="input big" placeholder="0.00" inputMode="decimal" readOnly={Boolean(funding)} value={amountText} onChange={event => setAmountText(event.target.value)} data-testid="move-amount" />
+						<input id={amountId} className="input big" placeholder="0.00" inputMode="decimal" readOnly={Boolean(funding)} value={amountText} onChange={event => setAmountText(event.target.value)} data-testid="move-amount" />
 					</div>
 
 					{fee === 'unavailable' ? (
@@ -505,8 +507,8 @@ export function Move() {
 					) : null}
 					{to === 'external' ? (
 						<div className="field">
-							<span className="field-label">Receiving address</span>
-							<input className="input" placeholder={jurisdictionMode === 'tron' ? 'T… or 0x…' : '0x…'} value={externalRecipient} onChange={event => setExternalRecipient(event.target.value)} data-testid="move-external-recipient" />
+							<label className="field-label" htmlFor={receivingAddressId}>Receiving address</label>
+							<input id={receivingAddressId} className="input" placeholder={jurisdictionMode === 'tron' ? 'T… or 0x…' : '0x…'} value={externalRecipient} onChange={event => setExternalRecipient(event.target.value)} data-testid="move-external-recipient" />
 						</div>
 					) : null}
 
