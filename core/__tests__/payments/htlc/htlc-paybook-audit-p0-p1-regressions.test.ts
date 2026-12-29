@@ -302,6 +302,31 @@ describe('HTLC Paybook', () => {
     }
   });
 
+  test('a secret learned after unpaid inbound finality cannot earn the forwarding fee', async () => {
+    const { state, bobAcc } = setupHub();
+    putLock(bobAcc, makeLock(isLeftEntity(HUB, BOB), { amount: 99n }));
+    putPaybook(state, {
+      hashlock: HASHLOCK_1, tokenId: 1, amount: 100n, pendingFee: 1n,
+      inboundEntity: ALICE, outboundEntity: BOB, createdTimestamp: state.timestamp,
+    });
+    const priorFees = state.paybook.feesEarned;
+    const finality = createBookIntentProgram();
+    retireDisputedPaybookEntries(state, ALICE, [], finality.openSlot());
+    applyBookIntentProgram(state, finality);
+    expect(state.paybook.entries.get(HASHLOCK_1)?.inboundSettled).toBe(true);
+
+    const draft = prepareEntityTxState(state);
+    const resolution = createBookIntentProgram();
+    const resolved = await handleResolveHtlcLockEntityTx(draft, {
+      type: 'resolveHtlcLock',
+      data: { counterpartyEntityId: BOB, lockId: HASHLOCK_1, secret: SECRET_1 },
+    }, ...execution(draft, resolution.openSlot()));
+    applyBookIntentProgram(resolved.newState, resolution);
+    expect(resolved.newState.paybook.feesEarned).toBe(priorFees);
+    expect(resolved.newState.paybook.entries.get(HASHLOCK_1)?.pendingFee).toBeUndefined();
+    expect(resolved.accountTxs?.map(tx => tx.accountId)).toEqual([BOB]);
+  });
+
   test('P1-1: manual resolveHtlcLock arms secretAckPending, forwards Hub fee/resolve, and rejects with FailureDispositionError', async () => {
     const { state, aliceAcc, bobAcc } = setupHub();
     const aliceSent = isLeftEntity(ALICE, HUB);

@@ -228,6 +228,8 @@ export function retireDisputedPaybookEntries(
       )) {
         const pending = writable(hashlock);
         pending.inboundSettled = true;
+        // A later outbound reveal cannot collect a fee from an unpaid, closed inbound lock.
+        if (!pending.secret) delete pending.pendingFee;
         delete pending.secretAckPending;
         delete pending.secretAckStartedAt;
         delete pending.secretAckDeadlineAt;
