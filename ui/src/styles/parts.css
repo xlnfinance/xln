@@ -400,8 +400,8 @@
 		height: 56px;
 		padding: 0 16px;
 		background: color-mix(in srgb, var(--bg) calc(100% - 24% * var(--xln-glass)), transparent);
-		backdrop-filter: var(--xln-pane-filter);
 		-webkit-backdrop-filter: var(--xln-pane-filter);
+		backdrop-filter: var(--xln-pane-filter);
 	}
 	.ledger-primary,
 	.ledger-brand,

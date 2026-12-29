@@ -97,8 +97,8 @@ html[data-wallet-shell] body { background: var(--ledger-paper); color: var(--led
 /* Keep translucent material on navigation, with a solid fallback for Reduce Transparency. */
 .ledger-app .tabbar {
   background: color-mix(in srgb, var(--bg) calc(100% - 4% * var(--xln-glass)), transparent);
-  backdrop-filter: var(--xln-pane-filter);
   -webkit-backdrop-filter: var(--xln-pane-filter);
+  backdrop-filter: var(--xln-pane-filter);
   border-color: var(--line);
 }
 :root[data-desktop] .ledger-entrance { padding-top: 56px; }

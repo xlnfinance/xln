@@ -11,6 +11,8 @@ export type RecordingCatalog = ReadonlyMap<number, { symbol: string; decimals: n
 export type OpenRecording = RecordingCard & {
 	runtimes: Array<{ name: string; trail: NetworkTrail }>;
 	readonly catalog?: RecordingCatalog;
+	/** A live window can identify a particular balance even when it has no shared unit. */
+	readonly catalogFor?: (source: string) => RecordingCatalog | undefined;
 };
 export type { RecordingEntry };
 

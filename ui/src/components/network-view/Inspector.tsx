@@ -34,9 +34,9 @@ function Money({ display, figures, names, short = false }: {
 					<dt><i className={look} />{name}</dt>
 					<dd>
 						{own(part).slice(0, brief ? MOST_ROWS : undefined).map(({ token, source, sums }) => (
-							<span key={`${token}:${source}`} title={fullAmount(sums[part], token)}>
+							<span key={`${token}:${source}`} title={fullAmount(sums[part], token, source)}>
 								{source && <small>{label(source)}<br /></small>}
-								{short && !source ? shortAmount(sums[part], token) : fullAmount(sums[part], token)}
+								{short && !source ? shortAmount(sums[part], token) : fullAmount(sums[part], token, source)}
 							</span>
 						))}
 						{brief && own(part).length > MOST_ROWS && <button type="button" className="nv-more" onClick={() => setWhole(true)}>{own(part).length - MOST_ROWS} more</button>}
@@ -114,8 +114,8 @@ function Participant({ id, moment, composition, onSelect, onOpenPile, runtimeNam
 			<Head kind={pile ? 'Group' : composition.standees.find(standee => standee.id === id)?.look === 'hub' ? 'Hub' : 'Participant'} name={pile ? `${pile.members.length} participants` : composition.names.get(id) ?? id} />
 			{pile && <button type="button" className="nv-action" onClick={() => onOpenPile(id)}>Take the group apart</button>}
 			<Facts rows={[
-				...reservesOf(state?.reserves).map(([token, amount]) => ['Reserve', fullAmount(amount, token)] as const),
-				...debts.map(({ creditor, tokenId, remaining }) => [`Owes ${composition.names.get(creditor) ?? creditor.slice(0, 8)}`, fullAmount(remaining, tokenId)] as const),
+				...reservesOf(state?.reserves).map(([token, amount]) => ['Reserve', fullAmount(amount, token, id)] as const),
+				...debts.map(({ creditor, tokenId, remaining }) => [`Owes ${composition.names.get(creditor) ?? creditor.slice(0, 8)}`, fullAmount(remaining, tokenId, id)] as const),
 				...(node?.selected.jurisdiction ? [['Network', node.selected.jurisdiction] as const] : []),
 				...(node ? [['Read from', node.provenance.map(runtimeName).join(', ')] as const] : pile ? [] : [['Read from', 'its partner’s record'] as const]),
 			]} />

@@ -245,7 +245,14 @@ for (const scenario of [
       `CROSS_SETUP networks=${setup.networks.join(',')} ownedEntities=${setup.owners.map(owner => `${owner.entityId}@${owner.jurisdiction}`).join(',')}`,
     );
     // Keep the real 300-USDC case within the public faucet's 100/request policy.
-    for (let funded = 0; funded < Number(scenario.funding); funded += 100) await fundFromHub(page, '100');
+    const fundingNotice = page.getByTestId('payment-notification');
+    for (let funded = 0; funded < Number(scenario.funding); funded += 100) {
+      await fundFromHub(page, '100');
+      // Each faucet payment gets its own receipt. Leave the swap preview clear of funding notices.
+      await expect(fundingNotice).toContainText('Received 100 USDC', { timeout: 15_000 });
+      await fundingNotice.getByRole('button', { name: 'Dismiss payment notification', exact: true }).click();
+      await expect(fundingNotice).toHaveCount(0);
+    }
     await flowStep('Look at the hub Account.');
     await openAccount(page.getByTestId('account-row').first());
     const sourceHubId = new URL(page.url()).pathname.split('/accounts/')[1];

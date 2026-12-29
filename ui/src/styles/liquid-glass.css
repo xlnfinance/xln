@@ -36,8 +36,8 @@
 .id-box,
 .icon-btn,
 .pro-flow-chip {
-	backdrop-filter: var(--xln-pane-filter);
 	-webkit-backdrop-filter: var(--xln-pane-filter);
+	backdrop-filter: var(--xln-pane-filter);
 }
 
 /* Gate Screen */
@@ -173,8 +173,8 @@
 	border-top: 1px solid var(--line);
 	border-radius: 0;
 	box-shadow: none;
-	backdrop-filter: none;
 	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
 }
 
 .balance-sheet-strip,

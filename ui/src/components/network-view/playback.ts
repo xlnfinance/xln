@@ -206,7 +206,7 @@ export const createPlayback = (recording: OpenRecording): Playback => {
 		return frame;
 	};
 
-	const amounts = amountsFor(recording.catalog);
+	const amounts = amountsFor(recording.catalog, recording.catalogFor);
 	const tokenIds = new Set<number>();
 	const individuals = new Set<string>();
 	const readNews = createNewsReader(tokenIds, individuals);

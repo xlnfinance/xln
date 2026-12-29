@@ -28,25 +28,39 @@ const liveRegistries = (runtimeId: string): Registry[] => {
 	return wallet ? [{ chainId: wallet.chainId, depository: wallet.depository, tokens: wallet.catalog }] : [];
 };
 
-/** A live window can use one catalog only if all its local balances belong to the same stack. */
-const liveCatalog = (frames: readonly RuntimeAdapterGraphFrame[], registries: readonly Registry[]): RecordingCatalog | undefined => {
-	if (!registries.length) return;
-	let stack = '';
+/** Only local Entities with one confirmed registry can give units to their own balances. */
+const liveCatalogs = (
+	frames: readonly RuntimeAdapterGraphFrame[], registries: readonly Registry[],
+): Pick<OpenRecording, 'catalog' | 'catalogFor'> => {
+	if (!registries.length) return {};
+	const byStack = new Map<string, RecordingCatalog | undefined>();
+	for (const { chainId, depository, tokens } of registries) {
+		const stack = getJurisdictionStackId({ chainId, depositoryAddress: depository });
+		if (!stack || !normalizeStackChainId(chainId)) continue;
+		// Missing or duplicate registries leave the stack in base units.
+		byStack.set(stack, byStack.has(stack) || !tokens?.length ? undefined
+			: new Map(tokens.map(({ tokenId, symbol, decimals }) => [tokenId, { symbol, decimals }])));
+	}
+	const local = new Map<string, RecordingCatalog | undefined>();
 	for (const frame of frames) {
 		for (const { core, summary } of frame.entities) {
 			if (!core) continue;
-			if (!normalizeStackChainId(summary.jurisdiction?.chainId)) return;
-			const key = getJurisdictionStackId(summary.jurisdiction);
-			if (!key || (stack && stack !== key)) return;
-			stack = key;
+			const id = summary.entityId.toLowerCase();
+			const catalog = normalizeStackChainId(summary.jurisdiction?.chainId)
+				? byStack.get(getJurisdictionStackId(summary.jurisdiction)) : undefined;
+			local.set(id, local.has(id) && local.get(id) !== catalog ? undefined : catalog);
 		}
 	}
-	if (!stack) return;
-	const matches = registries.filter(({ chainId, depository }) =>
-		getJurisdictionStackId({ chainId, depositoryAddress: depository }) === stack);
-	const tokens = matches.length === 1 ? matches[0]?.tokens : undefined;
-	if (!tokens?.length) return;
-	return new Map(tokens.map(({ tokenId, symbol, decimals }) => [tokenId, { symbol, decimals }]));
+	const units = new Set(local.values());
+	const [catalog] = units;
+	if (units.size <= 1) return catalog ? { catalog } : {};
+
+	// The source of an account is its two endpoints. Only local observations count.
+	return { catalogFor(source) {
+		const ids = source.toLowerCase().split(':').filter(id => local.has(id));
+		const matches = new Set(ids.map(id => local.get(id)));
+		return matches.size === 1 ? [...matches][0] : undefined;
+	} };
 };
 
 export const growRecording = (
@@ -56,10 +70,9 @@ export const growRecording = (
 	const same = before?.runtimeId === frame.runtimeId ? before : undefined;
 	const kept = Object.values(same?.frames ?? {}).filter(({ height }) => height !== frame.height);
 	const frames = [...kept, frame].sort((left, right) => left.height - right.height).slice(-MOST_FRAMES);
-	const catalog = liveCatalog(frames, registries);
 	return {
 		id: 'live', title: 'My wallet, live', see: 'Your own accounts, redrawn with every change', kind: 'load',
-		...(catalog ? { catalog } : {}),
+		...liveCatalogs(frames, registries),
 		runtimes: [{ name: 'this wallet', trail: {
 			version: 1, runtimeId: frame.runtimeId, activity: [], frames: Object.fromEntries(frames.map(one => [String(one.height), one])),
 			index: { runtimeId: frame.runtimeId, frames: frames.map(({ height, timestamp, stateHash }) => ({ runtimeId: frame.runtimeId, height, timestamp, stateHash, materialized: true })) },

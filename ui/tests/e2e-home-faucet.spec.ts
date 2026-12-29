@@ -106,6 +106,7 @@ test(
     await expect(page.getByTestId('network-caption')).toBeVisible({ timeout: 20_000 });
     await page.getByTestId('network-library').click();
     await page.getByTestId('recording-live').click();
+    await page.getByRole('button', { name: 'Figures', exact: true, pressed: false }).click();
     await expect(page.getByTestId('network-inspector')).toContainText('100 USDC', { timeout: 20_000 });
     await expect(page.locator('[data-testid=network-canvas] canvas')).toHaveAttribute('data-still', 'true', { timeout: 20_000 });
     await expect(page.getByRole('alert')).toHaveCount(0);
@@ -118,6 +119,7 @@ test(
     await expect(page).not.toHaveURL(/live=1/);
     await page.goBack();
     await expect(page).toHaveURL(/live=1/);
+    await page.getByRole('button', { name: 'Figures', exact: true, pressed: false }).click();
     await expect(page.getByTestId('network-inspector')).toContainText('100 USDC', { timeout: 20_000 });
     await page.goForward();
     await expect(page.getByTestId('network-library')).toHaveText('Alice pays Bob through a hub');

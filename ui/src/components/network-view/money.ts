@@ -1,6 +1,6 @@
 /** Lengths and words for amounts. Every amount comes from the core; here it is only measured and written. */
 
-import type { RecordingCatalog } from './recordings';
+import type { OpenRecording, RecordingCatalog } from './recordings';
 import { accountParts } from '@xln/frontend/lib/network3d/model/accountParts';
 import { formatLedgerAmount } from '@xln/frontend/lib/network3d/timeline/presentationStage';
 import { moneyScale } from '@xln/frontend/lib/view/panels/graph3d/graph3d-stage';
@@ -11,7 +11,7 @@ import { must } from './must';
 const COMPACT = [[1_000_000_000_000n, 'T'], [1_000_000_000n, 'B'], [1_000_000n, 'M']] as const;
 
 /** Token numbers belong to a Depository. Without a confirmed unit, keep the raw amount. */
-export function amountsFor(catalog: RecordingCatalog | undefined) {
+export function amountsFor(catalog: RecordingCatalog | undefined, catalogFor?: OpenRecording['catalogFor']) {
 	const hasUnit = (tokenId: number): boolean => catalog?.has(tokenId) === true;
 	const tokenOf = (tokenId: number) => catalog?.get(tokenId) ?? { symbol: `base units (#${tokenId})`, decimals: 0 };
 
@@ -42,8 +42,8 @@ export function amountsFor(catalog: RecordingCatalog | undefined) {
 		return `${digits}${cut ? `.${cut.padEnd(2, '0')}` : ''} ${symbol}`;
 	};
 
-	const fullAmount = (amount: bigint, tokenId: number): string => {
-		const token = tokenOf(tokenId);
+	const fullAmount = (amount: bigint, tokenId: number, source?: string): string => {
+		const token = (source ? catalogFor?.(source)?.get(tokenId) : undefined) ?? tokenOf(tokenId);
 		return `${formatLedgerAmount(amount, token)} ${token.symbol}`;
 	};
 
