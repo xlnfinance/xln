@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "repository": "xlnfinance/xln",
- "sourceCommit": "e378b599e0fbb0a4ed35b17ef79549f46343f412",
+ "sourceCommit": "832b9bb2b6ea1689c323bb8ac2208f8f4e0adeed",
  "compiler": {
   "solc": "0.8.37",
   "evmVersion": "cancun",
@@ -44,7 +44,7 @@
    "capKind": "block",
    "gasCap": 10000000,
    "ethereumSchedule": true,
-   "sourceUrl": "https://github.com/xlnfinance/xln/blob/e378b599e0fbb0a4ed35b17ef79549f46343f412/core/jurisdiction/adapter/chain-ids.ts"
+   "sourceUrl": "https://github.com/xlnfinance/xln/blob/832b9bb2b6ea1689c323bb8ac2208f8f4e0adeed/core/jurisdiction/adapter/chain-ids.ts"
   },
   {
    "key": "tempo",
@@ -161,7 +161,7 @@
   },
   {
    "path": "jurisdictions/solidity/EntityRegistry.sol",
-   "lines": 1419,
+   "lines": 1420,
    "declarations": [
     {
      "name": "EntityRegistry",
@@ -1157,7 +1157,7 @@
      "selector": "0xf036e3cf",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1285,
+     "line": 1286,
      "notice": "Cancel a queued CONTROL-approved share release using a fresh >50% CONTROL majority.",
      "authority": [
       "Hanko signature"
@@ -1173,7 +1173,7 @@
      "selector": "0xbffdbb2c",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1289,
+     "line": 1290,
      "authority": [
       "Hanko signature"
      ],
@@ -1188,7 +1188,7 @@
      "selector": "0x6c3ae150",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1084,
+     "line": 1085,
      "notice": "Consume the next EntityRegistry action nonce without executing its action.",
      "authority": [
       "Hanko signature"
@@ -1222,7 +1222,7 @@
      "selector": "0x36c01985",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1068
+     "line": 1069
     },
     {
      "name": "computeEntityTransferHankoHash",
@@ -1231,7 +1231,7 @@
      "selector": "0x3b527cf7",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 986
+     "line": 987
     },
     {
      "name": "computeFoundationActionHash",
@@ -1249,7 +1249,7 @@
      "selector": "0x52de3fe4",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1055
+     "line": 1056
     },
     {
      "name": "computeWatchtowerMinSequenceHankoHash",
@@ -1258,7 +1258,7 @@
      "selector": "0xd1da6769",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1311
+     "line": 1312
     },
     {
      "name": "computeWatchtowerPairMinSequenceHankoHash",
@@ -1267,7 +1267,7 @@
      "selector": "0xc6de27d7",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1339
+     "line": 1340
     },
     {
      "name": "controlActionNonces",
@@ -1285,7 +1285,7 @@
      "selector": "0x2daee174",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1406,
+     "line": 1407,
      "notice": "Historical Class A CONTROL ERC-1155 custody balance of an approved Depository at unix second `timestamp` (checkpointed)."
     },
     {
@@ -1295,7 +1295,7 @@
      "selector": "0xb8ed638d",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1415,
+     "line": 1416,
      "notice": "Dividend balance of `account` as of unix second `timestamp` (checkpointed)."
     },
     {
@@ -1323,7 +1323,7 @@
      "selector": "0x65efdbeb",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1006,
+     "line": 1007,
      "notice": "Transfer tokens from entity using hanko signature authorization",
      "authority": [
       "Hanko signature"
@@ -1341,7 +1341,7 @@
      "selector": "0xb6e1ca45",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1268,
+     "line": 1269,
      "notice": "Execute a queued CONTROL-approved share release once `controlDelay` has elapsed.",
      "events": [
       "ControlSharesReleased",
@@ -1432,7 +1432,7 @@
      "selector": "0x7f54d39f",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 965,
+     "line": 966,
      "notice": "Foundation can create entity with custom governance articles",
      "authority": [
       "Hanko signature"
@@ -1479,7 +1479,7 @@
      "selector": "0x57991d30",
      "mutability": "pure",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 736,
+     "line": 737,
      "notice": "Get token IDs for an entity (first bit determines control vs dividend)"
     },
     {
@@ -1489,7 +1489,7 @@
      "selector": "0xdaa80533",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 868,
+     "line": 869,
      "notice": "True once at least 1 Class A CONTROL share circulates outside both `entityTreasury(entityNumber)` and the issuer's own Depository reserves either now or at the prior-second checkpoint."
     },
     {
@@ -1499,7 +1499,7 @@
      "selector": "0xd3b5771f",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 882
+     "line": 883
     },
     {
      "name": "isApprovedForAll",
@@ -1632,7 +1632,7 @@
      "selector": "0x6d70f2ee",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1147,
+     "line": 1148,
      "notice": "Release entity control and/or dividend shares to an explicit custodian.",
      "authority": [
       "Hanko signature"
@@ -1651,7 +1651,7 @@
      "selector": "0xc843ffa2",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1196,
+     "line": 1197,
      "notice": "Queue a treasury share release approved by a checkpointed >50% CONTROL majority.",
      "authority": [
       "Hanko signature"
@@ -1667,7 +1667,7 @@
      "selector": "0xf7d30c89",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1211,
+     "line": 1212,
      "authority": [
       "Hanko signature"
      ],
@@ -1720,7 +1720,7 @@
      "selector": "0x2ec44534",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1324,
+     "line": 1325,
      "notice": "Raise the minimum accepted watchtower appointment sequence.",
      "authority": [
       "Hanko signature"
@@ -1736,7 +1736,7 @@
      "selector": "0xfd60a7ae",
      "mutability": "nonpayable",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 1351,
+     "line": 1352,
      "notice": "Raise the minimum accepted watchtower appointment sequence for one counterparty pair.",
      "authority": [
       "Hanko signature"
@@ -1802,8 +1802,8 @@
      "selector": "0xd3341fa2",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 707,
-     "notice": "For counter-disputes, the previous Board remains eligible after grace until the next activation replaces it. New disputes and batches use the normal grace period."
+     "line": 708,
+     "notice": "For counter-disputes, the previous Board remains eligible after grace only until the next activation. A new dispute can start under the old Board during grace. A batch always requires the current Board."
     },
     {
      "name": "verifyCurrentHankoSignature",
@@ -1812,7 +1812,7 @@
      "selector": "0xf0f58074",
      "mutability": "view",
      "sourcePath": "jurisdictions/solidity/EntityRegistry.sol",
-     "line": 714
+     "line": 715
     },
     {
      "name": "verifyHankoSignature",
@@ -2945,7 +2945,7 @@
   ]
  },
  "measured": {
-  "inputsSha256": "1e5405d0b363d1c6c54fd960bd6d33433eaf9b654f3bc3d415073d0410e15325",
+  "inputsSha256": "79193152cfee3229f532c916549a05458a0c38d402871fac445ba12095df1546",
   "chain": "local anvil and forge EVM, Osaka hardfork",
   "toolchain": {
    "forge": "1.10.1",
