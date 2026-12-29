@@ -154,6 +154,8 @@ test('the extension pays, receives while it is closed and keeps its balance afte
     await reopened.getByRole('button', { name: 'Set a local password' }).click();
     await reopened.getByLabel('Password', { exact: true }).fill(LOCAL_PASSWORD);
     await reopened.getByRole('button', { name: 'Save and open', exact: true }).click();
+    // The password is saved after some work, and a window closed before that leaves the wallet without one.
+    await expect(reopened.getByTestId('settings-lock-screen')).toBeVisible({ timeout: 30_000 });
     await expect(reopened.getByTestId('extension-mode')).toBeVisible();
     await reopened.close();
     await expect.poll(() => runsWallet(chrome), { timeout: 60_000 }).toBe(true);

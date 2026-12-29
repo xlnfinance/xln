@@ -88,6 +88,8 @@ export function BoardroomPanel({
 
 	const [resolutionText, setResolutionText] = useState('');
 	const [voteComments, setVoteComments] = useState<Record<string, string>>({});
+	/** Votes that left this page and are not in the committed proposal yet. A second one would reach a proposal that may be closed. */
+	const [votesSent, setVotesSent] = useState<ReadonlySet<string>>(new Set());
 	const [rotationOpen, setRotationOpen] = useState(false);
 	// What the person changed so far. The rest follows the present board, which a new decision may change meanwhile.
 	const [draftDirectors, setDraftDirectors] = useState<BoardDirectorDraft[]>();
@@ -99,6 +101,7 @@ export function BoardroomPanel({
 		const comment = voteComments[proposalId] ?? '';
 		void onRun(`vote-${proposalId}-${choice}`, `Your vote is sent: ${choice}`, async () => {
 			await submitBoardVote(entityId, signerId, proposalId, choice, comment);
+			setVotesSent(sent => new Set(sent).add(proposalId));
 			setVoteComments(prev => ({ ...prev, [proposalId]: '' }));
 		});
 	};
@@ -214,9 +217,9 @@ export function BoardroomPanel({
 										style={{ padding: '6px 8px', borderRadius: 8, border: '1px solid var(--line-2)', background: 'var(--bg-2)', color: 'var(--ink)', fontSize: 12 }}
 									/>
 									<div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-										<button type="button" className="btn" disabled={!commandReady || !boardReady || busy !== null} onClick={() => castVote(proposal.id, 'yes')} data-testid="vote-yes">Approve</button>
-										<button type="button" className="btn danger" disabled={!commandReady || !boardReady || busy !== null} onClick={() => castVote(proposal.id, 'no')} data-testid="vote-no">Reject</button>
-										<button type="button" className="btn ghost" disabled={!commandReady || !boardReady || busy !== null} onClick={() => castVote(proposal.id, 'abstain')} data-testid="vote-abstain">Abstain</button>
+										<button type="button" className="btn" disabled={!commandReady || !boardReady || busy !== null || votesSent.has(proposal.id)} onClick={() => castVote(proposal.id, 'yes')} data-testid="vote-yes">Approve</button>
+										<button type="button" className="btn danger" disabled={!commandReady || !boardReady || busy !== null || votesSent.has(proposal.id)} onClick={() => castVote(proposal.id, 'no')} data-testid="vote-no">Reject</button>
+										<button type="button" className="btn ghost" disabled={!commandReady || !boardReady || busy !== null || votesSent.has(proposal.id)} onClick={() => castVote(proposal.id, 'abstain')} data-testid="vote-abstain">Abstain</button>
 									</div>
 								</div>
 							) : proposal.myVote ? (

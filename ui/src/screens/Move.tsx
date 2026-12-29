@@ -133,6 +133,8 @@ export function Move() {
 	const [reserveRecipientId, setReserveRecipientId] = useAnswer('move.reserveRecipientId', '');
 	const [externalRecipient, setExternalRecipient] = useAnswer('move.externalRecipient', '');
 	const [reviewing, setReviewing] = useState(false);
+	/** The token this page already asked for. Directors and the hub answer later, and until then a second press would ask twice. */
+	const [askedToken, setAskedToken] = useState('');
 	const { busy, submit } = useSubmission<'move' | 'approve' | 'approve-max' | 'token'>();
 	useSending(busy !== null);
 	const fundingRequest = useMemo(() => {
@@ -231,6 +233,8 @@ export function Move() {
 	const targetAccountHasToken = recipientId !== wallet.entityId
 		|| Boolean(targetAccount && targetAccount.tokens.some(token => token.tokenId === intent.tokenId));
 	const addsToken = to === 'account' && targetAccountSigned && !targetAccountHasToken;
+	const tokenRequest = `${wallet.entityId}:${intent.targetHubId}:${tokenId}`;
+	const tokenAsked = askedToken === tokenRequest;
 	const awaiting = awaitingCounterparty(wallet, from, sourceAccountId);
 	const recipient = foreignRecipient(wallet.entityId, intent);
 	const directTransfer = isExternalTransferMoveRoute(from, to);
@@ -295,6 +299,7 @@ export function Move() {
 		const signerId = wallet.signerId;
 		await submit('token', async () => {
 			await sendEntityTxs(wallet.entityId, signerId, [buildAddTokenTx(intent.targetHubId, tokenId)]);
+			setAskedToken(tokenRequest);
 			toast(`Asked ${displayEntityName(wallet.names, intent.targetHubId)} to accept ${meta.symbol}`, 'info', 'move-add-token');
 		});
 	};
@@ -519,8 +524,8 @@ export function Move() {
 
 					<div className="actions">
 						{addsToken ? (
-							<button type="button" className="btn primary" disabled={busy !== null || !commandReady || shareStays} onClick={() => void addToken()} data-testid="move-add-token">
-								{busy === 'token' ? 'Adding…' : `Add ${meta.symbol}`}
+							<button type="button" className="btn primary" disabled={busy !== null || !commandReady || shareStays || tokenAsked} onClick={() => void addToken()} data-testid="move-add-token">
+								{busy === 'token' || tokenAsked ? 'Adding…' : `Add ${meta.symbol}`}
 							</button>
 						) : null}
 						{needsAllowance ? (

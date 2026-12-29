@@ -24,6 +24,15 @@ async function askForTestWallet(page: Page): Promise<Locator> {
   return form;
 }
 
+/** The form of a wallet that is not a test one, asked for by its recovery phrase. */
+async function askForImportedWallet(page: Page, phrase: string): Promise<Locator> {
+  await page.locator('textarea').fill(phrase);
+  await page.getByRole('button', { name: 'Restore keys', exact: true }).click();
+  const form = page.getByTestId('wallet-setup');
+  await expect(form).toBeVisible({ timeout: 30_000 });
+  return form;
+}
+
 /** Marks or unmarks what is marked now, in the open list. */
 const unmark = (page: Page) => async (rows: Locator): Promise<void> => rows.and(page.locator('[aria-selected="true"]')).click();
 
@@ -65,9 +74,11 @@ test('nothing opens before the rules are accepted, and neither Back nor an error
   page.on('websocket', socket => {
     if (new URL(socket.url()).pathname === '/relay') relays.push(socket.url());
   });
-  await flowStep('Ask for a test wallet.');
+  await flowStep('Bring a wallet by its recovery phrase.');
   await page.goto('/');
-  const form = await askForTestWallet(page);
+  await pressRestore(page);
+  const phrase = HDNodeWallet.createRandom().mnemonic!.phrase;
+  const form = await askForImportedWallet(page, phrase);
   // The suggestion follows live links, so it can be any hub of the stand. The person takes another one.
   const { names: suggested } = await setupHubs(page);
   expect(suggested).toHaveLength(1);
@@ -115,7 +126,7 @@ test('nothing opens before the rules are accepted, and neither Back nor an error
 
   await flowStep('Go back and forward again.');
   await form.getByRole('button', { name: 'Back', exact: true }).click();
-  await askForTestWallet(page);
+  await askForImportedWallet(page, phrase);
   await expectAnswers();
 
   await flowStep('Accept the rules. The backup tower does not answer, so nothing opens.');
@@ -129,6 +140,17 @@ test('nothing opens before the rules are accepted, and neither Back nor an error
     wallets: localStorage.getItem('xln-ui-vaults') ?? '[]',
     runtime: Boolean((window as DebugWindow).__xln?.env()),
   }))).toEqual({ wallets: '[]', runtime: false });
+});
+
+test('a test wallet opens at once although its backup tower is silent, and says that the backup failed', { tag: '@functional' }, async ({ page }) => {
+  await flowStep('Set up a test wallet with a tower that does not answer.');
+  await page.goto('/');
+  await askForTestWallet(page);
+  await completeWalletSetup(page, { keepHubs: true, towerUrl: DEAD_TOWER });
+
+  await flowStep('The wallet is open, and it names the tower that took no copy.');
+  await expect(page.getByTestId('home-total')).toBeVisible({ timeout: BOOT_TIMEOUT });
+  await expect(page.locator('.toast-danger')).toContainText(`Backup failed: ${DEAD_TOWER}`, { timeout: 30_000 });
 });
 
 test('the wallet opens with the typed name and limits, and with the hub only on the chosen network', { tag: '@functional' }, async ({ page }) => {
