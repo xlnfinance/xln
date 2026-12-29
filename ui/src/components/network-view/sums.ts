@@ -50,8 +50,41 @@ export const reservesOf = (reserves: unknown): Array<[number, bigint]> =>
 	(reserves instanceof Map ? [...reserves] : Object.entries((reserves ?? {}) as Record<string, unknown>))
 		.map(([token, amount]): [number, bigint] => [Number(token), typeof amount === 'bigint' ? amount : 0n]).filter(([, amount]) => amount !== 0n);
 
-export type Debt = { creditor: string; tokenId: number; remaining: bigint };
+export type Debt = { creditor: string; tokenId: number; remaining: bigint; queueIndex?: number };
 export const debtsOf = (state: unknown): Debt[] => ((state as { debts?: Debt[] } | null | undefined)?.debts ?? []).filter(({ remaining }) => remaining > 0n);
+
+export type AggregatedDebtEdge = {
+	debtorId: string;
+	creditorId: string;
+	tokenId: number;
+	remaining: bigint;
+	firstQueueIndex: number;
+};
+
+/** Local pure copy of `collectGraphDebtEdges` from `graph3d-debts.ts` so `network-view` never imports `three`. */
+export const collectGraphDebtEdges = (
+	replicas: ReadonlyMap<string, { entityId?: string; state?: unknown }>,
+): AggregatedDebtEdge[] => {
+	const byKey = new Map<string, AggregatedDebtEdge>();
+	for (const [replicaKey, replica] of replicas.entries()) {
+		const debtorId = String(replica.entityId || replicaKey.split(':')[0] || '').trim().toLowerCase();
+		if (!debtorId) continue;
+		for (const debt of debtsOf(replica.state)) {
+			const creditor = debt.creditor.trim().toLowerCase();
+			if (!creditor || debt.tokenId <= 0) continue;
+			const key = `${debtorId}:${creditor}:${debt.tokenId}`;
+			const qIdx = Number.isFinite(debt.queueIndex) ? Number(debt.queueIndex) : 0;
+			const existing = byKey.get(key);
+			if (existing) {
+				existing.remaining += debt.remaining;
+				existing.firstQueueIndex = Math.min(existing.firstQueueIndex, qIdx);
+			} else {
+				byKey.set(key, { debtorId, creditorId: creditor, tokenId: debt.tokenId, remaining: debt.remaining, firstQueueIndex: qIdx });
+			}
+		}
+	}
+	return [...byKey.values()].sort((a, b) => a.firstQueueIndex - b.firstQueueIndex || a.tokenId - b.tokenId);
+};
 
 /** Every currency of the whole network. */
 export function sumNetwork(replicas: Replicas, amounts: Amounts): Figure[] {

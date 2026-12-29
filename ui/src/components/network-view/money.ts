@@ -3,10 +3,19 @@
 import type { OpenRecording, RecordingCatalog } from './recordings';
 import { accountParts } from '@xln/frontend/lib/network3d/model/accountParts';
 import { formatLedgerAmount } from '@xln/frontend/lib/network3d/timeline/presentationStage';
-import { moneyScale } from '@xln/frontend/lib/view/panels/graph3d/graph3d-stage';
 import { graphReserveValue } from '@xln/frontend/lib/view/panels/graph3d/graph3d-helpers';
 import { deriveShown, type Replicas } from './crowd';
+import { debtsOf } from './sums';
 import { must } from './must';
+
+/** Local pure copy of `moneyScale` from `graph3d-stage.ts` so `network-view` never imports `three`. */
+const FULL_LENGTH = 36;
+const FULL_AMOUNT: Readonly<Record<string, number>> = { USDC: 1_000_000, USDT: 1_000_000, DAI: 1_000_000, WETH: 1_000_000 / 3_000 };
+const moneyScale = (tokens: readonly { tokenId: number; symbol: string; decimals: number }[]): Map<number, number> =>
+	new Map(tokens.map(token => {
+		const amount = FULL_AMOUNT[token.symbol.toUpperCase()] ?? 1_000_000;
+		return [token.tokenId, FULL_LENGTH / (amount * 10 ** token.decimals)];
+	}));
 
 const COMPACT = [[1_000_000_000_000n, 'T'], [1_000_000_000n, 'B'], [1_000_000n, 'M']] as const;
 
@@ -67,10 +76,16 @@ const [TOO_SHORT, OWN_SHARE] = [0.05, 0.45];
 
 export type Scale = {
 	lengthPerMinor: Map<number, number>;
+	/** Unscaled natural length per minor unit (used for recording-wide reserve/debt column scale). */
+	naturalPerMinor: Map<number, number>;
 	/** Currencies of which there is so little that they have a scale of their own. */
 	ownScale: ReadonlySet<number>;
-	/** The largest reserve anybody ever holds: it fills a ball. */
+	/** The largest reserve anybody ever holds: it fills a ball / column. */
 	fullReserve: bigint;
+	/** Linear world height per natural unit for reserve & debt columns across all tokens. */
+	columnPerNatural: number;
+	/** Maximum reserve or debt in natural units across all tokens and moments. */
+	maxColumnNatural: number;
 };
 
 /**
@@ -86,6 +101,7 @@ export const scaleFor = (
 	for (const replicas of moments) {
 		for (const { state } of replicas.values()) {
 			if (state?.reserves instanceof Map) for (const token of state.reserves.keys()) tokens.add(Number(token));
+			for (const debt of debtsOf(state)) tokens.add(debt.tokenId);
 			for (const account of state?.accounts?.values() ?? []) {
 				for (const token of account.state.deltas.keys()) tokens.add(token);
 			}
@@ -93,12 +109,28 @@ export const scaleFor = (
 			if (reserve > fullReserve) fullReserve = reserve;
 		}
 	}
-	const natural = moneyScale([...tokens].map(tokenId => ({ tokenId, ...tokenOf(tokenId) })), 1, false);
+	const natural = moneyScale([...tokens].map(tokenId => ({ tokenId, ...tokenOf(tokenId) })));
+	let maxColumnNatural = 0;
 	const shares: number[] = [];
 	const longest = new Map<number, number>();
 	for (const replicas of moments) {
 		for (const [key, { entityId, state }] of replicas) {
 			const holder = String(entityId || key.split(':')[0]).toLowerCase();
+			if (state?.reserves instanceof Map) {
+				for (const [rawTok, rawAmt] of state.reserves) {
+					const amt = typeof rawAmt === 'bigint' ? rawAmt : 0n;
+					if (amt <= 0n) continue;
+					const unit = natural.get(Number(rawTok)) ?? 0;
+					maxColumnNatural = Math.max(maxColumnNatural, Number(amt) * unit);
+				}
+			}
+			const debtByToken = new Map<number, bigint>();
+			for (const debt of debtsOf(state)) {
+				debtByToken.set(debt.tokenId, (debtByToken.get(debt.tokenId) ?? 0n) + debt.remaining);
+			}
+			for (const [tok, sum] of debtByToken) {
+				maxColumnNatural = Math.max(maxColumnNatural, Number(sum) * (natural.get(tok) ?? 0));
+			}
 			for (const [peer, account] of state?.accounts ?? []) {
 				const id = [holder, peer].sort().join(':');
 				for (const [token, delta] of account.state.deltas) {
@@ -115,5 +147,6 @@ export const scaleFor = (
 	const usual = shares[Math.floor(shares.length * 0.85)] ?? 1;
 	// A hundred of one currency beside a hundred thousand of another could not be seen on the same scale.
 	const own = new Map([...longest].filter(([, share]) => share > 0 && (share * USUAL_SHARE) / usual < TOO_SHORT).map(([token, share]) => [token, OWN_SHARE / share]));
-	return { lengthPerMinor: new Map([...natural].map(([token, length]) => [token, length * (own.get(token) ?? USUAL_SHARE / usual)])), ownScale: new Set(own.keys()), fullReserve };
+	const columnPerNatural = maxColumnNatural > 0 ? 1.8 / maxColumnNatural : 0;
+	return { lengthPerMinor: new Map([...natural].map(([token, length]) => [token, length * (own.get(token) ?? USUAL_SHARE / usual)])), naturalPerMinor: new Map(natural), ownScale: new Set(own.keys()), fullReserve, columnPerNatural, maxColumnNatural };
 };

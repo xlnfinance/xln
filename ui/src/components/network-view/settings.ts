@@ -1,7 +1,7 @@
 /** How a person likes to look; kept in this browser. */
 
 import { isUnknownRecord } from '@xln/frontend/lib/utils/boundary/index';
-import type { ReserveShape } from './scene';
+import type { ReserveShape } from '../graph3d/state';
 
 export type ViewSettings = {
 	theme: 'light' | 'dark';
@@ -14,8 +14,8 @@ export type ViewSettings = {
 	turning: boolean;
 };
 
-const KEY = 'xln-network-view-v1';
-export const DEFAULT_SETTINGS: ViewSettings = { theme: 'dark', reserves: 'sphere', bars: 'close', detail: 'story', owners: false, turning: false };
+const KEY = 'xln-network-view-v3';
+export const DEFAULT_SETTINGS: ViewSettings = { theme: 'dark', reserves: 'stick', bars: 'close', detail: 'story', owners: false, turning: false };
 
 const CHOICES: { [Name in keyof ViewSettings]: ReadonlyArray<ViewSettings[Name]> } = {
 	theme: ['light', 'dark'], reserves: ['ingots', 'sphere', 'stick'], bars: ['close', 'spread'], detail: ['story', 'changes', 'frames'], owners: [false, true], turning: [false, true],

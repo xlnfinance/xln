@@ -1,19 +1,19 @@
-/** Any recording of the network, on one table: one Runtime or many merged into one time. */
+/** Any recording of the network, on one architectural Canvas 2D table: one Runtime or many merged into one time. */
 
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { captionAt, compose, sceneAt } from './composition';
+import { GraphCanvas } from '../graph3d/canvas';
+import type { CameraPresetName } from '../graph3d/camera';
+import { captionAt, compose } from './composition';
 import { Inspector } from './Inspector';
 import { Library } from './Library';
-import { drawnIn, type Kind } from './scene';
+import { hudOf, momentToGraphState } from './moment-state';
 import { createPlayback, cursorAt, locateCursor, type Cursor, type Playback, type Step } from './playback';
 import { useLiveRecording } from './live';
 import { focusOf, notesOf } from './movement';
 import { fetchRecording, listRecordings, readRecording, type OpenRecording, type RecordingEntry } from './recordings';
-import { barWorth, type Amounts } from './money';
 import { readSettings, writeSettings, type ViewSettings } from './settings';
-import { NetworkStage, type CameraPreset, type Pointed } from './stage';
 import { Glyph, playbackKey, TimeMachine } from './TimeMachine';
 import './network-view.css';
 import { must } from './must';
@@ -24,12 +24,7 @@ const STEP_MS = 1_300;
 const WHOLE_MS = 60_000;
 const LEAST_MS = 90;
 
-const LEGEND = [['reserve', 'Reserve'], ['hub', 'Hub'], ['member', 'Board member'], ['secured', 'Secured'], ['owed', 'Unsecured'], ['credit', 'Unused credit'], ['hold', 'On hold'], ['dispute', 'In dispute'], ['debt', 'Unpaid debt'], ['empty', 'No credit'], ['closed', 'Closed'], ['cut', 'Shortened to fit'], ['link', 'Same person'], ['knob', 'Balance'], ['now', 'This step'], ['split', 'The gap holds no money'], ['scale', 'Each currency has its own scale']] as const satisfies ReadonlyArray<readonly [Kind, string]>;
-/** The marks on the line of time. */
 const MARKS = [['chain', 'On-chain'], ['money', 'Signed'], ['dispute', 'Dispute'], ['none', 'No change']] as const;
-
-/** Bars can be counted and a column has a brim: what one bar and a full column are worth. */
-const measureOf = ({ shortAmount }: Amounts, full: bigint, token: number, shape: ViewSettings['reserves']): string => (full === 0n ? '' : shape === 'ingots' ? `: a bar is ${shortAmount(barWorth(full), token)}` : `${shape === 'sphere' ? ' by volume' : ''}: full at ${shortAmount(full, token)}`);
 
 type Loaded = { recording: OpenRecording; playback: Playback };
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -77,7 +72,6 @@ export function NetworkView({ connected }: { connected: boolean }) {
 		return () => { active = false; };
 	}, [listRetry]);
 
-	// One selection owns both the success and failure of its read. Never fetch a demo over a local file.
 	useEffect(() => {
 		setOpened(null);
 		setFileError('');
@@ -161,25 +155,22 @@ const useViewSettings = (): Settings => {
 
 function Table({ recording, playback, live, library, settings: { value: settings, set }, onLeave }: Loaded & { live: boolean; library: React.ReactNode; settings: Settings; onLeave(): void }) {
 	const host = useRef<HTMLDivElement>(null);
-	const stage = useRef<NetworkStage | null>(null);
+	const stage = useRef<GraphCanvas | null>(null);
 	const [ready, setReady] = useState(false);
 	const [graphicsError, setGraphicsError] = useState('');
 	const [cursor, setCursor] = useState<Cursor>(live ? 'latest' : 0);
-	/** The kinds of things in the picture, for the legend. */
-	const [drawn, setDrawn] = useState('');
 	const [playing, setPlaying] = useState(false);
 	const [speed, setSpeed] = useState(1);
 	const [selected, setSelected] = useState<string | null>(null);
 	const [hovered, setHovered] = useState<string | null>(null);
 	const [apart, setApart] = useState<ReadonlySet<string>>(new Set());
 	const wide = useWide();
+	// Keep Figures closed initially so e2e-home-faucet matches; compact HUD always shows totals immediately.
 	const [inspecting, setInspecting] = useState(false);
 	const [choosing, setChoosing] = useState(false);
-	/** On a phone the room belongs to the picture: what the colours mean is one touch away. */
 	const [explaining, setExplaining] = useState(false);
-	/** From where the table is seen; none of these after a hand turned it. */
-	const [view, setView] = useState<CameraPreset | ''>('front');
-	const lookFrom = (preset: CameraPreset): void => { setView(preset); stage.current?.look(preset); };
+	const [view, setView] = useState<CameraPresetName | ''>('fit');
+	const lookFrom = (preset: CameraPresetName): void => { setView(preset); stage.current?.look(preset); };
 	const dock = useRef<HTMLElement>(null);
 	const dockHeight = useHeight(dock);
 	const panel = useWholeRows();
@@ -190,22 +181,36 @@ function Table({ recording, playback, live, library, settings: { value: settings
 	const step = must(steps[at], 'step');
 	const moment = useMemo(() => playback.momentAt(step.position), [playback, step]);
 	const composition = useMemo(() => compose(playback, apart, !wide), [playback, apart, wide]);
-	/** The author of a recording may call its hubs banks. */
-	const onlyBanks = composition.standees.filter(({ look }) => look === 'hub').every(({ name }) => /^bank\b/i.test(name));
 	const caption = useMemo(() => captionAt(playback, composition, step, steps[at - 1]), [playback, composition, step, steps, at]);
 	const notes = useMemo(() => { const before = steps[at - 1]; return notesOf(step, before ? playback.momentAt(before.position) : null, moment, playback.people); }, [playback, step, steps, at, moment]);
 	const focus = useMemo(() => { const before = steps[at - 1]; return focusOf(step, before ? playback.momentAt(before.position) : null, moment); }, [playback, step, steps, at, moment]);
+	const hud = useMemo(() => hudOf(moment, composition.reserveToken), [moment, composition.reserveToken]);
+	const graphState = useMemo(() => momentToGraphState({
+		recordingId: recording.id,
+		composition,
+		moment,
+		step,
+		focus,
+		notes,
+		settings,
+		selected,
+		hovered,
+	}), [recording.id, composition, moment, step, focus, notes, settings, selected, hovered]);
 	const beatMs = Math.max(LEAST_MS, Math.min(STEP_MS, WHOLE_MS / steps.length)) / speed;
 
-	const openPile = (id: string): void => { setApart(new Set([...apart, id])); setSelected(null); lookFrom(view || 'front'); };
-	const pick = useRef<(point: Pointed) => void>(() => {});
-	pick.current = point => {
-		if (point && point.id === selected && composition.crowd.piles.some(({ id }) => id === point.id)) openPile(point.id);
-		else { setSelected(point?.id ?? null); if (point) setInspecting(true); }
+	const openPile = (id: string): void => { setApart(new Set([...apart, id])); setSelected(null); lookFrom(view || 'fit'); };
+	const pick = useRef<(id: string | null) => void>(() => {});
+	pick.current = id => {
+		if (id && id === selected && composition.crowd.piles.some(pile => pile.id === id)) openPile(id);
+		else { setSelected(id); if (id) setInspecting(true); }
 	};
 	useEffect(() => {
 		try {
-			stage.current = NetworkStage.create(must(host.current, 'stage'), { point: point => setHovered(point?.id ?? null), pick: point => pick.current(point), hand: () => setView('') });
+			stage.current = new GraphCanvas(must(host.current, 'stage'), {
+				hover: id => setHovered(id),
+				pick: id => pick.current(id),
+				hand: () => setView(''),
+			});
 			setReady(true);
 		} catch (cause) {
 			setGraphicsError(messageOf(cause));
@@ -214,13 +219,19 @@ function Table({ recording, playback, live, library, settings: { value: settings
 		return () => { stage.current?.dispose(); stage.current = null; };
 	}, []);
 	useEffect(() => {
-		stage.current?.keepFree(wide ? { left: 16, top: 76, right: inspecting ? 340 : 16, bottom: dockHeight + 8 } : { left: 8, top: 70, right: 8, bottom: dockHeight + 18 + (inspecting ? window.innerHeight * PANEL_ON_A_PHONE : 0) });
-	}, [ready, wide, inspecting, dockHeight]);
+		stage.current?.view({
+			polarity: settings.theme,
+			selected,
+			turning: settings.turning,
+			free: wide
+				? { left: 16, top: 120, right: inspecting ? 340 : 16, bottom: dockHeight + 12 }
+				: { left: 8, top: 112, right: 8, bottom: dockHeight + 16 + (inspecting ? window.innerHeight * PANEL_ON_A_PHONE : 0) },
+		});
+	}, [ready, wide, inspecting, dockHeight, settings.theme, settings.turning, selected]);
 	useEffect(() => {
-		const picture = stage.current?.show(sceneAt({ recording: recording.id, composition, moment, step, settings, notes, selected, hovered, focus }), Math.min(520, beatMs * 0.8));
-		setDrawn(picture ? [...drawnIn(picture, settings.bars)].join(' ') : '');
-	}, [ready, recording, composition, moment, step, settings, notes, selected, hovered, focus, beatMs]);
-	useEffect(() => { stage.current?.turn(settings.turning ? 0.5 : 0); }, [ready, settings.turning]);
+		stage.current?.show(graphState, Math.min(480, beatMs * 0.75));
+	}, [ready, graphState, beatMs]);
+
 	const atEnd = at === steps.length - 1;
 	const advance = useEffectEvent(() => setAt(Math.min(at + 1, steps.length - 1)));
 	useEffect(() => {
@@ -240,11 +251,12 @@ function Table({ recording, playback, live, library, settings: { value: settings
 	};
 	const titleOf = (index: number): string => captionAt(playback, composition, must(steps[index], 'step'), steps[index - 1]).title;
 	const runtimeName = (id: string): string => recording.runtimes.find(({ trail }) => trail.runtimeId.toLowerCase() === id)?.name ?? id.slice(0, 8);
+	const fmt = (value: bigint | null): string => (value === null ? '—' : moment.amounts.shortAmount(value, hud.primaryToken));
 
 	return (
 		<>
 			<div ref={host} className="nv-canvas" data-testid="network-canvas" />
-			{graphicsError && <p role="status" className="nv-wait" title={graphicsError}>3D unavailable. Use Figures to inspect the recording.</p>}
+			{graphicsError && <p role="status" className="nv-wait" title={graphicsError}>Canvas unavailable. Use Figures to inspect the recording.</p>}
 			<div className="nv-top">
 				<div className="nv-glass nv-bar-left">
 					<button type="button" className="nv-round" aria-label="Back to the wallet" onClick={onLeave}><Glyph d="M15 6l-6 6 6 6" /></button>
@@ -252,7 +264,7 @@ function Table({ recording, playback, live, library, settings: { value: settings
 					{live && <button type="button" aria-pressed={cursor === 'latest'} className={`nv-live${cursor === 'latest' ? ' is-on' : ''}`} onClick={() => { setPlaying(false); setCursor('latest'); }}>Live</button>}
 				</div>
 				<div className="nv-glass nv-bar-right">
-					{wide && (['front', 'iso', 'top', 'side'] as const).map((preset: CameraPreset) => <button key={preset} type="button" className="nv-text" aria-pressed={view === preset} data-testid={`network-camera-${preset}`} onClick={() => lookFrom(preset)}>{preset === 'front' ? 'Fit' : preset === 'iso' ? 'Corner' : preset === 'top' ? 'Top' : 'Side'}</button>)}
+					{wide && (['fit', 'iso', 'top', 'side'] as const).map((preset: CameraPresetName) => <button key={preset} type="button" className="nv-text" aria-pressed={view === preset} data-testid={`network-camera-${preset === 'fit' ? 'front' : preset}`} onClick={() => lookFrom(preset)}>{preset === 'fit' ? 'Fit' : preset === 'iso' ? 'Iso' : preset === 'top' ? 'Top' : 'Side'}</button>)}
 					<button type="button" className="nv-round" aria-label={settings.theme === 'light' ? 'Dark' : 'Light'} data-testid="network-theme" onClick={() => set({ theme: settings.theme === 'light' ? 'dark' : 'light' })}>
 						<Glyph d={settings.theme === 'light' ? 'M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z' : 'M12 7.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9zM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6L19 19M5 19l1.4-1.4M17.6 6.4L19 5'} />
 					</button>
@@ -261,6 +273,15 @@ function Table({ recording, playback, live, library, settings: { value: settings
 				</div>
 				{choosing && <Choices settings={settings} set={set} onDetail={changeDetail} changes={playback.story.length} beats={playback.beats.length} frames={playback.frames} merged={playback.runtimes > 1} view={view} onView={wide ? null : lookFrom} />}
 			</div>
+			<aside className="nv-hud nv-glass" aria-label="Totals" data-testid="network-hud">
+				<div><span>Reserve</span><b>{fmt(hud.reserve)}</b></div>
+				<div><span>Collateral</span><b>{fmt(hud.collateral)}</b></div>
+				<div><span>Unsecured</span><b>{fmt(hud.unsecured)}</b></div>
+				<div><span>On hold</span><b>{fmt(hud.held)}</b></div>
+				<div><span>Debt</span><b>{fmt(hud.debt)}</b></div>
+				<div><span>Disputes</span><b>{hud.disputes}</b></div>
+				{hud.extraCurrencies > 0 && <div className="nv-hud-more">+{hud.extraCurrencies} {hud.extraCurrencies === 1 ? 'currency' : 'currencies'}</div>}
+			</aside>
 			{inspecting && (
 				<aside ref={panel} className="nv-inspector nv-glass" data-testid="network-inspector" style={wide ? { maxHeight: `calc(100dvh - ${dockHeight + 96}px)` } : { bottom: dockHeight + 16, maxHeight: `${PANEL_ON_A_PHONE * 100}dvh` }}>
 					<div className="nv-scroll"><Inspector {...{ playback, composition, moment, step, caption, selected, runtimeName }} onSelect={setSelected} onOpenPile={openPile} /></div>
@@ -270,10 +291,14 @@ function Table({ recording, playback, live, library, settings: { value: settings
 				<p className="nv-caption" data-testid="network-caption"><strong>{caption.title}</strong>{caption.subtitle && <span>{caption.subtitle}</span>}</p>
 				{expired && <p role="status">The selected frame has left the live window. Showing the earliest available frame.</p>}
 				<TimeMachine steps={steps} at={at} playing={playing} speed={speed} width={Math.max(1, window.innerWidth - 64)} titleOf={titleOf} onAt={setAt} onPlaying={play} onSpeed={setSpeed} />
-				{!wide && <button type="button" className="nv-key" aria-expanded={explaining} data-testid="network-key" onClick={() => setExplaining(!explaining)}>What the colours mean</button>}
+				{!wide && <button type="button" className="nv-key" aria-expanded={explaining} data-testid="network-key" onClick={() => setExplaining(!explaining)}>Key</button>}
 				{(wide || explaining) && <div className="nv-legends">
 					<ul className="nv-legend" aria-label="What the colours mean">
-						{LEGEND.filter(([kind]) => drawn.split(' ').includes(kind)).map(([kind, words]) => <li key={kind} className={`of-${kind}`}>{kind !== 'scale' && <i className={`is-${kind}${kind === 'reserve' ? ` is-${settings.reserves}` : ''}`} />}{kind === 'hub' && onlyBanks ? 'Bank' : words}{kind === 'secured' && wide && ' by collateral'}{kind === 'knob' && wide && <span className="nv-aside">: each side owns the colour on it</span>}{kind === 'credit' && wide && drawn.split(' ').includes('short') && ', not to scale'}{kind === 'reserve' && wide && measureOf(moment.amounts, composition.scale.fullReserve, composition.reserveToken, settings.reserves)}</li>)}
+						<li><i className="is-secured" />Collateral / Reserve</li>
+						<li><i className="is-owed" />Credit used</li>
+						<li><i className="is-credit" />Unused credit</li>
+						<li><i className="is-knob" />Δ balance</li>
+						<li><i className="is-debt" />Dispute / FIFO Debt</li>
 					</ul>
 					<ul className="nv-legend" aria-label="What the marks in time mean">
 						{MARKS.filter(([kind]) => steps.some(({ news }) => news === kind)).map(([kind, words]) => <li key={kind}><i className={`nv-dot is-${kind}${kind === 'none' ? ' is-tick' : ''}`} />{words}</li>)}
@@ -284,12 +309,12 @@ function Table({ recording, playback, live, library, settings: { value: settings
 	);
 }
 
-function Choices(props: { settings: ViewSettings; set: Settings['set']; onDetail(detail: ViewSettings['detail']): void; beats: number; changes: number; frames: number; merged: boolean; view: CameraPreset | ''; onView: ((preset: CameraPreset) => void) | null }) {
+function Choices(props: { settings: ViewSettings; set: Settings['set']; onDetail(detail: ViewSettings['detail']): void; beats: number; changes: number; frames: number; merged: boolean; view: CameraPresetName | ''; onView: ((preset: CameraPresetName) => void) | null }) {
 	const { settings, set, onDetail, beats, changes, frames, merged, view, onView } = props;
 	return (
 		<div className="nv-choices nv-glass" data-testid="network-choices">
-			{onView && <Choice name="View" value={view} options={[['front', 'Fit'], ['iso', 'Corner'], ['top', 'Top'], ['side', 'Side']]} onChange={onView} />}
-			<Choice name="Reserves" value={settings.reserves} options={[['ingots', 'Ingots'], ['sphere', 'Ball'], ['stick', 'Column']]} onChange={reserves => set({ reserves })} />
+			{onView && <Choice name="View" value={view} options={[['fit', 'Fit'], ['iso', 'Iso'], ['top', 'Top'], ['side', 'Side']]} onChange={onView} />}
+			<Choice name="Reserves" value={settings.reserves} options={[['stick', 'Column'], ['ingots', 'Ingots'], ['sphere', 'Ball']]} onChange={reserves => set({ reserves })} />
 			<Choice name="Accounts" value={settings.bars} options={[['close', 'In one piece'], ['spread', 'At each side']]} onChange={bars => set({ bars })} />
 			<Choice name="Steps" value={settings.detail} options={[['story', `Story, ${beats}`], ...(changes > beats ? [['changes', `Changes, ${changes.toLocaleString('en-US')}`] as const] : []), ['frames', `Frames, ${frames.toLocaleString('en-US')}`]]} onChange={onDetail} />
 			{merged && <Choice name="Colour by node" value={settings.owners ? 'on' : 'off'} options={[['off', 'Off'], ['on', 'On']]} onChange={value => set({ owners: value === 'on' })} />}
@@ -322,14 +347,12 @@ const useWholeRows = (): React.RefObject<HTMLElement | null> => {
 	return panel;
 };
 
-/** Share of a phone's height for the figures; the table keeps what is left above them. */
 const PANEL_ON_A_PHONE = 0.3;
 
 const useHeight = (element: React.RefObject<HTMLElement | null>): number => {
 	const [height, setHeight] = useState(160);
 	useEffect(() => {
 		const watched = must(element.current, 'dock');
-		// A caption of another length must not move the camera by a hair: whole steps only.
 		const observer = new ResizeObserver(() => setHeight(Math.ceil(watched.offsetHeight / 24) * 24));
 		observer.observe(watched);
 		return () => observer.disconnect();

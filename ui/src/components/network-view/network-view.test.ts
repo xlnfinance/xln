@@ -3,15 +3,16 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { encodeRecording } from '@xln/core/scenarios/recording';
 import { deriveDelta } from '@xln/core/account/utils';
-import { arrange, besideFrom, spreadOut } from './arrange';
-import { captionAt, compose, disagreement, sceneAt } from './composition';
+import { arrange, spreadOut } from './arrange';
+import { captionAt, compose, disagreement } from './composition';
 import { CROWDED, deriveShown, gatherCrowd, membersOf, pileUp } from './crowd';
 import { participantAccounts } from './Inspector';
 import { growRecording } from './live';
+import { hudOf, momentToGraphState } from './moment-state';
 import { notesOf, sayMovement } from './movement';
 import { createPlayback, cursorAt, locateCursor } from './playback';
 import { parseRecordingList, readRecording } from './recordings';
-import { BALL_RADIUS, CLEARANCE, HUB_RING, drawScene, FAN, fitRow, lengthOf } from './scene';
+import { BALL_RADIUS, CLEARANCE, HUB_RING, fitRow, lengthOf } from './lengths';
 import { DEFAULT_SETTINGS } from './settings';
 import { amountsFor } from './money';
 import { debtsOf, reservesOf, sumAccounts, sumNetwork } from './sums';
@@ -136,9 +137,9 @@ test('a debt retains a scale after the last account and reserve in its currency 
 	const step = playback.steps[0]!;
 	const moment = playback.momentAt(step.position);
 	const composition = compose(playback, new Set(), false);
-	const scene = sceneAt({ recording: 'live', composition, moment, step, settings: DEFAULT_SETTINGS, notes: new Map(), selected: null, hovered: null, focus: { accounts: new Set(), news: new Map() } });
+	const state = momentToGraphState({ recordingId: 'live', composition, moment, step, settings: DEFAULT_SETTINGS, notes: new Map(), selected: null, hovered: null, focus: { accounts: new Set(), news: new Map() } });
 	expect(moment.amounts.hasUnit(tokenId)).toBe(false);
-	expect(drawScene(scene, scene.replicas).tubes.some(tube => tube.debt && tube.id.endsWith(`:${tokenId}`))).toBe(true);
+	expect(state.accounts.some(account => account.rows.some(row => row.debt && row.tokenId === tokenId))).toBe(true);
 });
 
 test('grouping keeps reserves and both ends of an on-chain debt visible at either width', async () => {
@@ -295,32 +296,34 @@ test('an amount is as long wherever it stands, more is never shorter than less, 
 	expect(fitRow([part(2n)], 1, 100, 5)[0]!.length).toBe(fitRow([part(2n), part(60n)], 1, 100, 5)[0]!.length);
 });
 
-test('everything of an account stands between its two balls, and reaches from one to the other', async () => {
+test('every account row keeps finite 12-slot lengths within its available span across key recordings', async () => {
 	for (const id of ['bank-default', 'dispute-lifecycle', 'ahb', 'payments-20', 'swap-between-networks']) {
 		const playback = createPlayback(await open(id));
 		for (const tall of [false, true]) {
 			const composition = compose(playback, new Set(), tall);
 			for (const step of playback.beats) {
-				const scene = sceneAt({ recording: id, composition, moment: playback.momentAt(step.position), step, settings: DEFAULT_SETTINGS, notes: new Map(), selected: null, hovered: null, focus: { accounts: new Set(), news: new Map() } });
-				const { tubes, rails } = drawScene(scene, scene.replicas);
-				for (const { account, from, to, middle, half, aside, knob, parts } of tubes) {
-					const distance = Math.hypot(to.x - from.x, to.y - from.y);
-					expect(middle - half).toBeGreaterThan(BALL_RADIUS.person * 0.99);
-					expect(middle + half).toBeLessThan(distance - BALL_RADIUS.person * 0.99);
-					expect(Math.abs(aside)).toBeLessThan(BALL_RADIUS.person);
-					expect(knob === null || Math.abs(knob) <= half).toBe(true);
-					const open = Math.max(middle - half - BALL_RADIUS.hub * HUB_RING, distance - BALL_RADIUS.hub * HUB_RING - middle - half);
-					// Around a busy hub the accounts begin where they are clear of each other.
-					const busy = account.split(':').some(id => new Set([...tubes.map(tube => tube.account), ...rails.map(rail => rail.id.split(':').slice(0, 2).join(':'))].filter(one => one.split(':').includes(id))).size > FAN);
-					expect(open < CLEARANCE * 1.1 || busy || rails.some(rail => rail.id.startsWith(`${account}:${aside}:`))).toBe(true);
-					// The parts follow each other without a gap from one end of the glass to the other.
-					parts.forEach((part, index) => expect(Math.abs(part.from - (parts[index - 1]?.to ?? part.from))).toBeLessThan(1e-9));
-					expect(parts[0]!.from).toBeLessThanOrEqual(-half);
-					expect(parts.at(-1)!.to).toBeGreaterThanOrEqual(half - 1e-6);
+				const moment = playback.momentAt(step.position);
+				const state = momentToGraphState({ recordingId: id, composition, moment, step, settings: DEFAULT_SETTINGS, notes: new Map(), selected: null, hovered: null, focus: { accounts: new Set(), news: new Map() } });
+				const byId = new Map(state.entities.map(e => [e.id, e]));
+				for (const account of state.accounts) {
+					const left = byId.get(account.leftId);
+					const right = byId.get(account.rightId);
+					expect(left && right).toBeTruthy();
+					const dist = Math.hypot(right!.pos.x - left!.pos.x, right!.pos.y - left!.pos.y, right!.pos.z - left!.pos.z);
+					for (const row of account.rows) {
+						expect(row.lengths.length).toBe(12);
+						expect(row.lengths.every(v => Number.isFinite(v) && v >= 0)).toBe(true);
+						const total = row.lengths.reduce((s, v) => s + v, 0);
+						expect(total).toBeLessThanOrEqual(Math.max(0.45, dist - left!.radius - right!.radius - CLEARANCE * (3.4 / 55) * 1.4) + 1e-4);
+					}
 				}
+				const hud = hudOf(moment, composition.reserveToken);
+				expect(Number.isInteger(hud.disputes) && hud.disputes >= 0).toBe(true);
 			}
 		}
 	}
+	expect(BALL_RADIUS.person).toBe(4.6);
+	expect(HUB_RING).toBe(1.42);
 }, 60_000);
 
 test('a payment is written under the one who paid and the one who received, a deposit under nobody', async () => {
@@ -389,30 +392,6 @@ test('a live recording keeps one frame per height, in order, and the scene can b
 	const playback = createPlayback(live);
 	const step = playback.beats.at(-1)!;
 	const composition = compose(playback, new Set(), false);
-	const scene = sceneAt({ recording: 'live', composition, moment: playback.momentAt(step.position), step, settings: DEFAULT_SETTINGS, notes: new Map(), selected: null, hovered: null, focus: { accounts: new Set(), news: new Map() } });
-	expect(scene.standees.length).toBe(composition.standees.length);
-});
-
-test('of two networks side by side each stands in the middle of its ground, whoever has come so far', () => {
-	const few = [{ network: 'left', spot: { x: 0, y: -80 } }, { network: 'left', spot: { x: 60, y: 80 } }, { network: 'right', spot: { x: 200, y: 40 } }, { network: 'right', spot: { x: 260, y: 70 } }];
-	const moves = besideFrom(0, few, false);
-	for (const name of ['left', 'right']) {
-		const ys = few.filter(({ network }) => network === name).map(({ spot }) => spot.y + moves.get(name)!.y);
-		expect(Math.min(...ys) + Math.max(...ys)).toBeCloseTo(0);
-		expect(moves.get(name)!.x).toBe(0);
-	}
-	// One under the other they already have a ground each of its own depth.
-	expect([...besideFrom(0, few, true).values()].every(({ x, y }) => x === 0 && y === 0)).toBe(true);
-});
-
-test('from every side of the table two networks stand beside each other, and none loses its shape', () => {
-	const standees = [[0, 0], [60, 0], [30, 80]].flatMap(([x = 0, y = 0]) => [{ network: 'left', spot: { x, y } }, { network: 'right', spot: { x: x + 200, y } }]);
-	for (let turns = 0; turns < 4; turns += 0.5) {
-		const moves = besideFrom(turns, standees, false);
-		const [cos, sin] = [Math.cos((turns * Math.PI) / 2), Math.sin((turns * Math.PI) / 2)];
-		const seen = (name: string): number[] => standees.filter(({ network }) => network === name).map(({ spot }) => { const by = moves.get(name) ?? { x: 0, y: 0 }; return (spot.x + by.x) * cos + (spot.y + by.y) * sin; });
-		const [left, right] = [seen('left'), seen('right')];
-		const gap = Math.max(Math.min(...right) - Math.max(...left), Math.min(...left) - Math.max(...right));
-		expect(gap).toBeGreaterThan(100);
-	}
+	const state = momentToGraphState({ recordingId: 'live', composition, moment: playback.momentAt(step.position), step, settings: DEFAULT_SETTINGS, notes: new Map(), selected: null, hovered: null, focus: { accounts: new Set(), news: new Map() } });
+	expect(state.entities.length).toBe(composition.standees.length);
 });
