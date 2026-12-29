@@ -328,20 +328,22 @@ export const assertConservation = async (ctx: LiveRegistrationContext, label: st
 export const registerOnRunningSystem = async (env: RuntimeReplica): Promise<LiveRegistrationContext> => {
   const boot = await bootProductionGenesis(env);
   const { jadapter, jurisdiction } = boot;
+  const stranger = new ethers.Wallet(ethers.hexlify(getSignerPrivateKey(env, '9')), jadapter.provider);
+  await fundGas(jadapter, stranger.address);
+  // List first. Registering a numbered Entity now also lists CONTROL and DIVIDEND,
+  // which would move these tokens out of the catalog slots this scenario exercises.
+  const deployed = await deployStrangerTokens(stranger);
+  await assertStrangerCannotList(jadapter, stranger, deployed[0]!.address);
+  const [t18, t6, t8] = await listThroughFoundation({ env, ...boot }, deployed);
+  if (!t18 || !t6 || !t8) throw new Error('LIVE_REGISTRATION_TOKEN_MISSING');
+
   const [hub, alice, bob] = await registerEntities(env, jadapter, [
     { name: 'Hub', signer: '2', position: { x: 0, y: -20, z: 0 } },
     { name: 'Alice', signer: '3', position: { x: -30, y: -40, z: 0 } },
     { name: 'Bob', signer: '4', position: { x: 30, y: -40, z: 0 } },
   ], jurisdiction);
   if (!hub || !alice || !bob) throw new Error('LIVE_REGISTRATION_ENTITY_MISSING');
-  const stranger = new ethers.Wallet(ethers.hexlify(getSignerPrivateKey(env, '9')), jadapter.provider);
-  for (const address of [stranger.address, ...[hub, alice, bob].map(entity => entity.signer)]) {
-    await fundGas(jadapter, address);
-  }
-  const deployed = await deployStrangerTokens(stranger);
-  await assertStrangerCannotList(jadapter, stranger, deployed[0]!.address);
-  const [t18, t6, t8] = await listThroughFoundation({ env, ...boot }, deployed);
-  if (!t18 || !t6 || !t8) throw new Error('LIVE_REGISTRATION_TOKEN_MISSING');
+  for (const entity of [hub, alice, bob]) await fundGas(jadapter, entity.signer);
   return { env, ...boot, stranger, hub, alice, bob, tokens: { t18, t6, t8 }, supply: new Map() };
 };
 
