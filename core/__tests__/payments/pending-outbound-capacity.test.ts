@@ -633,6 +633,8 @@ describe('pending outbound payment capacity accounting', () => {
       type: 'entityCommand',
       data: {
         commandId: secret('e1'),
+        boardHash,
+        boardEpoch: 0,
         authorSignerId: state.config.validators[0]!,
         nonce: 1n,
         txs: [
@@ -865,6 +867,8 @@ describe('pending outbound payment capacity accounting', () => {
         type: 'entityCommand',
         data: {
           commandId: secret('e2'),
+          boardHash,
+          boardEpoch: 0,
           authorSignerId: state.config.validators[0]!,
           nonce: 1n,
           txs: reversed ? [otherLeg, locallyBlockedLeg] : [locallyBlockedLeg, otherLeg],

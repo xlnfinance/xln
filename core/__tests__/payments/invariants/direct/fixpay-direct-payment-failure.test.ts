@@ -136,10 +136,10 @@ test('a freeze ends the payments of the queue, but nothing that the peer may sti
     lock(own), lock(forwarded),
   );
   account.rollbackCount = 1;
-  expect(endWorkDroppedByFreeze(state, hub, account, [], slot)).toEqual({ candidateEffects: [], accountTxs: [] });
+  expect(endWorkDroppedByFreeze(state, hub, account, [], slot, () => true)).toEqual({ candidateEffects: [], accountTxs: [] });
   expect(slot.hasPaybookEntry(state, own) && slot.hasPaybookEntry(state, forwarded)).toBe(true);
   account.rollbackCount = 0;
-  const { candidateEffects, accountTxs } = endWorkDroppedByFreeze(state, hub, account, [], slot);
+  const { candidateEffects, accountTxs } = endWorkDroppedByFreeze(state, hub, account, [], slot, () => true);
   expect(candidateEffects).toEqual([
     { kind: 'runtimeEvent', eventName: 'PaymentFailed', data: { entityId: alice, targetEntityId: hub, tokenId: 1, amount: 5n, reason: 'account_in_dispute' } },
     { kind: 'runtimeEvent', eventName: 'HtlcFailed', data: { hashlock: own, lockId: own, reason: 'account_in_dispute', entityId: alice } },
@@ -148,4 +148,8 @@ test('a freeze ends the payments of the queue, but nothing that the peer may sti
     type: 'htlc_resolve', data: { lockId: forwarded, outcome: 'error', reason: 'forward_failed:account_in_dispute' },
   } }]);
   expect(slot.hasPaybookEntry(state, own) || slot.hasPaybookEntry(state, forwarded)).toBe(false);
+  // The payer's Account has no free slot: the event stands all the same, and the payer's lock ends by its timelock.
+  slot.putPaybookEntry(state, forwarded, { ...entry, hashlock: forwarded, inboundEntity: bob });
+  expect(endWorkDroppedByFreeze(state, hub, account, [], slot, () => false).accountTxs).toEqual([]);
+  expect(slot.hasPaybookEntry(state, forwarded)).toBe(false);
 });

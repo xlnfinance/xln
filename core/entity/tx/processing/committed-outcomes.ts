@@ -1,6 +1,7 @@
 import { isCrossJOpeningAccountTx } from '../../../account/consensus/dispute/deadline-policy';
 import { staysThroughFreeze } from '../../../account/consensus/dispute/policy';
 import { isHeldTrustedForward } from '../../../account/consensus/held-forward';
+import type { TakeAccountSlot } from '../../../account/input/mempool';
 import type { AccountFrame, AccountReplica, AccountTx } from '../../../types/account';
 import { collateralRequestId } from '../../../account/tx/handlers/rebalance/request-collateral';
 import type { EntityCandidateEffect, EntityState } from '../../types';
@@ -73,6 +74,7 @@ export const endWorkDroppedByFreeze = (
   { mempool, rollbackCount }: AccountReplica,
   staged: readonly AccountTx[],
   bookIntentSlot: BookIntentSlotWriter,
+  takeSlot: TakeAccountSlot,
 ): { candidateEffects: RuntimeEvent[]; accountTxs: Array<{ accountId: string; tx: AccountTx }> } => {
   const reason = 'account_in_dispute';
   const candidateEffects: RuntimeEvent[] = [];
@@ -90,7 +92,7 @@ export const endWorkDroppedByFreeze = (
     const entry = bookIntentSlot.getPaybookEntry(state, hashlock);
     if (!entry) continue;
     if (hasInboundPayment(entry)) {
-      accountTxs.push({ accountId: entry.inboundEntity, tx: {
+      if (takeSlot(entry.inboundEntity)) accountTxs.push({ accountId: entry.inboundEntity, tx: {
         type: 'htlc_resolve', data: { lockId: hashlock, outcome: 'error', reason: `forward_failed:${reason}` },
       } });
     } else candidateEffects.push(htlcFailedEvent(state.entityId, entry, reason));

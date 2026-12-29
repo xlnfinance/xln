@@ -19,6 +19,32 @@ const pendingAccountTxCount = (account: AccountMempoolSubject): number =>
 export const accountMempoolHeadroom = (account: AccountMempoolSubject): number =>
   Math.max(0, LIMITS.ACCOUNT_MEMPOOL_SIZE - account.mempool.length - pendingAccountTxCount(account));
 
+/** Says whether an Account still has a slot, and takes it. */
+export type TakeAccountSlot = (accountId: string) => boolean;
+
+/**
+ * INVARIANT: a refund that an Entity queues by itself, from a chain event or a due deadline, takes a free slot or waits.
+ * One full Account must not refuse the event or the wake, which carry the work of every other Account too. Waiting loses
+ * nothing: the lock stays in the Account, and its timelock asks again once a slot is free.
+ */
+export const createAccountSlots = (
+  accounts: { get(accountId: string): AccountMempoolSubject | undefined },
+  stage: { stagedAccountTxs(accountId: string): readonly AccountTx[] } | undefined,
+  queued: readonly { accountId: string }[],
+): TakeAccountSlot => {
+  const free = new Map<string, number>();
+  return accountId => {
+    const account = accounts.get(accountId);
+    if (!account) return true;
+    const slots = free.get(accountId) ?? accountMempoolHeadroom(account)
+      - (stage?.stagedAccountTxs(accountId).length ?? 0)
+      - queued.filter(entry => entry.accountId === accountId).length;
+    if (slots <= 0) return false;
+    free.set(accountId, slots - 1);
+    return true;
+  };
+};
+
 export const assertAccountMempoolWithinLimit = (
   account: AccountMempoolSubject,
   context: string,

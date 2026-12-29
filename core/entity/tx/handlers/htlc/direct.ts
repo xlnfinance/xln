@@ -3,6 +3,7 @@ import { refuse } from '../../processing/failures';
 import { wakeLocalProposer } from '../../processing/results';
 import { addMessage } from '../../../frame-events';
 import { findAccountKey } from '../../account-key';
+import { createAccountSlots } from '../../../../account/input/mempool';
 import {
   armPaymentSecretAckTimeout,
   paymentSecretConflict,
@@ -55,10 +56,11 @@ export const handleResolveHtlcLockEntityTx: EntityTxHandler<'resolveHtlcLock'> =
   return { newState, outputs: wakeLocalProposer(newState), accountTxs };
 };
 
-export const handleProcessHtlcTimeoutsEntityTx: EntityTxHandler<'processHtlcTimeouts'> = (newState, { data }, _env, { bookIntentSlot }) => {
+export const handleProcessHtlcTimeoutsEntityTx: EntityTxHandler<'processHtlcTimeouts'> = (newState, { data }, env, { bookIntentSlot }) => {
   const expired = data.expiredLocks ?? [];
   if (!Array.isArray(expired)) throw refuse('HTLC_TIMEOUT_ITEM_INVALID', 'not_array');
   const accountTxs: AccountTxTarget[] = [];
+  const takeSlot = createAccountSlots(newState.accounts, env.accountAuthorityEntityStage, []);
   for (const item of expired) {
     if (!item || typeof item.accountId !== 'string' || !item.accountId.trim()
       || typeof item.lockId !== 'string' || !HEX_32_RE.test(item.lockId)) {
@@ -66,7 +68,7 @@ export const handleProcessHtlcTimeoutsEntityTx: EntityTxHandler<'processHtlcTime
     }
     const accountId = findAccountKey(newState, item.accountId) ?? item.accountId.trim().toLowerCase();
     const lockId = item.lockId.toLowerCase();
-    if (paymentTimeoutHoldReason(newState, accountId, lockId, bookIntentSlot)) continue;
+    if (paymentTimeoutHoldReason(newState, accountId, lockId, bookIntentSlot) || !takeSlot(accountId)) continue;
     accountTxs.push({ accountId, tx: { type: 'htlc_resolve', data: { lockId, outcome: 'error', reason: 'timeout' } } });
   }
   return { newState, outputs: [], accountTxs };
