@@ -140,7 +140,9 @@ const expectSameFrameAfterRestart = async (paying: PayingBoard, entityTxs: Entit
     `${replica.entityId}:${signerId}:${live.frame!.height}`, live.frame!.entityContext,
   ]]);
   env.infrastructure!.failedEntityProposals = { journaled: structuredClone(live.failed.recorded), recorded: [] };
-  const replayed = await lead(paying, entityTxs, env);
+  const replayed = await lead(paying, structuredClone(entityTxs), env);
+  expect(replayed.failed.recorded).toEqual(live.failed.recorded);
+  expect(replayed.frame?.txs).toEqual(live.frame!.txs);
   expect(replayed.frame?.hash).toBe(live.frame!.hash);
   expect(env.infrastructure!.failedEntityProposals.journaled).toEqual([]);
 };
@@ -206,9 +208,26 @@ test('a draft that cannot be prepared does not take the payment of another draft
   const live = await lead(paying, entityTxs);
   expect(live.frame?.txs).toEqual(entityTxs);
   expect(live.frame?.entityContext.htlc.originated).toHaveLength(1);
+  expect(live.failed.recorded).toMatchObject([{ txCount: 2, rejectedIndex: 0 }]);
   expect(live.candidate?.state.proposals.get(badId)?.refused).toBeDefined();
   expect(live.candidate?.state.proposals.has(goodId)).toBe(false);
   expect(live.candidate?.state.paybook.entries.size).toBe(1);
+  await expectAccepted(second, live.frame!);
+  await expectSameFrameAfterRestart(paying, entityTxs, live);
+});
+
+test('replay keeps the deciding vote of a refused draft after an unrelated command', async () => {
+  const paying = await payingBoard('refused-after-chat');
+  const [leader, second] = paying.seats as [Seat, Seat];
+  const bad = paying.payment(11n, [paying.board.entityId, `0x${'77'.repeat(32)}`, paying.target]);
+  const id = commitDraft(paying, second, [bad]);
+  const chat = command(second, { type: 'chat', data: { from: second.signerId, message: 'before the vote' } });
+  const entityTxs = [chat, vote(leader, id)];
+  const live = await lead(paying, entityTxs);
+  expect(live.frame?.txs).toEqual(entityTxs);
+  expect(live.frame?.entityContext.htlc.originated).toEqual([]);
+  expect(live.failed.recorded).toMatchObject([{ txCount: 2, rejectedIndex: 1 }]);
+  expect(live.candidate?.state.proposals.get(id)?.refused).toBeDefined();
   await expectAccepted(second, live.frame!);
   await expectSameFrameAfterRestart(paying, entityTxs, live);
 });
