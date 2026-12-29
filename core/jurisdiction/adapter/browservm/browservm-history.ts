@@ -169,6 +169,19 @@ const buildObservedInputs = (
   return inputs;
 };
 
+/** From one start to its stop. Nothing of it is carried into the next, which may serve another Runtime. */
+type Session = {
+  env: RuntimeReplica;
+  txCounter: EventBatchCounter;
+  progress: BrowserVmWatcherProgress;
+  /** Blocks that one scan may read, fewer after the queue refused a range. */
+  window: number;
+  /** Blocks of the scan under way. */
+  reading: number;
+  /** The last block of a part, whose commit the next part waits for; 0 after a scan to the head. */
+  partThrough: number;
+};
+
 /**
  * Reads the in-process chain into its Runtime. What holds:
  * - every mined block is read, also one mined while a scan runs;
@@ -180,23 +193,26 @@ const buildObservedInputs = (
  */
 export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) => {
   let watcherUnsubscribe: (() => void) | null = null;
-  let watcherEnv: RuntimeReplica | null = null;
+  let session: Session | null = null;
   let pollInFlight: Promise<void> | null = null;
   let wakePending = false;
   let retry: ReturnType<typeof setTimeout> | null = null;
-  let progress: BrowserVmWatcherProgress = {
-    scannedThroughHeight: 0,
-  };
-  const txCounter: EventBatchCounter = { value: 0 };
+  let lastProgress: BrowserVmWatcherProgress = { scannedThroughHeight: 0 };
 
   const poll = async (): Promise<void> => {
-    const env = watcherEnv;
-    if (!env) return;
+    const current = session;
+    if (!current) return;
+    const { env, txCounter } = current;
+    if (retry) clearTimeout(retry);
+    retry = null;
+    // Nothing may enter a Runtime that stopped this scan or drains, and its state is no longer this scan's to read.
+    const stopped = (): boolean => session !== current || (!env.scenarioMode && env.infrastructure?.persistenceQuiescing === true);
+    if (stopped()) return;
     const watcherReplica = findWatcherJurisdictionReplica(env, options.depositoryAddress, options.chainId);
     if (!watcherReplica) {
       throw new Error(`BROWSERVM_WATCHER_JURISDICTION_MISSING:${options.chainId}:${options.depositoryAddress}`);
     }
-    const targetBlock = Number(options.browserVM.getBlockNumber());
+    const head = Number(options.browserVM.getBlockNumber());
     const committedCursor = Number(watcherReplica.blockNumber ?? 0n);
     const nextFromBlock = (): number => {
       const minimumLocalScan = getMinimumScannedSignerJHeight(env, watcherReplica);
@@ -205,19 +221,28 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
         Math.min(committedCursor + 1, minimumLocalScan === null ? committedCursor + 1 : minimumLocalScan + 1),
       );
     };
-    if (!Number.isSafeInteger(targetBlock) || targetBlock < 0) {
-      throw new Error(`BROWSERVM_WATCHER_TARGET_INVALID:${String(targetBlock)}`);
+    if (!Number.isSafeInteger(head) || head < 0) {
+      throw new Error(`BROWSERVM_WATCHER_TARGET_INVALID:${String(head)}`);
     }
     if (!Number.isSafeInteger(committedCursor) || committedCursor < 0) {
       throw new Error(`BROWSERVM_WATCHER_CURSOR_INVALID:${String(committedCursor)}`);
     }
     const fromBlock = nextFromBlock();
-    if (fromBlock > targetBlock) return;
+    if (fromBlock > head) {
+      current.progress = { scannedThroughHeight: head };
+      return;
+    }
+    // The cursor moves with a commit. Read before it, the same part would be queued again and again.
+    const queued = (env.runtimeMempool?.runtimeTxs.length ?? 0) > 0;
+    if (fromBlock <= current.partThrough && queued) return wakeSoon();
+    const targetBlock = Math.min(head, fromBlock + current.window - 1);
+    current.reading = targetBlock - fromBlock + 1;
     const tipBlockHash = options.browserVM.getBlockHashAt(targetBlock);
     const logs = await options.browserVM.getAuthenticatedLogsForRange(fromBlock, targetBlock, [
       options.depositoryAddress,
       options.entityRegistryAddress,
     ]);
+    if (stopped()) return;
     const { byBlock, authorityTxsByBlock } = await collectHistoricalEvents(
       options,
       env,
@@ -226,8 +251,7 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
       targetBlock,
       tipBlockHash,
     );
-    // Stopped while it read: nothing may enter a Runtime that drains.
-    if (watcherEnv !== env || (env.infrastructure?.persistenceQuiescing && !env.scenarioMode)) return;
+    if (stopped()) return;
     // An Entity imported while it read is behind this range: its history starts with its own first block.
     if (nextFromBlock() < fromBlock) {
       wakePending = true;
@@ -264,26 +288,38 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
     if (observedInputs.length > 0 || range.scannedReplicaKeys.length > 0) {
       updateWatcherJurisdictionCursor(env, targetBlock, options.depositoryAddress, options.chainId);
     }
-    progress = { scannedThroughHeight: Math.max(progress.scannedThroughHeight, targetBlock) };
+    current.progress = { scannedThroughHeight: Math.max(current.progress.scannedThroughHeight, targetBlock) };
+    current.window *= 2;
+    current.partThrough = targetBlock < head ? targetBlock : 0;
+    if (targetBlock < head) wakeSoon();
+  };
+
+  const wakeSoon = (): void => {
+    if (retry) clearTimeout(retry);
+    retry = setTimeout(scan, RETRY_WHEN_FULL_MS);
   };
 
   const pollSerialized = async (): Promise<void> => {
     if (pollInFlight) return await pollInFlight;
     const currentPoll = (async () => {
+      let reader = session;
       try {
         do {
           wakePending = false;
+          reader = session;
           await poll();
         } while (wakePending);
       } catch (error) {
         // Any other fault reaches the caller; from a wake it surfaces as an unhandled rejection.
-        const queue = watcherEnv?.runtimeMempool;
-        // A range that an empty queue refuses would be refused forever.
-        const mayFitLater = queue && queue.runtimeTxs.length + queue.entityInputs.length > 0;
-        if (!mayFitLater || watcherEnv?.scenarioMode || !isRuntimeMempoolCapacityError(error)) throw error;
-        // Full for now. The blocks stay on the chain, and the range is read again.
-        if (retry) clearTimeout(retry);
-        retry = setTimeout(wake, RETRY_WHEN_FULL_MS);
+        // The fault of an ended session does not cost the next one its first scan.
+        if (session !== reader) wakeSoon();
+        if (!session || session !== reader || session.env.scenarioMode || !isRuntimeMempoolCapacityError(error)) throw error;
+        const queue = session.env.runtimeMempool;
+        // One block that an empty queue refuses would be refused forever.
+        if (session.reading === 1 && (queue?.runtimeTxs.length ?? 0) + (queue?.entityInputs.length ?? 0) === 0) throw error;
+        // Full for now, or too much at once. The blocks stay on the chain, and fewer of them are read again.
+        session.window = Math.max(1, Math.floor(session.reading / 2));
+        wakeSoon();
       } finally {
         // At once after the last look at the flag: a wake a moment later must start a scan of its own.
         pollInFlight = null;
@@ -293,18 +329,23 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
     await currentPoll;
   };
 
-  const wake = (): void => {
-    if (!watcherEnv || watcherEnv.scenarioMode) return;
-    // Somebody new may need events that were read before it came.
-    delete txCounter._seenLogs;
+  const scan = (): void => {
+    if (!session || session.env.scenarioMode) return;
     wakePending = true;
     void pollSerialized();
+  };
+
+  const wake = (): void => {
+    // Somebody new may need events that were read before it came, also where a scenario asks for the scan.
+    if (session) delete session.txCounter._seenLogs;
+    scan();
   };
 
   const stopWatching = (): void => {
     watcherUnsubscribe?.();
     watcherUnsubscribe = null;
-    watcherEnv = null;
+    if (session) lastProgress = session.progress;
+    session = null;
     wakePending = false;
     if (retry) clearTimeout(retry);
     retry = null;
@@ -313,10 +354,9 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
   return {
     startWatching(env: RuntimeReplica): void {
       if (watcherUnsubscribe) return;
-      watcherEnv = env;
-      delete txCounter._seenLogs;
+      session = { env, txCounter: { value: 0 }, progress: { scannedThroughHeight: 0 }, window: Infinity, reading: 0, partThrough: 0 };
       watcherUnsubscribe = options.browserVM.onAny(async () => {
-        if (!watcherEnv) return;
+        if (!session) return;
         // A scan under way may end before this block.
         wakePending = true;
         await pollSerialized();
@@ -330,7 +370,11 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
       stopWatching();
       if (pollInFlight) await pollInFlight;
     },
-    pollNow: pollSerialized,
-    getProgress: (): BrowserVmWatcherProgress => progress,
+    /** Reads to the head as it is now: a scan under way may have looked before the caller's last change. */
+    pollNow: (): Promise<void> => {
+      wakePending = session !== null;
+      return pollSerialized();
+    },
+    getProgress: (): BrowserVmWatcherProgress => session?.progress ?? lastProgress,
   };
 };

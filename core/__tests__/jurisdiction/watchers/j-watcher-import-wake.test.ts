@@ -5,6 +5,7 @@ import { Depository__factory, EntityRegistry__factory } from '../../../../jurisd
 import { deriveSignerAddressSync, getSignerPrivateKey } from '../../../account/crypto';
 import { generateLazyEntityId } from '../../../entity/factory';
 import { createJAdapter, type JAdapter } from '../../../jurisdiction/adapter';
+import { setJHistoryRangeIngressTransform } from '../../../jurisdiction/adapter/events/ingress-transform';
 import { getJWatcherDrainStatus, isJWatcherDrainComplete } from '../../../jurisdiction/adapter/operations/backlog-drain-status';
 import { createRpcWatcherController } from '../../../jurisdiction/adapter/rpc/watcher/rpc-watcher-controller';
 import { isTransientRpcUnavailableError } from '../../../jurisdiction/adapter/rpc-public';
@@ -193,6 +194,8 @@ const importInProcess = async (seed: string) => {
     return commitRuntimeInput(runtime, { runtimeTxs: [tx], entityInputs: [] });
   };
   const ranges = (): number => (runtime.runtimeMempool?.runtimeTxs ?? []).filter(tx => tx.type === 'observeJRange').length;
+  /** Scans in the queue: each has one range with the headers of all its blocks. */
+  const scans = (): number => (runtime.runtimeMempool?.runtimeTxs ?? []).filter(tx => tx.type === 'observeJRange' && (tx.data.headers?.length ?? 0) > 0).length;
   /** Blocks with events of the Entity that wait in the queue. */
   const eventBlocks = (): number => (runtime.runtimeMempool?.runtimeTxs ?? []).reduce((sum, tx) => sum + (tx.type === 'observeJRange' && tx.data.entityId === entityId ? tx.data.blocks.length : 0), 0);
   const browserVM = jadapter.getBrowserVM();
@@ -217,9 +220,10 @@ const importInProcess = async (seed: string) => {
   const fillQueue = (): (() => void) => {
     const queued = (runtime.runtimeMempool ??= { runtimeTxs: [], entityInputs: [] }).runtimeTxs;
     queued.push(...Array.from({ length: LIMITS.MAX_RUNTIME_MEMPOOL_RUNTIME_TXS - queued.length }, () => importTx));
-    return () => { queued.length = 0; };
+    // What the watcher queued in the meantime stays.
+    return () => { queued.splice(0, queued.length, ...queued.filter(tx => tx !== importTx)); };
   };
-  return { runtime, jadapter, commitImport, commitSecondImport, ranges, eventBlocks, head, scanned, mine, reads, holdReads, fillQueue };
+  return { runtime, jadapter, commitImport, commitSecondImport, ranges, scans, eventBlocks, head, scanned, mine, reads, holdReads, fillQueue };
 };
 
 test('the in-process chain, which scans on its events alone, scans for an imported Entity too', async () => {
@@ -245,6 +249,40 @@ test('the in-process chain hands nothing to a Runtime that stopped it during the
   await until(() => ranges() > before, 'scan after the new start');
 }, 30_000);
 
+test('a scan of an ended session gives nothing to the next session of the same Runtime', async () => {
+  const { runtime, jadapter, commitImport, scans, scanned, head, reads, holdReads } = await importInProcess(`${SEED}-restart`);
+  await commitImport();
+  runtime.scenarioMode = false;
+  const release = holdReads();
+  jadapter.wakeWatcher();
+  await until(() => reads.length === 1, 'scan');
+  const before = scans();
+  jadapter.stopWatching();
+  jadapter.startWatching(runtime);
+  expect(scanned()).toBe(0);
+  release();
+  await until(() => scanned() === head(), 'scan of the new session');
+  expect(reads.length).toBeGreaterThan(1);
+  expect(scans()).toBe(before + 1);
+}, 30_000);
+
+test('the in-process chain hands nothing to a Runtime that began to save its state during the scan', async () => {
+  const { runtime, jadapter, commitImport, scans, reads, holdReads } = await importInProcess(`${SEED}-quiesce`);
+  await commitImport();
+  runtime.scenarioMode = false;
+  const before = scans();
+  const release = holdReads();
+  const scan = jadapter.pollNow!();
+  await until(() => reads.length === 1, 'scan');
+  (runtime.infrastructure ??= {}).persistenceQuiescing = true;
+  release();
+  await scan;
+  expect(scans()).toBe(before);
+  runtime.infrastructure.persistenceQuiescing = false;
+  await jadapter.pollNow!();
+  expect(scans()).toBe(before + 1);
+}, 30_000);
+
 test('the in-process chain reads a block that was mined during a scan', async () => {
   const { runtime, jadapter, commitImport, head, scanned, mine, reads, holdReads } = await importInProcess(`${SEED}-event`);
   await commitImport();
@@ -262,7 +300,7 @@ test('the in-process chain reads a block that was mined during a scan', async ()
 }, 30_000);
 
 test('the in-process chain starts with the first block of an Entity imported during a scan', async () => {
-  const { runtime, commitImport, commitSecondImport, mine, ranges, reads, holdReads } = await importInProcess(`${SEED}-behind`);
+  const { runtime, commitImport, commitSecondImport, mine, scans, reads, holdReads } = await importInProcess(`${SEED}-behind`);
   await commitImport();
   await mine();
   await commitRuntimeInput(runtime, { runtimeTxs: [], entityInputs: [] }); // The first Entity has read this block.
@@ -272,7 +310,9 @@ test('the in-process chain starts with the first block of an Entity imported dur
   await until(() => reads.length === first + 1, 'scan');
   await commitSecondImport().finally(release);
   await mined;
-  expect(ranges()).toBeGreaterThan(0);
+  const queued = (runtime.runtimeMempool?.runtimeTxs ?? []).flatMap(tx => (tx.type === 'observeJRange' ? tx.data.headers ?? [] : [])).map(({ jHeight }) => jHeight);
+  expect(Math.min(...queued)).toBe(reads[first + 1]!);
+  expect(scans()).toBe(1); // The range read ahead of the second Entity was dropped, not queued beside the new one.
   expect(reads).toHaveLength(first + 2);
   expect(reads[first + 1]!).toBeLessThan(reads[first]!);
 }, 30_000);
@@ -285,6 +325,37 @@ test('the in-process chain delivers events again to an Entity whose import commi
   await commitImport();
   runtime.runtimeMempool?.runtimeTxs.push(...scanned);
   await until(() => eventBlocks() > 0, 'its reserve');
+}, 30_000);
+
+test('a scenario that imports an Entity after its events were read gets them with its next scan', async () => {
+  const { runtime, jadapter, commitImport, mine, eventBlocks } = await importInProcess(`${SEED}-scenario`);
+  await mine();
+  const scanned = runtime.runtimeMempool?.runtimeTxs.splice(0) ?? [];
+  await commitImport();
+  runtime.runtimeMempool?.runtimeTxs.push(...scanned);
+  expect(eventBlocks()).toBe(0);
+  await jadapter.pollNow!();
+  expect(eventBlocks()).toBeGreaterThan(0);
+}, 30_000);
+
+test('a read that fails after its session ended costs the next session nothing', async () => {
+  const { runtime, jadapter, commitImport, scanned, head } = await importInProcess(`${SEED}-fault`);
+  await commitImport();
+  runtime.scenarioMode = false;
+  const browserVM = jadapter.getBrowserVM()!;
+  const read = browserVM.getAuthenticatedLogsForRange;
+  const held = Promise.withResolvers<never>();
+  browserVM.getAuthenticatedLogsForRange = () => held.promise;
+  const scan = jadapter.pollNow!();
+  jadapter.stopWatching();
+  browserVM.getAuthenticatedLogsForRange = read;
+  // The new session joins the scan under way. Its own caller hears of the fault, and it still reads the chain.
+  runtime.scenarioMode = true;
+  jadapter.startWatching(runtime);
+  runtime.scenarioMode = false;
+  held.reject(new Error('TEST_READ_FAILED'));
+  await expect(scan).rejects.toThrow('TEST_READ_FAILED');
+  await until(() => scanned() === head(), 'scan of the new session');
 }, 30_000);
 
 test('the in-process chain delivers events again to a Runtime that starts after another one read them', async () => {
@@ -311,6 +382,44 @@ test('a full Runtime fails no transaction of the in-process chain, which is read
   await until(() => reads.length >= 3, 'refused scans, each followed by another');
   expect(ranges()).toBe(0);
   makeRoom();
-  await until(() => scanned() === head(), 'scan after the queue had room');
-  expect(ranges()).toBeGreaterThan(0);
+  await until(() => ranges() > 0, 'scan after the queue had room');
+  // It reads on in smaller parts, each after the commit of the one before.
+  for (let frame = 0; scanned() < head() && frame < 100; frame += 1) {
+    await commitRuntimeInput(runtime, { runtimeTxs: [], entityInputs: [] });
+    await Bun.sleep(20);
+  }
+  expect(scanned()).toBe(head());
+}, 30_000);
+
+test('a range that the queue refuses is read in smaller parts to the head', async () => {
+  const { runtime, jadapter, commitImport, mine, scans, head, scanned, reads, fillQueue } = await importInProcess(`${SEED}-parts`);
+  await commitImport();
+  await jadapter.stopWatchingAndWait();
+  for (let block = 0; block < 4; block += 1) await mine();
+  let refusals = 0;
+  // The queue has room for a range of eight blocks and is full for a longer one.
+  const restore = setJHistoryRangeIngressTransform(ingress => {
+    if (ingress.headers.length > 8) {
+      refusals += 1;
+      queueMicrotask(fillQueue());
+    }
+    return ingress;
+  });
+  try {
+    runtime.scenarioMode = false;
+    jadapter.startWatching(runtime);
+    await until(() => scans() === 1, 'the first part');
+    await Bun.sleep(350); // Three looks at a part that no frame has taken yet.
+    expect(scans()).toBe(1);
+    expect(scanned()).toBeLessThan(head());
+    for (let frame = 0; scanned() < head() && frame < 100; frame += 1) {
+      await commitRuntimeInput(runtime, { runtimeTxs: [], entityInputs: [] });
+      await Bun.sleep(20);
+    }
+    expect(scanned()).toBe(head());
+    expect(refusals).toBeGreaterThan(0);
+    expect(new Set(reads).size).toBeGreaterThan(1);
+  } finally {
+    restore();
+  }
 }, 30_000);

@@ -24,7 +24,7 @@ const restoredRuntime = async (): Promise<{ env: RuntimeReplica; config: Jurisdi
   const env = createEmptyEnv(`hub-jurisdiction-commit:${crypto.randomUUID()}`, 1);
   env.state.jReplicas.set(config.name, createTestJReplica({
     name: config.name, chainId: config.chainId, rpcs: [config.rpc],
-    contracts: config.contracts, entityRegistryDeploymentBlock: 1,
+    contracts: config.contracts, entityRegistryDeploymentBlock: 1, watcherConfirmationDepth: 0,
   }));
   const replica = env.state.jReplicas.get(config.name)!;
   replica.stateRoot = await adapter.captureStateRoot!();

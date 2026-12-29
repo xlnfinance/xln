@@ -11,6 +11,10 @@ This is the only live TODO/NEXT file. Testnet uses test funds only. See the [roa
 - [ ] After one leader rotation, replace a dead leader whose only work is a pending peer frame without waiting for other work or a deadline (`core/entity/consensus/leader/index.ts`).
 - [ ] Before upgrading a store in place, replay its WAL with the new build: frames recorded before `4adc691fd` can read differently.
 - [ ] Check in a React test that a second tab takes the wallet over after the first one closes.
+- [ ] Bring Rust to parity in local admission before its runtimes go online again, each with a shared vector:
+  `plan_local_admission` lacks the `crossPullLockConflict` check. `new_candidate` in `entity-kernel/src/resident.rs` clears `unadmitted_writes`
+  for protocol transactions that the proposer adds itself. J-event, scheduled and inbound merges bypass `stage_local_work`.
+  `apply_outbound_work` marks an Account changed when nothing was admitted.
 - [ ] Verify multi-signer reconnect redelivery when a peer comes back online after a half-open round without manual round reset (noted in `scripts/qa/swarm-test.ts`).
 
 - [ ] Verify a successful GitHub `build-and-test` push run on `main` for the exact candidate SHA before rollout.

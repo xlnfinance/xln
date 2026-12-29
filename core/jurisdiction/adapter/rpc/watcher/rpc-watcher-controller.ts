@@ -264,8 +264,8 @@ const pollOnce = (state: RpcWatcherControllerState, services: RpcWatcherServices
       if (isCancelled()) return;
       // Of an Entity imported late only its own scan moves: the cursor stays at the head.
       session.advanced = session.lastSyncedBlock > before
-        || (scannedThrough(session.env, services, 'after-poll') ?? 0) > (scannedBefore ?? Infinity);
-      if (session.lastSyncedBlock > before) {
+        || (scannedThrough(session.env, services, 'after-poll') ?? 0) > (scannedBefore ?? 0);
+      if (session.advanced) {
         session.rpcCooldown.backoffMs = nextWatcherRpcBackoffMs(session.rpcCooldown.backoffMs, true);
       }
     })
