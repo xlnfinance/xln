@@ -703,7 +703,8 @@ contract EntityRegistry is ERC1155 {
   }
 
   /// @notice For counter-disputes, the previous Board remains eligible after grace
-  ///         until the next activation replaces it. New disputes and batches use the normal grace period.
+  ///         only until the next activation. A new dispute can start under the old Board
+  ///         during grace. A batch always requires the current Board.
   function verifyCounterDisputeHanko(
     bytes calldata hankoData,
     bytes32 hash
