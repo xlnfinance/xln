@@ -1,7 +1,7 @@
 import { flowStep } from '../../utils/flow/recorder.mts';
 import type { RuntimeAdapterStatus, RuntimeReplica } from '../../../core/node/api/public/runtime-module';
 import type { VaultMeta } from '../../../ui/src/runtime/store';
-import { completeWalletSetup, createWalletIdentity } from '../../../ui/tests/wallet-ui';
+import { completeWalletSetup, createWalletIdentity, openMore } from '../../../ui/tests/wallet-ui';
 import { allowBrowserIssue, expect, test, type Page } from '../../global-setup.mts';
 import { connectRuntimeToHub } from '../../utils/e2e-connect';
 import { APP_BASE_URL, deriveSignerAddressFromMnemonic, gotoApp, selectDemoMnemonic } from '../../utils/e2e-demo-users';
@@ -285,6 +285,9 @@ test.describe('brainvault parity', () => {
       await flowStep('Sign out of the wallet.');
       await page.locator('[data-testid="nav-settings"]:visible').click();
       await page.getByTestId('settings-lock').click();
+      // The wallet used last stands first with one button. The form for another name is behind More.
+      await openMore(page);
+      await page.getByTestId('gate-another').click();
       const oracle = await deriveBrainvaultOracle('embedded add runtime', 'ced-add-runtime-42', 1);
       const expectedId = deriveSignerAddressFromMnemonic(oracle.mnemonic24);
       await deriveBrainvaultInUi(page, 'embedded add runtime', 'ced-add-runtime-42', 1);

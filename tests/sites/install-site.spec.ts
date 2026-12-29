@@ -80,7 +80,8 @@ test.describe('Install surface', () => {
     },
   );
 
-  for (const path of ['/', '/v/2']) {
+  // The front page has the measured load beside the five costs; the other variant tells it in a section of its own.
+  for (const [path, costs] of [['/', 6], ['/v/2', 5]] as const) {
     test(`${path} carries no commands and leads to them`, { tag: '@functional' }, async ({ page }) => {
       const issues = trackBrowserIssues(page);
       await page.goto(path, { waitUntil: 'networkidle' });
@@ -88,8 +89,7 @@ test.describe('Install surface', () => {
       await expect(page.getByRole('img', { name: /^Home of the xln wallet/ })).toBeVisible();
       // The price of the green answers stands beside the table, on every variant of the page.
       await expect(page.getByTestId('comparison')).toBeVisible();
-      // 5 COSTS entries plus 1 measured load row rendered by LandingPage.svelte.
-      await expect(page.getByTestId('comparison-costs').locator('dt')).toHaveCount(6);
+      await expect(page.getByTestId('comparison-costs').locator('dt')).toHaveCount(costs);
       await assertNoHorizontalOverflow(page);
       await page.getByRole('main').getByRole('link', { name: 'Join xln' }).first().click();
       await assertInstallContent(page);

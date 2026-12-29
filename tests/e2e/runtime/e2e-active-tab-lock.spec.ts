@@ -247,7 +247,8 @@ test(
       await projection.close();
       phase = "open-second";
       await flowStep('Open the wallet in a second tab with a wrong password: the first tab keeps it.');
-      await gotoApp(second);
+      // A plain second tab opens by itself with the key of this device. `gate=1` asks for the password instead.
+      await openApp(second, "/ui/?gate=1");
       await second.getByRole("button", { name: /Continue/ }).click();
       await second
         .getByLabel("Password", { exact: true })
