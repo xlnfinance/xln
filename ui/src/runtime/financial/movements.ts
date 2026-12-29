@@ -41,6 +41,7 @@ export function useMovements(
 	partial: boolean;
 	movements: Movement[];
 	loading: boolean;
+	marksLoading: boolean;
 	error: string | null;
 	/** Separate from `error` so a marks-read failure never disables paging on a loaded activity page. */
 	marksError: string | null;
@@ -49,7 +50,7 @@ export function useMovements(
 	const query = useMemo(() => ({ ...filters, limit, types: [...types], ...(entityId ? { entityId } : {}) }), [entityId, limit, types, filters]);
 	const page = useAdapterRead<ActivityPage>(entityId ? 'activity' : null, query);
 	const data = useMemo(() => page.data && wholeFrames(page.data), [page.data]);
-	const { externalMarks, marksError, refreshMarks } = useBatchHistory(entityId, types, filters, page.data, data?.events);
+	const { externalMarks, marksLoading, marksError, refreshMarks } = useBatchHistory(entityId, types, filters, page.data, data?.events);
 	const refresh = useCallback(() => {
 		page.refresh();
 		refreshMarks();
@@ -67,6 +68,7 @@ export function useMovements(
 	return {
 		movements,
 		loading: page.loading,
+		marksLoading,
 		error: page.error,
 		marksError,
 		refresh,

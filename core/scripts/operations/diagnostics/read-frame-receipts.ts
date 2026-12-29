@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 
-import { createEmptyEnv, getPersistedLatestHeight, readPersistedFrameJournals } from '../../../runtime';
+import { createEmptyEnv, getPersistedLatestHeight, readPersistedRuntimeActivityJournals } from '../../../runtime';
 import { safeStringify } from '../../../protocol/serialization';
 
 type Args = {
@@ -112,19 +112,44 @@ async function main() {
     env.dbNamespace = env.runtimeId;
   }
 
+  const latestHeight = await getPersistedLatestHeight(env);
   if (args.tail !== undefined) {
-    const latestHeight = await getPersistedLatestHeight(env);
     const tail = Math.max(1, args.tail);
     args.toHeight = latestHeight;
     args.fromHeight = Math.max(1, latestHeight - tail + 1);
     args.limit = Math.max(args.limit, tail);
   }
 
-  const receipts = await readPersistedFrameJournals(env, {
-    fromHeight: args.fromHeight,
-    ...(args.toHeight === undefined ? {} : { toHeight: args.toHeight }),
-    limit: args.limit,
-  });
+  const fromHeight = Math.max(1, args.fromHeight);
+  const targetTo = args.toHeight === undefined ? latestHeight : Math.min(latestHeight, args.toHeight);
+  const toHeight = Math.min(targetTo, fromHeight + Math.max(1, args.limit) - 1);
+  const PAGE = 500;
+  const receipts = [];
+  if (latestHeight >= fromHeight && toHeight >= fromHeight) {
+    let cursor = fromHeight;
+    while (cursor <= toHeight) {
+      const pageTo = Math.min(toHeight, cursor + PAGE - 1);
+      try {
+        for await (const receipt of readPersistedRuntimeActivityJournals(env, cursor, pageTo)) {
+          if (receipt) receipts.push(receipt);
+        }
+        cursor = pageTo + 1;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const unavailableMatch = /RUNTIME_ACTIVITY_VIEW_UNAVAILABLE:height=(\d+):through=(\d+)/.exec(msg);
+        if (unavailableMatch && cursor <= pageTo) {
+          const through = Number(unavailableMatch[2]);
+          const nextCursor = Math.min(toHeight + 1, Math.max(cursor + 1, through + 1));
+          if (nextCursor > cursor) {
+            cursor = nextCursor;
+            console.warn(`[read-frame-receipts] skipping unavailable activity range below height ${cursor}`);
+            continue;
+          }
+        }
+        throw err;
+      }
+    }
+  }
 
   const filtered = receipts
     .map((receipt) => {

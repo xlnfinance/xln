@@ -111,8 +111,9 @@ const parseArgs = (): HealthSmokeArgs => {
       positional.push(current);
       continue;
     }
-    const [inlineKeyRaw, inlineValue] = current.split('=', 2);
-    const inlineKey = inlineKeyRaw || current;
+    const eqIdx = current.indexOf('=');
+    const inlineKey = eqIdx >= 0 ? current.slice(0, eqIdx) : current;
+    const inlineValue = eqIdx >= 0 ? current.slice(eqIdx + 1) : undefined;
     if (inlineValue !== undefined) {
       if (inlineKey === '--tower-url') {
         towerUrls.push(inlineValue);

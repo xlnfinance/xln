@@ -36,13 +36,11 @@ export function mergeBatchMarks(primary: BatchMarks, secondary: BatchMarks): Bat
 	return batchMarks([...seen.values()]);
 }
 
-/** A queue entry can also be a retry of a batch already in flight when the move was drafted.
- * One previous batch mark, the beginning of history, or a processed first mark settles that ambiguity. */
+/** A queue entry may be a retry of a batch already in flight at the time of the move.
+ * A refusal belongs to one settlement and says nothing about that queue. */
 export function needsEarlierBatchMark(marks: BatchMarks, fromHeight: number, moveHeight: number): boolean {
 	if (fromHeight > moveHeight) return true;
-	if (fromHeight <= 1) return false;
-	const first = marks.find(mark => !refused(mark));
-	return !!first && first.height >= moveHeight && (first.rawType === 'JBatchQueued' || first.status === 'cleared');
+	return fromHeight > 1 && !marks.some(mark => mark.height < moveHeight && !refused(mark));
 }
 
 /** Transactions of the own batches. What they moved already has a row, the command that the person signed. */

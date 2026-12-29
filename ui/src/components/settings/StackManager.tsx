@@ -62,7 +62,11 @@ export function StackManager() {
     let active = true;
     const runtimeChanged = lastRuntimeIdRef.current !== runtimeId;
     if (lastRuntimeIdRef.current !== null && runtimeChanged) {
+      // Clear lastRuntimeIdRef too so disconnecting and reconnecting to the same runtime re-hydrates draft.
+      lastRuntimeIdRef.current = null;
       setDraft(INITIAL);
+      setStatus(null);
+      setStablecoinEdited(false);
       setProbe(null);
       setResult(null);
       setConfirmed(false);

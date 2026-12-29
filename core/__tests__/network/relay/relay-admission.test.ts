@@ -230,7 +230,12 @@ test('two partial drains count together within the current stall window', () => 
   slot.bindSocket({ close() {} });
   try {
     slot.noteBuffered(64 * 1024, 1_000);
+    // At the deadline, include bytes drained since the last notification.
+    expect(slot.isStalled(16_500, 60 * 1024)).toBe(true);
+    expect(slot.isStalled(16_500, 0)).toBe(false);
     slot.drain(54 * 1024);
+    expect(slot.isStalled(16_500, 49 * 1024)).toBe(true);
+    expect(slot.isStalled(16_500, 48 * 1024)).toBe(false);
     slot.drain(44 * 1024);
     expect(slot.isStalled(16_500)).toBe(false);
   } finally {

@@ -71,6 +71,10 @@ export class RelaySlot {
     }
   }
 
+  private madeDrainProgress(remaining: number): boolean {
+    return remaining === 0 || this.drainedInWindow + (this.buffered - remaining) >= MIN_DRAIN_PROGRESS_BYTES;
+  }
+
   private armStallTimer(now = Date.now()): void {
     if (this.isLocal || this.closed || this.buffered <= 0 || !this.wsRef?.close) return;
     if (this.stallTimer) return;
@@ -81,7 +85,10 @@ export class RelaySlot {
       try {
         // Some transports report a drain only when the entire queue empties.
         const remaining = ws?.getBufferedAmount?.();
-        if (remaining !== undefined && remaining < this.buffered) this.drain(remaining);
+        // A trickle releases the whole slot below, so waiters see the final budget only once.
+        if (remaining !== undefined && remaining < this.buffered && this.madeDrainProgress(remaining)) {
+          this.drain(remaining);
+        }
       } finally {
         // A full drain clears the timer. Enough cumulative progress replaces it.
         if (this.stallTimer === timer) {
@@ -159,8 +166,9 @@ export class RelaySlot {
     }
   }
 
-  isStalled(now = Date.now()): boolean {
-    return !this.isLocal && !this.closed && this.buffered > 0 && now - this.lastDrainAt >= STALL_CLOSE_MS;
+  isStalled(now = Date.now(), remaining = this.buffered): boolean {
+    return !this.isLocal && !this.closed && this.buffered > 0 &&
+      now - this.lastDrainAt >= STALL_CLOSE_MS && !this.madeDrainProgress(remaining);
   }
 
   whenWritable(notify: () => void, size = this.pool.maxPayload): void {

@@ -25,7 +25,7 @@ async function receiptFound(wide: boolean, openedId?: string): Promise<boolean> 
 	const spies = [
 		spyOn(views, 'useWallet').mockReturnValue(wallet()),
 		spyOn(movements, 'useMovements').mockReturnValue({
-			movements: [movement('latest'), movement('older')], loading: false, error: null, marksError: null, refresh: () => {},
+			movements: [movement('latest'), movement('older')], loading: false, marksLoading: false, error: null, marksError: null, refresh: () => {},
 			nextBeforeHeight: null, unavailableThroughHeight: 0, partial: false,
 		}),
 	];
@@ -63,7 +63,7 @@ test('the on-chain history stands beside the movements, and on a phone a switch 
 	const spies = [
 		spyOn(views, 'useWallet').mockReturnValue(wallet()),
 		spyOn(movements, 'useMovements').mockReturnValue({
-			movements: [movement('latest'), processed], loading: false, error: null, marksError: null, refresh: () => {},
+			movements: [movement('latest'), processed], loading: false, marksLoading: false, error: null, marksError: null, refresh: () => {},
 			nextBeforeHeight: null, unavailableThroughHeight: 0, partial: false,
 		}),
 	];

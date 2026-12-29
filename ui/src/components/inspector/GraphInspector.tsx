@@ -223,7 +223,7 @@ export function GraphInspector() {
           {deltas.map(([tokenId, delta]) => (
             <div key={tokenId} className="kv">
               <span className="k">Limits of token #{tokenId}</span>
-              <span className="v mono">-{delta.leftCreditLimit.toString()} ≤ {(delta.ondelta + delta.offdelta).toString()} ≤ {(delta.collateral + delta.rightCreditLimit).toString()}</span>
+              <span className="v mono">-{delta.leftCreditLimit.toString()} ≤ {(delta.ondelta + delta.offdelta).toString()} ≤ {(delta.collateral + delta.rightCreditLimit).toString()}</span> {/* DELTA_MATH_ALLOWED: raw left-axis invariant display */}
             </div>
           ))}
         </div>

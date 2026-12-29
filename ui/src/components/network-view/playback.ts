@@ -6,6 +6,7 @@
  * holds an account height nobody had before, or moves a reserve or an on-chain debt.
  */
 
+import { deriveDelta } from '@xln/core/account/utils';
 import type { RuntimeActivityEvent, RuntimeAdapterGraphFrame } from '@xln/core/node/api/public/runtime-module';
 import { cueBeatsAt, type NetworkMachineCue } from '@xln/frontend/lib/network3d/networkMachine';
 import {
@@ -79,7 +80,7 @@ const text = (value: unknown): string => JSON.stringify(value, (_, part: unknown
 
 export const moneyOf = ({ deltas }: Pick<Account, 'deltas'>): string =>
 	text([...deltas].map(([token, delta]) => [
-		token, delta.collateral, delta.ondelta + delta.offdelta, delta.leftCreditLimit, delta.rightCreditLimit, delta.leftHold, delta.rightHold,
+		token, delta.collateral, deriveDelta(delta, true).delta, delta.leftCreditLimit, delta.rightCreditLimit, delta.leftHold, delta.rightHold,
 	]));
 
 const debtsOf = (entity: Entity): unknown => (entity.core as { debts?: unknown } | null)?.debts;
@@ -88,7 +89,7 @@ const accountId = (account: Account): string => `${account.leftEntity}:${account
 type News = Pick<Step, 'news' | 'accounts' | 'moved' | 'entities'>;
 const NO_NEWS: News = { news: 'none', accounts: [], moved: [], entities: [] };
 
-const balancesOf = ({ deltas }: Account): string => text([...deltas].map(([token, { ondelta, offdelta }]) => [token, ondelta + offdelta]));
+const balancesOf = ({ deltas }: Account): string => text([...deltas].map(([token, delta]) => [token, deriveDelta(delta, true).delta]));
 
 /** Reads the frames in order and remembers the newest copy of every account. */
 const createNewsReader = (): ((frame: RuntimeAdapterGraphFrame) => News) => {

@@ -7,7 +7,7 @@ import { execFileSync, spawn, spawnSync, type ChildProcessByStdio } from 'node:c
 import { freemem, loadavg, totalmem } from 'node:os';
 import type { Readable } from 'node:stream';
 import { XLN_RELEASE_PATHS } from '../../../tools/release-snapshot/scope';
-import { readGateSource } from './gate-child-process';
+import { GATE_CHILD_PROCESS_DETACHED, readGateSource, terminateGateProcessGroup } from './gate-child-process';
 import { gateBudgetMs } from './run-release-gate';
 import { sanitizeChildProcessEnv } from '../../node/api/server/child-process-env';
 import { safeStringify } from '../../protocol/serialization';
@@ -150,7 +150,7 @@ const profileCommands: Record<SoakProfile, SoakCommand[]> = {
   release: [
     // The gate stops its own steps at their budgets; this cap only ends a gate
     // that outlived all of them. A fixed 30 minutes killed a green 42-minute gate.
-    { name: 'CI gate', command: 'bun run gate:ci', timeoutMs: gateBudgetMs('ci') },
+    { name: 'CI gate', command: 'bun run gate:ci:release', timeoutMs: gateBudgetMs('ci') },
     { name: 'hub 10k storage benchmark', command: 'bun run bench:radapter:hub10k', timeoutMs: 1_200_000 },
   ],
   swap: [
@@ -573,6 +573,7 @@ const runCommand = async (command: SoakCommand, iteration: number, streamOutput:
   const proc: ChildProcessByStdio<null, Readable, Readable> = spawn('sh', ['-lc', command.command], {
     cwd: process.cwd(),
     env: sanitizeChildProcessEnv(process.env),
+    detached: GATE_CHILD_PROCESS_DETACHED,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const perfSamples: SoakPerfSample[] = [];
@@ -584,31 +585,45 @@ const runCommand = async (command: SoakCommand, iteration: number, streamOutput:
     perfSamples.push(readSoakPerfSample(proc.pid));
   }, sampleMs);
   sampleTimer.unref();
-  proc.stdout.on('data', chunk => {
+  proc.stdout?.on('data', chunk => {
     const text = chunk.toString();
     stdoutTail = appendTail(stdoutTail, text);
     if (streamOutput) process.stdout.write(prefixedOutput(iteration, command, text));
   });
-  proc.stderr.on('data', chunk => {
+  proc.stderr?.on('data', chunk => {
     const text = chunk.toString();
     stderrTail = appendTail(stderrTail, text);
     if (streamOutput) process.stderr.write(prefixedOutput(iteration, command, text));
   });
 
-  const timer = setTimeout(() => {
-    proc.kill('SIGTERM');
-    setTimeout(() => {
-      if (proc.exitCode === null) proc.kill('SIGKILL');
-    }, SOAK_KILL_GRACE_MS).unref();
-  }, command.timeoutMs);
+  let stopCode: number | undefined;
+  let termination: Promise<void> | undefined;
+  const stop = (signal: NodeJS.Signals, code: number) => {
+    if (termination) return;
+    stopCode = code;
+    // The shared helper sends the first signal and escalates only after the grace period.
+    termination = terminateGateProcessGroup(proc, SOAK_KILL_GRACE_MS, signal);
+  };
+  const onSignal = (signal: NodeJS.Signals) => stop(signal, signal === 'SIGINT' ? 130 : 143);
+  process.once('SIGTERM', onSignal);
+  process.once('SIGINT', onSignal);
+  const timer = setTimeout(() => stop('SIGTERM', 124), command.timeoutMs);
   timer.unref();
 
-  const code = await new Promise<number | null>((resolve, reject) => {
-    proc.once('error', reject);
-    proc.once('exit', resolve);
-  });
-  clearTimeout(timer);
-  clearInterval(sampleTimer);
+  let rawCode: number | null;
+  try {
+    rawCode = await new Promise<number | null>((resolve, reject) => {
+      proc.once('error', reject);
+      proc.once('exit', resolve);
+    });
+    if (termination) await termination;
+  } finally {
+    clearTimeout(timer);
+    clearInterval(sampleTimer);
+    process.off('SIGTERM', onSignal);
+    process.off('SIGINT', onSignal);
+  }
+  const code = stopCode ?? rawCode;
   if (proc.pid) {
     perfSamples.push(readSoakPerfSample(proc.pid));
   }

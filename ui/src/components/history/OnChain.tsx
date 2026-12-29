@@ -38,7 +38,7 @@ export function useChainHistory(entityId: string | null, wallet: WalletView, acc
   const cursors = pages.time === time ? pages.cursors : [];
   const before = cursors.at(-1);
   const query = useMemo(() => ({ ...time, ...(before === undefined ? {} : { beforeHeight: before }), scanLimit: 1000 }), [time, before]);
-  const { movements, loading, error, marksError, refresh, nextBeforeHeight, partial } = useMovements(entityId, TYPES, 500, accountIds, query);
+  const { movements, loading, marksLoading, error, marksError, refresh, nextBeforeHeight, partial } = useMovements(entityId, TYPES, 500, accountIds, query);
   const waits = Boolean(wallet.frame?.activeEntity?.core?.jBatchState?.sentBatch);
   const failure = useChainRead<JGasCheck>('j-gas', waits ? entityId : null).data?.failure;
   const rows = useMemo(() => {
@@ -47,7 +47,7 @@ export function useChainHistory(entityId: string | null, wallet: WalletView, acc
     return [...inTime, ...chainBatches(movements, wallet.names, wallet.jurisdiction)].filter(row => batchMatches(row, filters));
   }, [movements, wallet, failure, filters, time, before]);
   return {
-    rows, loading, error, marksError, refresh, partial,
+    rows, loading, marksLoading, error, marksError, refresh, partial,
     earlier: nextBeforeHeight === null ? null : () => setPages({ time, cursors: [...cursors, nextBeforeHeight] }),
     newer: cursors.length === 0 ? null : () => setPages({ time, cursors: cursors.slice(0, -1) }),
   };
@@ -56,7 +56,7 @@ export function useChainHistory(entityId: string | null, wallet: WalletView, acc
 export function OnChain({ history, names, selectedId, filtered, onOpen }: {
   history: ReturnType<typeof useChainHistory>; names: Map<string, string>; selectedId: string | null; filtered: boolean; onOpen: (id: string) => void;
 }) {
-  const { rows, loading, error, marksError, refresh, partial, earlier, newer } = history;
+  const { rows, loading, marksLoading, error, marksError, refresh, partial, earlier, newer } = history;
   return (
     <section className="onchain" aria-labelledby="onchain-title" data-testid="onchain">
       <h2 id="onchain-title" className="desktop-only">On-chain</h2>
@@ -68,7 +68,7 @@ export function OnChain({ history, names, selectedId, filtered, onOpen }: {
               names={names} selected={row.id === selectedId} onClick={() => onOpen(row.id)} />
           ))}
         </div>
-      ) : loading ? <Loading rows={4} label="Loading on-chain history…" /> : error ? null : (
+      ) : loading || (filtered && marksLoading) ? <Loading rows={4} label="Loading on-chain history…" /> : error ? null : (
         <p className="activity-none note">
           {earlier ? 'Nothing in these records. Earlier ones may still have it.' : filtered ? 'No J-batch passes these filters.' : 'Nothing on-chain yet.'}
         </p>

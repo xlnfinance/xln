@@ -798,7 +798,7 @@ describe('production startup wiring', () => {
     expect(benchmark).not.toContain('XLN_LOCAL_PROD_SMOKE_PORT_BASE');
     expect(smoke).toContain("schema: 'xln-local-prod-bootstrap-benchmark-v1'");
     expect(smoke).toContain("schema: 'xln-bootstrap-debug-event-v1'");
-    expect(smoke).toContain('findFirstRuntimeFatalLogHit');
+    expect(smoke).toContain('createIncrementalRuntimeFatalLogScanner');
     expect(smoke).toContain("emitDebugEvent('fatal-log-hit'");
     expect(smoke).toContain('LOCAL_PROD_SMOKE_FATAL_LOG');
     expect(smoke).not.toContain("hit.pattern === '/PENDING[-_]FRAME[-_]STALE/'");

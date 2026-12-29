@@ -24,8 +24,7 @@ const SCAN_ROOTS = [
   'tests',
   'core/scenarios',
   'frontend/src/lib/components/Entity',
-  'core/account/tx/handlers/request-withdrawal.ts',
-  'core/account/tx/handlers/settle-hold.ts',
+  'ui/src',
 ];
 
 const EXCLUDE_PATH_PARTS = [
@@ -40,8 +39,8 @@ const EXCLUDE_PATH_PARTS = [
 const ALLOWED_INLINE_MARKER = 'DELTA_MATH_ALLOWED';
 
 const MANUAL_TOTAL_PATTERNS = [
-  /\bondelta\s*\+\s*offdelta\b/,
-  /\boffdelta\s*\+\s*ondelta\b/,
+  /\bondelta\s*\+\s*(?:[a-zA-Z0-9_$.]+\.)?offdelta\b/,
+  /\boffdelta\s*\+\s*(?:[a-zA-Z0-9_$.]+\.)?ondelta\b/,
 ];
 
 function toRel(abs: string): string {
@@ -74,7 +73,7 @@ async function walk(absPath: string): Promise<string[]> {
   return out;
 }
 
-function findViolations(rel: string, text: string): Violation[] {
+export function findViolations(rel: string, text: string): Violation[] {
   const violations: Violation[] = [];
   const lines = text.split('\n');
   lines.forEach((line, idx) => {
@@ -98,12 +97,8 @@ async function main(): Promise<void> {
   const files: string[] = [];
   for (const root of SCAN_ROOTS) {
     const abs = path.join(ROOT, root);
-    try {
-      const listed = await walk(abs);
-      files.push(...listed);
-    } catch {
-      // ignore missing scan roots
-    }
+    const listed = await walk(abs);
+    files.push(...listed);
   }
 
   const scoped = files
@@ -129,7 +124,9 @@ async function main(): Promise<void> {
   console.log(`✅ deriveDelta guard passed (${scoped.length} files scanned)`);
 }
 
-main().catch((err) => {
-  console.error('❌ check-no-manual-delta-math failed:', err instanceof Error ? err.message : String(err));
-  process.exit(1);
-});
+if (import.meta.main) {
+  main().catch((err) => {
+    console.error('❌ check-no-manual-delta-math failed:', err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  });
+}

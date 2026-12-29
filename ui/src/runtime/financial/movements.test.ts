@@ -1,5 +1,5 @@
 import { createAdapterReadCache } from '../read-cache';
-import { attachedBatchHistory, batchCoverage, historicalBatchCursor } from './movement-coverage';
+import { advanceBatchWindow, attachedBatchHistory, batchCoverage, historicalBatchCursor, type BatchWindow } from './movement-coverage';
 import { expect, test } from 'bun:test';
 import type { RuntimeActivityEvent } from '@xln/core/node/api/public/runtime-module';
 import { buildRuntimeActivityEvents } from '@xln/core/node/api/public/activity-history';
@@ -467,7 +467,7 @@ test('an order across networks is a swap only after its close, with the amounts 
 
 test('filtered or older activity pages resolve withdrawal fate from external batch marks (ui-2-001)', async () => {
   const { buildMarksQuery, safeMarksSlice } = await import('./movements');
-  const { UNKNOWN_MOVE_STATE, mergeBatchMarks } = await import('./movement-batch');
+  const { UNKNOWN_MOVE_STATE, mergeBatchMarks, needsEarlierBatchMark } = await import('./movement-batch');
   const r2e: RuntimeActivityEvent = {
     ...swap('swap'), id: 'r2e-7', height: 7, kind: 'onchain', type: 'j_batch',
     rawType: 'r2e', status: 'queued', title: 'Withdrew', entityId: 'self', amount: '5000000',
@@ -497,7 +497,16 @@ test('filtered or older activity pages resolve withdrawal fate from external bat
     fromHeight: 11,
     toHeight: 12,
     nextBeforeHeight: 10,
+    valid: true,
   });
+  const range = { events: [], limit: 500, fromHeight: 1, toHeight: 100, nextBeforeHeight: null };
+  expect(safeMarksSlice({ ...range, scannedFrames: 0 }).valid).toBe(false);
+  expect(safeMarksSlice({ ...range, fromHeight: 0 }).valid).toBe(false);
+  expect(safeMarksSlice({ ...range, fromHeight: 101 }).valid).toBe(false);
+  expect(safeMarksSlice({ ...range, events: [{ ...r2e, height: 100 }], limit: 1 }).valid).toBe(false);
+  expect(needsEarlierBatchMark([queued, processed], 6, 7)).toBe(true);
+  expect(needsEarlierBatchMark([], 1, 7)).toBe(false);
+  expect(needsEarlierBatchMark([{ ...queued, height: 5, rawType: 'SettlementRefused' }], 5, 7)).toBe(true);
   // While external marks are loading or errored (null), show neutral unknown state (never pending "not sent yet").
   const pendingMarks = walletMovements([r2e], 'self', [], null);
   expect(pendingMarks[0]).toMatchObject({ tone: 'neutral', state: UNKNOWN_MOVE_STATE, txHash: null });
@@ -537,6 +546,12 @@ test('filtered or older activity pages resolve withdrawal fate from external bat
     marks: [], fromHeight: 50, toHeight: 100, allowOwnFallback: true,
   });
   expect(ownResolved.find(row => row.id === 'r2e-7')).toMatchObject({ tone: 'settled', state: 'done', txHash: '0xabc' });
+  // A missing marks head still permits a complete unfiltered page to prove a terminal state.
+  const ownDuringRead = (ownFromHeight: number) => walletMovements([r2e, queued, processed], 'self', [], {
+    marks: [], fromHeight: Number.POSITIVE_INFINITY, toHeight: 0, allowOwnFallback: true, ownFromHeight,
+  }).find(row => row.id === 'r2e-7');
+  expect(ownDuringRead(1)).toMatchObject({ tone: 'settled', txHash: '0xabc' });
+  expect(ownDuringRead(6)).toMatchObject({ tone: 'neutral', state: UNKNOWN_MOVE_STATE });
   // Merging duplicate marks keeps one copy sorted by height.
   expect(mergeBatchMarks([queued], [queued, processed])).toHaveLength(2);
   // The live head owns the record when a rollback reuses an event id.
@@ -595,4 +610,18 @@ test('a distant page uses the same six reads around the activity, with no claim 
   const event = { ...swap('swap'), height: 7 };
   const window = batchCoverage({ events: [event], fromHeight: 1, toHeight: 520, latestHeight: 30_000, limit: 500 }, 30_000);
   expect(window.newest).toBe(false);
+});
+
+test('advancing the head preserves adjacent evidence and the lower cursor without filling a gap', () => {
+  const event = { ...swap('swap'), rawType: 'JBatchQueued', id: 'sent', height: 8 };
+  const initial: BatchWindow = {
+    scope: 'a', fromHeight: 6, toHeight: 9, nextBeforeHeight: 5,
+    marks: [event], attemptedFor: 7, error: null,
+  };
+  const next = { ...initial, fromHeight: 9, toHeight: 12, nextBeforeHeight: 8, attemptedFor: null, marks: [] };
+  const advanced = advanceBatchWindow(initial, next);
+  expect(advanced).toMatchObject({ fromHeight: 6, toHeight: 12, nextBeforeHeight: 5, attemptedFor: 7, marks: [event] });
+  expect(advanceBatchWindow(initial, { ...next, fromHeight: 11 }).marks).toEqual([]);
+  expect(advanceBatchWindow(initial, { ...next, scope: 'b' }).marks).toEqual([]);
+  expect(advanceBatchWindow(advanced, initial)).toBe(initial);
 });

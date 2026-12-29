@@ -27,16 +27,18 @@ const waitForChildExit = async (
 export const terminateGateProcessGroup = async (
   child: ChildProcess,
   graceMs = 5_000,
+  signal: NodeJS.Signals = 'SIGTERM',
 ): Promise<void> => {
   if (child.pid && GATE_CHILD_PROCESS_DETACHED) {
     return stopProcessGroup({
       pid: child.pid,
+      signal,
       termTimeoutMs: graceMs,
       killTimeoutMs: graceMs,
       timeoutError: `GATE_PROCESS_GROUP_TERMINATION_FAILED:${child.pid}`,
     });
   }
-  child.kill('SIGTERM');
+  child.kill(signal);
   if (await waitForChildExit(child, graceMs)) return;
   child.kill('SIGKILL');
   if (!await waitForChildExit(child, graceMs)) {
@@ -60,17 +62,34 @@ export const runGateStep = async <S extends GateCommand>(
     stream.write(`[${label}] ${text}`);
     onOutput?.(text);
   };
-  proc.stdout.on('data', forward(process.stdout));
-  proc.stderr.on('data', forward(process.stderr));
+  proc.stdout?.on('data', forward(process.stdout));
+  proc.stderr?.on('data', forward(process.stderr));
   let termination: Promise<void> | null = null;
-  const timer = setTimeout(() => { termination = terminateGateProcessGroup(proc); }, step.timeoutMs);
+  const stopGroup = () => {
+    if (!termination) termination = terminateGateProcessGroup(proc);
+    return termination;
+  };
+  const onSignal = (signal: NodeJS.Signals) => {
+    void stopGroup().finally(() => {
+      process.exit(signal === 'SIGINT' ? 130 : 143);
+    });
+  };
+  process.once('SIGTERM', onSignal);
+  process.once('SIGINT', onSignal);
+  const timer = setTimeout(() => { void stopGroup(); }, step.timeoutMs);
   timer.unref();
-  const code = await new Promise<number | null>((resolve, reject) => {
-    proc.once('error', reject);
-    proc.once('exit', resolve);
-  });
-  clearTimeout(timer);
-  if (termination) await termination;
+  let code: number | null;
+  try {
+    code = await new Promise<number | null>((resolve, reject) => {
+      proc.once('error', reject);
+      proc.once('exit', resolve);
+    });
+    if (termination) await termination;
+  } finally {
+    clearTimeout(timer);
+    process.off('SIGTERM', onSignal);
+    process.off('SIGINT', onSignal);
+  }
   const resultCode = termination !== null ? 124 : code;
   return { ...step, status: resultCode === 0 ? 'pass' : 'fail', code: resultCode, durationMs: Date.now() - startedAt };
 };

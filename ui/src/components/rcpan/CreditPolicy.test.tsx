@@ -50,7 +50,7 @@ const usage = async (deltas: Array<ReturnType<typeof delta>>) => {
   const policy = evaluateAccountCreditorPolicy(entity as unknown as Parameters<typeof evaluateAccountCreditorPolicy>[0], HUB);
   const account = {
     counterpartyId: HUB, label: 'H1', isHub: true, isLeft: true, doc,
-    tokens: deltas.map(row => ({ tokenId: row.tokenId, delta: row, derived: deriveDelta(row as never, true), signed: row.ondelta + row.offdelta })),
+    tokens: deltas.map(row => ({ tokenId: row.tokenId, delta: row, derived: deriveDelta(row as never, true), signed: row.ondelta + row.offdelta })), // DELTA_MATH_ALLOWED: test fixture signed position
   } as unknown as AccountView;
   const text = renderToStaticMarkup(<CreditUsage policy={policy} account={account} />).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
   return { text, unsecured: accountSafety(account).riskUsd, account };
