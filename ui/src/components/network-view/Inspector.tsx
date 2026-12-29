@@ -31,7 +31,7 @@ function Money({ sums, short = false }: { sums: ReadonlyMap<number, Sums>; short
 					<dd>
 						{own(part).slice(0, brief ? MOST_ROWS : undefined).map(([token, amounts]) => <span key={token} title={fullAmount(amounts[part], token)}>{short ? shortAmount(amounts[part], token) : fullAmount(amounts[part], token)}</span>)}
 						{brief && own(part).length > MOST_ROWS && <button type="button" className="nv-more" onClick={() => setWhole(true)}>{own(part).length - MOST_ROWS} more</button>}
-						{part === 'unused' && endless > 0 && <span className="nv-note">{endless === 1 ? 'and 1 without limit' : `and ${endless} without limit`}</span>}
+						{part === 'unused' && endless > 0 && <span className="nv-note">{`${endless} more, unlimited`}</span>}
 					</dd>
 				</div>
 			))}

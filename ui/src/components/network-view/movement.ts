@@ -85,7 +85,9 @@ const reserveChanges = (step: Step, before: Moment | null, now: Moment): Array<{
 export const notesOf = (step: Step, before: Moment | null, now: Moment, people: ReadonlySet<string>): Map<string, string> => {
 	const notes = new Map<string, string>();
 	if (!before) return notes;
-	const write = (id: string, token: number, amount: bigint): void => void notes.set(id, [notes.get(id), `${amount > 0n ? 'gets' : 'pays'} ${spokenAmount(size(amount), token)}`].filter(Boolean).join(', '));
+	// On-chain it is done; in an account it may still be on its way.
+	const [gets, pays] = step.accounts.length === 0 ? ['received', 'paid'] : ['gets', 'pays'];
+	const write = (id: string, token: number, amount: bigint): void => void notes.set(id, [notes.get(id), `${amount > 0n ? gets : pays} ${spokenAmount(size(amount), token)}`].filter(Boolean).join(', '));
 	if (step.accounts.length === 0) for (const { id, token, amount } of reserveChanges(step, before, now)) write(id, token, amount);
 	if (step.news !== 'money') return notes;
 	for (const { id, token, amount } of gainsOf(changesOf(step.moved, before, now), people)) write(id, token, amount);
@@ -116,7 +118,7 @@ const LENDING: Record<string, (who: string, amount: string) => Said> = {
 	lending_fund: (who, amount) => ({ title: `${who} lends ${amount}`, subtitle: 'Into the pool of the bank, to earn interest' }),
 	lending_disburse: (who, amount) => ({ title: `${who} takes a loan of ${amount}`, subtitle: 'From the pool into its account; it owes the pool as much, with interest' }),
 	lending_repay: (who, amount) => ({ title: `${who} pays back ${amount}`, subtitle: 'Principal and interest, taken from its account' }),
-	lending_close_payout: (who, amount) => ({ title: `${amount} is credited to ${who}`, subtitle: 'Its loan is repaid with interest, and the money is added to its balance at the bank' }),
+	lending_close_payout: (who, amount) => ({ title: `${amount} is credited to ${who}`, subtitle: 'The loan it gave is repaid with interest, and the money is added to its balance at the bank' }),
 };
 const sayLending = (gains: readonly Gain[], activity: readonly RuntimeActivityEvent[], name: (id: string) => string): Said | null => {
 	const kind = activity.map(({ rawType }) => LENDING[rawType ?? '']).find(Boolean);

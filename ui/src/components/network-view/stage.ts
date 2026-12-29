@@ -15,6 +15,7 @@ import {
 	advanceCameraTween, aimAtWindow, currentCameraShot, frameTable, sameShot, TABLE_UP, type CameraShot, type CameraTween,
 } from '@xln/frontend/lib/view/panels/graph3d/presentation/graph3d-director';
 import { interpolateGraphReplicas } from '@xln/frontend/lib/view/panels/graph3d/presentation/graph3d-tween';
+import { besideFrom, type Spot } from './arrange';
 import type { Replicas } from './crowd';
 import { roomTexture } from './look';
 import { FLOOR, Pieces } from './pieces';
@@ -31,7 +32,7 @@ const DIRECTIONS: Record<CameraPreset, THREE.Vector3> = {
 	front: new THREE.Vector3(0, -0.52, 0.85),
 	iso: new THREE.Vector3(-0.42, -0.42, 0.8),
 	top: new THREE.Vector3(0, -0.02, 1),
-	side: new THREE.Vector3(0, -0.68, 0.73),
+	side: new THREE.Vector3(0, -0.86, 0.51),
 };
 const READ_FROM_ABOVE = 8;
 const CAMERA_MS = 700;
@@ -48,7 +49,7 @@ export class NetworkStage {
 	private readonly pieces = new Pieces();
 	private readonly words = new WordLayer();
 	private readonly composer: EffectComposer;
-	private readonly bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.16, 0.55, 0.74);
+	private readonly bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.12, 0.55, 0.78);
 	private readonly camera = new THREE.PerspectiveCamera(LENS_DEGREES, 1, 1, 30_000);
 	private readonly controls: OrbitControls;
 	private readonly resize: ResizeObserver;
@@ -66,6 +67,10 @@ export class NetworkStage {
 	private direction: THREE.Vector3 | null = null;
 	private held: CameraShot | null = null;
 	private pressed: { x: number; y: number } | null = null;
+	/** From which side the table is seen, in quarter turns and halves of them; the networks stand beside each other from there. */
+	private quarter = 0;
+	/** Where the networks are on their way to. */
+	private moves: { from: ReadonlyMap<string, Spot>; to: ReadonlyMap<string, Spot>; startMs: number } | null = null;
 	/** Turns per minute; 0 stands still. */
 	private turning = 0;
 
@@ -107,14 +112,15 @@ export class NetworkStage {
 			this.bloom.enabled = scene.theme === 'dark';
 		}
 		this.target = scene;
+		if (grown) { this.byHand = false; this.direction = null; this.directed = null; this.quarter = 0; this.moves = null; }
 		this.money = glideMs > 0 && !grown && this.shown.size > 0 ? { from: this.shown, startMs: performance.now(), durationMs: glideMs } : null;
 		this.shown = this.money ? this.shown : scene.replicas;
-		const landed = drawScene(scene, scene.replicas);
+		this.settle(false);
+		const landed = this.landed(scene);
 		// A few people have the whole table: their words are larger.
 		this.words.element.classList.toggle('is-large', scene.standees.length <= FEW_PEOPLE);
 		this.words.set(landed);
 		this.draw();
-		if (grown) { this.byHand = false; this.direction = null; this.directed = null; }
 		if (!this.byHand) this.frame(landed, !grown);
 		this.invalidate();
 		return landed;
@@ -125,7 +131,7 @@ export class NetworkStage {
 		this.direction = null;
 		this.byHand = false;
 		this.directed = null;
-		if (this.target) this.frame(drawScene(this.target, this.target.replicas), true);
+		if (this.target) { this.settle(true); this.frame(this.landed(this.target), true); }
 	}
 
 	turn(turnsPerMinute: number): void { this.turning = turnsPerMinute; this.invalidate(); }
@@ -170,7 +176,7 @@ export class NetworkStage {
 		this.composer.setSize(size.width, size.height);
 		this.words.measure();
 		this.directed = null;
-		if (this.target && !this.byHand) this.frame(drawScene(this.target, this.target.replicas), false);
+		if (this.target && !this.byHand) this.frame(this.landed(this.target), false);
 		cancelAnimationFrame(this.request);
 		this.render();
 	}
@@ -188,7 +194,7 @@ export class NetworkStage {
 		const outline = [
 			...balls.flatMap(({ at, ring: radius }) => [-1, 1].flatMap(x => [-1, 1].flatMap(y => [-1, 1].map(z => new THREE.Vector3(at.x + x * radius, at.y + y * radius, z * radius))))),
 			...(tubes.length === 0 ? [] : tubes.map(({ from, to }) => new THREE.Vector3((from.x + to.x) / 2, (from.y + to.y) / 2, 0))),
-			...plates.flatMap(({ x, y, width: wide, depth }) => [[-0.5, 0], [0.5, 0], [0, -0.5], [0, 0.5], [-0.4, -0.4], [0.4, -0.4], [-0.4, 0.4], [0.4, 0.4]].map(([right = 0, up = 0]) => new THREE.Vector3(x + right * wide, y + up * depth, FLOOR))),
+			...plates.flatMap(({ x, y, width: wide, depth }) => [[-0.5, 0], [0.5, 0], [0, -0.5], [0, 0.5], [-0.4, -0.4], [0.4, -0.4], [-0.4, 0.4], [0.4, 0.4]].map(([right = 0, up = 0]) => new THREE.Vector3(x + right * wide * (width < 700 ? 0.88 : 1), y + up * depth, FLOOR))),
 		];
 		// Two people alone are not looked at from closer than a small network.
 		const [xs, ys] = [balls.map(({ at }) => at.x), balls.map(({ at }) => at.y)];
@@ -218,11 +224,41 @@ export class NetworkStage {
 		if (this.byHand || !this.target) return;
 		this.direction = now.position.clone().sub(now.target).normalize();
 		this.directed = null;
-		this.frame(drawScene(this.target, this.target.replicas), true);
+		this.settle(true);
+		this.frame(this.landed(this.target), true);
 	};
 
+	/** Picks the side the table is seen from; near a corner it stays with the one it had. */
+	private settle(glide: boolean): void {
+		if (!this.target) return;
+		const { x, y } = this.direction ?? DIRECTIONS[this.preset];
+		const quarters = Math.atan2(x, -y) / (Math.PI / 2);
+		const off = ((((quarters - this.quarter + 2) % 4) + 4) % 4) - 2;
+		if (Math.abs(off) > 0.3) this.quarter = (((this.quarter + Math.round(off * 2) / 2) % 4) + 4) % 4;
+		const to = besideFrom(this.quarter, this.target.standees, this.target.narrow);
+		if (JSON.stringify([...to]) === JSON.stringify([...(this.moves?.to ?? besideFrom(0, this.target.standees, this.target.narrow))])) return;
+		this.moves = { from: glide ? this.offsets() : to, to, startMs: performance.now() };
+	}
+
+	/** How far every network is moved at this moment. */
+	private offsets(): ReadonlyMap<string, Spot> {
+		if (!this.moves) return new Map();
+		const { from, to, startMs } = this.moves;
+		const share = Math.min(1, (performance.now() - startMs) / CAMERA_MS);
+		const eased = share * share * (3 - 2 * share);
+		return new Map([...to].map(([name, { x, y }]): [string, Spot] => { const was = from.get(name) ?? { x: 0, y: 0 }; return [name, { x: was.x + (x - was.x) * eased, y: was.y + (y - was.y) * eased }]; }));
+	}
+
+	private standing(scene: Scene, offsets = this.offsets()): Scene {
+		if (offsets.size === 0) return scene;
+		return { ...scene, turned: this.quarter !== 0, standees: scene.standees.map(standee => { const by = offsets.get(standee.network); return by ? { ...standee, spot: { x: standee.spot.x + by.x, y: standee.spot.y + by.y } } : standee; }) };
+	}
+
+	/** The picture everything is on its way to. */
+	private landed(scene: Scene): Picture { return drawScene(this.standing(scene, this.moves?.to ?? new Map()), scene.replicas); }
+
 	private draw(): void {
-		if (this.target) this.pieces.show(drawScene(this.target, this.shown), this.target.theme, this.target.reserves);
+		if (this.target) this.pieces.show(drawScene(this.standing(this.target), this.shown), this.target.theme, this.target.reserves);
 	}
 
 	private readonly invalidate = (): void => { this.request ||= requestAnimationFrame(() => this.render()); };
@@ -237,22 +273,25 @@ export class NetworkStage {
 			if (share >= 1) this.money = null;
 			this.draw();
 		}
+		const walking = this.moves !== null && now - this.moves.startMs < CAMERA_MS + 50;
+		if (walking && this.target) { this.draw(); this.words.set(drawScene(this.standing(this.target), this.target.replicas)); }
 		if (this.flight && advanceCameraTween(this.flight, now, this.camera, this.controls.target)) this.flight = null;
 		if (this.turning !== 0 && !this.held && !this.flight) {
 			const around = this.camera.position.clone().sub(this.controls.target).applyAxisAngle(TABLE_UP, (this.turning * Math.PI * 2) / 3600);
 			this.direction = around.clone().normalize();
-			const shot = this.byHand || !this.target ? null : this.shot(drawScene(this.target, this.shown));
+			this.settle(true);
+			const shot = this.byHand || !this.target ? null : this.shot(drawScene(this.standing(this.target), this.shown));
 			if (shot) { this.camera.position.copy(shot.position); this.controls.target.copy(shot.target); this.directed = shot; }
 			else this.camera.position.copy(this.controls.target).add(around);
 		}
 		this.controls.update();
 		this.camera.updateMatrixWorld();
 		this.pieces.face(this.camera);
-		this.words.place(this.camera, this.size(), this.window(), this.flight !== null || this.held !== null || this.turning !== 0);
+		this.words.place(this.camera, this.size(), this.window(), walking || this.flight !== null || this.held !== null || this.turning !== 0);
 		this.composer.render();
 		// For tests and screenshots: the picture stands still and its words are written.
-		this.renderer.domElement.dataset['still'] = String(!(this.money || this.flight) && this.target !== null);
-		if (this.money || this.flight || this.turning !== 0) this.invalidate();
+		this.renderer.domElement.dataset['still'] = String(!(this.money || this.flight || walking) && this.target !== null);
+		if (this.money || this.flight || walking || this.turning !== 0) this.invalidate();
 	}
 
 	private pointed(event: PointerEvent): Pointed {

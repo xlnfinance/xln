@@ -86,7 +86,7 @@ export const MOST_PARTS = 13;
  */
 export const tubeMaterial = ({ glass, glow, room, rim }: Look): THREE.ShaderMaterial => new THREE.ShaderMaterial({
 	uniforms: {
-		uHalf: { value: 1 }, uRadius: { value: 1 }, uCount: { value: 0 }, uGlow: { value: glow }, uGlass: { value: glass }, uLine: { value: 0 }, uLit: { value: 0 }, uDim: { value: 0 }, uFar: { value: new THREE.Color(room[1]) }, uRim: { value: new THREE.Color() }, uBody: { value: new THREE.Color(rim) },
+		uHalf: { value: 1 }, uRadius: { value: 1 }, uCount: { value: 0 }, uGlow: { value: glow }, uGlass: { value: glass }, uLine: { value: 0 }, uLit: { value: 0 }, uLiquid: { value: 0 }, uDim: { value: 0 }, uFar: { value: new THREE.Color(room[1]) }, uRim: { value: new THREE.Color() }, uBody: { value: new THREE.Color(rim) },
 		uEdge: { value: new Float32Array(MOST_PARTS + 1) }, uColor: { value: Array.from({ length: MOST_PARTS }, () => new THREE.Color()) },
 		/** 0 empty glass, 1 money, 2 money on hold, 3 unused credit. */
 		uKind: { value: new Float32Array(MOST_PARTS) }, uCut: { value: new Float32Array(MOST_PARTS) }, uRun: { value: new Float32Array(MOST_PARTS * 2) },
@@ -108,7 +108,7 @@ export const tubeMaterial = ({ glass, glow, room, rim }: Look): THREE.ShaderMate
 		}
 	`,
 	fragmentShader: /* glsl */ `
-		uniform float uRadius; uniform int uCount; uniform float uGlow; uniform float uDim; uniform vec3 uFar; uniform vec3 uRim; uniform vec3 uBody; uniform float uGlass; uniform float uLine; uniform float uLit;
+		uniform float uRadius; uniform int uCount; uniform float uGlow; uniform float uDim; uniform vec3 uFar; uniform vec3 uRim; uniform vec3 uBody; uniform float uGlass; uniform float uLine; uniform float uLit; uniform float uLiquid;
 		uniform float uEdge[${MOST_PARTS + 1}]; uniform vec3 uColor[${MOST_PARTS}]; uniform float uKind[${MOST_PARTS}]; uniform float uCut[${MOST_PARTS}]; uniform vec2 uRun[${MOST_PARTS}];
 		varying float vAlong; varying float vTurn; varying vec3 vAxis; ${VARYINGS} ${STUDIO}
 		void main() {
@@ -119,7 +119,9 @@ export const tubeMaterial = ({ glass, glow, room, rim }: Look): THREE.ShaderMate
 			vec3 axis = normalize(vAxis);
 			vec3 s = normalize(n - axis * dot(n, axis) * 0.8);
 			vec4 glass = hollow(body, uGlass, n, s, v);
-			glass.a *= 0.72;
+			glass.a *= 0.8;
+			// Two ends apart: outside of them there is no glass.
+			for (int i = 0; i < ${MOST_PARTS}; i++) if (i < uCount && uKind[i] < -0.5) glass.a = 0.0;
 			vec4 shown = glass;
 			// How far from the axis this point is seen, in radii: with it a flat cut becomes a round end.
 			float across = dot(n, normalize(cross(vAxis, v)));
@@ -129,9 +131,12 @@ export const tubeMaterial = ({ glass, glow, room, rim }: Look): THREE.ShaderMate
 				float bend = max(min(uRadius, (uRun[i].y - uRun[i].x) * 0.5), 0.001);
 				float past = max(max(uRun[i].x + bend - vAlong, vAlong - uRun[i].y + bend) / bend, 0.0);
 				float beyond = past * past + across * across * step(0.0001, past);
-				if (uKind[i] > 2.5) {
+				if (uKind[i] < -0.5) {
+					// Only the axis is left between the two ends.
+					shown = vec4(uBody, 0.55 * (1.0 - smoothstep(0.05, 0.12, abs(across))));
+				} else if (uKind[i] > 2.5) {
 					// Credit nobody uses yet: fuller glass, with an end of its own.
-					shown = hollow(body, uGlass + 0.13, n, s, v);
+					shown = hollow(body, uGlass + 0.24, n, s, v);
 					shown = mix(shown, vec4(uBody, 0.85), 0.7 * smoothstep(0.72, 0.94, beyond));
 				} else if (uKind[i] > 0.5) {
 					vec3 color = uColor[i];
@@ -139,7 +144,7 @@ export const tubeMaterial = ({ glass, glow, room, rim }: Look): THREE.ShaderMate
 					shown = vec4(filled(color, n, s, v, uGlow) + uRim * rimOf(n, v) * 0.25, 1.0);
 					// A dispute runs round the money as well.
 					float edge = rimOf(n, v);
-					shown.rgb = mix(shown.rgb * (1.0 - uLine * 0.85 * smoothstep(0.03, 0.09, edge)), uRim, uLine * smoothstep(0.14, 0.26, edge));
+					shown.rgb = mix(shown.rgb * (1.0 - uLine * 0.85 * smoothstep(0.02, 0.05, edge)), uRim, uLine * smoothstep(0.2, 0.3, edge));
 				}
 				shown = mix(shown, glass, smoothstep(0.98, 1.06, beyond));
 				if (uCut[i] > 0.5) {
@@ -148,11 +153,23 @@ export const tubeMaterial = ({ glass, glow, room, rim }: Look): THREE.ShaderMate
 					if (abs(abs(seam) - uRadius * 0.4) < uRadius * 0.15) discard;
 				}
 			}
+			if (uLiquid > 0.5) {
+				// Money poured into a column has a surface of its own, seen a little from above.
+				float dip = uRadius * 0.22 * sqrt(max(1.0 - across * across, 0.0));
+				float over = vAlong - uEdge[1];
+				vec3 poured = filled(uColor[0], n, s, v, uGlow);
+				float soft = fwidth(over);
+				vec4 top = vec4(mix(uColor[0], vec3(1.0), 0.3 + 0.16 * across + 0.3 * smoothstep(dip - uRadius * 0.07, dip, abs(over))), 1.0);
+				shown = mix(mix(vec4(poured, 1.0), top, smoothstep(-dip - soft, -dip + soft, over)), glass, smoothstep(dip - soft, dip + soft, over));
+				if (uKind[0] < 0.5 || uEdge[1] < uEdge[0]) shown = glass;
+				shown.rgb = mix(shown.rgb, uRim, 0.5 * smoothstep(0.2, 0.5, rimOf(n, v)));
+				shown.a = max(shown.a, smoothstep(0.2, 0.5, rimOf(n, v)) * 0.8);
+			}
 			// What the step is about has a bright edge all around, whatever is in it.
 			shown = mix(shown, vec4(uRim, 1.0), uLit * smoothstep(0.1, 0.34, rimOf(n, v)));
 			// What the step is not about steps back into the room and keeps its hue.
 			vec3 far = mix(sqrt(max(shown.rgb, 0.0)), sqrt(uFar), uDim);
-			gl_FragColor = vec4(mix(shown.rgb, far * far, min(uDim * 3.0, 1.0)), shown.a * (1.0 - uDim * 0.6));
+			gl_FragColor = vec4(mix(shown.rgb, far * far, min(uDim * 3.0, 1.0)), shown.a * (1.0 - uDim * 0.42));
 		}
 	`,
 });

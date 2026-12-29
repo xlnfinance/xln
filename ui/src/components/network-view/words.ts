@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import type { StageWindow } from '@xln/frontend/lib/network3d/model/graphLabels';
 import { must } from './must';
-import { isPillar, type Picture, type Word } from './scene';
+import { isPillar, type Picture, type Word, isOpen } from './scene';
 
 type Box = { left: number; top: number; right: number; bottom: number };
 type Point = { x: number; y: number };
@@ -122,7 +122,7 @@ export class WordLayer {
 					const here = along - middle;
 					const part = parts.find(({ from: begin, to: finish }) => here >= begin && here <= finish);
 					// Empty glass may shine through a name, money may not.
-					return { id: `account:${account}`, box: square(project(x, y), pixels(x, y, radius)), weight: part && (part.held || (part.kind !== 'credit' && part.kind !== 'empty')) ? 2 : 1 };
+					return { id: `account:${account}`, box: square(project(x, y), pixels(x, y, radius)), weight: part && (part.held || (part.kind !== 'credit' && !isOpen(part))) ? 2 : 1 };
 				});
 			}),
 		];
@@ -150,11 +150,11 @@ export class WordLayer {
 				// A line through other words would lead to them.
 				const crossed = from ? lineOf(from, box).filter(point => taken.some(other => overlap(point, other) > 0)).length : 0;
 				// Nor may it lead across somebody else's money; empty glass it may cross.
-				const astray = from ? lineOf(from, box).reduce((sum, point) => sum + Math.max(0, ...things.map(({ id, box: thing, weight }) => (word.id.startsWith(id) || overlap(point, thing) === 0 ? 0 : weight === 1 || weight === 3 ? 45 : 1600))), 0) : 0;
+				const astray = from ? lineOf(from, box).reduce((sum, point) => sum + Math.max(0, ...things.map(({ id, box: thing, weight }) => (word.id.startsWith(id) || overlap(point, thing) === 0 ? 0 : weight === 1 || weight === 3 ? 420 : 1600))), 0) : 0;
 				// A name nearer to another ball would be read as its name.
 				const own = word.along ? Math.min(...things.filter(({ id, weight }) => weight !== 20 && word.id.startsWith(id)).map(({ box: thing }) => Math.hypot(...away(middleOf(thing), box)))) : Math.hypot(...away(middle, box));
 				const others = word.along ? things.filter(({ id, weight }) => weight !== 20 && !word.id.startsWith(id)) : [];
-				const foreign = word.along ? (others.some(({ box: thing }) => Math.hypot(...away(middleOf(thing), box)) < own - reach) ? 0.5 : 0) : word.rank < 0 ? 0 : things.filter(({ id, weight, box: thing }) => weight === 20 && id !== word.id && Math.hypot(...away(middleOf(thing), box)) < own + 4).length;
+				const foreign = word.along ? (others.some(({ box: thing }) => Math.hypot(...away(middleOf(thing), box)) < own - reach) ? 1 : 0) : word.rank < 0 ? 0 : things.filter(({ id, weight, box: thing }) => weight === 20 && id !== word.id && Math.hypot(...away(middleOf(thing), box)) < own + 4).length;
 				// Two texts side by side would read as one.
 				const near = { left: box.left - 14, right: box.right + 14, top: box.top - (word.along ? 18 : 6), bottom: box.bottom + (word.along ? 18 : 6) };
 				const crammed = taken.filter(other => other.right - other.left > 4 && overlap(near, other) > 0).length;
@@ -210,7 +210,8 @@ export class WordLayer {
 			const sides = edges.map(({ x, y }) => project(x, y)).sort((a, b) => a.y - b.y);
 			// Over the highest side; where a ball is in the way, a little to the left or right of it.
 			const top = must(sides[0], 'side');
-			return [0, -0.6, 0.6, -1.2, 1.2].map(step => boxAt(top.x + step * width, top.y - height / 2 - 4, Math.abs(step) * 30));
+			// Without room over it the name of a network moves down a little, onto its ground, rather than away.
+			return [0, 12, 24, 40].flatMap(down => [0, -0.6, 0.6, -1.2, 1.2].map(step => boxAt(top.x + step * width, top.y - height / 2 - 4 + down, Math.abs(step) * 30 + down * 3)));
 		}
 		// On its line, which stops for it.
 		if (on && along) {

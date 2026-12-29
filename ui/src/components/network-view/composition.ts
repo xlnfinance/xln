@@ -160,6 +160,8 @@ export const sceneAt = (options: {
 	const piled = pileUp(moment.replicas, composition.crowd.piles);
 	const peopleShown = moved.size <= 3 ? new Set(composition.standees.filter(({ look }) => look === 'person').map(({ id }) => id)) : new Set<string>();
 	const people = composition.standees.filter(({ look }) => look === 'person').length;
+	/** How many of a group the step is about: one tube stands for all of them. */
+	const ofGroup = new Map(composition.crowd.piles.map(({ id, members }): [string, number] => [id, members.filter(member => [...focus.accounts].some(account => account.split(':').includes(member))).length]));
 	const inFocus = new Set([selected, hovered, ...(moved.size <= 3 ? [...moved] : [])].flatMap(id => id?.split(':') ?? []));
 	return {
 		key: `${recording}|${composition.standees.map(({ id }) => id).join()}`,
@@ -167,7 +169,8 @@ export const sceneAt = (options: {
 		standees: here, replicas: crowded ? oneRowEach(piled, composition.reserveToken, new Set([selected, hovered, ...[...moved].filter(id => id.split(':').some(end => peopleShown.has(end)))].filter(id => id !== null))) : piled, lengthPerMinor: composition.scale.lengthPerMinor, fullReserve: composition.scale.fullReserve, reserveToken: composition.reserveToken,
 		about: new Set([...moved, ...[...moved].flatMap(account => account.split(':')), ...step.entities.map(id => shownAs(composition, id)), ...(step.news === 'chain' ? ['chain'] : [])]),
 		marks, crowded, tight: composition.tight, narrow: composition.narrow, speaks: accounts.size <= TALKATIVE ? accounts : new Set(inQuestion), // Beside what the step is about nobody else speaks; whoever is pointed at does.
-		tagged: composition.standees.length > 14 ? new Set() : moved.size > 0 ? moved : accounts, links: linksOf(here, moved), asked: accounts.size <= TALKATIVE ? accounts : new Set([selected, hovered].filter(id => id !== null)), notes,
+		tagged: composition.standees.length > 14 ? new Set() : moved.size > 0 ? moved : accounts, links: linksOf(here, moved), asked: accounts.size <= TALKATIVE ? accounts : new Set([selected, hovered].filter(id => id !== null)),
+		notes: new Map([...[...ofGroup].filter(([, count]) => count > 0).map(([id, count]): [string, string] => [id, `${count} of them in this step`]), ...notes]),
 		news: new Map([...focus.news].map(([account, words]) => [shownAccount(composition, account), words])), boards: boardsOf(moment),
 		named: new Set(composition.standees.filter(({ id, look }) => !crowded || look !== 'person' || composition.talkers.has(id) || people <= FEW || inFocus.has(id)).map(({ id }) => id)),
 	};

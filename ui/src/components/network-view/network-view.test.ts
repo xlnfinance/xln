@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { encodeRecording } from '@xln/core/scenarios/recording';
 import { deriveDelta } from '@xln/core/account/utils';
-import { arrange, spreadOut } from './arrange';
+import { arrange, besideFrom, spreadOut } from './arrange';
 import { captionAt, compose, disagreement, sceneAt } from './composition';
 import { CROWDED, deriveShown, gatherCrowd, membersOf, pileUp } from './crowd';
 import { growRecording } from './live';
@@ -168,4 +168,16 @@ test('a live recording keeps one frame per height, in order, and the scene can b
 	const composition = compose(playback, new Set(), false);
 	const scene = sceneAt({ recording: 'live', composition, moment: playback.momentAt(step.position), step, settings: DEFAULT_SETTINGS, notes: new Map(), selected: null, hovered: null, focus: { accounts: new Set(), news: new Map() } });
 	expect(scene.standees.length).toBe(composition.standees.length);
+});
+
+test('from every side of the table two networks stand beside each other, and none loses its shape', () => {
+	const standees = [[0, 0], [60, 0], [30, 80]].flatMap(([x = 0, y = 0]) => [{ network: 'left', spot: { x, y } }, { network: 'right', spot: { x: x + 200, y } }]);
+	for (let turns = 0; turns < 4; turns += 0.5) {
+		const moves = besideFrom(turns, standees, false);
+		const [cos, sin] = [Math.cos((turns * Math.PI) / 2), Math.sin((turns * Math.PI) / 2)];
+		const seen = (name: string): number[] => standees.filter(({ network }) => network === name).map(({ spot }) => { const by = moves.get(name) ?? { x: 0, y: 0 }; return (spot.x + by.x) * cos + (spot.y + by.y) * sin; });
+		const [left, right] = [seen('left'), seen('right')];
+		const gap = Math.max(Math.min(...right) - Math.max(...left), Math.min(...left) - Math.max(...right));
+		expect(gap).toBeGreaterThan(100);
+	}
 });

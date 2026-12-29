@@ -176,7 +176,7 @@ const untangled = (spots: ReadonlyMap<string, Spot>, accounts: readonly Account[
 				const { x, y } = spot(id);
 				const share = Math.min(1, Math.max(0, ((x - from.x) * dx + (y - from.y) * dy) / length ** 2));
 				const beside = Math.hypot(from.x + dx * share - x, from.y + dy * share - y);
-				sum += short(beside, PIECE * 1.5) * 4 + (beside < PIECE * 0.8 ? 20_000 : 0);
+				sum += short(beside, PIECE * 2.1) * 4 + (beside < PIECE * 0.8 ? 20_000 : 0);
 			}
 			// Every pair once; two accounts that both stay are no concern of the moves.
 			for (const next of swinging) {
@@ -289,4 +289,33 @@ export const arrange = ({ alone, piles }: Crowd, reach: number, tall: boolean, n
 		}
 		return best;
 	}, laid);
+};
+
+/**
+ * How far each network moves so that, seen from another side of the table, they stand beside each other again
+ * and not one behind the other. `turns`: quarter turns of the viewer round the table, against the clock; half of one is a corner.
+ */
+export const besideFrom = (turns: number, standees: ReadonlyArray<{ network: string; spot: Spot }>, tall: boolean): Map<string, Spot> => {
+	const names = [...new Set(standees.map(({ network }) => network))];
+	const still = new Map(names.map((name): [string, Spot] => [name, { x: 0, y: 0 }]));
+	if (turns % 4 === 0 || names.length < 2) return still;
+	const [cos, sin] = [Math.cos((turns * Math.PI) / 2), Math.sin((turns * Math.PI) / 2)];
+	/** From a corner a ground shows its own corners, so they need the room. */
+	const cornersOf = (spots: readonly Spot[]): Spot[] => {
+		const [xs, ys] = [spots.map(({ x }) => x), spots.map(({ y }) => y)];
+		return [Math.min(...xs), Math.max(...xs)].flatMap(x => [Math.min(...ys), Math.max(...ys)].map(y => ({ x, y })));
+	};
+	// What is right and what is up for whoever looks from there.
+	const seen = ({ x, y }: Spot): Spot => ({ x: x * cos + y * sin, y: y * cos - x * sin });
+	const rows = names.map(name => {
+		const spots = standees.filter(({ network }) => network === name).map(({ spot }) => spot);
+		return new Map((turns % 1 === 0 ? spots : cornersOf(spots)).map((spot, index): [string, Spot] => [`${name}|${index}`, seen(spot)]));
+	});
+	const placed = inRow(rows, tall);
+	return new Map(rows.map((row, index): [string, Spot] => {
+		const [id, was] = must([...row][0], 'first');
+		const now = must(placed.get(id), 'placed');
+		const [right, up] = [now.x - was.x, now.y - was.y];
+		return [must(names[index], 'network'), { x: right * cos - up * sin, y: right * sin + up * cos }];
+	}));
 };

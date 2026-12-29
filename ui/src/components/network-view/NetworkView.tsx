@@ -23,7 +23,7 @@ const STEP_MS = 1_300;
 const WHOLE_MS = 60_000;
 const LEAST_MS = 90;
 
-const LEGEND = [['reserve', 'Reserve'], ['hub', 'Hub'], ['member', 'Board member'], ['secured', 'Secured'], ['owed', 'Unsecured'], ['credit', 'Unused credit'], ['hold', 'On hold'], ['dispute', 'In dispute'], ['debt', 'Unpaid debt'], ['empty', 'No credit'], ['closed', 'Closed'], ['cut', 'Shortened to fit'], ['link', 'Same person'], ['knob', 'Balance'], ['now', 'This step'], ['scale', 'Each currency has its own scale']] as const satisfies ReadonlyArray<readonly [Kind, string]>;
+const LEGEND = [['reserve', 'Reserve'], ['hub', 'Hub'], ['member', 'Board member'], ['secured', 'Secured'], ['owed', 'Unsecured'], ['credit', 'Unused credit'], ['hold', 'On hold'], ['dispute', 'In dispute'], ['debt', 'Unpaid debt'], ['empty', 'No credit'], ['closed', 'Closed'], ['cut', 'Shortened to fit'], ['link', 'Same person'], ['knob', 'Balance'], ['now', 'This step'], ['scale', 'Separate scales'], ['split', 'Each side at its own end']] as const satisfies ReadonlyArray<readonly [Kind, string]>;
 /** The marks on the line of time. */
 const MARKS = [['chain', 'On-chain step'], ['money', 'Signed step'], ['dispute', 'Dispute step']] as const;
 
@@ -157,7 +157,7 @@ function Table({ recording, playback, live, library, settings: { value: settings
 	}, [ready, wide, inspecting, dockHeight]);
 	useEffect(() => {
 		const picture = stage.current?.show(sceneAt({ recording: recording.id, composition, moment, step, settings, notes, selected, hovered, focus }), Math.min(520, beatMs * 0.8));
-		setDrawn(picture ? [...drawnIn(picture)].join(' ') : '');
+		setDrawn(picture ? [...drawnIn(picture, settings.bars)].join(' ') : '');
 	}, [ready, recording, composition, moment, step, settings, notes, selected, hovered, focus, beatMs]);
 	useEffect(() => { stage.current?.turn(settings.turning ? 0.5 : 0); }, [ready, settings.turning]);
 	useEffect(() => {
@@ -208,7 +208,7 @@ function Table({ recording, playback, live, library, settings: { value: settings
 				<TimeMachine steps={steps} at={Math.min(at, steps.length - 1)} playing={playing} speed={speed} width={window.innerWidth - 64} titleOf={titleOf} onAt={setAt} onPlaying={play} onSpeed={setSpeed} />
 				<div className="nv-legends">
 					<ul className="nv-legend" aria-label="What the colours mean">
-						{LEGEND.filter(([kind]) => drawn.split(' ').includes(kind)).map(([kind, words]) => <li key={kind} className={`of-${kind}`}>{kind !== 'scale' && <i className={`is-${kind}${kind === 'reserve' ? ` is-${settings.reserves}` : ''}`} />}{words}</li>)}
+						{LEGEND.filter(([kind]) => drawn.split(' ').includes(kind)).map(([kind, words]) => <li key={kind} className={`of-${kind}`}>{kind !== 'scale' && kind !== 'split' && <i className={`is-${kind}${kind === 'reserve' ? ` is-${settings.reserves}` : ''}`} />}{words}</li>)}
 					</ul>
 					<ul className="nv-legend" aria-label="What the marks in time mean">
 						{MARKS.filter(([kind]) => steps.some(({ news }) => news === kind) && !(kind === 'money' && steps.length > MOST_DOTS)).map(([kind, words]) => <li key={kind}><i className={`nv-dot is-${kind}`} />{words}</li>)}

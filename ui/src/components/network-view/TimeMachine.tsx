@@ -71,8 +71,8 @@ export function TimeMachine(props: {
 			</div>
 			<div className="nv-transport">
 				<button type="button" className="nv-round" aria-label="Previous step" disabled={at === 0} onClick={() => go(at - 1)}><Glyph d="M15 6l-6 6 6 6" /></button>
-				<button type="button" className="nv-round nv-play" aria-label={playing ? 'Pause' : 'Play'} data-testid="network-play" onClick={() => onPlaying(!playing)}>
-					{playing ? <Glyph d="M9 6v12M15 6v12" /> : <Glyph d="M9 6l9 6-9 6z" solid />}
+				<button type="button" className="nv-round nv-play" aria-label={playing ? 'Pause' : at === last && last > 0 ? 'Play again' : 'Play'} data-testid="network-play" onClick={() => onPlaying(!playing)}>
+					{playing ? <Glyph d="M9 6v12M15 6v12" /> : at === last && last > 0 ? <Glyph d="M5 12a7 7 0 1 0 2.2-5.1M5 4v4h4" /> : <Glyph d="M9 6l9 6-9 6z" solid />}
 				</button>
 				<button type="button" className="nv-round" aria-label="Next step" disabled={at === last} onClick={() => go(at + 1)}><Glyph d="M9 6l6 6-6 6" /></button>
 				<button

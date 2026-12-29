@@ -8,8 +8,19 @@ import { must } from './must';
 
 export const FLOOR = -6.6;
 const INGOTS = 12;
-const INGOT = new RoundedBoxGeometry(5, 1.6, 1.1, 3, 0.24);
-const FROM_ABOVE = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2 + 0.62);
+/** A cast bar: narrower at the top, with soft edges. */
+const INGOT = ((): THREE.BufferGeometry => {
+	const [long, wide, high, taper] = [4.4, 1.7, 1.05, 0.27];
+	const bar = new RoundedBoxGeometry(long, wide, high, 3, 0.16);
+	const at = must(bar.attributes['position'], 'position');
+	for (let index = 0; index < at.count; index += 1) {
+		const up = at.getZ(index) / high + 0.5;
+		at.setXY(index, at.getX(index) * (1 - (up * taper * 2) / long), at.getY(index) * (1 - (up * taper * 2) / wide));
+	}
+	bar.computeVertexNormals();
+	return bar;
+})();
+const FROM_ABOVE = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2 + 0.66).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), 0.62));
 const PICK = new THREE.MeshBasicMaterial();
 
 const free = (object: THREE.Object3D): void => {
@@ -25,7 +36,7 @@ const pickable = (geometry: THREE.BufferGeometry, id: string): THREE.Mesh => {
 };
 
 /** The numbers of a tube: where the glass ends, where each part of the money does, and its colour. */
-type Filling = { half: number; radius: number; rim: number; /** How far it steps back, 0…1. */ dim: number; parts: ReadonlyArray<{ color: number | null; credit?: boolean; held: boolean; cut: boolean; from: number; to: number; run: readonly [number, number] }> };
+type Filling = { half: number; radius: number; rim: number; /** How far it steps back, 0…1. */ dim: number; parts: ReadonlyArray<{ color: number | null; credit?: boolean; gap?: boolean; held: boolean; cut: boolean; from: number; to: number; run: readonly [number, number] }> };
 const fill = (material: THREE.ShaderMaterial, { half, radius, rim, dim, parts }: Filling): void => {
 	const { uHalf, uRadius, uCount, uDim, uRim, uEdge, uColor, uKind, uCut, uRun } = material.uniforms as Record<'uHalf' | 'uRadius' | 'uCount' | 'uDim', { value: number }>
 		& Record<'uEdge' | 'uKind' | 'uCut' | 'uRun', { value: Float32Array }> & { uColor: { value: THREE.Color[] }; uRim: { value: THREE.Color } };
@@ -35,11 +46,11 @@ const fill = (material: THREE.ShaderMaterial, { half, radius, rim, dim, parts }:
 	uDim.value = dim;
 	uRim.value.set(rim);
 	uCount.value = parts.length;
-	parts.forEach(({ color, credit, held, cut, from, to, run }, index) => {
+	parts.forEach(({ color, credit, gap, held, cut, from, to, run }, index) => {
 		uRun.value.set(run, index * 2);
 		uEdge.value[index] = from;
 		uEdge.value[index + 1] = to;
-		uKind.value[index] = credit ? 3 : color === null ? 0 : held ? 2 : 1;
+		uKind.value[index] = gap ? -1 : credit ? 3 : color === null ? 0 : held ? 2 : 1;
 		uCut.value[index] = cut ? 1 : 0;
 		if (color !== null) must(uColor.value[index], 'colour').set(color);
 	});
@@ -147,19 +158,19 @@ class BallPiece {
 
 	private stack(): BallPiece['reserve'] {
 		const { secured, glow } = LOOKS[this.theme];
-		const object = new THREE.InstancedMesh(INGOT, solidMaterial(secured, glow * 0.9), INGOTS);
+		const object = new THREE.InstancedMesh(INGOT, solidMaterial(secured, glow * 0.1), INGOTS);
 		object.frustumCulled = false;
 		this.stacked = object;
 		return { object, show: (share, radius) => {
 			object.count = share > 0 ? Math.max(1, Math.round(share * INGOTS)) : 0;
 			// The full stack fits in the ball with its corners.
-			object.scale.setScalar((radius * 0.9) / Math.hypot(2.5, 2.75, 2.65));
+			object.scale.setScalar((radius * 0.9) / Math.hypot(2.2, 2.75, 2.3));
 			const layers = Math.ceil(object.count / 3);
 			for (let index = 0; index < object.count; index += 1) {
 				// Three in a layer; a layer that is not full lies in the middle.
 				const layer = Math.floor(index / 3);
 				const place = (index % 3) - (Math.min(3, object.count - layer * 3) - 1) / 2;
-				object.setMatrixAt(index, new THREE.Matrix4().compose(new THREE.Vector3(0, place * 1.88, (layer - (layers - 1) / 2) * 1.36), new THREE.Quaternion(), new THREE.Vector3(1, 1, 1)));
+				object.setMatrixAt(index, new THREE.Matrix4().compose(new THREE.Vector3(0, place * 1.86, (layer - (layers - 1) / 2) * 1.18), new THREE.Quaternion(), new THREE.Vector3(1, 1, 1)));
 			}
 			object.instanceMatrix.needsUpdate = true;
 		} };
@@ -169,6 +180,7 @@ class BallPiece {
 		const look = LOOKS[this.theme];
 		const object = new THREE.Mesh(TUBE, tubeMaterial(look));
 		this.upright = object;
+		must(object.material.uniforms['uLiquid'], 'liquid').value = 1;
 		object.frustumCulled = false;
 		object.renderOrder = 2;
 		return { object, show: (share, radius) => {
@@ -216,7 +228,7 @@ class TubePiece {
 		must(this.tube.material.uniforms['uLit'], 'edge').value = marks.length > 0 && !disputed ? 1 : 0;
 		fill(this.tube.material, {
 			half, radius, dim: dim * look.fade, rim: disputed || (debt && parts.length === 1) ? look.debt : marks[0] === undefined ? look.rim : marks[0] === look.ink ? look.lit : marks[0],
-			parts: parts.map(({ kind, held, from, to, cut, run }) => ({ held, from, to, cut, run, credit: kind === 'credit' && !held, color: kind === 'empty' ? null : debt ? look.debt : held ? look.hold : kind === 'credit' ? null : kind === 'collateral' ? look.secured : look.owed })),
+			parts: parts.map(({ kind, held, from, to, cut, run }) => ({ held, from, to, cut, run, credit: kind === 'credit' && !held, gap: kind === 'gap', color: kind === 'empty' || kind === 'gap' ? null : debt ? look.debt : held ? look.hold : kind === 'credit' ? null : kind === 'collateral' ? look.secured : look.owed })),
 		});
 	}
 }
@@ -298,8 +310,8 @@ export class Pieces {
 
 	/** What the ray meets first; a ball before the end of its account. */
 	at(ray: THREE.Raycaster): { kind: 'entity' | 'account'; id: string } | null {
-		for (const [kind, name] of [['entity', 'ball'], ['account', 'tube']] as const) {
-			const targets = [...this.kept].filter(([id]) => id.startsWith(`${name}:`)).map(([, piece]) => (piece as unknown as { pick: THREE.Mesh }).pick);
+		for (const [kind, Piece] of [['entity', BallPiece], ['account', TubePiece]] as const) {
+			const targets = [...this.kept.values()].flatMap(piece => (piece instanceof Piece ? [piece.pick] : []));
 			const id = ray.intersectObjects(targets, false)[0]?.object.userData['pieceId'] as string | undefined;
 			if (id) return { kind, id };
 		}

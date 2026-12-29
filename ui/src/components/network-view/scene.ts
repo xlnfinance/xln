@@ -1,5 +1,6 @@
 /** From money and places to balls, sliders and words: a pure function, so the picture holds nothing the state does not. */
 
+import { reservesOf } from './sums';
 import { accountParts, type AccountPart } from '@xln/frontend/lib/network3d/model/accountParts';
 import { graphReserveValue } from '@xln/frontend/lib/view/panels/graph3d/graph3d-helpers';
 import { collectGraphDebtEdges } from '@xln/frontend/lib/view/panels/graph3d/presentation/graph3d-debts';
@@ -19,6 +20,8 @@ export type Scene = {
 	reserves: ReserveShape;
 	bars: 'close' | 'spread';
 	standees: readonly Standee[];
+	/** Seen from another side than the front: which side of a ground is its top is not known here. */
+	turned?: boolean;
 	replicas: Replicas;
 	/** One scale for all money: length per minor unit, by token. */
 	lengthPerMinor: ReadonlyMap<number, number>;
@@ -57,7 +60,7 @@ export const BALL_RADIUS = { person: 4.2, crowd: 4.2, hub: 5.8 } as const;
 export const HUB_RING = 1.3;
 /** In a column a reserve is this wide, by the ball. */
 export const COLUMN = 0.6;
-const TUBE_RADIUS = { few: 1.75, crowd: 1.3 } as const;
+const TUBE_RADIUS = { few: 1.75, crowd: 1.55 } as const;
 /** From the middle of one row to the next, in radii. */
 const ROW = 3.7;
 const SMALLEST = 0.02;
@@ -95,7 +98,7 @@ export type Word = {
 };
 export type Ball = { id: string; look: Standee['look']; at: Spot; radius: number; /** Of a hub: its ring, as wide as the circle on which its accounts begin. */ ring: number; /** 0…1 of the largest reserve. */ reserve: number; marks: readonly number[]; board: readonly boolean[]; };
 /** `run`: from where to where money and credit follow each other without a gap; only there their ends are round. */
-export type TubePart = { kind: AccountPart['kind'] | 'empty'; held: boolean; from: number; to: number; cut: boolean; run: readonly [number, number] };
+export type TubePart = { kind: AccountPart['kind'] | 'empty' | 'gap'; held: boolean; from: number; to: number; cut: boolean; run: readonly [number, number] };
 export type Tube = {
 	id: string; account: string; from: Spot; to: Spot;
 	/** Distance from the middle of the first ball to the middle of the tube, and aside from the line between the balls. */
@@ -112,6 +115,9 @@ export type Plate = { name: string; x: number; y: number; width: number; depth: 
 export const isPillar = (balls: readonly Ball[]): boolean => balls.length > 1 && Math.max(...balls.map(({ at }) => at.x)) - Math.min(...balls.map(({ at }) => at.x)) < 1;
 export type Picture = { balls: Ball[]; tubes: Tube[]; rails: Rail[]; plates: Plate[]; words: Word[] };
 
+/** Glass without money or credit, or the space between two ends. */
+export const isOpen = ({ kind }: Pick<TubePart, 'kind'>): boolean => kind === 'empty' || kind === 'gap';
+
 type Measured = { part: AccountPart; length: number; cut: boolean };
 type Filling = { kind: TubePart['kind']; held: boolean; cut: boolean; length: number };
 const emptyFor = (length: number): Filling => ({ kind: 'empty', held: false, cut: false, length });
@@ -122,8 +128,8 @@ const laid = (fillings: readonly Filling[], half: number): TubePart[] => {
 	let edge = -half;
 	const parts = filled.map(({ kind, held, cut, length }) => ({ kind, held, cut, from: edge, to: (edge += length) }));
 	return parts.map((part, index): TubePart => {
-		if (part.kind === 'empty') return { ...part, run: [part.from, part.to] };
-		const [before, after] = [parts.slice(0, index).findLast(({ kind }) => kind === 'empty'), parts.slice(index).find(({ kind }) => kind === 'empty')];
+		if (isOpen(part)) return { ...part, run: [part.from, part.to] };
+		const [before, after] = [parts.slice(0, index).findLast(isOpen), parts.slice(index).find(isOpen)];
 		// The last part ends where the glass does: rounding must not leave a slit there.
 		return { ...part, from: index === 0 ? -half - 1 : part.from, to: index === parts.length - 1 ? half + 1 : part.to, run: [before?.to ?? -half, after?.from ?? half] };
 	});
@@ -142,7 +148,7 @@ export const fitRow = (parts: readonly AccountPart[], scale: number, room: numbe
 	const real = parts.filter(part => !isGlass(part) && leastOf(part) > 0).map(({ amount }) => Number(amount) * scale);
 	const grown = Math.max(1, Math.min(least / Math.min(Infinity, ...real), (room * 0.4) / Math.max(1e-9, real.reduce((sum, length) => sum + length, 0))));
 	const glass = parts.filter(isGlass).reduce((sum, { amount }) => sum + Number(amount), 0);
-	const lengths = parts.map(part => (isGlass(part) ? leastOf(part) : Math.max(Number(part.amount) * scale * grown, leastOf(part), part.amount > 0n ? least * 0.4 : 0)));
+	const lengths = parts.map(part => (isGlass(part) ? leastOf(part) : Math.max(Number(part.amount) * scale * grown, leastOf(part), part.amount > 0n ? least * 0.12 : 0)));
 	const money = lengths.filter((_, index) => !isGlass(must(parts[index], 'part'))).sort((a, b) => a - b);
 	let left = room - parts.filter(isGlass).reduce((sum, part) => sum + leastOf(part), 0);
 	let limit = Infinity;
@@ -258,9 +264,11 @@ const drawAccounts = (scene: Scene, replicas: Replicas, isAbout: (id: string) =>
 		const room = Math.max(1, end - start - CLEARANCE * 2);
 		const thick = scene.crowded ? TUBE_RADIUS.crowd : TUBE_RADIUS.few;
 		const all = [...deltas].sort(([a], [b]) => a - b).flatMap(([token, delta]) => {
-			const scale = must(scene.lengthPerMinor.get(token), 'scale');
 			const row = accountParts(deriveShown(delta, true), delta);
 			const parts = [...row.left, ...row.right];
+			// The account of many people is longer than any one's: it is shown whole and smaller, so its parts keep their proportions.
+			const whole = left.look === 'crowd' || right.look === 'crowd' ? room / Math.max(1, Number(sumOf(parts, () => true))) : Infinity;
+			const scale = Math.min(must(scene.lengthPerMinor.get(token), 'scale'), whole);
 			if (token === scene.reserveToken) for (const { side, kind, amount, held } of parts) if (kind === 'owed' && !held) { const debtor = side === 'left' ? right.id : left.id; owes.set(debtor, (owes.get(debtor) ?? 0n) + amount); }
 			const measured = fitRow(parts, scale, room, LEAST * thick);
 			const total = parts.length === 0 ? 0 : measured.reduce((sum, { length }) => sum + length, 0);
@@ -279,7 +287,7 @@ const drawAccounts = (scene: Scene, replicas: Replicas, isAbout: (id: string) =>
 		rows.forEach(({ token, measured, total }, index) => {
 			const open = Math.max(0, half * 2 - total);
 			const [ours, theirs] = (['left', 'right'] as const).map(side => measured.filter(({ part }) => part.side === side).map(fillingOf)) as [Filling[], Filling[]];
-			const parts = laid(scene.bars === 'close' ? [emptyFor(open / 2), ...ours, ...theirs, emptyFor(open / 2)] : [...ours, emptyFor(open), ...theirs], half);
+			const parts = laid(scene.bars === 'close' ? [emptyFor(open / 2), ...ours, ...theirs, emptyFor(open / 2)] : [...ours, { ...emptyFor(open), kind: 'gap' }, ...theirs], half);
 			const balance = ours.reduce((sum, { length }) => sum + length, 0) - total / 2;
 			tubes.push({ ...shared, id: `${id}:${token}`, aside: asideOf(index), half, middle, parts, disputed, debt: false, knob: scene.bars === 'close' && !closed ? Math.min(half - radius * 0.5, Math.max(radius * 0.5 - half, balance)) : null });
 		});
@@ -373,21 +381,25 @@ const MARGIN = 23;
 /** Names stand beside the outer pieces. */
 const BESIDE = 27;
 /** Names stand under the lowest pieces, on the same ground. */
-const UNDER = 11;
+const UNDER = 15;
 /** And over the highest. */
 const OVER = 7;
+/** On a narrow screen a ground reaches further aside, for names of people at its edge: so many times. */
+const NARROW_BESIDE = 3;
 /** One network needs no ground of its own; two are told apart by it. */
-const platesOf = (standees: readonly Standee[]): Plate[] => [...new Set(standees.map(({ network }) => network))].map((name, _, all) => {
+const platesOf = (standees: readonly Standee[], narrow: boolean, turned: boolean): Plate[] => [...new Set(standees.map(({ network }) => network))].map((name, _, all) => {
 	if (all.length === 1) return [];
+	// One under the other they are equally wide, with room for the names beside their people.
+	const widest = narrow ? Math.max(...all.map(other => { const theirs = standees.filter(({ network }) => network === other).map(({ spot }) => spot.x); return Math.max(...theirs) - Math.min(...theirs); })) + BESIDE * NARROW_BESIDE : 0;
 	const spots = standees.filter(({ network }) => network === name).map(({ spot }) => spot);
 	const [xs, ys] = [spots.map(({ x }) => x), spots.map(({ y }) => y)];
 	const [left, right, low] = [Math.min(...xs), Math.max(...xs), Math.min(...ys)];
 	// Grounds side by side begin on one line, whoever of their people has come so far.
 	const high = Math.max(...all.flatMap(other => {
 		const theirs = standees.filter(({ network }) => network === other).map(({ spot }) => spot);
-		return other === name || theirs.every(({ x }) => x < left) || theirs.every(({ x }) => x > right) ? theirs.map(({ y }) => y) : [];
+		return other === name || (!turned && (theirs.every(({ x }) => x < left) || theirs.every(({ x }) => x > right))) ? theirs.map(({ y }) => y) : [];
 	}));
-	return [{ name, x: (left + right) / 2, y: (low + high + OVER - UNDER) / 2, width: right - left + (MARGIN + BESIDE) * 2, depth: high - low + MARGIN * 2 + OVER + UNDER }];
+	return [{ name, x: (left + right) / 2, y: (low + high + OVER - UNDER) / 2, width: Math.max(widest, right - left) + (MARGIN + BESIDE) * 2, depth: high - low + MARGIN * 2 + OVER + UNDER }];
 }).flat();
 
 /** "Company (3 of 4 must sign)": what is in brackets has a quiet line of its own. */
@@ -396,12 +408,13 @@ const namedIn = (name: string): Line[] => {
 	return first && second ? [{ text: first, tone: 'ink', strong: true }, { text: second, tone: 'quiet' }] : [{ text: name, tone: 'ink', strong: true }];
 };
 
-export type Kind = 'scale' | 'now' | 'reserve' | 'hub' | 'member' | 'secured' | 'owed' | 'credit' | 'hold' | 'dispute' | 'debt' | 'cut' | 'link' | 'closed' | 'empty' | 'knob';
+export type Kind = 'scale' | 'split' | 'now' | 'reserve' | 'hub' | 'member' | 'secured' | 'owed' | 'credit' | 'hold' | 'dispute' | 'debt' | 'cut' | 'link' | 'closed' | 'empty' | 'knob';
 /** What there is to see: the legend names nothing else. */
-export const drawnIn = ({ balls, tubes, rails }: Picture): ReadonlySet<Kind> => new Set<Kind>([
+export const drawnIn = ({ balls, tubes, rails }: Picture, bars: Scene['bars'] = 'close'): ReadonlySet<Kind> => new Set<Kind>([
+	...(bars === 'spread' && tubes.length > 0 ? ['split' as const] : []),
 	...balls.flatMap(({ look, reserve, board }): Kind[] => [...(reserve > 0 ? ['reserve' as const] : []), ...(look === 'hub' ? ['hub' as const] : []), ...(board.length > 0 ? ['member' as const] : [])]),
 	...tubes.flatMap(({ parts, debt, disputed, knob }): Kind[] => debt ? ['debt'] : [
-		...parts.flatMap(({ kind, held, cut, from, to }): Kind[] => (kind === 'empty' && to - from < 4 ? [] : [held ? 'hold' : kind === 'collateral' ? 'secured' : kind, ...(cut ? ['cut' as const] : [])])), ...(disputed ? ['dispute' as const] : []), ...(knob === null ? [] : ['knob' as const]),
+		...parts.flatMap(({ kind, held, cut, from, to }): Kind[] => (kind === 'gap' || (kind === 'empty' && to - from < 4) ? [] : [held ? 'hold' : kind === 'collateral' ? 'secured' : kind, ...(cut ? ['cut' as const] : [])])), ...(disputed ? ['dispute' as const] : []), ...(knob === null ? [] : ['knob' as const]),
 	]),
 	...rails.map(({ id }): Kind => (id.startsWith('link:') ? 'link' : 'closed')),
 	...(tubes.some(({ marks }) => marks.length > 0) ? ['now' as const] : []),
@@ -422,9 +435,15 @@ export const drawScene = (scene: Scene, replicas: Replicas): Picture => {
 	};
 	const { tubes, rails, words, owes, collars } = drawAccounts(scene, replicas, isAbout);
 	const ringOf = (id: string, look: Standee['look']): number => collars.get(id) ?? BALL_RADIUS[look] * (look === 'hub' ? HUB_RING : 1);
-	const grounds = platesOf(scene.standees);
+	const grounds = platesOf(scene.standees, scene.narrow, scene.turned === true);
 	/** On a crowded table the balls show who holds how much; the sum is written once, by the name of the network. */
 	const reservesOn = (name: string): bigint => scene.standees.filter(({ network }) => network === name).reduce((sum, { id }) => sum + reserveOf(id), 0n);
+	/** How many other currencies lie in the reserves of a network. */
+	const besides = (name: string): number => {
+		const here = new Set(scene.standees.filter(({ network }) => network === name).map(({ id }) => id));
+		const held = [...replicas.values()].filter(({ entityId }) => here.has(String(entityId).toLowerCase())).flatMap(({ state }) => reservesOf(state?.reserves));
+		return new Set(held.filter(([token, amount]) => token !== scene.reserveToken && amount > 0n).map(([token]) => token)).size;
+	};
 	/** On a phone there is no room for it beside the hub. */
 	const debtOn = (network: string): Line[] => {
 		const owing = scene.tight ? scene.standees.filter(({ id, look, network: on }) => on === network && look === 'hub' && (owes.get(id) ?? 0n) > 0n) : [];
@@ -450,8 +469,10 @@ export const drawScene = (scene: Scene, replicas: Replicas): Picture => {
 			})),
 			...words,
 			...grounds.filter(({ name }) => name).map(({ name, x, y, width, depth }): Word => ({
-				id: `plate:${name}`, at: { x, y }, reach: 0, rank: -1, lines: [{ text: name, tone: 'quiet', strong: true }, ...(reservesOn(name) > 0n ? [{ text: `${shortAmount(reservesOn(name), scene.reserveToken)} in reserves`, tone: 'secured' as const }] : []), ...debtOn(name)],
-				edges: [{ x, y: y + depth / 2 }, { x, y: y - depth / 2 }, { x: x - width / 2, y }, { x: x + width / 2, y }],
+				id: `plate:${name}`, at: { x, y }, reach: 0, rank: -1, lines: [{ text: name, tone: 'quiet', strong: true }, ...(reservesOn(name) > 0n ? [{ text: `${shortAmount(reservesOn(name), scene.reserveToken)}${besides(name) > 0 ? ` and ${besides(name)} more ${besides(name) === 1 ? 'currency' : 'currencies'}` : ''} in reserves`, tone: 'secured' as const }] : []), ...debtOn(name)],
+				edges: [{ x, y: y + depth / 2 }, { x, y: y - depth / 2 }, { x: x - width / 2, y }, { x: x + width / 2, y },
+					// From a corner of the table a rounded corner is the highest.
+					...[-0.42, 0.42].flatMap(right => [-0.42, 0.42].map(up => ({ x: x + right * width, y: y + up * depth })))],
 			})),
 		],
 	};

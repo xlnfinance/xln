@@ -82,7 +82,7 @@
 .nv-money dd span { display: block; } .nv .nv-more { padding: 0; color: var(--nv-quiet); text-decoration: underline; text-underline-offset: 2px; }
 .nv-money i, .nv-legend i { display: inline-block; width: 16px; height: 8px; margin-right: 8px; border-radius: 999px; vertical-align: 0.5px; }
 .nv i.is-reserve { width: 12px; height: 12px; background: radial-gradient(circle at 35% 30%, #fff, var(--nv-fill-secured) 45%); vertical-align: -1.5px; } .nv i.is-hub { width: 12px; height: 12px; border: 2px solid var(--nv-quiet); background: none; vertical-align: -1.5px; } .nv i.is-member { width: 8px; background: #a9c0ea; }
-.nv i.is-ingots { width: 14px; height: 8px; border-radius: 2px; background: var(--nv-fill-secured); vertical-align: 0; } .nv i.is-stick { width: 8px; height: 14px; border-radius: 4px; background: linear-gradient(transparent 40%, var(--nv-fill-secured) 40%); box-shadow: inset 0 0 0 1px var(--nv-quiet); vertical-align: -2.5px; }
+.nv i.is-ingots { width: 16px; height: 8px; border-radius: 0; clip-path: polygon(16% 0, 84% 0, 100% 100%, 0 100%); background: linear-gradient(color-mix(in srgb, var(--nv-fill-secured) 60%, #fff) 35%, var(--nv-fill-secured) 35%); vertical-align: 0; } .nv i.is-stick { width: 8px; height: 14px; border-radius: 4px; background: linear-gradient(transparent 40%, var(--nv-fill-secured) 40%); box-shadow: inset 0 0 0 1px var(--nv-quiet); vertical-align: -2.5px; }
 .nv i.is-secured { background: var(--nv-fill-secured); } .nv i.is-owed { background: var(--nv-fill-owed); } .nv i.is-debt { background: var(--nv-fill-debt); }
 .nv i.is-dispute { background: color-mix(in srgb, var(--nv-fill-debt) 22%, transparent); box-shadow: inset 0 0 0 1.5px var(--nv-fill-debt); }
 .nv i.is-cut { background: linear-gradient(115deg, var(--nv-quiet) 42%, transparent 42% 47%, var(--nv-quiet) 47% 53%, transparent 53% 58%, var(--nv-quiet) 58%); }
@@ -147,7 +147,7 @@
 	.nv-caption strong { font-size: 16px; white-space: normal; text-wrap: balance; } .nv-caption { min-height: 0; } .nv-caption span { font-size: 13px; }
 	.nv-title { padding: 0 8px 0 4px; }
 	.nv-count { justify-self: start; padding: 0; }
-	.nv-legends { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; gap: 0 8px; white-space: nowrap; } .nv-legend { display: contents; } .nv-legend .of-scale { grid-column: 1 / -1; } .nv-legend i { margin-right: 6px; }
+	.nv-legends { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; gap: 0 8px; white-space: nowrap; } .nv-legend { display: contents; } .nv-legend .of-scale { grid-column: 1 / -1; } .nv-legend li { display: grid; grid-template-columns: 16px auto; align-items: center; gap: 6px; } .nv-legend i { margin: 0; justify-self: center; } .nv-legend .of-split, .nv-legend .of-scale { display: block; }
 	.nv-word { font-size: 12px; } .nv-word.is-name span:first-child { font-size: 14px; }
 	.nv-word.is-account { max-width: 156px; white-space: normal; } .nv-word.is-left { text-align: right; }
 	.nv-word.is-name { max-width: 152px; text-align: center; white-space: normal; } .nv-word.is-name.is-right { text-align: left; } .nv-word.is-name.is-left { text-align: right; } .nv-word.is-name span:not(:first-child) { white-space: nowrap; }
