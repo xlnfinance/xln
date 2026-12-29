@@ -14,8 +14,6 @@ import { PersistentEntityAccountMap } from '../../entity/state/persistent-accoun
 import { PersistentEntityCollectionMap } from '../../entity/state/persistent-collection-map';
 import {
   backfillEntityJurisdictionBinding,
-  getJReplicaByJurisdictionRef,
-  getJurisdictionIdentityRef,
   requireBoundEntityConfig,
 } from '../../jurisdiction/machine/jurisdiction-runtime';
 import { getJHistoryRegistrationBaseHeight } from '../../jurisdiction/machine/history-consensus';
@@ -447,11 +445,7 @@ const reuseExistingReplica = (
       replica.state.lastFinalizedJHeight =
         getJHistoryRegistrationBaseHeight(config.jurisdiction);
     }
-    const registeredTokenIds = getJReplicaByJurisdictionRef(
-      env,
-      getJurisdictionIdentityRef(config.jurisdiction),
-    )?.tokenRegistry?.map((token) => token.tokenId);
-    normalizeEntitySwapTradingPairs(replica.state, registeredTokenIds);
+    normalizeEntitySwapTradingPairs(replica.state);
     if (DEBUG) {
       runtimeTxLog.debug('replica.restored_reused', {
         entity: identity.entityId,

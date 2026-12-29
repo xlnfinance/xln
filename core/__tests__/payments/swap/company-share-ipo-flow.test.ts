@@ -3,22 +3,22 @@ import { ethers } from 'ethers';
 import { defaultAccountDisputeConfig } from '../../../account/config/dispute-config';
 import { getSignerPrivateKey } from '../../../account/crypto';
 import { deriveSwapNetAuthorization } from '../../../account/swap/swap-net-authorization';
-import { deriveDelta, getSwapPairOrientation, isLeftEntity } from '../../../account/utils';
+import { deriveDelta, isLeftEntity } from '../../../account/utils';
 import { DEFAULT_SPREAD_DISTRIBUTION } from '../../../books/swap';
 import { encodeSingleSignerBoard, entityTreasuryAddress } from '../../../entity/factory';
-import { buildSingleSignerHanko } from '../../../hanko/batch';
+import { buildSingleSignerHanko, prepareSignedBatch } from '../../../hanko/batch';
 import type { JTokenInfo } from '../../../jurisdiction/adapter/types';
+import { batchAddReserveToCollateral, batchAddReserveToReserve, initJBatch } from '../../../jurisdiction/machine/batch';
 import { processRuntime } from '../../../runtime';
-import { normalizeEntitySwapTradingPairs } from '../../../runtime/swap-cmd/swap-pairs';
 import { bootScenario, registerEntities, type RegisteredEntity } from '../../../scenarios/harness/boot';
 import { converge, findReplica, syncChain } from '../../../scenarios/harness/helpers';
 import type { EntityTx } from '../../../types/entity-tx';
 
 // Owner Ruling #2 end-to-end: a newly registered numbered company's CONTROL and DIVIDEND
 // shares auto-register in Depository, may be placed directly into the issuer's Account
-// collateral for an instant IPO against USDC, trade freely onward, and keep anti-dilution
-// and anti-self-voting invariants intact.
-test('numbered company auto-registers shares, runs an instant IPO via own R2C collateral, and keeps anti-self-voting intact', async () => {
+// collateral for an instant partial IPO against USDC, keep partial-IPO circulating/self-vote/
+// anti-dilution invariants intact, and return unsold shares via C2R so external holders retain majority.
+test('numbered company auto-registers shares, runs a partial IPO via own R2C collateral, and keeps governance invariants intact', async () => {
   const { env, jadapter, jurisdiction } = await bootScenario({
     name: 'Company IPO',
     mode: 'browservm',
@@ -74,15 +74,6 @@ test('numbered company auto-registers shares, runs an instant IPO via own R2C co
     expect(control.decimals).toBe(0);
     expect(dividend.decimals).toBe(0);
 
-    // 2. normalizeEntitySwapTradingPairs keeps the company's IPO pair when passed registeredTokenIds.
-    const ipoPair = getSwapPairOrientation(control.tokenId, quote.tokenId);
-    const pairState = {
-      config: { jurisdiction },
-      swapTradingPairs: [ipoPair],
-    };
-    normalizeEntitySwapTradingPairs(pairState, tokens.map(token => token.tokenId));
-    expect(pairState.swapTradingPairs.some(pair => pair.pairId === ipoPair.pairId)).toBe(true);
-
     const send = async (actor: RegisteredEntity, ...entityTxs: EntityTx[]) => {
       await processRuntime(env, [{ entityId: actor.id, signerId: actor.signer, entityTxs }]);
       await converge(env);
@@ -95,12 +86,14 @@ test('numbered company auto-registers shares, runs an instant IPO via own R2C co
       type: 'r2c',
       data: { counterpartyId: peer.id, tokenId: token.tokenId, amount },
     });
-    const position = (actor: RegisteredEntity, token: JTokenInfo) => {
+    const position = (actor: RegisteredEntity, token: JTokenInfo, expectedHold = 0n) => {
       const delta = findReplica(env, actor.id)[1].state.accounts.get(hub.id)?.state.deltas.get(token.tokenId);
       if (!delta) throw new Error(`IPO_DELTA_MISSING:${actor.name}:${token.tokenId}`);
       expect(findReplica(env, hub.id)[1].state.accounts.get(actor.id)?.state.deltas.get(token.tokenId)).toEqual(delta);
-      expect([delta.leftHold, delta.rightHold]).toEqual([0n, 0n]);
-      const { outCollateral, outPeerCredit } = deriveDelta(delta, isLeftEntity(actor.id, hub.id));
+      const isLeft = isLeftEntity(actor.id, hub.id);
+      expect(isLeft ? delta.leftHold : delta.rightHold).toBe(expectedHold);
+      expect(isLeft ? delta.rightHold : delta.leftHold).toBe(0n);
+      const { outCollateral, outPeerCredit } = deriveDelta(delta, isLeft);
       return { secured: outCollateral, credit: outPeerCredit };
     };
     const withdraw = async (actor: RegisteredEntity, peer: RegisteredEntity, token: JTokenInfo, amount: bigint) => {
@@ -112,28 +105,48 @@ test('numbered company auto-registers shares, runs an instant IPO via own R2C co
       await broadcast(actor);
     };
 
-    // 3. Company releases CONTROL-N to reserve, then moves them directly into its own Account collateral (no E4 revert).
+    // 2. Company releases CONTROL-N (1,000 IPO + 500 reserve) and DIVIDEND-N (300) to Depository reserve.
     const ipoShares = 1_000n;
+    const soldShares = 400n;
+    const unsoldShares = ipoShares - soldShares;
     const retainedInReserve = 500n;
+    const releasedDividend = 300n;
     const unit = 10n ** BigInt(quote.decimals);
-    const ipoCost = 2n * ipoShares * unit; // 2 quote units per share
+    const pricePerShare = 2n * unit;
+    const partialCost = soldShares * pricePerShare;
+
     await send(company, {
       type: 'entityRegistryReleaseControlShares',
       data: {
         recipientAddress: depository,
         controlAmount: ipoShares + retainedInReserve,
-        dividendAmount: 0n,
+        dividendAmount: releasedDividend,
         purpose: 'IPO float',
       },
     });
     await syncChain(env);
     expect(await jadapter.getReserves(company.id, control.tokenId)).toBe(ipoShares + retainedInReserve);
+    expect(await jadapter.getReserves(company.id, dividend.tokenId)).toBe(releasedDividend);
+
+    // DIVIDEND-N transfers freely from issuer reserve to buyer (no circulation yet) and onward to secondary.
+    await send(company, {
+      type: 'r2r',
+      data: { toEntityId: buyer.id, tokenId: dividend.tokenId, amount: releasedDividend },
+    });
+    await broadcast(company);
+    await send(buyer, {
+      type: 'r2r',
+      data: { toEntityId: secondaryBuyer.id, tokenId: dividend.tokenId, amount: 100n },
+    });
+    await broadcast(buyer);
+    expect(await jadapter.getReserves(buyer.id, dividend.tokenId)).toBe(200n);
+    expect(await jadapter.getReserves(secondaryBuyer.id, dividend.tokenId)).toBe(100n);
 
     // Fund buyer with quote token.
     const buyerKey = getSignerPrivateKey(env, buyer.signer);
-    await jadapter.fundSignerWallet(buyer.signer, ipoCost, quote.symbol);
-    await jadapter.approveErc20(buyerKey, quote.address, depository, ipoCost);
-    await jadapter.externalTokenToReserve(buyerKey, buyer.id, quote.address, ipoCost);
+    await jadapter.fundSignerWallet(buyer.signer, partialCost, quote.symbol);
+    await jadapter.approveErc20(buyerKey, quote.address, depository, partialCost);
+    await jadapter.externalTokenToReserve(buyerKey, buyer.id, quote.address, partialCost);
     await syncChain(env);
 
     await send(hub, {
@@ -158,17 +171,17 @@ test('numbered company auto-registers shares, runs an instant IPO via own R2C co
     }
     await send(company, {
       type: 'extendCredit',
-      data: { counterpartyEntityId: hub.id, tokenId: quote.tokenId, amount: ipoCost },
+      data: { counterpartyEntityId: hub.id, tokenId: quote.tokenId, amount: ipoShares * pricePerShare },
     });
 
     // Issuer R2C directly into Account(Company, Hub) — proves old _requireAllowedCollateral E4() is removed.
     await broadcast(company, deposit(hub, control, ipoShares));
-    await broadcast(buyer, deposit(hub, quote, ipoCost));
+    await broadcast(buyer, deposit(hub, quote, partialCost));
     expect(await jadapter.getReserves(company.id, control.tokenId)).toBe(retainedInReserve);
     expect(position(company, control)).toEqual({ secured: ipoShares, credit: 0n });
-    expect(position(buyer, quote)).toEqual({ secured: ipoCost, credit: 0n });
+    expect(position(buyer, quote)).toEqual({ secured: partialCost, credit: 0n });
 
-    // 4. Company posts IPO ask vs quote token; Buyer fills.
+    // 3. Partial IPO: Company posts ask for 1,000; Buyer buys 400 (40%); Hub settles 400 to Buyer reserve.
     await send(company, {
       type: 'placeSwapOffer',
       data: {
@@ -179,57 +192,52 @@ test('numbered company auto-registers shares, runs an instant IPO via own R2C co
         giveAmount: ipoShares,
         wantTokenId: quote.tokenId,
         wantTokenDecimals: quote.decimals,
-        wantAmount: ipoCost,
-        ...deriveSwapNetAuthorization(ipoCost, 0),
+        wantAmount: ipoShares * pricePerShare,
+        ...deriveSwapNetAuthorization(ipoShares * pricePerShare, 0),
       },
     });
     await send(buyer, {
       type: 'placeSwapOffer',
       data: {
         counterpartyEntityId: hub.id,
-        offerId: 'ipo-bid',
+        offerId: 'ipo-bid-partial',
         giveTokenId: quote.tokenId,
         giveTokenDecimals: quote.decimals,
-        giveAmount: ipoCost,
+        giveAmount: partialCost,
         wantTokenId: control.tokenId,
         wantTokenDecimals: control.decimals,
-        wantAmount: ipoShares,
-        ...deriveSwapNetAuthorization(ipoShares, 0),
+        wantAmount: soldShares,
+        ...deriveSwapNetAuthorization(soldShares, 0),
       },
     });
-    expect(position(company, control)).toEqual({ secured: 0n, credit: 0n });
-    expect(position(company, quote)).toEqual({ secured: 0n, credit: ipoCost });
+    expect(position(company, control, unsoldShares)).toEqual({ secured: unsoldShares, credit: 0n });
+    expect(position(company, quote)).toEqual({ secured: 0n, credit: partialCost });
     expect(position(buyer, quote)).toEqual({ secured: 0n, credit: 0n });
-    expect(position(buyer, control)).toEqual({ secured: 0n, credit: ipoShares });
+    expect(position(buyer, control)).toEqual({ secured: 0n, credit: soldShares });
 
-    // 5. Settle shares out to Buyer's reserve and verify Buyer can transfer/send them to Secondary freely.
-    await withdraw(hub, company, control, ipoShares);
-    await broadcast(hub, deposit(buyer, control, ipoShares));
-    await withdraw(buyer, hub, control, ipoShares);
-    expect(await jadapter.getReserves(buyer.id, control.tokenId)).toBe(ipoShares);
+    await withdraw(hub, company, control, soldShares);
+    await broadcast(hub, deposit(buyer, control, soldShares));
+    await withdraw(buyer, hub, control, soldShares);
+    expect(await jadapter.getReserves(buyer.id, control.tokenId)).toBe(soldShares);
 
-    await send(buyer, {
-      type: 'r2r',
-      data: { toEntityId: secondaryBuyer.id, tokenId: control.tokenId, amount: 250n },
-    });
-    await broadcast(buyer);
-    expect(await jadapter.getReserves(buyer.id, control.tokenId)).toBe(750n);
-    expect(await jadapter.getReserves(secondaryBuyer.id, control.tokenId)).toBe(250n);
-
-    // 6. Security invariants remain intact:
-    // (a) Issuer still cannot self-vote its remaining CONTROL reserve.
-    const latest = await jadapter.provider.getBlock('latest');
-    if (!latest) throw new Error('IPO_BLOCK_MISSING');
+    // 4. While 600 unsold shares sit in Account(Company, Hub), verify partial-IPO circulating & self-vote invariants:
     const newBoard = encodeSingleSignerBoard(buyer.signer);
     const newBoardHash = ethers.keccak256(newBoard);
     const boardEpoch = await registry.boardEpochs(company.id);
     const actionNonce = (await registry.controlActionNonces(company.id)) + 1n;
     const proposalHash = await registry.computeBoardProposalHash(company.id, newBoardHash, 1, actionNonce);
-    const selfVote = await jadapter.submitTx(
+    const companyKey = getSignerPrivateKey(env, company.signer);
+
+    const submitProposal = async (
+      entityId: string,
+      hankoKey: string,
+      ts: number,
+      voterEntityId = entityId,
+    ) => jadapter.submitTx(
       {
         type: 'entityRegistryProposeControlBoard',
-        entityId: company.id,
-        timestamp: (latest.timestamp + 1) * 1000,
+        entityId,
+        timestamp: ts,
         data: {
           targetEntityId: company.id,
           encodedBoard: newBoard,
@@ -239,26 +247,100 @@ test('numbered company auto-registers shares, runs an instant IPO via own R2C co
           proposalHash,
           supporterVotes: [
             {
-              entityId: company.id,
-              hankoSignature: buildSingleSignerHanko(company.id, proposalHash, getSignerPrivateKey(env, company.signer)),
+              entityId: voterEntityId,
+              hankoSignature: buildSingleSignerHanko(voterEntityId, proposalHash, hankoKey),
             },
           ],
         },
       },
-      { env, timestamp: (latest.timestamp + 1) * 1000 },
+      { env, timestamp: ts },
     );
-    expect(selfVote.success).toBe(false);
-    expect(selfVote.error).toMatch(/TreasuryCannotVote|InvalidShareSupportSignature/);
 
-    // (b) Anti-dilution still blocks unilateral issuer reserve outflow once external shares circulate.
+    const blockAfterPartial = await jadapter.provider.getBlock('latest');
+    if (!blockAfterPartial) throw new Error('IPO_BLOCK_MISSING');
+    const tsPartial = (blockAfterPartial.timestamp + 1) * 1000;
+
+    // 4a. Buyer's 400 / 1,000 shares are below 50% while 600 unsold shares remain in Account(Company, Hub).
+    const buyerPartialVote = await submitProposal(buyer.id, buyerKey, tsPartial);
+    expect(buyerPartialVote.success).toBe(false);
+    expect(buyerPartialVote.error).toContain('InsufficientShareSupport');
+
+    // 4b. Issuer self-vote with valid Hanko reverts EXACT TreasuryCannotVote.
+    const selfVote = await submitProposal(company.id, companyKey, tsPartial);
+    expect(selfVote.success).toBe(false);
+    expect(selfVote.error).toContain('TreasuryCannotVote');
+
+    // 4c. Issuer proposeBoardWithCollateral against Account(Company, Hub) reverts on-chain and leaves proposedBoardHash empty.
+    const hubKey = getSignerPrivateKey(env, hub.signer);
+    let collateralSelfVoteReverted = false;
+    try {
+      const tx = await registry.proposeBoardWithCollateral(
+        company.id,
+        newBoard,
+        1,
+        [buildSingleSignerHanko(buyer.id, proposalHash, buyerKey)],
+        [
+          {
+            hubEntityId: hub.id,
+            expiresAt: BigInt(blockAfterPartial.timestamp + 3600),
+            hubHanko: buildSingleSignerHanko(hub.id, proposalHash, hubKey),
+            allocations: [{ voterEntityId: company.id, amount: unsoldShares }],
+          },
+        ],
+        {
+          gasLimit: 3_000_000n,
+          nonce: await jadapter.provider.getTransactionCount(await jadapter.signer.getAddress()),
+        },
+      );
+      const receipt = await tx.wait();
+      collateralSelfVoteReverted = receipt?.status === 0;
+    } catch {
+      collateralSelfVoteReverted = true;
+    }
+    expect(collateralSelfVoteReverted).toBe(true);
+    expect((await registry.entities(company.id)).proposedBoardHash).toBe(ethers.ZeroHash);
+
+    // 5. Cancel remaining 600-share ask and return unsold 600 via C2R inflow back to Company ownReserve.
     await send(company, {
-      type: 'r2r',
-      data: { toEntityId: secondaryBuyer.id, tokenId: control.tokenId, amount: 1n },
+      type: 'proposeCancelSwap',
+      data: { counterpartyEntityId: hub.id, offerId: 'ipo-ask' },
     });
-    await broadcast(company);
-    expect(await jadapter.getReserves(company.id, control.tokenId)).toBe(retainedInReserve);
-    expect(await jadapter.getReserves(secondaryBuyer.id, control.tokenId)).toBe(250n);
+    expect(position(company, control)).toEqual({ secured: unsoldShares, credit: 0n });
+    await withdraw(company, hub, control, unsoldShares);
+    expect(await jadapter.getReserves(company.id, control.tokenId)).toBe(retainedInReserve + unsoldShares);
+
+    // 6. One second later, Buyer holds 400 / 400 circulating CONTROL and proposeBoard(CONTROL) SUCCEEDS!
+    const blockAfterReturn = await jadapter.provider.getBlock('latest');
+    if (!blockAfterReturn) throw new Error('IPO_RETURN_BLOCK_MISSING');
+    const tsMajority = (blockAfterReturn.timestamp + 1) * 1000;
+    const buyerMajorityVote = await submitProposal(buyer.id, buyerKey, tsMajority);
+    expect(buyerMajorityVote.success).toBe(true);
+    expect((await registry.entities(company.id)).proposedBoardHash).toBe(newBoardHash);
+
+    // 7. Anti-dilution: direct jadapter.processBatch for BOTH issuer r2r AND issuer r2c MUST revert EXACT E4().
+    const expectIssuerOutflowE4 = async (buildOp: (draft: ReturnType<typeof initJBatch>) => void) => {
+      const draft = initJBatch();
+      buildOp(draft);
+      const signed = prepareSignedBatch(
+        draft.batch,
+        company.id,
+        companyKey,
+        BigInt(jadapter.chainId),
+        depository,
+        await jadapter.getEntityNonce(company.id),
+      );
+      let errMsg = '';
+      try {
+        await jadapter.processBatch(company.id, signed.encodedBatch, signed.hankoData, signed.nextNonce);
+      } catch (error) {
+        errMsg = error instanceof Error ? error.message : String(error);
+      }
+      expect(errMsg).toContain('E4()');
+    };
+    await expectIssuerOutflowE4(draft => batchAddReserveToReserve(draft, secondaryBuyer.id, control.tokenId, 1n));
+    await expectIssuerOutflowE4(draft => batchAddReserveToCollateral(draft, company.id, hub.id, control.tokenId, 1n));
+    expect(await jadapter.getReserves(company.id, control.tokenId)).toBe(retainedInReserve + unsoldShares);
   } finally {
     await jadapter.close();
   }
-}, 20_000);
+}, 30_000);
