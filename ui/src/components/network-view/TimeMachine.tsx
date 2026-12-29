@@ -3,6 +3,10 @@ import type { NewsKind, Step } from './playback';
 import { must } from './must';
 
 const SPEEDS = [0.5, 1, 2, 4] as const;
+
+type Shortcut = Pick<KeyboardEvent, 'key' | 'defaultPrevented' | 'isComposing' | 'altKey' | 'metaKey' | 'ctrlKey' | 'shiftKey'>;
+export const playbackKey = (event: Shortcut): string => event.key;
+
 const MOST_BARS = 140;
 const RANK: Record<NewsKind, number> = { none: 0, money: 1, chain: 2, dispute: 3 };
 

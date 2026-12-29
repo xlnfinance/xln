@@ -37,6 +37,16 @@ export type Step = {
 /** What the table shows at one moment. */
 export type Moment = { graph: MergedRuntimeGraph; replicas: Map<string, GraphReplicaLike> };
 
+export type Cursor = number | 'latest';
+
+export function cursorAt(steps: readonly Step[], at: number, live: boolean): Cursor {
+	return live && at === steps.length - 1 ? 'latest' : at;
+}
+
+export function locateCursor(_frames: readonly Step[], steps: readonly Step[], cursor: Cursor) {
+	return { steps, at: cursor === 'latest' ? steps.length - 1 : Math.min(cursor, steps.length - 1), expired: false };
+}
+
 export type Playback = {
 	runtimes: number;
 	frames: number;

@@ -8,10 +8,11 @@ import { captionAt, compose, disagreement, sceneAt } from './composition';
 import { CROWDED, deriveShown, gatherCrowd, membersOf, pileUp } from './crowd';
 import { growRecording } from './live';
 import { notesOf } from './movement';
-import { createPlayback } from './playback';
+import { createPlayback, cursorAt, locateCursor } from './playback';
 import { parseRecordingList, readRecording } from './recordings';
 import { DEFAULT_SETTINGS } from './settings';
 import { sumNetwork } from './sums';
+import { playbackKey } from './TimeMachine';
 
 const FOLDER = join(import.meta.dir, '../../../../frontend/static/recordings');
 const open = (id: string) => readRecording(new Uint8Array(readFileSync(join(FOLDER, `${id}.xln`))));
@@ -116,6 +117,41 @@ test('a payment is written under the one who paid and the one who received, a de
 	}).flat();
 	expect(written).toContain('Bob +125,000 USDC');
 	expect(written.some(line => /^Alice −125,00\d/.test(line))).toBe(true);
+});
+
+test('playback leaves browser history shortcuts and handled keys alone', () => {
+	const key = { key: 'ArrowLeft', defaultPrevented: false, isComposing: false, altKey: false, metaKey: false, ctrlKey: false, shiftKey: false };
+	expect(playbackKey(key)).toBe('ArrowLeft');
+	for (const flag of ['altKey', 'metaKey', 'ctrlKey', 'shiftKey', 'isComposing', 'defaultPrevented']) {
+		expect(playbackKey({ ...key, [flag]: true })).toBe('');
+	}
+});
+
+test('a paused live frame stays put when the window slides or the story is regrouped', async () => {
+	const { trail } = (await open('ahb')).runtimes[0]!;
+	const sample = trail.frames[String(trail.index.frames[0]!.height)]!;
+	const frame = (height: number) => ({ ...sample, height, timestamp: 1_700_000_000_000 + height });
+	let live = growRecording(null, frame(1));
+	for (let height = 2; height <= 300; height++) live = growRecording(live, frame(height));
+	const before = createPlayback(live).steps;
+	const paused = cursorAt(before, 99, true);
+	const next = createPlayback(growRecording(live, frame(301))).steps;
+	expect(next[99]?.event.height).toBe(101);
+	const still = locateCursor(next, next, paused);
+	expect(still.steps[still.at]?.event.height).toBe(100);
+	expect(still.at).toBe(98);
+	expect(still.expired).toBe(false);
+
+	// A story can now skip the selected frame even while the recording still holds it.
+	const story = next.filter(step => step.event.height % 2 === 1);
+	const grouped = locateCursor(next, story, paused);
+	expect(grouped.steps.slice(grouped.at - 1, grouped.at + 2).map(step => step.event.height)).toEqual([99, 100, 101]);
+	const expired = locateCursor(next, story, cursorAt(before, 0, true));
+	expect(expired.expired).toBe(true);
+	expect(expired.steps[expired.at]?.event.height).toBe(2);
+	const following = locateCursor(next, next, cursorAt(before, before.length - 1, true));
+	expect(following.steps[following.at]?.event.height).toBe(301);
+	expect(locateCursor(next, next, cursorAt(before, 99, false)).at).toBe(99);
 });
 
 test('a live recording keeps one frame per height, in order, and the scene can be drawn from it', async () => {

@@ -6,13 +6,13 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { captionAt, compose, sceneAt } from './composition';
 import { Inspector } from './Inspector';
 import { Library } from './Library';
-import { createPlayback, type Playback, type Step } from './playback';
+import { createPlayback, cursorAt, locateCursor, type Cursor, type Playback, type Step } from './playback';
 import { useLiveRecording } from './live';
 import { notesOf } from './movement';
 import { fetchRecording, listRecordings, readRecording, type OpenRecording, type RecordingEntry } from './recordings';
 import { readSettings, writeSettings, type ViewSettings } from './settings';
 import { NetworkStage, type CameraPreset, type Pointed } from './stage';
-import { Glyph, TimeMachine } from './TimeMachine';
+import { Glyph, playbackKey, TimeMachine } from './TimeMachine';
 import './network-view.css';
 import { must } from './must';
 
@@ -155,7 +155,7 @@ function Table({ recording, playback, live, library, settings: { value: settings
 	const stage = useRef<NetworkStage | null>(null);
 	const [ready, setReady] = useState(false);
 	const [graphicsError, setGraphicsError] = useState('');
-	const [at, setAt] = useState(0);
+	const [cursor, setCursor] = useState<Cursor>(live ? 'latest' : 0);
 	const [playing, setPlaying] = useState(false);
 	const [speed, setSpeed] = useState(1);
 	const [selected, setSelected] = useState<string | null>(null);
@@ -168,13 +168,9 @@ function Table({ recording, playback, live, library, settings: { value: settings
 	const dockHeight = useHeight(dock);
 
 	const steps = useMemo(() => stepsOf(playback, settings.detail), [playback, settings.detail]);
-	// While the last picture is on the table, a live one follows the wallet; a person who went back stays there.
-	const newest = useRef(steps.length - 1);
-	useEffect(() => {
-		if (live && at === newest.current) setAt(steps.length - 1);
-		newest.current = steps.length - 1;
-	}, [live, steps, at]);
-	const step = must(steps[Math.min(at, steps.length - 1)], 'step');
+	const { at } = locateCursor(playback.steps, steps, cursor);
+	const setAt = (index: number): void => setCursor(cursorAt(steps, index, live));
+	const step = must(steps[at], 'step');
 	const moment = useMemo(() => playback.momentAt(step.position), [playback, step]);
 	const composition = useMemo(() => compose(playback, apart, !wide), [playback, apart, wide]);
 	const caption = useMemo(() => captionAt(playback, composition, step, steps[at - 1]), [playback, composition, step, steps, at]);
@@ -222,7 +218,8 @@ function Table({ recording, playback, live, library, settings: { value: settings
 	});
 	const play = (next: boolean): void => { if (next && at >= steps.length - 1) setAt(0); setPlaying(next); };
 	const changeDetail = (detail: ViewSettings['detail']): void => {
-		setAt(Math.max(0, stepsOf(playback, detail).findLastIndex(({ position }) => position <= step.position)));
+		const next = stepsOf(playback, detail);
+		setCursor(cursorAt(next, Math.max(0, next.findLastIndex(({ position }) => position <= step.position)), live));
 		set({ detail });
 	};
 	const runtimeName = (id: string): string => recording.runtimes.find(({ trail }) => trail.runtimeId.toLowerCase() === id)?.name ?? id.slice(0, 8);
@@ -315,7 +312,7 @@ const useKeys = (keys: Record<string, () => void>): void => {
 	now.current = keys;
 	useEffect(() => {
 		const press = (event: KeyboardEvent): void => {
-			const action = now.current[event.key];
+			const action = now.current[playbackKey(event)];
 			if (!action || event.target instanceof HTMLInputElement || (event.key === ' ' && event.target instanceof HTMLButtonElement)) return;
 			event.preventDefault();
 			action();
