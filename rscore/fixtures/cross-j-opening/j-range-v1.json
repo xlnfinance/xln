@@ -27027,7 +27027,7 @@
               }
             }
           ],
-          "canonicalRuntimeStateHash": "0x09093f1c1a12f5a7e5e924eac4c5ce65c0cc215d8caf9a2e41e611a7a08dc893",
+          "canonicalRuntimeStateHash": "0x3c438f1bd5256e2fe26232a30593e09a6aca28127baa258a512c37f6a0b82ee3",
           "entityContexts": [
             [
               "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea:3",
@@ -27051,7 +27051,7 @@
           "entityFrames": [
             {
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
-              "hash": "0x38a013fa59413d77174419aa0818a106f63122378f683d88b24a05243c61c5f3",
+              "hash": "0x2dc815b0bcc6fa9dc1ea96b2863a7b3ec94d62df2dfe71788297a93468c25326",
               "height": 3,
               "jPrefix": false,
               "txTypes": [
@@ -27081,7 +27081,7 @@
             "digest": "0x2123746bbba8f5df04900ad283f440143599ecdef06a52277a21ac9a7df1b10b"
           },
           "refusedAttempts": 1,
-          "replicaMetaDigest": "0xc6cd0d4b88926ec23b60524e49e69bfda6ca1732c218a1ef9782b9cdb23b465b",
+          "replicaMetaDigest": "0xea537d91965ed0671c118c5ca30102e6a176fa725018283394b20040cd32eb1a",
           "runtimeTxs": [],
           "touchedAccounts": [
             {
@@ -27127,7 +27127,7 @@
               "signerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea"
             }
           ],
-          "canonicalRuntimeStateHash": "0x359cf53a23daa546cabfb74fa25bf9420c06a0a0f0ab0d36d5e557ff7a3fe038",
+          "canonicalRuntimeStateHash": "0x69bcaa2d8b523193cb85b8e5e76bc51d117aa36843601d597e545a6501da847f",
           "entityContexts": [
             [
               "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea:4",
@@ -27140,7 +27140,7 @@
                   "originated": [],
                   "version": 1
                 },
-                "parentFrameHash": "0x38a013fa59413d77174419aa0818a106f63122378f683d88b24a05243c61c5f3",
+                "parentFrameHash": "0x2dc815b0bcc6fa9dc1ea96b2863a7b3ec94d62df2dfe71788297a93468c25326",
                 "peerAssertions": [],
                 "proposerReplicaId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576:0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
                 "proposerSignerId": "0xa0a25b50382b46a74bd98ecebcba21830e1276ea",
@@ -27151,7 +27151,7 @@
           "entityFrames": [
             {
               "entityId": "0x1911a2447f69426a2d86987793e2abc2c93a09bd9a46fa801ced0b4037915576",
-              "hash": "0x4f14b7aa60fb424e4c472c9083f0fc0e4bb37debfa142359b82dd5cd5b17e019",
+              "hash": "0xfe14e8e5ee21d22ff585d84af4fd0247a29008737910595bdc49b7b38347c573",
               "height": 4,
               "jPrefix": false,
               "txTypes": [
@@ -27164,7 +27164,7 @@
             "digest": "0x56cc30822c85fae6a34ca5bd7047a22371f2bc0101275dc7240013b675347827"
           },
           "refusedAttempts": 0,
-          "replicaMetaDigest": "0x303de889ccf89b2ef2e31368d5f63e47fbe9a9728258facdfc35eb1beccaf9ee",
+          "replicaMetaDigest": "0x45ef420b3fee5e6f865fe21ed26635ac522cbec609b9ef1ecc507dbeec33bb99",
           "runtimeTxs": [],
           "touchedAccounts": [],
           "waitingWork": [
