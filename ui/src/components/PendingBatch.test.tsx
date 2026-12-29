@@ -398,3 +398,35 @@ test('the mixed coverage notice belongs to this entity and height and does not r
   expect(walletBatchState(state, { ...costs, entityId: 'other' }).coverage).toBeUndefined();
   expect(feeReserveWarning(quote.estimate)).toBeNull();
 });
+
+test('the debt estimate stays visible once across signed transfers and a draft', async () => {
+  installBrowser();
+  const { PendingBatch } = await import('./PendingBatch');
+  const { addr, entity, makeJurisdiction, makeState } = await import('../../../core/__tests__/helpers/cross-j');
+  const { applyDebtCreated } = await import('../../../core/entity/tx/j-events-observations/debt');
+  const { projectEntityCoreDoc } = await import('../../../core/node/storage/read/projections');
+  const { compactEntityCoreForRemote } = await import('../../../core/node/api/runtime-adapter/read/compact-view');
+  const debtor = entity('11');
+  const creditor = entity('22');
+  const state = makeState(debtor, addr('33'), makeJurisdiction('Ethereum', 31_337, 'dd', 'ee'));
+  state.reserves.set(1, 9n);
+  applyDebtCreated(state, {
+    type: 'DebtCreated', blockNumber: 34,
+    data: { debtor, creditor, tokenId: 1, amount: '1', debtIndex: 33, debtSeq: '34' },
+  });
+  const row = { receivingEntity: creditor, tokenId: 1, amount: 1n };
+  const waiting = { ...createEmptyBatch(), reserveToReserve: Array.from({ length: 6 }, () => row) };
+  const render = (draft: boolean, recovery: boolean) => {
+    state.jBatchState = initJBatch();
+    if (draft) state.jBatchState.batch.reserveToReserve.push(row);
+    if (recovery) state.jBatchState.recoveryBatches = [waiting];
+    const core = compactEntityCoreForRemote(projectEntityCoreDoc(state));
+    const current = { ...wallet, entityId: debtor, frame: { activeEntity: { core } } } as unknown as WalletView;
+    return renderToStaticMarkup(<MemoryRouter><PendingBatch wallet={current} /></MemoryRouter>);
+  };
+  for (const html of [render(true, false), render(false, true), render(true, true)]) {
+    expect(html.match(/data-testid="batch-debt-estimate"/g) ?? []).toHaveLength(1);
+    expect(html).toContain('The transfer may fail');
+    expect(html).not.toContain('An unpaid debt blocks this transfer');
+  }
+});

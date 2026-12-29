@@ -3,13 +3,14 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { initJBatch } from '../../../../core/jurisdiction/machine/batch';
 import { addr, entity, makeJurisdiction, makeState } from '../../../../core/__tests__/helpers/cross-j';
-import { applyDebtCreated, applyDebtEnforced } from '../../../../core/entity/tx/j-events-observations/debt';
+import { applyDebtCreated, applyDebtEnforced, applyDebtForgiven } from '../../../../core/entity/tx/j-events-observations/debt';
 import { projectEntityCoreDoc } from '../../../../core/node/storage/read/projections';
 import { compactEntityCoreForRemote } from '../../../../core/node/api/runtime-adapter/read/compact-view';
 import { emptyPageMeta } from '../../../../core/node/api/runtime-adapter/read/context';
 import type { EntityState } from '../../../../core/entity/types';
 import type { RuntimeAdapterViewFrame } from '@xln/core/node/api/public/runtime-module';
-import { availableAt, reservePreview } from './move';
+import { availableAt, reservePreview, reserveWarning } from './move';
+import { buildPendingBatchState, canBroadcastPendingBatch } from '@xln/frontend/lib/components/Entity/move/pending-batch';
 import { estimateFoundationFee, foundationDraft } from '../../../../core/runtime/j-submit/gas/foundation-fee';
 
 const debtor = entity('22');
@@ -230,4 +231,55 @@ test('Move Max counts collateral rows, preserves existing fees and never charges
   queue.batch.reserveToReserve.push(row());
   expect(max(debtor)).toBe(net - 3n);
   expect(queue.batch.reserveToCollateral[0]?.pairs).toHaveLength(1);
+});
+
+test.each([32, 33])('Move estimates a reserve transfer across forgiven slots up to debt %i', last => {
+  const state = makeState(debtor, addr('33'), makeJurisdiction('Ethereum', 31_337, 'dd', 'ee'));
+  const queue = initJBatch();
+  state.jBatchState = queue;
+  const parties = { debtor, creditor, tokenId: 1 };
+  for (let debtIndex = 0; debtIndex <= last; debtIndex++) {
+    applyDebtCreated(state, {
+      type: 'DebtCreated', blockNumber: debtIndex + 1,
+      data: { ...parties, amount: '1', debtIndex, debtSeq: String(debtIndex + 1) },
+    });
+  }
+  for (let debtIndex = 1; debtIndex < last; debtIndex++) {
+    applyDebtForgiven(state, {
+      type: 'DebtForgiven', blockNumber: 35, data: { ...parties, amountForgiven: '1', debtIndex },
+    });
+  }
+  applyDebtEnforced(state, {
+    type: 'DebtEnforced', blockNumber: 36,
+    data: { ...parties, amountPaid: '1', remainingAmount: '0', newDebtIndex: 1 },
+  });
+  state.reserves.set(1, 2n);
+  // The Anvil regression sees cursors 1 and 33. The empty scan emits no event for the wallet.
+  state.lastFinalizedJHeight = 36;
+  const before = frameFor(state);
+  const frames = [before];
+  if (last === 33) {
+    state.lastFinalizedJHeight = 37;
+    const after = frameFor(state);
+    expect(after.activeEntity?.core.outDebtsByToken).toEqual(before.activeEntity?.core.outDebtsByToken);
+    expect(after.activeEntity?.core.reserves).toEqual(before.activeEntity?.core.reserves);
+    frames.push(after);
+  }
+  for (const frame of frames) {
+    const wallet = { entityId: debtor, frame, accounts: [] };
+    const preview = reservePreview(wallet, undefined, {
+      quote: undefined, to: 'reserve', tokenId: 1, targetEntityId: creditor, targetHubId: '',
+    });
+    expect(availableAt('reserve', wallet, 1, '', [], 'reserve', preview)).toBe(1n);
+    expect(preview?.debtNotice != null).toBe(last === 33);
+    expect(reservePreview(wallet, undefined, {
+      quote: undefined, to: 'reserve', tokenId: 2, targetEntityId: creditor, targetHubId: '',
+    })?.debtNotice ?? null).toBeNull();
+  }
+
+  queue.batch.reserveToReserve.push({ receivingEntity: creditor, tokenId: 1, amount: 1n });
+  const frame = frameFor(state);
+  const draft = reservePreview({ entityId: debtor, frame });
+  expect(reserveWarning(draft)).toBeNull();
+  expect(canBroadcastPendingBatch(buildPendingBatchState(frame.activeEntity?.core.jBatchState), reserveWarning(draft))).toBe(true);
 });
