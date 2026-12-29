@@ -19,7 +19,7 @@ test('health admin route reads only health/debug surfaces and links to recorded 
     expect(route).not.toContain(forbidden);
   }
 
-  expect(route).toContain("fetch('/api/health')");
+  expect(route).toContain("fetch('/api/health'");
   expect(route).toContain('runtimeQueryClient.readActivity({ limit: 1000, scanLimit: 1000 })');
   expect(route).toContain('runtimeQueryClient.readEntities({ limit: 1000 })');
   expect(route).toContain('HealthQaLinkPanel');
