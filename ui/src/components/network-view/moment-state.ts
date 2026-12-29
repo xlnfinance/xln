@@ -45,12 +45,12 @@ export const hudOf = (moment: Moment, preferredToken = 1): Hud => {
 	const figures = sumNetwork(moment.replicas, moment.amounts);
 	const tokens = [...new Set(figures.map(f => f.token))].sort((a, b) => a - b);
 	const primaryToken = tokens.includes(preferredToken) ? preferredToken : (tokens[0] ?? preferredToken);
-	const hasUnit = moment.amounts.hasUnit(primaryToken);
+	const nodes = moment.graph.nodes;
+	const hasUnit = nodes.length > 0 && moment.amounts.hasUnit(primaryToken);
 	const primary = figures.find(f => f.token === primaryToken && f.source === '')?.sums ?? null;
 	const hasNonEmptySource = figures.some(f => f.token === primaryToken && f.source !== '');
 	const sums = hasUnit ? (primary ?? (hasNonEmptySource ? null : ZERO_SUMS)) : null;
 
-	const nodes = moment.graph.nodes;
 	const allReservesKnown = nodes.length > 0 && nodes.every(n => {
 		const core = n.selected.core as { reserves?: unknown } | null | undefined;
 		return core !== null && core !== undefined && core.reserves !== undefined && core.reserves !== null;

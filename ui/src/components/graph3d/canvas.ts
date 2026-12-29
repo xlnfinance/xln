@@ -651,7 +651,7 @@ export class GraphCanvas {
 				const rowSpan = scaledLeft + scaledRight + desiredGap;
 				maxRowSpan = Math.max(maxRowSpan, rowSpan);
 
-				let cursor = (dist - rowSpan) * 0.5;
+				let cursor = state.split ? left.radius + 0.08 + Math.max(0, available - rowSpan) * 0.5 : (dist - rowSpan) * 0.5;
 				// Anchor pure debt bars at the creditor's end in `close` mode instead of centering them.
 				if (row.debt && !state.split) {
 					const hasLeft = leftSum > 0.005 && rightSum <= 0.005;
@@ -1096,6 +1096,7 @@ export class GraphCanvas {
 			this.pinchDist = dist;
 			const limits = zoomLimitsFor(this.bounds.radius);
 			this.byHand = true;
+			this.activePreset = 'fit';
 			this.vel = { yaw: 0, pitch: 0 };
 			this.cam = { ...this.cam, distance: Math.max(limits.min, Math.min(limits.max, this.cam.distance * factor)) };
 			this.events.hand();
@@ -1108,6 +1109,7 @@ export class GraphCanvas {
 			if (!this.drag.moved && Math.hypot(event.clientX - this.drag.startX, event.clientY - this.drag.startY) > 3) {
 				this.drag.moved = true;
 				this.byHand = true;
+				this.activePreset = 'fit';
 				this.events.hand();
 			}
 			this.drag.x = event.clientX;
@@ -1174,6 +1176,7 @@ export class GraphCanvas {
 		event.preventDefault();
 		this.targetCam = null;
 		this.byHand = true;
+		this.activePreset = 'fit';
 		this.vel = { yaw: 0, pitch: 0 };
 		const limits = zoomLimitsFor(this.bounds.radius);
 		const factor = Math.exp(event.deltaY * 0.0014);

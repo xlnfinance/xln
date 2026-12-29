@@ -309,7 +309,7 @@ function Table({ recording, playback, live, library, settings: { value: settings
 						<li><i className="is-closed" />Closed</li>
 						<li><i className="is-hub" />Hub</li>
 						{graphState.entities.some(e => e.copies.length > 1) && <li><i className="is-member" />Board copies</li>}
-						{composition.scale.ownScale.size > 0 && <li><i className="is-cut" />Enlarged scale: {[...composition.scale.ownScale].map(id => moment.amounts.tokenOf(id).symbol).join(', ')}</li>}
+						{composition.scale.ownScale.size > 0 && <li className="of-scale"><i className="is-cut" />Enlarged scale: {[...composition.scale.ownScale].map(id => moment.amounts.tokenOf(id).symbol).join(', ')}</li>}
 					</ul>
 					<ul className="nv-legend" aria-label="What the marks in time mean">
 						{MARKS.filter(([kind]) => steps.some(({ news }) => news === kind)).map(([kind, words]) => <li key={kind}><i className={`nv-dot is-${kind}${kind === 'none' ? ' is-tick' : ''}`} />{words}</li>)}

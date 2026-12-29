@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { presetAngles, projectPoint } from './camera';
 import { GraphCanvas } from './canvas';
+import { PALETTES } from './palette';
 import { accountBarRowsUsd, evaluateScenario, getGraphScenario } from './scenarios';
 import { emptyCuts, emptyLengths, scenarioToGraphState, SLOTS, type GraphState } from './state';
 import { compose } from '../network-view/composition';
@@ -76,13 +77,14 @@ test('hudOf never sums or fabricates zeros for unconfirmed currencies', async ()
 	expect(amountsFor(undefined).hasUnit(1)).toBe(false);
 });
 
-test('hudOf reports exact 0n for confirmed zero-balance frames', async () => {
-	for (const [file, pick] of [['ahb.xln', 'first'], ['grid.xln', 'last']] as const) {
+test('hudOf reports exact 0n for confirmed zero-balance frames and null on empty genesis', async () => {
+	for (const [file, pick] of [['ahb.xln', 0], ['grid.xln', -1], ['swap-market.xln', 1]] as const) {
 		const rec = await readRecording(new Uint8Array(readFileSync(join(FOLDER, file))));
 		const pb = createPlayback(rec);
-		const step = pick === 'first' ? pb.steps[0]! : pb.steps.at(-1)!;
+		const step = pick === -1 ? pb.steps.at(-1)! : pb.steps[pick]!;
 		const moment = pb.momentAt(step.position);
 		const hud = hudOf(moment, 1);
+		expect(moment.graph.nodes.length).toBeGreaterThan(0);
 		expect(moment.amounts.hasUnit(hud.primaryToken)).toBe(true);
 		expect(hud.reserve).toBe(0n);
 		expect(hud.debt).toBe(0n);
@@ -90,6 +92,14 @@ test('hudOf reports exact 0n for confirmed zero-balance frames', async () => {
 		expect(hud.unsecured).toBe(0n);
 		expect(hud.held).toBe(0n);
 	}
+	const genesisRec = await readRecording(new Uint8Array(readFileSync(join(FOLDER, 'swap-market.xln'))));
+	const genesisPb = createPlayback(genesisRec);
+	const genesisHud = hudOf(genesisPb.momentAt(genesisPb.steps[0]!.position), 1);
+	expect(genesisHud.reserve).toBeNull();
+	expect(genesisHud.collateral).toBeNull();
+	expect(genesisHud.unsecured).toBeNull();
+	expect(genesisHud.held).toBeNull();
+	expect(genesisHud.debt).toBeNull();
 });
 
 test('crowd bar proportions ignore unlimited credit limits', async () => {
@@ -127,24 +137,42 @@ test('crowd bar proportions ignore unlimited credit limits', async () => {
 	expect(checkedMoneyRow).toBe(true);
 });
 
-test('disputed accounts always speak even in large graphs when unselected', async () => {
-	const rec = await readRecording(new Uint8Array(readFileSync(join(FOLDER, 'bank-default.xln'))));
+test('disputed accounts always speak even in large graphs (>5 accounts) when unselected', async () => {
+	const rec = await readRecording(new Uint8Array(readFileSync(join(FOLDER, 'payments-20.xln'))));
 	const pb = createPlayback(rec);
 	const comp = compose(pb, new Set(), false);
-	const disputedStep = pb.steps.find(s => pb.momentAt(s.position).graph.accounts.some(a => Boolean(a.selected.account.activeDispute)));
-	expect(disputedStep).toBeDefined();
-	const moment = pb.momentAt(disputedStep!.position);
+	const step = pb.steps.at(-1)!;
+	const baseMoment = pb.momentAt(step.position);
+	// Clone the replicas map and mark one real account as having an activeDispute (unselected, unhovered, not moved).
+	const patchedReplicas = new Map(baseMoment.replicas);
+	let targetAccId = '';
+	for (const [rKey, replica] of patchedReplicas) {
+		const firstEntry = [...(replica.state?.accounts ?? [])][0];
+		if (!firstEntry) continue;
+		const [peerKey, acc] = firstEntry;
+		const holderId = String(replica.entityId || rKey.split(':')[0]).toLowerCase();
+		const peerId = String(peerKey).toLowerCase();
+		targetAccId = [holderId, peerId].sort().join(':');
+		if (!replica.state) continue;
+		const nextAccounts = new Map(replica.state.accounts);
+		nextAccounts.set(peerKey, { ...acc, activeDispute: { startedByLeft: true, disputeTimeout: 100, initialNonce: 0 } });
+		patchedReplicas.set(rKey, { ...replica, state: { ...replica.state, accounts: nextAccounts } });
+		break;
+	}
+	expect(targetAccId).not.toBe('');
+	const moment = { ...baseMoment, replicas: patchedReplicas };
 	const state = momentToGraphState({
-		recordingId: 'bank-default',
+		recordingId: 'payments-20',
 		composition: comp,
 		moment,
-		step: disputedStep!,
+		step: { ...step, accounts: [] },
 		focus: { accounts: new Set(), news: new Map() },
 		notes: new Map(),
 		settings: DEFAULT_SETTINGS,
 		selected: null,
 		hovered: null,
 	});
+	expect(state.accounts.length).toBeGreaterThan(5);
 	const disputed = state.accounts.filter(a => a.state === 'dispute');
 	expect(disputed.length).toBeGreaterThan(0);
 	for (const acc of disputed) {
@@ -167,7 +195,7 @@ function createCanvasHarness(opts?: { width?: number; height?: number; dpr?: num
 	const dpr = opts?.dpr ?? 2;
 	const listeners = new Map<string, Listener[]>();
 	const rafQueue = new Map<number, (now: number) => void>();
-	const strokeCalls: Array<{ x1: number; y1: number; x2: number; y2: number; strokeStyle: unknown }> = [];
+	const strokeCalls: Array<{ x1: number; y1: number; x2: number; y2: number; minY: number; maxY: number; strokeStyle: unknown }> = [];
 	const rectCalls: Array<{ x: number; y: number; w: number; h: number }> = [];
 	let nextRaf = 1;
 	let resizeCb: (() => void) | null = null;
@@ -188,7 +216,8 @@ function createCanvasHarness(opts?: { width?: number; height?: number; dpr?: num
 			if (lastPath.length >= 2) {
 				const a = lastPath[0]!;
 				const b = lastPath[lastPath.length - 1]!;
-				strokeCalls.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, strokeStyle: this.strokeStyle });
+				const ys = lastPath.map(p => p.y);
+				strokeCalls.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, minY: Math.min(...ys), maxY: Math.max(...ys), strokeStyle: this.strokeStyle });
 			}
 		},
 		fill() {},
@@ -395,8 +424,13 @@ test('GraphCanvas slow drag sets byHand and suppresses pick; right-click never p
 		h.flushFrame(32);
 		expect(h.canvasEl.dataset['still']).toBe('true');
 
-		// pointerleave clears hover state cleanly.
+		// Hover over entity 'A' first, then verify pointerleave actually clears hoveredId and emits hover(null).
+		const hitA = (h.view as unknown as { hitEntities: Array<{ id: string; x: number; y: number }> }).hitEntities.find(e => e.id === 'A')!;
+		expect(hitA).toBeDefined();
+		h.emit('pointermove', { clientX: hitA.x, clientY: hitA.y, button: 0 });
+		expect(h.events.hovers.at(-1)).toBe('A');
 		h.emit('pointerleave', {});
+		expect(h.events.hovers.at(-1)).toBeNull();
 		h.flushFrame(48);
 		expect(h.canvasEl.dataset['still']).toBe('true');
 	} finally {
@@ -404,7 +438,7 @@ test('GraphCanvas slow drag sets byHand and suppresses pick; right-click never p
 	}
 });
 
-test('GraphCanvas preserves active camera preset across key changes and refits targetCam distance on inset/resize', () => {
+test('GraphCanvas preserves active camera preset across key changes, resets it on manual drag, and refits targetCam distance', () => {
 	const h = createCanvasHarness({ width: 1000, height: 600, dpr: 1 });
 	try {
 		h.view.show(makeSimpleState('k1'), 0);
@@ -429,24 +463,150 @@ test('GraphCanvas preserves active camera preset across key changes and refits t
 		h.view.show(makeSimpleState('k2'), 0);
 		const camAfterKey = (h.view as unknown as { cam: { pitch: number } }).cam;
 		expect(camAfterKey.pitch).toBeCloseTo(presetAngles('top').pitch, 4);
+
+		// After manual drag, activePreset resets to 'fit' so a later isNewKey doesn't snap back to stale 'top'.
+		h.emit('pointerdown', { clientX: 200, clientY: 200, button: 0 });
+		h.emit('pointermove', { clientX: 220, clientY: 210, button: 0 });
+		h.emit('pointerup', { clientX: 220, clientY: 210, button: 0 });
+		h.view.show(makeSimpleState('k3'), 0);
+		const camAfterManualNewKey = (h.view as unknown as { cam: { pitch: number } }).cam;
+		expect(camAfterManualNewKey.pitch).toBeCloseTo(presetAngles('fit').pitch, 4);
 	} finally {
 		h.cleanup();
 	}
 });
 
 test('GraphCanvas spread mode uses full maxGap > 0.6 on wide spans without clamping', () => {
+	const closeH = createCanvasHarness({ width: 1200, height: 700, dpr: 1 });
+	const splitH = createCanvasHarness({ width: 1200, height: 700, dpr: 1 });
+	try {
+		closeH.view.show(makeSimpleState('close', false), 0);
+		closeH.view.look('top', true);
+		closeH.flushFrame(16);
+
+		splitH.view.show(makeSimpleState('wide', true), 0);
+		splitH.view.look('top', true);
+		splitH.flushFrame(16);
+
+		const spanOf = (calls: typeof closeH.strokeCalls): number => {
+			const secured = calls.filter(c => c.strokeStyle === PALETTES.dark.securedSide);
+			expect(secured.length).toBeGreaterThan(0);
+			const xs = secured.flatMap(c => [c.x1, c.x2]);
+			return Math.max(...xs) - Math.min(...xs);
+		};
+		const closeSpan = spanOf(closeH.strokeCalls);
+		const splitSpan = spanOf(splitH.strokeCalls);
+		// Old 0.6 clamp yielded ~120px; full maxGap=4.14 spreads segments > 250px apart (far wider than close ~75px).
+		expect(splitSpan).toBeGreaterThan(250);
+		expect(splitSpan).toBeGreaterThan(closeSpan * 2.5);
+	} finally {
+		closeH.cleanup();
+		splitH.cleanup();
+	}
+});
+
+test('GraphCanvas keeps in-flight step glide alive on show(state, 0), keeps bounds.center stable, and renders cut mark & multi-row dispute cage', () => {
 	const h = createCanvasHarness({ width: 1200, height: 700, dpr: 1 });
 	try {
-		h.view.show(makeSimpleState('wide', true), 0);
-		h.view.look('top', true);
+		const s1 = makeSimpleState('g1');
+		h.view.show(s1, 0);
 		h.flushFrame(16);
-		// With dist=6, radii=0.35, available=5.14, totalLen=1.0 -> maxGap=4.14 (> 0.6).
-		// Verify left & right segments were drawn far apart on screen rather than clustered around center.
-		const secured = h.strokeCalls.filter(c => typeof c.strokeStyle === 'string' && c.strokeStyle.length > 0);
-		const xs = secured.flatMap(c => [c.x1, c.x2]);
-		const span = Math.max(...xs) - Math.min(...xs);
-		expect(span).toBeGreaterThan(200);
+		const initialCenter = { ...(h.view as unknown as { bounds: { center: { x: number; y: number; z: number } } }).bounds.center };
+
+		// Start a 400 ms glide to a taller/different state.
+		const s2: GraphState = {
+			...makeSimpleState('g1'),
+			entities: [
+				{
+					...s1.entities[0]!,
+					columns: [{ id: 'c1', tokenId: 1, kind: 'reserve', segments: [2.5], cut: false }],
+				},
+				s1.entities[1]!,
+			],
+			accounts: [
+				{
+					...s1.accounts[0]!,
+					state: 'dispute',
+					rows: [
+						{ id: 'r1', tokenId: 1, lengths: s1.accounts[0]!.rows[0]!.lengths, cut: Array(SLOTS.length).fill(true), symbol: 'USDC' },
+						{ id: 'r2', tokenId: 2, lengths: s1.accounts[0]!.rows[0]!.lengths, cut: emptyCuts(), symbol: 'WETH' },
+					],
+				},
+			],
+		};
+		h.view.show(s2, 400);
+		expect((h.view as unknown as { glideMs: number }).glideMs).toBe(400);
+		const afterNonGrowCenter = (h.view as unknown as { bounds: { center: { x: number; y: number; z: number } } }).bounds.center;
+		expect(afterNonGrowCenter).toEqual(initialCenter);
+
+		// Hover/selection update passes glideMs=0 and must NOT cancel the active glide while updating targetState.
+		const s2Selected = { ...s2, split: true };
+		h.view.show(s2Selected, 0);
+		expect((h.view as unknown as { glideMs: number }).glideMs).toBe(400);
+		expect((h.view as unknown as { targetState: GraphState }).targetState.split).toBe(true);
+
+		// Switch to Top view and render cut marks + multi-row dispute cage; cut strokes must have non-degenerate length.
+		h.view.look('top', true);
+		h.strokeCalls.length = 0;
+		h.flushFrame(performance.now() + 50);
+		const cutMarks = h.strokeCalls.filter(c => c.strokeStyle === PALETTES.dark.bg);
+		expect(cutMarks.length).toBeGreaterThan(0);
+		expect(cutMarks.some(c => Math.hypot(c.x2 - c.x1, c.y2 - c.y1) > 3)).toBe(true);
+		const cageStrokes = h.strokeCalls.filter(c => c.strokeStyle === PALETTES.dark.debt);
+		expect(cageStrokes.length).toBeGreaterThan(0);
+		// Multi-row dispute cage in Top view must span far more vertically than the old double-barSide (~0.1x) bug.
+		const cageSpanY = Math.max(...cageStrokes.map(c => c.maxY)) - Math.min(...cageStrokes.map(c => c.minY));
+		expect(cageSpanY).toBeGreaterThan(30);
 	} finally {
 		h.cleanup();
 	}
+});
+
+test('disagreeMap ORs disagreement across multiple accounts collapsed into one pile', async () => {
+	const rec = await readRecording(new Uint8Array(readFileSync(join(FOLDER, 'payments-20.xln'))));
+	const pb = createPlayback(rec);
+	const comp = compose(pb, new Set(), false);
+	const step = pb.steps.at(-1)!;
+	const baseMoment = pb.momentAt(step.position);
+	const pile = comp.crowd.piles[0]!;
+	expect(pile).toBeDefined();
+	const memberSet = new Set(pile.members.map(m => m.toLowerCase()));
+	const pileAccounts = baseMoment.graph.accounts.filter(a => {
+		const [l, r] = a.accountId.split(':');
+		return (l && memberSet.has(l.toLowerCase())) || (r && memberSet.has(r.toLowerCase()));
+	});
+	expect(pileAccounts.length).toBeGreaterThanOrEqual(2);
+	const first = pileAccounts[0]!;
+	const second = pileAccounts[1]!;
+	const firstEntry = [...first.selected.account.state.deltas.entries()][0]!;
+	const altDeltas = new Map(first.selected.account.state.deltas);
+	altDeltas.set(firstEntry[0], { ...firstEntry[1], collateral: firstEntry[1].collateral + 1_000_000n });
+	const conflictingState = {
+		...first.selected,
+		account: {
+			...first.selected.account,
+			state: { ...first.selected.account.state, deltas: altDeltas },
+		},
+	};
+	const patchedAccounts = baseMoment.graph.accounts.map(a => {
+		if (a === first) {
+			return { ...a, states: [a.selected, conflictingState] };
+		}
+		if (a === second) {
+			return { ...a, states: [a.selected] };
+		}
+		return a;
+	});
+	const patchedMoment = { ...baseMoment, graph: { ...baseMoment.graph, accounts: patchedAccounts } };
+	const state = momentToGraphState({
+		recordingId: 'payments-20',
+		composition: comp,
+		moment: patchedMoment,
+		step,
+		focus: { accounts: new Set(), news: new Map() },
+		notes: new Map(),
+		settings: DEFAULT_SETTINGS,
+		selected: null,
+	});
+	expect(state.accounts.some(a => a.disagrees)).toBe(true);
 });
