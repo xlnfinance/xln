@@ -104,3 +104,39 @@ test('replay of a wire-cut Account refusal leaves the next failure at the same h
   expect(replay.recorded).toEqual(live.recorded);
   expect(replay.frame.hash).toBe(live.frame.hash);
 });
+
+test.each(['preparation', 'apply'] as const)('an Account refusal leaves the deciding vote when its draft fails during %s', async phase => {
+  const paying = await payingBoard(`account-before-vote-${phase}`);
+  const { board, leader, target } = paying;
+  const second = paying.seats[1];
+  // Right parties, wrong chain. Only the existing Account can disprove this ACK.
+  const { domain, disputeConfig } = leader.replica.state.accounts.get(target)!.state;
+  const ack: EntityTx = {
+    type: 'accountInput',
+    data: {
+      kind: 'ack', fromEntityId: target, toEntityId: board.entityId, disputeConfig,
+      domain: { ...domain, chainId: domain.chainId + 1 },
+      ack: { height: 1, frameHash: '0x' + '11'.repeat(32) },
+    },
+  };
+  const duringApply = phase === 'apply';
+  const draft = commitDraft(paying, second, duringApply
+    ? [paying.payment(10n), { type: 'requestCrossJurisdictionClear', data: { orderId: 'absent' } }]
+    : [paying.payment(10n, [board.entityId, '0x' + '77'.repeat(32), target])]);
+  const approve = vote(leader, draft);
+  const chat = command(second, { type: 'chat', data: { from: second.signerId, message: 'keep me' } });
+  const input = [ack, approve, chat];
+  const live = await lead(paying, input);
+
+  // Preparation precedes the ACK check. A failure there retains the vote at its original position.
+  // After successful preparation, the ACK leaves alone and the draft rolls back inside the vote.
+  expect(live.failed.recorded.map(({ txCount, rejectedIndex }) => [txCount, rejectedIndex]))
+    .toEqual(duringApply ? [[3, 0]] : [[3, 1], [3, 0]]);
+  expect(live.frame?.txs).toEqual([approve, chat]);
+  expect(live.frame?.entityContext.htlc.originated).toHaveLength(duringApply ? 1 : 0);
+  const closed = live.candidate?.state.proposals.get(draft);
+  expect(closed?.votes.get(leader.signerId)).toBe('yes');
+  expect(closed?.refused).toStartWith(duringApply ? 'CROSS_J_CLEAR_ROUTE_MISSING' : 'HTLC_PAYMENT_PREPARED_CONTEXT_REQUIRED');
+  expect(live.candidate?.state.paybook.entries.size).toBe(0);
+  await expectSameFrameAfterRestart(paying, input, live);
+});
