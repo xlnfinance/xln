@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { BALL, BELT, castMaterial, glassMaterial, KNOB, LOOKS, MOST_PARTS, RING, softSpot, solidMaterial, TUBE, tubeMaterial, type Theme } from './look';
-import { BALL_RADIUS, COLUMN, HUB_RING, type Ball, type Picture, type Plate, type Rail, type ReserveShape, type Tube } from './scene';
+import { BALL_RADIUS, COLUMN, type Ball, type Picture, type Plate, type Rail, type ReserveShape, type Tube } from './scene';
 import { must } from './must';
 
 export const FLOOR = -6.6;
@@ -122,7 +122,8 @@ class BallPiece {
 		for (const ring of [...this.marks.children]) free(ring);
 		marks.forEach((color, index) => {
 			const ring = new THREE.Mesh(RING, new THREE.MeshBasicMaterial({ color }));
-			ring.scale.setScalar((wide > radius ? wide : radius * HUB_RING) + radius * 0.16 * (index + 1));
+			// A ring at a distance is the sign of a hub: whoever else the step is about has a bright edge.
+			ring.scale.setScalar(wide > radius ? wide + radius * 0.16 * (index + 1) : radius * (1.04 + 0.12 * index));
 			this.marks.add(ring);
 		});
 	}

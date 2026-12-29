@@ -8,6 +8,8 @@ type Standing = { id: string; name: string; peers: readonly string[]; hub: boole
 
 const PIECE = 13;
 const BETWEEN_NETWORKS = 110;
+/** Two networks one under the other, each with its title, leave each other a strip this much wider than high. */
+const STRIP = 1.9;
 
 /** Points on an arc, evenly, `from` and `to` in turns counted from the right, against the clock. */
 const onArc = (count: number, radius: number, from: number, to: number): Spot[] => Array.from({ length: count }, (_, index) => {
@@ -243,7 +245,7 @@ const arrangeBest = (standing: readonly Standing[], reach: number, aspect: numbe
 	if (tangles(best, accounts) === 0) return best;
 	// People with one account stay around their hub; whoever has several may move.
 	const loose = standing.filter(({ peers }) => standing.length <= 12 || peers.length > 1).map(({ id }) => id).slice(standing.length > 12 ? 1 : 0);
-	return loose.length > 1 && loose.length <= 10 ? untangled(best, accounts, loose, reach, aspect, standing.length > 12 ? reach * 0.3 : -Infinity, standing.length <= 12 ? 1 : tall ? 1.4 : 1.12) : best;
+	return loose.length > 1 && loose.length <= 10 ? untangled(best, accounts, loose, reach, aspect, standing.length > 12 ? reach * 0.3 : -Infinity, standing.length <= 12 ? 1 : tall ? 1.6 : 1.12) : best;
 };
 
 /** Networks beside each other, or on a narrow screen one under the other. */
@@ -256,7 +258,7 @@ const inRow = (networks: ReadonlyArray<ReadonlyMap<string, Spot>>, tall: boolean
 		const across = [...spots.values()].map(({ x, y }) => (tall ? x : y));
 		// They share a middle, whichever way they follow each other.
 		const middle = networks.length === 1 ? 0 : (Math.min(...across) + Math.max(...across)) / 2;
-		const shift = placed.size === 0 ? 0 : edge + BETWEEN_NETWORKS * (!tall ? 1 : spots.size > 8 || placed.size > 8 ? 1.5 : 1.24) - Math.min(...along);
+		const shift = placed.size === 0 ? 0 : edge + BETWEEN_NETWORKS * (!tall ? 1 : spots.size > 8 || placed.size > 8 ? 1.28 : 1.16) - Math.min(...along);
 		for (const [id, { x, y }] of spots) placed.set(id, tall ? { x: x - middle, y: y - shift } : { x: x + shift, y: y - middle });
 		edge = Math.max(...along) + shift;
 	}
@@ -267,7 +269,7 @@ const inRow = (networks: ReadonlyArray<ReadonlyMap<string, Spot>>, tall: boolean
 export const arrange = ({ alone, piles }: Crowd, reach: number, tall: boolean, nameOf: (name: string) => string): Map<string, Spot> => {
 	const standing: Standing[] = [...alone.map(member => ({ ...member, name: nameOf(member.name) })), ...piles.map(pile => ({ ...pile, name: pile.id, hub: false, many: true }))];
 	const networks = [...new Set(standing.map(({ network }) => network))]
-		.map((network, _, all) => arrangeBest(standing.filter(member => member.network === network), reach, tall ? 0.7 * all.length : 1.8 / all.length, tall))
+		.map((network, _, all) => arrangeBest(standing.filter(member => member.network === network), reach, tall ? (all.length > 1 ? STRIP : 0.7) : 1.8 / all.length, tall))
 		.sort((a, b) => b.size - a.size);
 	const laid = inRow(networks, tall);
 	// Whoever stands on two networks looks across at itself: a network is mirrored where that brings the two closer.

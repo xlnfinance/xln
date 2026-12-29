@@ -15,7 +15,7 @@ type Project = (x: number, y: number) => Point;
 type Place = { box: Box; extra: number; from: Point | null };
 type Rated = { box: Box; from: Point | null; over: number; cost: number };
 type Size = { width: number; height: number };
-type Shown = { element: HTMLElement; lead: HTMLElement; picture: string; width: number; height: number; /** Its size without the reserve; null where nothing can be left out. */ brief: Size | null; /** The side it took last: it stays there while it can. */ side: number };
+type Shown = { /** Its words are of the step itself. */ leads: boolean; element: HTMLElement; lead: HTMLElement; picture: string; width: number; height: number; /** Its size without the reserve; null where nothing can be left out. */ brief: Size | null; /** The side it took last: it stays there while it can. */ side: number };
 
 const GAP = 9;
 /** Words keep this far from everything that is not theirs. */
@@ -28,6 +28,8 @@ const COVERS = 30;
 /** A place this bad is worth looking for a shorter form, and what leaving the amount out costs. */
 const TIGHT = 160;
 const SAYS_LESS = 80;
+/** A thing of so many pixels to each side is not taken in at a glance with its name. */
+const WIDE = 16;
 /** Of two bars side by side the words beyond the other one would speak of that one. */
 const WRONG_BAR = 900;
 const overlap = (a: Box, b: Box): number => Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
@@ -78,23 +80,27 @@ export class WordLayer {
 		this.words = [...picture.words].sort((a, b) => a.rank - b.rank || (a.id < b.id ? -1 : 1));
 		const wanted = new Set(this.words.map(({ id }) => id));
 		for (const [id, { element, lead }] of this.shown) if (!wanted.has(id)) { element.remove(); lead.remove(); this.shown.delete(id); }
-		for (const { id, lines, aside, on } of this.words) {
+		const busy = this.words.some(({ aside }) => aside);
+		for (const { id, lines, aside, on, along } of this.words) {
 			const said = JSON.stringify(lines);
 			const known = this.shown.get(id);
+			// Among many accounts the words of the step itself are larger.
+			const leads = busy && along !== undefined && !aside && !on;
 			known?.element.classList.toggle('is-aside', aside === true);
+			if (known && known.element.classList.toggle('is-leading', leads) !== known.leads) Object.assign(known, sizesOf(known.element), { leads });
 			if (known?.picture === said) continue;
 			const element = known?.element ?? this.element.appendChild(document.createElement('div'));
 			const lead = known?.lead ?? this.element.appendChild(document.createElement('i'));
 			lead.className = 'nv-lead';
 			lead.hidden ||= !known;
-			if (!known) element.className = `nv-word is-${id.slice(0, id.indexOf(':'))}${aside ? ' is-aside' : ''}${on ? ' is-on' : ''}`;
+			if (!known) element.className = `nv-word is-${id.slice(0, id.indexOf(':'))}${aside ? ' is-aside' : ''}${on ? ' is-on' : ''}${leads ? ' is-leading' : ''}`;
 			element.replaceChildren(...lines.map(({ text, tone, strong, apart }) => {
 				const line = document.createElement('span');
 				line.className = `is-${tone}${strong ? ' is-strong' : ''}${apart ? ' is-apart' : ''}`;
 				line.textContent = text;
 				return line;
 			}));
-			this.shown.set(id, { element, lead, picture: said, ...sizesOf(element), side: known?.side ?? 0 });
+			this.shown.set(id, { element, lead, leads, picture: said, ...sizesOf(element), side: known?.side ?? 0 });
 		}
 	}
 
@@ -171,7 +177,7 @@ export class WordLayer {
 				// Words stand on the ground of their network: off it is worse, across its edge the worst.
 				const corners = grounds.map(ground => cornersOf(box).filter(corner => within(corner, ground)).length);
 				const offGround = grounds.length === 0 || word.rank < 0 || word.id.startsWith('account:link:') || corners.includes(4) ? 0 : corners.some(inside => inside > 0) ? 600 : size.width < 700 ? 400 : 110;
-				return { box, from, over, cost: over + offGround + extra + crossed * 1200 + astray + foreign * 400 + crammed * (word.along ? 190 : 60) + (titles.some(title => overlap(near, title) > 0) ? 400 : 0) };
+				return { box, from, over, cost: over + offGround + extra + crossed * 1200 + astray + foreign * (word.along ? 400 : 700) + crammed * (word.along ? 190 : 60) + (titles.some(title => overlap(near, title) > 0) ? 400 : 0) };
 			};
 			const nearFor = (shown: Size): Place[] => line !== null && !word.edges ? [{ box: { left: line, right: line + shown.width, top: middle.y - shown.height / 2, bottom: middle.y + shown.height / 2 }, extra: 0, from: null }] : this.places(word, middle, reach, shown, window, project, centre);
 			const rated = nearFor(shown).map(measured);
@@ -244,7 +250,8 @@ export class WordLayer {
 					const [right, below] = [Math.cos((index * Math.PI) / 8), Math.sin((index * Math.PI) / 8)];
 					return { ...boxAt(middle.x + right * (reach + off + width / 2 * Math.abs(right)), middle.y + below * (reach + off + height / 2 * Math.abs(below)), 60 + off * 3 + (index % 4 === 0 ? 0 : 24)), from: off > 8 ? { x: middle.x + right * reach, y: middle.y + below * reach } : null };
 				})),
-				...[1, -1].flatMap(right => [1, -1].map(below => boxAt(middle.x + right * (near + width / 2), middle.y + below * (near + height / 2), 70))),
+				// Beside the wide disc of a busy hub a name is far from its ball: a line leads there.
+				...[1, -1].flatMap(right => [1, -1].map(below => ({ ...boxAt(middle.x + right * (near + width / 2), middle.y + below * (near + height / 2), 70), from: reach > WIDE ? { x: middle.x + right * reach * 0.7, y: middle.y + below * reach * 0.7 } : null }))),
 			];
 		}
 		const { dx, dy, length, first } = this.acrossOf(at, along, side, middle, reach, project, centre);

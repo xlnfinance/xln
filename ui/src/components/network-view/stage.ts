@@ -182,7 +182,7 @@ export class NetworkStage {
 	}
 
 	/** The nearest place, in the direction of the picture, from which everything is seen beside the panels. */
-	private shot({ balls, tubes, plates }: Picture): CameraShot | null {
+	private shot({ balls, tubes, plates, words }: Picture): CameraShot | null {
 		const { width } = this.size();
 		// People one under the other on a narrow screen: their words all stand to the right of them.
 		const pillar = width < 700 && isPillar(balls);
@@ -190,7 +190,7 @@ export class NetworkStage {
 		const window = this.window();
 		if (pillar) window.right -= WORDS_OF_A_COLUMN;
 		aimAtWindow(this.camera, this.size(), window);
-		const room = width < 700 ? { left: pillar ? 84 : 14, top: plates.length > 0 ? 88 : 24, right: pillar ? 84 : 14, bottom: 36 } : { left: 56, top: plates.length > 0 ? 64 : 44, right: 56, bottom: plates.length > 0 ? 44 : 92 };
+		const room = width < 700 ? { left: pillar ? 84 : 14, top: plates.length > 0 ? 72 : 24, right: pillar ? 84 : 14, bottom: plates.length > 0 ? 12 : 36 } : { left: 56, top: plates.length === 0 ? 44 : words.some(({ rank, lines }) => rank < 0 && lines.length > 2) ? 84 : 64, right: 56, bottom: plates.length > 0 ? 44 : 92 };
 		const outline = [
 			...balls.flatMap(({ at, ring: radius }) => [-1, 1].flatMap(x => [-1, 1].flatMap(y => [-1, 1].map(z => new THREE.Vector3(at.x + x * radius, at.y + y * radius, z * radius))))),
 			...(tubes.length === 0 ? [] : tubes.map(({ from, to }) => new THREE.Vector3((from.x + to.x) / 2, (from.y + to.y) / 2, 0))),
