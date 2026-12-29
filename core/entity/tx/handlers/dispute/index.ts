@@ -1,4 +1,3 @@
-import { createAccountSlots } from '../../../../account/input/mempool';
 import { refuse } from '../../processing/failures';
 /**
  * Stable dispute façade.
@@ -141,8 +140,7 @@ export const handlePrepareDispute: EntityTxHandler<'prepareDispute'> = async (
     newState, outputs, counterpartyEntityId, account, storageChanges,
   );
   const dropped = endWorkDroppedByFreeze(newState, counterpartyEntityId, account,
-    env.accountAuthorityEntityStage?.stagedAccountTxs(counterpartyEntityId) ?? [], bookIntentSlot,
-    createAccountSlots(newState.accounts, env.accountAuthorityEntityStage, []));
+    env.accountAuthorityEntityStage?.stagedAccountTxs(counterpartyEntityId) ?? [], bookIntentSlot);
   applyEntityAccountEnvelopeUpdate(env, counterpartyEntityId, account, {
     type: 'replaceDisputeLifecycle',
     status: 'dispute_preparing',

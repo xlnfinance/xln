@@ -385,7 +385,7 @@ test('R3: HTLC forward followup mempool capacity pre-check rejects with ACCOUNT_
   } as unknown as AccountReplica;
   let caught: unknown;
   try {
-    assertAccountMempoolAdmission(fullAccount, 1, 'htlc-forward-followup');
+    assertAccountMempoolAdmission(fullAccount, [fullAccount.mempool[0]!], 'htlc-forward-followup');
   } catch (error) {
     caught = error;
   }

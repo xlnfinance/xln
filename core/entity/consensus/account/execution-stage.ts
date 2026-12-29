@@ -793,7 +793,7 @@ class AccountAuthorityEntityStage implements AccountAuthorityEntityStageCapabili
       ? { ...request.account, mempool: [...request.account.mempool, ...staged] }
       : request.account;
     const { admitted, rejections } = planLocalAccountTxAdmission(virtualAccount, txs);
-    assertAccountMempoolAdmission(virtualAccount, admitted.length, 'account:localInput');
+    assertAccountMempoolAdmission(virtualAccount, admitted, 'account:localInput');
     if (
       request.account.currentHeight === 0
       && request.account.currentFrame.height === 0

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { hexlify } from 'ethers';
 import { PersistentAccountStateMap } from '../../../account/state/persistent-state-map';
-import { createAccountSlots } from '../../../account/input/mempool';
+import { applyAccountEnqueue } from '../../../account/input/local-tx-admission';
 import { collectDerivedDeadlines } from '../../../entity/scheduler/derived-deadlines';
 import { deriveSignerKeySync } from '../../../account/crypto';
 import {
@@ -304,67 +304,26 @@ describe('HTLC Paybook', () => {
     }
   });
 
-  const WAITING = { type: 'direct_payment', data: { tokenId: 1, amount: 1n } } as AccountTx;
-  const waiting = (length: number): AccountTx[] => Array.from({ length }, () => WAITING);
-  const inboundLock = (account: AccountReplica, payer: string, hashlock: string): void =>
-    putLock(account, makeLock(isLeftEntity(payer, HUB), { lockId: hashlock, hashlock, timelock: 1_500_000n }));
-
-  test('a finalized dispute takes only free slots of the payer, counting its frame, its stage and this event', () => {
-    const retire = (used: { mempool?: number; frame?: number; staged?: number; event?: number }) => {
-      const { state, aliceAcc } = setupHub();
-      for (const hashlock of [HASHLOCK_1, HASHLOCK_2]) {
-        inboundLock(aliceAcc, ALICE, hashlock);
-        putPaybook(state, {
-          hashlock, tokenId: 1, amount: 100n, inboundEntity: ALICE, outboundEntity: BOB, createdTimestamp: state.timestamp,
-        });
-      }
-      aliceAcc.mempool = waiting(LIMITS.ACCOUNT_MEMPOOL_SIZE - 2 + (used.mempool ?? 0) - (used.frame ?? 0));
-      if (used.frame) aliceAcc.pendingFrame = { accountTxs: waiting(used.frame) } as AccountFrame;
-      const queued = waiting(used.event ?? 0).map(tx => ({ accountId: ALICE, tx }));
-      const before = queued.length;
-      const program = createBookIntentProgram();
-      retireDisputedPaybookEntries(state, BOB, queued, program.openSlot(),
-        createAccountSlots(state.accounts, { stagedAccountTxs: () => waiting(used.staged ?? 0) }, queued));
-      applyBookIntentProgram(state, program);
-      expect(state.paybook.entries.size).toBe(0);
-      expect(aliceAcc.state.locks.size).toBe(2);
-      return queued.length - before;
-    };
-    expect(retire({})).toBe(2);
-    expect(retire({ frame: 5 })).toBe(2);
-    expect(retire({ mempool: 1 })).toBe(1);
-    expect(retire({ staged: 1 })).toBe(1);
-    expect(retire({ event: 1 })).toBe(1);
-    expect(retire({ mempool: 1, frame: 5 })).toBe(1);
-    expect(retire({ mempool: 2 })).toBe(0);
-  });
-
-  test('a full Account keeps its expired lock for later and never blocks the timeout of another customer', async () => {
+  test('expired payments of a full Account end in the same wake as those of every other customer', async () => {
     const { state, aliceAcc, malloryAcc } = setupHub(2_000_000);
-    inboundLock(aliceAcc, ALICE, HASHLOCK_1);
-    inboundLock(aliceAcc, ALICE, HASHLOCK_2);
-    inboundLock(malloryAcc, MALLORY, HASHLOCK_1);
+    const expired: [AccountReplica, string, string][] =
+      [[aliceAcc, ALICE, HASHLOCK_1], [aliceAcc, ALICE, HASHLOCK_2], [malloryAcc, MALLORY, HASHLOCK_1]];
+    for (const [account, payer, hashlock] of expired) {
+      putLock(account, makeLock(isLeftEntity(payer, HUB), { lockId: hashlock, hashlock, timelock: 1_500_000n }));
+    }
+    const payment = { type: 'direct_payment', data: { tokenId: 1, amount: 1n } } as AccountTx;
+    aliceAcc.mempool = Array.from({ length: LIMITS.ACCOUNT_MEMPOOL_SIZE }, () => payment);
     const due = () => collectDerivedDeadlines(state, state.timestamp)
       .flatMap(deadline => deadline.type === 'htlc_timeout' ? [deadline.data] : []);
-    const expire = async (expiredLocks: ReturnType<typeof due>) => {
-      const program = createBookIntentProgram();
-      const { accountTxs } = await handleProcessHtlcTimeoutsEntityTx(
-        state, { type: 'processHtlcTimeouts', data: { expiredLocks } }, ...execution(state, program.openSlot()));
-      return (accountTxs ?? []).map(({ accountId }) => accountId);
-    };
-    const all = due();
-    expect(all).toHaveLength(3);
-
-    aliceAcc.mempool = waiting(LIMITS.ACCOUNT_MEMPOOL_SIZE);
-    expect(due().map(({ accountId }) => accountId)).toEqual([MALLORY]);
-    // Also when the queue filled up after the wake was planned.
-    expect(await expire(all)).toEqual([MALLORY]);
-
-    aliceAcc.mempool = waiting(LIMITS.ACCOUNT_MEMPOOL_SIZE - 1);
-    expect(due()).toHaveLength(3);
-    expect((await expire(due())).sort()).toEqual([ALICE, MALLORY].sort());
-    aliceAcc.mempool = [];
-    expect(await expire(due())).toHaveLength(3);
+    const program = createBookIntentProgram();
+    const { accountTxs = [] } = await handleProcessHtlcTimeoutsEntityTx(
+      state, { type: 'processHtlcTimeouts', data: { expiredLocks: due() } }, ...execution(state, program.openSlot()));
+    expect(accountTxs).toHaveLength(3);
+    for (const { accountId, tx } of accountTxs) {
+      const account = accountId === ALICE ? aliceAcc : malloryAcc;
+      expect(applyAccountEnqueue(account, { kind: 'enqueue', txs: [tx] }).admittedAccountTxCount).toBe(1);
+    }
+    expect(due()).toEqual([]);
   });
 
   test('a secret learned after unpaid inbound finality cannot earn the forwarding fee', async () => {
@@ -376,7 +335,7 @@ describe('HTLC Paybook', () => {
     });
     const priorFees = state.paybook.feesEarned;
     const finality = createBookIntentProgram();
-    retireDisputedPaybookEntries(state, ALICE, [], finality.openSlot(), () => true);
+    retireDisputedPaybookEntries(state, ALICE, [], finality.openSlot());
     applyBookIntentProgram(state, finality);
     expect(state.paybook.entries.get(HASHLOCK_1)?.inboundSettled).toBe(true);
 
@@ -862,7 +821,7 @@ describe('HTLC Paybook', () => {
     });
     const retireTxs: Array<{ accountId: string; tx: AccountTx }> = [];
     const rp = createBookIntentProgram();
-    retireDisputedPaybookEntries(state, BOB, retireTxs, rp.openSlot(), () => true);
+    retireDisputedPaybookEntries(state, BOB, retireTxs, rp.openSlot());
     applyBookIntentProgram(state, rp);
     expect(state.paybook.entries.has(HASHLOCK_1)).toBe(false);
     expect(retireTxs).toEqual([

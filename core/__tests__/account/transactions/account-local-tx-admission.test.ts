@@ -2,6 +2,9 @@ import { describe, expect, test } from 'bun:test';
 
 import { applyAccountEnqueue } from '../../../account/input/local-tx-admission';
 import { applyAccountInput } from '../../../account/consensus/index';
+import { selectProposalWindow } from '../../../account/consensus/proposal/admission';
+import { assertAccountMempoolWithinLimit } from '../../../account/input/mempool';
+import { accountHasProposableMempool } from '../../../entity/consensus/account/mempool-eligibility';
 import { proposeAccountFrame } from '../../../account/consensus/proposal/propose';
 import { prependUniqueMempoolTxs } from '../../../account/consensus/helpers';
 import {
@@ -213,6 +216,59 @@ describe('account mempool multiplicity', () => {
       .toThrow('ACCOUNT_MEMPOOL_LIMIT_EXCEEDED');
     expect(account.mempool).toHaveLength(LIMITS.ACCOUNT_MEMPOOL_SIZE - 1);
     expect(account.pendingFrame?.accountTxs).toHaveLength(1);
+  });
+
+  const end = (lock: number, outcome: 'error' | 'secret' = 'error'): AccountTx => {
+    const lockId = `0x${lock.toString(16).padStart(64, '0')}`;
+    return { type: 'htlc_resolve', data: outcome === 'error'
+      ? { lockId, outcome, reason: 'timeout' }
+      : { lockId, outcome, secret: `0x${'5e'.repeat(32)}` } };
+  };
+
+  test('a full Account still takes the end of each open payment once, and no other work', () => {
+    const account = accountWithPending(PAYMENT);
+    account.mempool = Array.from({ length: LIMITS.ACCOUNT_MEMPOOL_SIZE - 1 }, () => PAYMENT);
+    const ends = Array.from({ length: LIMITS.MAX_ACCOUNT_HTLC_LOCKS }, (_, index) => end(index));
+    expect(applyAccountEnqueue(account, { kind: 'enqueue', txs: [...ends, end(0), end(0, 'secret')] }).admittedAccountTxCount)
+      .toBe(ends.length + 1);
+    expect(applyAccountEnqueue(account, { kind: 'enqueue', txs: ends }).admittedAccountTxCount).toBe(0);
+    expect(() => assertAccountMempoolWithinLimit(account, 'reload')).not.toThrow();
+    const before = account.mempool.length;
+    expect(() => applyAccountEnqueue(account, { kind: 'enqueue', txs: [PAYMENT] })).toThrow('ACCOUNT_MEMPOOL_LIMIT_EXCEEDED');
+    expect(account.mempool).toHaveLength(before);
+  });
+
+  test('one batch and its rows in any order meet the same limit', () => {
+    const admit = (free: number, batches: AccountTx[][]): number | 'refused' => {
+      const account = makeCanonicalAccount('0xsender', '0xrecipient', { chainId: 1, depositoryAddress: `0x${'11'.repeat(20)}` });
+      account.mempool = Array.from({ length: LIMITS.ACCOUNT_MEMPOOL_SIZE - free }, () => PAYMENT);
+      try {
+        for (const txs of batches) applyAccountEnqueue(account, { kind: 'enqueue', txs });
+        return account.mempool.length - LIMITS.ACCOUNT_MEMPOOL_SIZE + free;
+      } catch {
+        return 'refused';
+      }
+    };
+    for (const [free, expected] of [[1, 2], [0, 'refused']] as const) {
+      expect(admit(free, [[PAYMENT, end(1)]])).toBe(expected);
+      expect(admit(free, [[PAYMENT], [end(1)]])).toBe(expected);
+      expect(admit(free, [[end(1)], [PAYMENT]])).toBe(expected);
+    }
+  });
+
+  test('ends free an Account whose locks and queue are both full, and its frame keeps its limit', () => {
+    const account = makeCanonicalAccount('0xsender', '0xrecipient', { chainId: 1, depositoryAddress: `0x${'11'.repeat(20)}` });
+    account.state.locks = new Map(Array.from({ length: LIMITS.MAX_ACCOUNT_HTLC_LOCKS }, (_, index) => [`${index}`, {}])) as never;
+    const waiting = { type: 'htlc_lock', data: { hashlock: `0x${'ab'.repeat(32)}` } } as AccountTx;
+    account.mempool = Array.from({ length: LIMITS.ACCOUNT_MEMPOOL_SIZE }, () => waiting);
+    expect(accountHasProposableMempool(account)).toBe(false);
+    applyAccountEnqueue(account, { kind: 'enqueue', txs: [end(1), end(2)] });
+    expect(accountHasProposableMempool(account)).toBe(true);
+    for (const selected of [undefined, [...account.mempool]]) {
+      const window = selectProposalWindow(account, selected);
+      expect(window).toHaveLength(LIMITS.ACCOUNT_MEMPOOL_SIZE);
+      expect(window.slice(-3)).toEqual([waiting, end(1), end(2)]);
+    }
   });
 
   test('rejects an oversized local batch without partially admitting it', async () => {

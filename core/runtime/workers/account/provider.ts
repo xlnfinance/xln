@@ -757,7 +757,7 @@ export class TsAccountWorkerAuthority {
       const targetId = normalizeEntityRef(followup.accountId);
       const targetAccount = batch.entityState.accounts.get(targetId);
       if (targetAccount) {
-        assertAccountMempoolAdmission(targetAccount, followup.input.txs.length, 'htlc-forward-followup');
+        assertAccountMempoolAdmission(targetAccount, followup.input.txs, 'htlc-forward-followup');
       }
       const cpBoard = certifiedBoardFor(this.#env, batch.entityState, targetId);
       const admitted = await coordinator.prepareAccountFrames({

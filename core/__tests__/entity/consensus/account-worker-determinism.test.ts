@@ -193,6 +193,14 @@ test('AccountAuthorityEntityStage deduplicates lifecycle txs and enforces ACCOUN
         timestamp: state.timestamp,
         jHeight: 0,
       })).rejects.toThrow('ACCOUNT_MEMPOOL_LIMIT_EXCEEDED');
+      // The end of an open payment is staged into a full Account too, as the inline engine queues it.
+      const enqueue = (txs: AccountTx[]) =>
+        stage.executeAccountInput({ account, input: { kind: 'enqueue', txs }, timestamp: state.timestamp, jHeight: 0 });
+      await enqueue(filler.slice(1));
+      const end: AccountTx = { type: 'htlc_resolve', data: { lockId: `0x${'71'.repeat(32)}`, outcome: 'error', reason: 'timeout' } };
+      expect((await enqueue([end]))?.ok).toBe(true);
+      expect(stage.stagedAccountTxs(USER).at(-1)).toEqual(end);
+      await expect(enqueue(filler.slice(0, 1))).rejects.toThrow('ACCOUNT_MEMPOOL_LIMIT_EXCEEDED');
     },
   );
 });

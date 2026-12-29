@@ -104,7 +104,6 @@ import { proofBodyRevealDeadline } from './handlers/dispute/start-admission';
 import type { BookIntentSlotWriter } from '../books/book-intents';
 import { retireDisputedLendingClaims } from '../../books/lend/lifecycle';
 import { retireDisputedPaybookEntries } from '../../books/pay/lifecycle';
-import { createAccountSlots } from '../../account/input/mempool';
 
 const jEventLog = createStructuredLogger('j.event');
 
@@ -588,10 +587,7 @@ const applyDisputeStartedJEvent = async (
     : await captureDisputeStartedPreFreezeSwapFills(
       account, callerIsLeft, ownPendingSelected, context.accountConsensusContext,
     );
-  const dropped = endWorkDroppedByFreeze(
-    newState, peer, account, [], bookIntentSlot,
-    createAccountSlots(newState.accounts, env.accountAuthorityEntityStage, context.accountTxs),
-  );
+  const dropped = endWorkDroppedByFreeze(newState, peer, account, [], bookIntentSlot);
   candidateEffects.push(...paymentsInDoubt(newState.entityId, peer, account), ...dropped.candidateEffects);
   context.accountTxs.push(...dropped.accountTxs);
   applyStartedDisputeAccountInput(context, account, actor, peer, data);
@@ -819,10 +815,7 @@ const applyDisputeFinalizedJEvent = (
   retireDisputedLendingClaims(newState, account);
   const accountFinality = applyEntityAccountEnvelopeUpdate(env, peer, account, { type: 'applyDisputeFinality', finality });
   if (!accountFinality) throw new Error(`ACCOUNT_DISPUTE_FINALITY_RESULT_MISSING:${peer}`);
-  retireDisputedPaybookEntries(
-    newState, peer, context.accountTxs, context.bookIntentSlot,
-    createAccountSlots(newState.accounts, env.accountAuthorityEntityStage, context.accountTxs),
-  );
+  retireDisputedPaybookEntries(newState, peer, context.accountTxs, context.bookIntentSlot);
   // A finalized dispute changes the authoritative Account epoch. Any
   // settlement drafted or Hanko-authorized against the previous epoch is unusable even
   // when its numeric nonce is higher; retaining it would strand holds or let a

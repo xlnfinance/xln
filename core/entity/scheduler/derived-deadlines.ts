@@ -16,7 +16,7 @@ import { isSecretAckPendingPayment, type SecretAckPendingPayment } from '../../b
 
 import { compareStableText } from '../../protocol/serialization';
 import { canProcessAccountTxForDisputeStatus, isFrozenForDispute } from '../../account/consensus/dispute/policy';
-import { accountMempoolHeadroom, uncommittedAccountTxs } from '../../account/input/mempool';
+import { uncommittedAccountTxs } from '../../account/input/mempool';
 import type { HtlcLock, AccountReplica } from '../../types/account';
 import { isSecretRevealUnderway } from '../../jurisdiction/machine/batch';
 
@@ -58,11 +58,9 @@ const secretAckTriggerAt = (state: EntityState, account: AccountReplica, entry: 
 };
 
 // Only inspect queued transactions and downstream obligations for a lock that
-// can be due now or improve the earliest known wake. A full Account takes no timeout: its lock is due again once a
-// slot is free, and until then it must not wake the Entity for nothing.
+// can be due now or improve the earliest known wake.
 const isHtlcTimeoutHeld = (state: EntityState, accountId: string, account: AccountReplica, lock: HtlcLock): boolean =>
-  accountMempoolHeadroom(account) <= 0
-    || uncommittedAccountTxs(account).some(tx => tx.type === 'htlc_resolve' && tx.data.lockId === lock.lockId)
+  uncommittedAccountTxs(account).some(tx => tx.type === 'htlc_resolve' && tx.data.lockId === lock.lockId)
     || Boolean(paymentTimeoutHoldReason(state, accountId, lock.hashlock));
 
 /**

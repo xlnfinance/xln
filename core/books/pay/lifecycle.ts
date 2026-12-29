@@ -3,7 +3,6 @@ import type { EntityCandidateEffect, EntityState, PaybookEntry } from '../../ent
 import { hasInboundPayment } from './views';
 import type { BookIntentSlotWriter } from '../../entity/books/book-intents';
 import { canProcessAccountTxForDisputeStatus } from '../../account/consensus/dispute/policy';
-import type { TakeAccountSlot } from '../../account/input/mempool';
 
 export const HTLC_SECRET_ACK_TIMEOUT_MS = 120_000;
 
@@ -199,7 +198,6 @@ export function retireDisputedPaybookEntries(
   counterpartyId: string,
   accountTxs: Array<{ accountId: string; tx: AccountTx }>,
   bookIntentSlot: BookIntentSlotWriter,
-  takeSlot: TakeAccountSlot,
 ): void {
   const counterparty = counterpartyId.toLowerCase();
   // Stage updates only after the overlay walk. The order of any upstream
@@ -247,12 +245,7 @@ export function retireDisputedPaybookEntries(
         continue;
       }
       const inbound = state.accounts.get(entry.inboundEntity);
-      if (
-        inbound
-        && canProcessAccountTxForDisputeStatus(inbound.status)
-        && inbound.state.locks.has(hashlock)
-        && takeSlot(entry.inboundEntity)
-      ) {
+      if (inbound && canProcessAccountTxForDisputeStatus(inbound.status) && inbound.state.locks.has(hashlock)) {
         accountTxs.push({
           accountId: entry.inboundEntity,
           tx: { type: 'htlc_resolve', data: { lockId: hashlock, outcome: 'error', reason: 'downstream_error' } },
