@@ -70,4 +70,7 @@ describe('the compiler runs beside the server, not inside it', () => {
     await expect(compileInProcess('contract Broken {', 'Broken')).rejects.toThrow('CLAUSE_COMPILE_FAILED');
     expect((await compileInProcess(template.source, template.contractName)).codeHash).toBe(conditional.codeHash);
   });
+  test('a reply over the limit is refused, not buffered', async () => {
+    await expect(compileInProcess(template.source, template.contractName, 25_000, 1_000)).rejects.toThrow('CLAUSE_COMPILER_REPLY_TOO_LARGE:1000');
+  });
 });

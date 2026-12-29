@@ -22,6 +22,7 @@ import {
   writeInheritedChildSecrets,
 } from '../../../support/process/child-secrets';
 import { sleep } from '../../../support/boundary-guards';
+import { isLoopbackUrl } from '../../../support/net/loopback-url';
 import { isChildAlive } from '../../../support/process/child-alive';
 
 const DEFAULT_CHILD_READY_TIMEOUT_MS = 120_000;
@@ -788,7 +789,9 @@ export const buildCustodyServiceLaunch = (
     ...(jurisdictionsPath ? { XLN_JURISDICTIONS_PATH: jurisdictionsPath } : {}),
     CUSTODY_HOST: '127.0.0.1',
     CUSTODY_PORT: String(options.custodyPort),
-    CUSTODY_TRUST_PROXY: '1',
+    // This service listens on loopback, so a wallet at a public address reaches it only through the reverse proxy, which
+    // overwrites X-Real-IP. On a local stack nothing does, and any caller could name a new client in every request.
+    ...(isLoopbackUrl(options.walletUrl) ? {} : { CUSTODY_TRUST_PROXY: '1' }),
     CUSTODY_HTTPS: useHttps ? '1' : '0',
     CUSTODY_DAEMON_WS: `ws://127.0.0.1:${options.daemonPort}/rpc`,
     CUSTODY_DAEMON_AUTH_AUDIENCE: auth.audience,

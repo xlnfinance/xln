@@ -19,6 +19,7 @@ import {
   assertEntityProposalCapacity,
   executeProposal,
   generateProposalIdentity,
+  tallyProposalVotes,
 } from '../../processing/proposals';
 import { commandRefusedEvents } from '../../processing/command-refusal';
 import {
@@ -128,30 +129,20 @@ export const handleVoteEntityTx: EntityTxHandler<'vote'> = (newState, { data }, 
   votes.set(voter, comment !== undefined ? { choice, comment } : choice);
   const updatedProposal = { ...proposal, votes };
 
-  const votePower = (choiceToCount: 'yes' | 'no' | 'abstain'): bigint =>
-    [...votes].reduce((total, [signerId, rawVote]) => {
-      const vote = typeof rawVote === 'object' ? rawVote.choice : rawVote;
-      return vote === choiceToCount ? total + (shares.bySigner.get(signerId) ?? 0n) : total;
-    }, 0n);
-  const totalYesPower = votePower('yes');
-  const totalNoPower = votePower('no');
-  const totalAbstainPower = votePower('abstain');
-
-  const totalShares = shares.total;
-  const noPowerToBlockQuorum = totalShares - newState.config.threshold + 1n;
-  const percentage = ((Number(totalYesPower) / Number(newState.config.threshold)) * 100).toFixed(1);
+  const tally = tallyProposalVotes(updatedProposal.votes, newState.config);
+  const percentage = ((Number(tally.yes) / Number(newState.config.threshold)) * 100).toFixed(1);
   basicLog.debug('vote.tally', {
     proposal: shortHash(proposalId),
-    totalYesPower: totalYesPower.toString(),
-    totalNoPower: totalNoPower.toString(),
-    totalAbstainPower: totalAbstainPower.toString(),
-    noPowerToBlockQuorum: noPowerToBlockQuorum.toString(),
-    totalShares: totalShares.toString(),
+    totalYesPower: tally.yes.toString(),
+    totalNoPower: tally.no.toString(),
+    totalAbstainPower: tally.abstain.toString(),
+    noPowerToBlockQuorum: tally.blockingPower.toString(),
+    totalShares: shares.total.toString(),
     threshold: newState.config.threshold.toString(),
     thresholdPercent: percentage,
   });
 
-  if (totalYesPower >= newState.config.threshold) {
+  if (tally.outcome === 'approved') {
     executeProposal(newState, updatedProposal);
     newState.proposals.delete(proposalId);
     return {
@@ -163,9 +154,7 @@ export const handleVoteEntityTx: EntityTxHandler<'vote'> = (newState, { data }, 
     };
   }
 
-  // Reject as soon as the remaining possible yes power (total - no - abstain)
-  // cannot reach the exact threshold configured by this board.
-  if (totalNoPower + totalAbstainPower >= noPowerToBlockQuorum) {
+  if (tally.outcome === 'voted_down') {
     newState.proposals.delete(proposalId);
     // State keeps no rejected request, so without this event the director who asked would only see it vanish.
     const asked: EntityTx = { type: 'propose', data: { proposer: proposal.proposer, action: proposal.action } };

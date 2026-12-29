@@ -11,7 +11,7 @@ import {
   cloneIsolatedEntityLeaderCertificate,
   cloneIsolatedProposedEntityFrame,
 } from '../../state/input-clone';
-import type { EntityReplica, EntityFrame, EntityCandidate } from '../../types';
+import type { EntityState, EntityReplica, EntityFrame, EntityCandidate } from '../../types';
 import type { EntityRuntimeContext } from '../../runtime-context';
 import type { EntityTx } from '../../../types/entity-tx';
 import type { HankoString } from '../../../types/hanko';
@@ -54,7 +54,7 @@ import { primeProposalHankos } from './hanko/prime-hankos';
 import { countOp } from '../../../support/performance/op-counters';
 import { assertEstimatedCertifiedEntityFrameWire } from '../frame/validation';
 import { cumulativeMarksToPhases, snapshotPerfPhases } from '../../../support/performance/profile';
-import { startInboundLayerPriming } from '../../../books/pay/materialize-context';
+import { expandEffectiveHtlcFrameTxsWithOwners, startInboundLayerPriming } from '../../../books/pay/materialize-context';
 import { requireEntityEncryptionPrivateKey } from '../../auth/crypto';
 import { proposalNeedsHtlcInfra, recordFailedEntityProposal, refusedTxIndexes, repeatFailedEntityProposal } from './infra-context';
 import { getNextAuthority, type FrameLeaderState } from '../authority/board-activation';
@@ -350,6 +350,7 @@ const fitAndApplyEntityProposal = async (
     replica: workingReplica,
     proposalTxs,
     jPrefixCertificate: proposalJPrefixCertificate ?? undefined,
+    ...(selection.standingVotes ? { standingVotes: selection.standingVotes } : {}),
     ...(selection.requiredTxPrefixCount !== undefined
       ? { requiredPrefixCount: selection.requiredTxPrefixCount }
       : {}),
@@ -521,6 +522,20 @@ const buildEntityProposal = async (
   return prepared ? certifyEntityProposal(context, selection, prepared, profile) : null;
 };
 
+/**
+ * A vote that approves a draft stands also when the draft cannot be prepared, for example a payment that has no route
+ * any more. The next attempt keeps the vote, and the reducer closes the proposal as refused. The journal needs nothing
+ * new for it: it already names the transaction that an attempt refused, and the rest follows from State.
+ * A vote that fails once more is refused itself.
+ */
+const keepVoteOfFailedDraft = (state: EntityState, selection: EntityProposalSelection, refused: EntityTx): boolean => {
+  if (selection.standingVotes?.has(refused)) return false;
+  const releasesDraft = expandEffectiveHtlcFrameTxsWithOwners(state, selection.proposalTxs)
+    .some(({ owner, draftId }) => owner === refused && draftId !== undefined);
+  if (releasesDraft) selection.standingVotes = new Set([...selection.standingVotes ?? [], refused]);
+  return releasesDraft;
+};
+
 /** Take the refused transactions out of the attempt; the next one is built from the others. */
 const removeRefusedTxs = (selection: EntityProposalSelection, refused: ReadonlySet<EntityTx>): void => {
   const required = selection.requiredTxPrefixCount;
@@ -547,10 +562,10 @@ const buildEntityProposalEvictingRejected = async (
   selection: EntityProposalSelection,
   profile: EntityConsensusProfile,
 ): Promise<CertifiedEntityProposal | null> => {
-  // Each round evicts at least one tx and the last one is rethrown, so the
-  // initial length bounds the loop. Re-reading the shrinking length here
-  // stopped after floor(n/2)+1 evictions and halted with honest txs untried.
-  const maxRounds = selection.proposalTxs.length;
+  // Each round evicts at least one tx or lets one vote stand, and the last one is
+  // rethrown, so twice the initial length bounds the loop. Re-reading the shrinking
+  // length here stopped after floor(n/2)+1 evictions and halted with honest txs untried.
+  const maxRounds = selection.proposalTxs.length * 2;
   const refusedInputs = new Set<unknown>();
   // The queue outside of this attempt holds each command as it was before it moved up.
   const queuedAs = new Map<EntityTx, EntityTx>();
@@ -563,6 +578,13 @@ const buildEntityProposalEvictingRejected = async (
       const last = refused.at(-1);
       const queue = new Set(context.workingReplica.mempool);
       if (!last || refused.some(tx => !queue.has(tx))) throw error;
+      if (refused.length === 1 && keepVoteOfFailedDraft(context.workingReplica.state, selection, last)) {
+        entityLog.warn('proposal.draft_unprepared', {
+          entity: shortId(context.workingReplica.entityId),
+          rejection: error.rejection,
+        });
+        continue;
+      }
       // The Runtime-required atomic cross-J input is rejected by its pair's
       // atomic path, never dropped from under it here.
       const required = selection.proposalTxs[(selection.requiredTxPrefixCount ?? 0) - 1];
@@ -594,6 +616,11 @@ const buildEntityProposalEvictingRejected = async (
       removeRefusedTxs(selection, evicted);
       for (const [before, after] of became) queuedAs.set(after, queuedAs.get(before) ?? before);
       selection.proposalTxs = selection.proposalTxs.map(tx => became.get(tx) ?? tx);
+      if (selection.standingVotes) {
+        selection.standingVotes = new Set([...selection.standingVotes]
+          .filter(tx => !evicted.has(tx))
+          .map(tx => became.get(tx) ?? tx));
+      }
     }
   }
   throw new Error('ENTITY_PROPOSAL_EVICTION_LOOP_EXHAUSTED');

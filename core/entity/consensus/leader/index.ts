@@ -266,7 +266,6 @@ export const hasEntityLeaderWork = (replica: EntityReplica, env?: EntityRuntimeC
   );
   if (
     replica.mempool.length > 0 ||
-    (replica.state.deferredAccountProposals?.size ?? 0) > 0 ||
     replica.proposal ||
     replica.lockedFrame ||
     replica.lockedQC ||
@@ -276,11 +275,12 @@ export const hasEntityLeaderWork = (replica: EntityReplica, env?: EntityRuntimeC
     isFrozenBaseJPrefixRollAuthorized(replica, replica.jPrefixRound?.certificate)
   ) return true;
   const { state, leaderVotes } = replica;
-  const { leaderState, height } = state;
-  if (hasActionableSettlementContinuation(state)) return true;
-  if (!hasQueuedOrPendingAccountWork(state)) return false;
-  if (leaderState?.changedAtHeight !== height || leaderState.view === 0) return true;
-  // Waiting for an ACK or a blocked queue cannot initiate a second rotation at this height.
+  if (!hasQueuedOrPendingAccountWork(state) &&
+      !state.deferredAccountProposals?.size &&
+      !hasActionableSettlementContinuation(state)) return false;
+  // A peer that owes an ACK or a settlement signature costs the board one change in all.
+  // A later committed frame does not restart the wait. A queue that can propose now still needs the leader.
+  if (!state.leaderState?.view) return true;
   if (env ? hasProposableAccount(env, state) : getQueuedAccountIds(state).size > 0) return true;
   if (!leaderVotes?.size) return false;
   // A seat that has already abandoned this view may need our vote to finish the change.

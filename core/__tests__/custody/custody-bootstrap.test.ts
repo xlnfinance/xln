@@ -81,7 +81,11 @@ test('custody daemon and service receive every secret through the stdin pipe, ne
   }
   expect(service.env['CUSTODY_JURISDICTION_NAME']).toBe('Ethereum Sepolia');
   expect(service.env['XLN_JURISDICTIONS_PATH']).toBe('/tmp/custody/jurisdictions.json');
-  expect(service.env['CUSTODY_TRUST_PROXY']).toBe('1');
+  // Without a reverse proxy X-Real-IP is whatever the caller writes. A public wallet address is served through one.
+  expect(service.env).not.toHaveProperty('CUSTODY_TRUST_PROXY');
+  for (const walletUrl of ['https://xln.finance/ui/', 'https://wallet.example/ui/']) {
+    expect(buildCustodyServiceLaunch({ ...options, walletUrl }, identity, auth, false).env['CUSTODY_TRUST_PROXY']).toBe('1');
+  }
   expect(daemon.secrets['runtimeSeed']).toBe(`${options.seed}:runtime`);
   expect(daemon.secrets['radapterAuthSeed']).toBe(auth.seed);
   expect(daemon.secrets['startupSignersJson']).toContain(options.seed);

@@ -7,7 +7,7 @@ import { deriveDelta } from '../../account/utils';
 import { getAccountPerspective } from '../../account/state/perspective';
 import { accountInputProposal } from '../../account/consensus/flush';
 import type { AccountReplica, AccountTx } from '../../types/account';
-import type { EntityTx } from '../../types/entity-tx';
+import type { EntityTx, SignedEntityCommandV1 } from '../../types/entity-tx';
 import {
   preparedHtlcBindingKey,
   type HtlcPreparedInfraContext,
@@ -25,7 +25,8 @@ import {
   type OpaqueHtlcCiphertext,
 } from '../../protocol/htlc/multi-recipient';
 import { decodeOnionLayer, type DecodedOnionLayer } from '../../protocol/htlc/codec/onion';
-import type { EntityState } from '../../entity/types';
+import type { EntityState, ProposalAction } from '../../entity/types';
+import { deriveProposalIdentity, tallyProposalVotes, type ProposalVote } from '../../entity/tx/processing/proposals';
 import { normalizeEntityRef } from '../../support/boundary-guards';
 import { FINANCIAL, resolveHtlcTimingProfile } from '../../config/constants';
 import { requiredHubFee } from '../../pathfinding/fees';
@@ -59,6 +60,10 @@ export type MaterializeHtlcPreparedContextInput = Readonly<{
   isEntityOnline(entityId: string): boolean | undefined;
   profiles: readonly Profile[];
   resolveRoute(tx: Extract<EntityTx, { type: 'htlcPayment' }>): Promise<readonly string[]>;
+  /** Refuses a payment routed through a Profile that fails authentication. */
+  assertRouteAuthority(route: readonly string[]): Promise<void>;
+  /** Votes that stand even when the payments they approve cannot be prepared: their proposals then close as refused. */
+  standingVotes: ReadonlySet<EntityTx>;
 }>;
 
 export type AssertHtlcPreparedInfraContextInput = Readonly<{
@@ -68,46 +73,128 @@ export type AssertHtlcPreparedInfraContextInput = Readonly<{
   entityEncryptionPrivateKey: string;
 }>;
 
-/** Use one expander per ordered frame attempt. A vote exposes its action only as it crosses the threshold. */
-export const createHtlcTxExpander = (state: EntityState) => {
+export type ExpandedHtlcFrameTx = Readonly<{
+  tx: EntityTx;
+  owner: EntityTx;
+  /** The proposal that a vote of this frame approved. It may close as refused; its vote stands all the same. */
+  draftId?: string;
+}>;
+
+type StagedProposal = Readonly<{ action: ProposalAction; votes: ReadonlyMap<string, ProposalVote> }>;
+type AskedProposal = Parameters<typeof deriveProposalIdentity>[0];
+
+/**
+ * Reads a frame ahead of the reducer, one top-level transaction after another, and says what each of them executes:
+ * - a command that the frame drops by its number (an old or repeated one) executes nothing
+ * - a proposal that the same frame asks for is open for the votes behind it
+ * - an approved `entity_transaction` appears once, on the vote that approves it
+ * The caller confirms with `keep` each transaction that the frame takes; votes of the others count for nothing.
+ * A command that the reducer would refuse needs no care here: it takes the whole attempt down.
+ */
+export const createEffectiveFrameReader = (state: EntityState): Readonly<{
+  read(owner: EntityTx): ExpandedHtlcFrameTx[];
+  keep(): void;
+}> => {
   const shares = resolveCanonicalEntityBoardShares(state.config);
-  const tallies = new Map<string, { voters: Set<string>; yes: bigint }>();
   const runs = createEntityCommandRunReader(state);
-  const expand = (tx: EntityTx): EntityTx[] => {
-    if (tx.type === 'runtimeOutput') return getEffectiveEntityInputTxs({ entityTxs: [tx] }).flatMap(expand);
-    if (tx.type === 'entityCommand') return runs(tx.data) ? tx.data.txs.flatMap(expand) : [];
-    if (tx.type === 'propose' && tx.data.action.type === 'entity_transaction') {
-      const proposerShare = shares.bySigner.get(tx.data.proposer.trim().toLowerCase()) ?? 0n;
-      return proposerShare >= state.config.threshold ? tx.data.action.data.txs.flatMap(expand) : [];
-    }
-    if (tx.type !== 'vote') return [tx];
-    const { proposalId, choice } = tx.data;
-    const proposal = state.proposals.get(proposalId);
-    if (!proposal || proposal.refused !== undefined || proposal.action.type !== 'entity_transaction') return [];
-    const voter = tx.data.voter.trim().toLowerCase();
-    const power = shares.bySigner.get(voter);
-    if (power === undefined || proposal.votes.has(voter)) return [];
-    let tally = tallies.get(proposalId);
-    if (!tally) {
-      let yes = 0n;
-      for (const [signer, vote] of proposal.votes) {
-        if ((typeof vote === 'object' ? vote.choice : vote) === 'yes') yes += shares.bySigner.get(signer) ?? 0n;
-      }
-      tally = { voters: new Set(), yes };
-      tallies.set(proposalId, tally);
-    }
-    if (tally.yes >= state.config.threshold || tally.voters.has(voter)) return [];
-    tally.voters.add(voter);
-    if (choice !== 'yes') return [];
-    tally.yes += power;
-    return tally.yes >= state.config.threshold ? proposal.action.data.txs.flatMap(expand) : [];
+  /** Null: closed by a vote of this frame. */
+  const staged = new Map<string, StagedProposal | null>();
+  const pending = new Map<string, StagedProposal | null>();
+  const asked: AskedProposal[] = [];
+  const pendingAsked: AskedProposal[] = [];
+
+  // An id hashes the whole action, so it is derived only for a vote on a proposal that State does not hold.
+  const openProposal = (proposalId: string): StagedProposal | null | undefined => {
+    const known = pending.has(proposalId) ? pending.get(proposalId) : staged.get(proposalId);
+    if (known !== undefined) return known;
+    const committed = state.proposals.get(proposalId);
+    if (committed) return committed.refused === undefined ? committed : null;
+    const request = [...asked, ...pendingAsked].find(entry => deriveProposalIdentity(entry).proposalId === proposalId);
+    if (!request) return undefined;
+    return { action: request.action, votes: new Map([[request.proposer, 'yes']]) };
   };
-  return expand;
+
+  const readVote = (tx: Extract<EntityTx, { type: 'vote' }>, owner: EntityTx): ExpandedHtlcFrameTx[] => {
+    const draftId = tx.data.proposalId;
+    const proposal = openProposal(draftId);
+    const voter = tx.data.voter.trim().toLowerCase();
+    if (!proposal || !shares.bySigner.has(voter) || proposal.votes.has(voter)) return [];
+    const votes = new Map(proposal.votes).set(voter, tx.data.choice);
+    const { outcome } = tallyProposalVotes(votes, state.config);
+    pending.set(draftId, outcome === 'open' ? { action: proposal.action, votes } : null);
+    return outcome === 'approved' && proposal.action.type === 'entity_transaction'
+      ? proposal.action.data.txs.map(child => ({ tx: child, owner, draftId }))
+      : [];
+  };
+
+  const expand = (tx: EntityTx, owner: EntityTx, command?: SignedEntityCommandV1): ExpandedHtlcFrameTx[] => {
+    if (tx.type === 'entityCommand') {
+      return runs(tx.data) ? tx.data.txs.flatMap(child => expand(child, owner, tx.data)) : [];
+    }
+    if (tx.type === 'vote') return readVote(tx, owner);
+    if (tx.type !== 'propose') return [{ tx, owner }];
+    const proposer = tx.data.proposer.trim().toLowerCase();
+    const { action } = tx.data;
+    if ((shares.bySigner.get(proposer) ?? 0n) >= state.config.threshold) {
+      return action.type === 'entity_transaction' ? action.data.txs.map(child => ({ tx: child, owner })) : [];
+    }
+    if (command) {
+      const { boardHash, boardEpoch, nonce: commandNonce } = command;
+      pendingAsked.push({ action, proposer, boardHash, boardEpoch, commandNonce });
+    }
+    return [];
+  };
+
+  return {
+    read(owner) {
+      pending.clear();
+      pendingAsked.length = 0;
+      // Preserve each top-level transaction (including runtimeOutput wrappers) as owner before unwrapping.
+      return getEffectiveEntityInputTxs({ entityTxs: [owner] }).flatMap(tx => expand(tx, owner));
+    },
+    keep() {
+      for (const [proposalId, proposal] of pending) staged.set(proposalId, proposal);
+      asked.push(...pendingAsked);
+      pending.clear();
+      pendingAsked.length = 0;
+    },
+  };
 };
 
+/** Every transaction that the frame executes, in order, with the top-level transaction that brings it. */
+export const expandEffectiveHtlcFrameTxsWithOwners = (
+  state: EntityState,
+  proposalTxs: readonly EntityTx[],
+): ExpandedHtlcFrameTx[] => {
+  const reader = createEffectiveFrameReader(state);
+  return proposalTxs.flatMap(owner => {
+    const effective = reader.read(owner);
+    reader.keep();
+    return effective;
+  });
+};
+
+/** The transactions of proposals that votes of this frame approved, with the proposal of each. */
+const collectDrafts = (
+  expanded: readonly ExpandedHtlcFrameTx[],
+  isIncluded: (owner: EntityTx) => boolean = () => true,
+): ReadonlyMap<EntityTx, string> => new Map(expanded.flatMap(({ tx, owner, draftId }) =>
+  draftId !== undefined && isIncluded(owner) ? [[tx, draftId] as const] : []));
+
 /** Reducer-visible txs whose HTLC facts must be committed by the frame context. */
-export const getEffectiveHtlcFrameTxs = (state: EntityState, proposalTxs: readonly EntityTx[]): EntityTx[] =>
-  proposalTxs.flatMap(createHtlcTxExpander(state));
+export const getEffectiveHtlcFrameTxs = (
+  state: EntityState,
+  proposalTxs: readonly EntityTx[],
+): EntityTx[] => expandEffectiveHtlcFrameTxsWithOwners(state, proposalTxs).map(entry => entry.tx);
+
+export const createHtlcTxExpander = (state: EntityState) => {
+  const reader = createEffectiveFrameReader(state);
+  return (owner: EntityTx): EntityTx[] => {
+    const effective = reader.read(owner);
+    reader.keep();
+    return effective.map(entry => entry.tx);
+  };
+};
 
 /** Eviction needs the top-level command that made this payment effective, including earlier votes in this frame. */
 export const findHtlcFrameOwner = (
@@ -530,7 +617,8 @@ export const materializeHtlcPreparedInfraContext = async (
   // Infrastructure/key provisioning failures are never peer-rejectable data.
   // Validate once, outside the attacker-controlled envelope loop, and fail loud.
   assertEntityEncryptionKeypair(input.entityEncryptionPublicKey, input.entityEncryptionPrivateKey);
-  const effectiveInput = { ...input, proposalTxs: getEffectiveHtlcFrameTxs(input.state, input.proposalTxs) };
+  const expanded = expandEffectiveHtlcFrameTxsWithOwners(input.state, input.proposalTxs);
+  const effectiveInput = { ...input, proposalTxs: expanded.map(entry => entry.tx) };
   refuseInvalidInboundBindings(effectiveInput.proposalTxs);
   const inflight = inflightLayerPriming;
   if (inflight) await timePerfPhase('htlc.materialize.awaitPrime', () => inflight.done);
@@ -542,7 +630,10 @@ export const materializeHtlcPreparedInfraContext = async (
   let originated: HtlcPreparedInfraContext['originated'];
   try {
     originated = await timePerfPhase('htlc.materialize.originated', () =>
-      materializeOriginatedHtlcPayments(effectiveInput),
+      materializeOriginatedHtlcPayments({
+        ...effectiveInput,
+        refusableDrafts: collectDrafts(expanded, owner => input.standingVotes.has(owner)),
+      }),
     );
     entries = timePerfPhase('htlc.materialize.collect', () =>
       materializeInboundEntries(effectiveInput, originated));
@@ -551,7 +642,7 @@ export const materializeHtlcPreparedInfraContext = async (
     // application's recursive unwind: evict the atomic admitted command, never
     // mutate its signed child list or consume a rejected command's nonce.
     if (error instanceof MalformedEntityFrameInputError && error.frameTx !== undefined) {
-      const owner = findHtlcFrameOwner(input.state, input.proposalTxs, child => child === error.frameTx);
+      const owner = expanded.find(entry => entry.tx === error.frameTx)?.owner;
       if (owner) error.frameTx = owner;
     }
     throw error;
@@ -563,7 +654,8 @@ export const materializeHtlcPreparedInfraContext = async (
 export const assertHtlcPreparedInfraContext = async (
   input: AssertHtlcPreparedInfraContextInput,
 ): Promise<void> => {
-  const effectiveProposalTxs = getEffectiveHtlcFrameTxs(input.state, input.proposalTxs);
+  const expanded = expandEffectiveHtlcFrameTxsWithOwners(input.state, input.proposalTxs);
+  const effectiveProposalTxs = expanded.map(entry => entry.tx);
   const actual = validateHtlcPreparedInfraContext(input.context.htlc);
   const online = new Map(input.context.peerAssertions.map(assertion => [assertion.entityId, assertion.online]));
   const replayInput: MaterializeHtlcPreparedContextInput = {
@@ -573,10 +665,12 @@ export const assertHtlcPreparedInfraContext = async (
     entityEncryptionPrivateKey: input.entityEncryptionPrivateKey,
     isEntityOnline: entityId => online.get(entityId),
     profiles: input.context.gossipProfiles,
+    standingVotes: new Set(),
+    assertRouteAuthority: async () => { throw new Error('HTLC_PAYMENT_VALIDATOR_ROUTE_AUTHORITY_FORBIDDEN'); },
     resolveRoute: async () => { throw new Error('HTLC_PAYMENT_VALIDATOR_ROUTE_RESOLUTION_FORBIDDEN'); },
   };
   assertEntityEncryptionKeypair(replayInput.entityEncryptionPublicKey, replayInput.entityEncryptionPrivateKey);
-  assertOriginatedHtlcPayments({ ...replayInput, originated: actual.originated });
+  assertOriginatedHtlcPayments({ ...replayInput, originated: actual.originated, refusableDrafts: collectDrafts(expanded) });
   const expectedEntries = materializeInboundEntries(replayInput, actual.originated);
   if (!canonicalConsensusValuesEqual(expectedEntries, actual.entries)) {
     const expectedKeys = expectedEntries.map(entry => preparedHtlcBindingKey(entry.binding));

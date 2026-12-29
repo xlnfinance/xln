@@ -102,8 +102,8 @@ describe('offline HTLC forwarding from committed Entity context', () => {
         entityEncryptionPrivateKey: hubPrivateKey,
         isEntityOnline: entityId => entityId === target ? targetOnline : true,
         profiles: [],
-        parentFrameHash: state.prevFrameHash,
-        height: state.height + 1,
+        assertRouteAuthority: async () => { throw new Error('Inbound preparation never checks an origin route'); },
+        standingVotes: new Set(),
         resolveRoute: async () => { throw new Error('test route resolver must not run'); },
       });
       expect(prepared.entries).toHaveLength(1);
@@ -224,8 +224,8 @@ describe('offline HTLC forwarding from committed Entity context', () => {
       entityEncryptionPrivateKey: hubPrivateKey,
       isEntityOnline: () => true,
       profiles: [],
-      parentFrameHash: state.prevFrameHash,
-      height: state.height + 1,
+      assertRouteAuthority: async () => { throw new Error('Inbound preparation never checks an origin route'); },
+      standingVotes: new Set(),
       resolveRoute: async () => { throw new Error('test route resolver must not run'); },
     }).then(() => null, (caught: unknown) => caught);
     expect(error).toBeInstanceOf(MalformedEntityFrameInputError);
@@ -261,7 +261,9 @@ test('fixpay-3 final recovery evidence must hash to the committed lock before it
   } } satisfies EntityTx;
   const prepared = await materializeHtlcPreparedInfraContext({ state, proposalTxs: [proposal],
     entityEncryptionPublicKey: state.entityEncryptionPublicKey, entityEncryptionPrivateKey: privateKey,
-    isEntityOnline: () => true, profiles: [], parentFrameHash: state.prevFrameHash, height: state.height + 1,
+    isEntityOnline: () => true, profiles: [],
+    assertRouteAuthority: async () => { throw new Error('Inbound preparation never checks an origin route'); },
+    standingVotes: new Set(),
     resolveRoute: async () => { throw new Error('unused'); },
   });
   expect(prepared.entries[0]?.outcome).toEqual({ kind: 'reject', reason: 'ciphertext_invalid' });
@@ -344,8 +346,8 @@ test.each([0, 1])('htlc forwarding rejects with next_hop_busy before Paybook mut
     entityEncryptionPrivateKey: hubPrivateKey,
     isEntityOnline: () => true,
     profiles: [],
-    parentFrameHash: state.prevFrameHash,
-    height: state.height + 1,
+    assertRouteAuthority: async () => { throw new Error('Inbound preparation never checks an origin route'); },
+    standingVotes: new Set(),
     resolveRoute: async () => { throw new Error('test route resolver must not run'); },
   });
   // A dispute drops every new lock, so a forward would leave the payer waiting for the deadline.

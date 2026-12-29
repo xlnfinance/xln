@@ -1,7 +1,7 @@
 import { type RelayStore } from '../../network/relay/store';
 import { normalizeRuntimeId } from '../../network/p2p/auth/runtime-id';
 import { compareStableText } from '../../../protocol/serialization';
-import { hasHealthyHubRuntime, hubProcessAvailable } from '../health/health-model';
+import { hubProcessAvailable } from '../health/health-model';
 import type { HubChild } from '../orchestrator-types';
 import { getJurisdictionStackId, parseJurisdictionStackIdentity } from '../../../jurisdiction/machine/jurisdiction-stack';
 import { hubReach } from '../../../entity/profile/hub-reach';
@@ -357,12 +357,17 @@ export const getDebugEntityEntries = (input: {
       }];
     const runtimeId = String(child.lastInfo?.runtimeId || child.lastHealth?.runtimeId || '') || undefined;
     const normalizedRuntimeId = normalizeRuntimeId(runtimeId);
-    const online = hasHealthyHubRuntime(child);
+    const available = hubProcessAvailable(child);
+    const connected = Boolean(normalizedRuntimeId) && relayStore.clients.has(normalizedRuntimeId);
     for (const entry of hubEntities) {
       const entityId = String(entry?.entityId || '').trim();
       if (!entityId) continue;
       const entryIsHub = entry?.isHub !== false;
       const key = entityId.toLowerCase();
+      if (onlineManaged.has(key)) continue;
+      // Until the first poll only an Entity announced on this Hub's own socket is online.
+      const online = available && (Boolean(child.lastHealth) ||
+        (connected && normalizeRuntimeId(relayStore.gossipProfiles.get(key)?.profile?.runtimeId) === normalizedRuntimeId));
       if (online) onlineManaged.add(key);
       const existing = entities.get(key);
       entities.set(key, {
@@ -370,7 +375,7 @@ export const getDebugEntityEntries = (input: {
         runtimeId: normalizedRuntimeId || runtimeId || existing?.runtimeId,
         name: String(entry?.name || existing?.name || child.name || entityId).trim(),
         isHub: entryIsHub,
-        online: onlineManaged.has(key),
+        online,
         lastUpdated: Math.max(existing?.lastUpdated || 0, serverTime),
         accounts: existing?.accounts || [],
         publicAccounts: existing?.publicAccounts || [],

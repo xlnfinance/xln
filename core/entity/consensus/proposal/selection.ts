@@ -29,6 +29,8 @@ export type EntityProposalSelection = {
   proposalSelection: Awaited<ReturnType<typeof selectProposableEntityTxs>>;
   proposalTxs: EntityTx[];
   requiredTxPrefixCount?: number;
+  /** Votes of this attempt that stand although the payments they approve cannot be prepared. */
+  standingVotes?: ReadonlySet<EntityTx>;
   shouldRollFrozenBaseJPrefixRound: boolean;
 };
 

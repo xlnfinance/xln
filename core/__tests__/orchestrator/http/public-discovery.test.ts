@@ -258,7 +258,7 @@ describe('public discovery', () => {
     ]);
   });
 
-  test('a hub that fails its health polls is offline although its relay socket is still open', () => {
+  test('a hub that is stalled, killed or halted is offline although its relay socket is still open', () => {
     const relayStore = createRelayStore('debug-failed-hub-test');
     relayStore.gossipProfiles.set(TESTNET_HUB_ID, {
       profile: { entityId: TESTNET_HUB_ID, runtimeId: RUNTIME_ID, name: 'H1' } as unknown as Profile, timestamp: 1,
@@ -266,15 +266,24 @@ describe('public discovery', () => {
     relayStore.clients.set(RUNTIME_ID, {
       ws: {}, runtimeId: RUNTIME_ID, lastSeen: 1, topics: new Set<string>(),
     } as unknown as NonNullable<ReturnType<typeof relayStore.clients.get>>);
-    const online = (consecutiveHealthFailures: number): string[] => getDebugEntityEntries({
-      requestUrl: new URL('http://localhost/api/debug/entities?online=true'),
-      relayStore,
-      hubChildren: [{ ...makeHubChild(), consecutiveHealthFailures }],
-      limit: 100,
-      serverTime: 1234,
-    }).map(({ entityId }) => entityId);
-    expect(online(0)).toContain(TESTNET_HUB_ID);
-    expect(online(3)).toEqual([]);
+    const online = (change: Partial<HubChild>): string[][] => {
+      const hubChildren = [{ ...makeHubChild(), ...change }];
+      return [
+        getDebugEntityEntries({
+          requestUrl: new URL('http://localhost/api/debug/entities?online=true'),
+          relayStore, hubChildren, limit: 100, serverTime: 1234,
+        }),
+        buildPublicHubDiscoveryPayload({ hubChildren, relayStore, defaultJurisdiction: null, serverTime: 1234 }).hubs,
+      ].map(entries => entries.map(({ entityId }) => entityId).sort());
+    };
+    expect(online({})).toEqual([[TESTNET_HUB_ID, TRON_HUB_ID], [TESTNET_HUB_ID, TRON_HUB_ID]]);
+    const killed = { exitCode: null, signalCode: 'SIGKILL' } as unknown as NonNullable<HubChild['proc']>;
+    const halted = { ...makeHubChild().lastHealth, runtime: { halted: true } };
+    for (const change of [{ consecutiveHealthFailures: 3 }, { proc: killed }, { lastHealth: halted }]) {
+      expect(online(change)).toEqual([[], []]);
+    }
+    // Before its first health answer a Hub is known only by its own relay socket.
+    expect(online({ lastHealth: null })[0]).toEqual([TESTNET_HUB_ID]);
   });
 
   test('debug entities reject a malformed limit instead of returning an empty list', () => {

@@ -396,8 +396,9 @@ describe('runtime scheduled wake', () => {
     state.accounts = accountsWith(state, peer, account);
     state.leaderState = { activeValidatorId: leader, view: 0, changedAtHeight: 2 };
     expect(votesAgainstLeader(waiting)).toBe(1);
+    // Committing another frame did not make the peer's ACK depend on a new leader.
     state.leaderState = { activeValidatorId: third, view: 2, changedAtHeight: 1 };
-    expect(votesAgainstLeader(waiting)).toBe(1);
+    expect(votesAgainstLeader(waiting)).toBe(0);
     state.leaderState = { activeValidatorId: third, view: 2, changedAtHeight: 2 };
     expect(votesAgainstLeader(waiting)).toBe(0);
     const current = { ...buildReplicaLeaderVoteBody(waiting), voterId: leader, signature: '0x' };
@@ -406,6 +407,17 @@ describe('runtime scheduled wake', () => {
     waiting.leaderVotes = new Map([[leader, current]]);
     expect(votesAgainstLeader(waiting)).toBe(1);
     delete waiting.leaderVotes;
+
+    // An approved settlement waiting on its peer is passive even without a pending Account frame.
+    const deferred = board([leader, follower, third], follower);
+    deferred.mempool = [];
+    deferred.state.height = 2;
+    deferred.state.prevFrameHash = entityId('50');
+    deferred.state.accounts = accountsWith(deferred.state, peer, makeAccount(self, peer));
+    deferred.state.deferredAccountProposals = new Map([[peer, entityId('57')]]);
+    expect(votesAgainstLeader(deferred)).toBe(1);
+    deferred.state.leaderState = { activeValidatorId: third, view: 2, changedAtHeight: 1 };
+    expect(votesAgainstLeader(deferred)).toBe(0);
 
     // Another Account with queued work still needs the leader, even at the same height.
     const other = entityId('54');

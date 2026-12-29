@@ -68,8 +68,8 @@ const fixture = (override: Record<string, bigint | number>) => {
       entityEncryptionPrivateKey: hexlify(deriveSignerKeySync(hub, 'entity-encryption')),
       isEntityOnline: () => true,
       profiles: [],
-      parentFrameHash: state.prevFrameHash,
-      height: state.height + 1,
+      assertRouteAuthority: async () => { throw new Error('Inbound preparation never checks an origin route'); },
+      standingVotes: new Set(),
       resolveRoute: async () => {
         throw new Error('Inbound preparation never resolves an origin route');
       },

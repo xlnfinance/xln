@@ -8,8 +8,6 @@ import { compareStableText } from '../../../protocol/serialization';
 import { rejectFailure } from '../../../protocol/errors/failure-taxonomy';
 import { timePerfPhase } from '../../../support/performance/profile';
 import { getPrevFrameHash } from '../frame/lineage';
-
-
 import {
   createHtlcTxExpander,
   getEffectiveHtlcFrameTxs,
@@ -18,6 +16,7 @@ import {
 import { requireEntityEncryptionPrivateKey } from '../../auth/crypto';
 import {
   assertEntityInfraContextAuthority,
+  getProfileAuthorityRefusal,
   validateEntityInfraContext,
 } from '../frame/infra-context-validation';
 
@@ -168,6 +167,7 @@ const materializeFreshEntityInfraContext = async (
   env: EntityRuntimeContext,
   replica: EntityReplica,
   proposalTxs: readonly EntityTx[],
+  standingVotes: ReadonlySet<EntityTx>,
 ): Promise<EntityInfraContext> => {
   const entityId = replica.entityId.trim().toLowerCase();
   const proposerSignerId = replica.signerId.trim().toLowerCase();
@@ -177,12 +177,12 @@ const materializeFreshEntityInfraContext = async (
   const getProfiles = gossip?.getProfiles?.bind(gossip);
   const getProfile = gossip?.getProfile?.bind(gossip);
   if (needsHtlcInfra && (!getProfiles || !getProfile)) throw new Error('ENTITY_INFRA_GOSSIP_UNAVAILABLE');
-  const routeEntityIds = new Set(htlcTxs.flatMap(tx =>
+  const requestedRouteIds = new Set(htlcTxs.flatMap(tx =>
     tx.type === 'htlcPayment' ? tx.data.route.map(value => String(value).toLowerCase()) : []));
   const needsRouteResolution = htlcTxs.some(tx => tx.type === 'htlcPayment' && tx.data.route.length === 0);
   const profiles = needsRouteResolution
     ? [...getProfiles?.() ?? []]
-    : [...new Set([entityId, ...routeEntityIds])].flatMap(id => getProfile?.(id) ?? []);
+    : [...new Set([entityId, ...requestedRouteIds])].flatMap(id => getProfile?.(id) ?? []);
   const observeOnlineEntityIds = env.infrastructure?.observeOnlineEntityIds;
   if (needsHtlcInfra && !observeOnlineEntityIds) {
     throw new Error('ENTITY_INFRA_LIVENESS_OBSERVER_UNAVAILABLE');
@@ -202,6 +202,17 @@ const materializeFreshEntityInfraContext = async (
     if (!route) throw rejectFailure('HTLC_PAYMENT_INVALID', `HTLC_PAYMENT_ROUTE_NOT_FOUND:${entityId}:${tx.data.targetEntityId}`);
     return route;
   };
+  // Asked per payment, so the one that is routed through a bad Profile is refused and not the whole attempt.
+  const profileRefusals = new Map<string, Promise<string | undefined>>();
+  const profileRefusal = (routeEntityId: string): Promise<string | undefined> => {
+    const known = profileRefusals.get(routeEntityId);
+    if (known) return known;
+    const profile = profiles.find(entry => entry.entityId.toLowerCase() === routeEntityId);
+    if (!profile) throw new Error(`ENTITY_INFRA_ROUTE_PROFILE_MISSING:${routeEntityId}`);
+    const refusal = getProfileAuthorityRefusal(env, profile, replica.state);
+    profileRefusals.set(routeEntityId, refusal);
+    return refusal;
+  };
   const htlc = needsHtlcInfra
     ? await timePerfPhase('entity.infraMaterialize.htlc', () => materializeHtlcPreparedInfraContext({
         state: { ...replica.state, timestamp: resolveEntityProposalTimestamp(env, replica.state) },
@@ -211,8 +222,16 @@ const materializeFreshEntityInfraContext = async (
         isEntityOnline: online.isOnline,
         profiles,
         resolveRoute,
+        assertRouteAuthority: async route => {
+          for (const routeEntityId of new Set(route)) {
+            const refusal = await profileRefusal(routeEntityId);
+            if (refusal !== undefined) throw rejectFailure('HTLC_PAYMENT_INVALID', refusal);
+          }
+        },
+        standingVotes,
       }))
     : { version: 1 as const, entries: [], originated: [] };
+  const routeEntityIds = new Set<string>();
   for (const originated of htlc.originated) {
     for (const routeEntityId of originated.route) routeEntityIds.add(routeEntityId);
     online.isOnline(originated.nextHopEntityId);
@@ -250,7 +269,7 @@ export const materializeEntityInfraContext = async (
   // input recorded by the WAL or to a Runtime-derived follow-up frame. A
   // default is unsafe: an omitted flag previously made multi-signer H+1
   // account-work reuse the external H context during replay.
-  options: { usePersistedReplayContext: boolean },
+  options: { usePersistedReplayContext: boolean; standingVotes?: ReadonlySet<EntityTx> },
 ): Promise<EntityInfraContext> => timePerfPhase('entity.infraMaterialize', async () => {
   const entityId = replica.entityId.trim().toLowerCase();
   const proposerSignerId = replica.signerId.trim().toLowerCase();
@@ -264,10 +283,6 @@ export const materializeEntityInfraContext = async (
     await assertEntityInfraContextAuthority(env, decodedReplayContext, replica.state, proposalTxs);
     return structuredClone(decodedReplayContext);
   }
-  const context = await materializeFreshEntityInfraContext(env, replica, proposalTxs);
-  // validateEntityInfraContext already enforces MAX_FRAME_SIZE_BYTES on the
-  // canonical encoding; re-encoding a multi-MB Hub context here was pure cost.
-  await timePerfPhase('entity.infraMaterialize.authority', () =>
-    assertEntityInfraContextAuthority(env, context, replica.state, proposalTxs));
-  return context;
+  // Every Profile in it was authenticated with the payment that needs it.
+  return materializeFreshEntityInfraContext(env, replica, proposalTxs, options.standingVotes ?? new Set());
 });

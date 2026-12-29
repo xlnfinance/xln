@@ -33,6 +33,9 @@ import { FailureDispositionError, rejectFailure } from '../../protocol/errors/fa
 import { toJHeight, toUnixMs } from '../../protocol/units';
 import { UINT256_MAX } from '../../protocol/boundary/integer-ranges';
 import { bytesToHex, hexToBytes } from '../../support/bytes/hex-bytes';
+import { createStructuredLogger, shortHash } from '../../support/logger';
+
+const paymentLog = createStructuredLogger('books.pay');
 
 const HTLC_PROFILE_ERROR_CODES: ReadonlySet<string> = new Set([
   'HTLC_PAYMENT_PROFILE_MATCH_COUNT',
@@ -255,16 +258,24 @@ type OriginatedPaymentsInput = Readonly<{
   state: EntityState;
   proposalTxs: readonly EntityTx[];
   profiles: readonly Profile[];
+  /** Each approved payment that may close with its whole proposal unprepared. */
+  refusableDrafts: ReadonlyMap<EntityTx, string>;
 }>;
 
 export const materializeOriginatedHtlcPayments = async (
-  input: OriginatedPaymentsInput & { resolveRoute(tx: HtlcPaymentTx): Promise<readonly string[]> },
+  input: OriginatedPaymentsInput & {
+    resolveRoute(tx: HtlcPaymentTx): Promise<readonly string[]>;
+    assertRouteAuthority(route: readonly string[]): Promise<void>;
+  },
 ): Promise<PreparedOriginatedHtlcPayment[]> => {
-  const originated: PreparedOriginatedHtlcPayment[] = [];
+  let prepared: { draftId: string | undefined; payment: PreparedOriginatedHtlcPayment }[] = [];
+  const refusedDrafts = new Set<string>();
   const proposalHashlocks = new Set<string>();
   const proposalTxHashes = new Set<string>();
   const profileIndex = buildRoutingProfileIndex(input.profiles);
   for (const { tx: candidate, jHeight } of originatedPaymentInputs(input.state, input.proposalTxs)) {
+    const draftId = input.refusableDrafts.get(candidate);
+    if (draftId !== undefined && refusedDrafts.has(draftId)) continue;
     try {
       assertRawHtlcPayment(candidate);
       const source = entityId(input.state.entityId, 'HTLC_PAYMENT_SOURCE_INVALID');
@@ -275,7 +286,6 @@ export const materializeOriginatedHtlcPayments = async (
       // Equal raw payments share one prepared entry. Reject the later owner
       // inside this attribution boundary so an honest sibling can certify.
       if (proposalTxHashes.has(txHash)) rejectHtlcPayment(`HTLC_PAYMENT_TX_DUPLICATE:${txHash}`);
-      proposalTxHashes.add(txHash);
       const localSecret = getDeterministicHtlcTestSecret(candidate);
       const secret = localSecret ?? generateHtlcPaymentPreimage();
       const hashlock = hashHtlcSecret(secret);
@@ -285,7 +295,6 @@ export const materializeOriginatedHtlcPayments = async (
       if (input.state.paybook.entries.has(hashlock) || proposalHashlocks.has(hashlock)) {
         rejectHtlcPayment(`HTLC_PAYMENT_HASHLOCK_ALREADY_ACTIVE:${hashlock}`);
       }
-      proposalHashlocks.add(hashlock);
       const { terms, hopForwardAmounts } = originTerms(
         input.state, profileIndex, candidate, jHeight, { targetEntityId: target, route, hashlock },
       );
@@ -293,6 +302,7 @@ export const materializeOriginatedHtlcPayments = async (
       const publicKeys = new Map(route.map(id => [id, uniqueProfile(profileIndex, id).entityEncryptionPublicKey]));
       const jurisdiction = input.state.config.jurisdiction;
       let keyIndex = 0;
+      await input.assertRouteAuthority(route);
       const envelope = await createOnionEnvelopes(
         route, secret, publicKeys, domains,
         hopForwardAmounts, candidate.data.description, terms.startedAtMs,
@@ -301,9 +311,22 @@ export const materializeOriginatedHtlcPayments = async (
           localSecret === undefined ? undefined : `${txHash}:${keyIndex++}`,
         ),
       );
-      originated.push({ txHash, ...terms, envelope });
+      prepared.push({ draftId, payment: { txHash, ...terms, envelope } });
+      proposalTxHashes.add(txHash);
+      proposalHashlocks.add(hashlock);
     } catch (error) {
       if (!(error instanceof FailureDispositionError) || error.disposition !== 'reject') throw error;
+      if (draftId !== undefined) {
+        // A draft runs whole or not at all, so none of its payments keeps a prepared entry.
+        refusedDrafts.add(draftId);
+        for (const { payment } of prepared.filter(entry => entry.draftId === draftId)) {
+          proposalTxHashes.delete(payment.txHash);
+          proposalHashlocks.delete(payment.hashlock);
+        }
+        prepared = prepared.filter(entry => entry.draftId !== draftId);
+        paymentLog.warn('draft.payment_unprepared', { proposal: shortHash(draftId), reason: error.message });
+        continue;
+      }
       // The originating signer owns this raw payment. Evict its exact tx so
       // another accepted payment in the same candidate can still certify.
       const rejected = new MalformedEntityFrameInputError(candidate.type, error.message);
@@ -311,8 +334,9 @@ export const materializeOriginatedHtlcPayments = async (
       throw rejected;
     }
   }
-  originated.sort((left, right) => compareStableText(left.txHash, right.txHash));
-  return originated;
+  return prepared
+    .map(({ payment }) => payment)
+    .sort((left, right) => compareStableText(left.txHash, right.txHash));
 };
 
 const assertPreparedOrigin = (
@@ -344,22 +368,34 @@ const assertPreparedOrigin = (
 export const assertOriginatedHtlcPayments = (
   input: OriginatedPaymentsInput & { originated: readonly PreparedOriginatedHtlcPayment[] },
 ): void => {
-  const expectedTxs = [...originatedPaymentInputs(input.state, input.proposalTxs)];
-  if (expectedTxs.length !== input.originated.length) rejectHtlcPayment('HTLC_PAYMENT_PREPARED_ORIGIN_COUNT_MISMATCH');
-  const origins = new Map(input.originated.map(origin => [origin.txHash, origin]));
+  const expected = [...originatedPaymentInputs(input.state, input.proposalTxs)].map(({ tx, jHeight }) =>
+    ({ tx, jHeight, txHash: hashRawHtlcPaymentTx(tx), draftId: input.refusableDrafts.get(tx) }));
+  const unused = new Map(input.originated.map(origin => [origin.txHash, origin]));
+  if (unused.size !== input.originated.length) rejectHtlcPayment('HTLC_PAYMENT_PREPARED_ORIGIN_COUNT_MISMATCH');
+  const draftIsPrepared = new Map<string, boolean>();
+  const isPrepared = (draftId: string): boolean => {
+    const known = draftIsPrepared.get(draftId);
+    if (known !== undefined) return known;
+    const hashes = expected.flatMap(entry => entry.draftId === draftId ? [entry.txHash] : []);
+    const complete = new Set(hashes).size === hashes.length && hashes.every(hash => unused.has(hash));
+    draftIsPrepared.set(draftId, complete);
+    return complete;
+  };
   const proposalHashlocks = new Set<string>();
   const profileIndex = buildRoutingProfileIndex(input.profiles);
-  for (const { tx, jHeight } of expectedTxs) {
+  for (const { tx, jHeight, txHash, draftId } of expected) {
+    if (draftId !== undefined && !isPrepared(draftId)) continue;
     assertRawHtlcPayment(tx);
-    const txHash = hashRawHtlcPaymentTx(tx);
-    const origin = origins.get(txHash);
+    const origin = unused.get(txHash);
     if (!origin) rejectHtlcPayment(`HTLC_PAYMENT_PREPARED_CONTEXT_REQUIRED:${txHash}`);
+    unused.delete(txHash);
     if (input.state.paybook.entries.has(origin.hashlock) || proposalHashlocks.has(origin.hashlock)) {
       rejectHtlcPayment(`HTLC_PAYMENT_HASHLOCK_ALREADY_ACTIVE:${origin.hashlock}`);
     }
     proposalHashlocks.add(origin.hashlock);
     assertPreparedOrigin(input.state, jHeight, profileIndex, tx, origin);
   }
+  if (unused.size > 0) rejectHtlcPayment('HTLC_PAYMENT_PREPARED_ORIGIN_COUNT_MISMATCH');
 };
 
 export const validatePreparedHtlcPayment = (

@@ -172,7 +172,7 @@ const pendingLeaderTimeout = (
   if (voters.includes(authorityReplica.signerId.toLowerCase())) return null;
   // A leader follows only a seat that already gave up on it, and only when its own work is stuck too.
   if (leads && voters.length === 0) return null;
-  // A passive Account can stop rotating at this height. A one-shot hook or
+  // A passive Account stops rotating after view zero. A one-shot hook or
   // derived deadline still needs the leader, with a full timeout after it falls due.
   const progressAt = authorityReplica.lastConsensusProgressAt ?? authorityReplica.state.timestamp;
   const since = hasEntityLeaderWork(authorityReplica, env)

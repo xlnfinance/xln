@@ -3,7 +3,7 @@ import type { EntityState } from '../../types';
 import type { EntityTx } from '../../../types/entity-tx';
 import { MAX_ENTITY_FRAME_TX_BYTES } from '../frame';
 import { preparedHtlcBindingKey } from '../../../types/entity/htlc-infra-context';
-import { collectHtlcContextKeys, createHtlcTxExpander } from '../../../books/pay/materialize-context';
+import { collectHtlcContextKeys, createEffectiveFrameReader } from '../../../books/pay/materialize-context';
 
 type MeasuredPrefix = {
   state: EntityState;
@@ -13,38 +13,58 @@ type MeasuredPrefix = {
   maxBytes: number;
   measure: (count: number) => number;
   txBytes: (count: number) => number;
+  standingVotes?: ReadonlySet<EntityTx>;
   replayed: boolean;
 };
 
-/** Prefixes in [first, last] contain every prepared key and no other key. */
-const contextPrefixRange = ({ state, txs: allTxs, entityContext }: MeasuredPrefix) => {
-  const persistedKeys = new Set([
-    ...entityContext.htlc.entries.map(entry => preparedHtlcBindingKey(entry.binding)),
-    ...entityContext.htlc.originated.map(payment => payment.txHash),
-  ]);
-  const observedKeys = new Set<string>();
-  // A payment may become effective only after several signed votes in this prefix.
-  const expand = createHtlcTxExpander(state);
-  let compatiblePrefixCount = 0;
-  let completePrefixCount = persistedKeys.size === 0 ? 0 : -1;
-  for (let index = 0; index < allTxs.length; index += 1) {
-    const tx = allTxs[index];
-    if (!tx) throw new Error(`ENTITY_REPLAY_TX_PREFIX_GAP:${index}`);
-    const keys = collectHtlcContextKeys(expand(tx));
-    if (keys.some(key => !persistedKeys.has(key))) break;
-    for (const key of keys) observedKeys.add(key);
-    compatiblePrefixCount = index + 1;
-    if (completePrefixCount < 0 && observedKeys.size === persistedKeys.size) {
-      completePrefixCount = compatiblePrefixCount;
+/**
+ * Every prefix in [first, last] accounts for all the prepared entries. An
+ * inbound lock may be repeated, but each originated payment is used once.
+ * A failed draft can omit all its payments when the deciding vote stands.
+ */
+const contextPrefixRange = ({ state, txs, entityContext, standingVotes }: MeasuredPrefix) => {
+  const inbound = new Set(entityContext.htlc.entries.map(entry => preparedHtlcBindingKey(entry.binding)));
+  const originated = new Set(entityContext.htlc.originated.map(payment => payment.txHash));
+  const unseen = new Set([...inbound, ...originated]);
+  const expected = unseen.size;
+  const reader = createEffectiveFrameReader(state);
+  let first = 0;
+  let last = 0;
+  prefix: for (const owner of txs) {
+    if (!owner) throw new Error(`ENTITY_REPLAY_TX_PREFIX_GAP:${last}`);
+    // Group only within one owner. Repeated commands can share object identity.
+    const payments = new Map<string | undefined, string[]>();
+    for (const { tx, draftId } of reader.read(owner)) {
+      const keys = collectHtlcContextKeys([tx]);
+      if (keys.length === 0) continue;
+      if (tx.type === 'htlcPayment') {
+        const group = payments.get(draftId) ?? [];
+        group.push(...keys);
+        payments.set(draftId, group);
+      } else {
+        for (const key of keys) {
+          if (!inbound.has(key)) break prefix;
+          if (unseen.delete(key)) first = last + 1;
+        }
+      }
     }
+    for (const [draftId, keys] of payments) {
+      if (new Set(keys).size !== keys.length || !keys.every(key => originated.has(key))) {
+        if (draftId !== undefined && standingVotes?.has(owner)) continue;
+        break prefix;
+      }
+      for (const key of keys) {
+        originated.delete(key);
+        if (unseen.delete(key)) first = last + 1;
+      }
+    }
+    reader.keep();
+    last += 1;
   }
-  if (observedKeys.size !== persistedKeys.size || completePrefixCount < 0) {
-    throw new Error(
-      `ENTITY_REPLAY_HTLC_PREFIX_MISSING:` +
-      `expected=${persistedKeys.size}:observed=${observedKeys.size}`,
-    );
+  if (unseen.size > 0 || first > last) {
+    throw new Error(`ENTITY_REPLAY_HTLC_PREFIX_MISSING:expected=${expected}:observed=${expected - unseen.size}`);
   }
-  return { first: completePrefixCount, last: compatiblePrefixCount };
+  return { first, last };
 };
 
 const nextWireFitCandidate = (

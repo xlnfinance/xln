@@ -145,6 +145,18 @@ const originatedPaymentOwner = (
     child.type === 'htlcPayment' && txHashes.has(hashRawHtlcPaymentTx(child)));
 };
 
+/** Why this Entity does not trust a public Profile; undefined when its signature and board are good. */
+export const getProfileAuthorityRefusal = async (
+  env: EntityRuntimeContext,
+  profile: EntityInfraContext['gossipProfiles'][number],
+  observerState: EntityState,
+): Promise<string | undefined> => {
+  const result = await verifyProfileSignature(profile, env, observerState);
+  return result.valid
+    ? undefined
+    : `HTLC_PAYMENT_PROFILE_AUTHORITY_INVALID:${profile.entityId.toLowerCase()}:${result.reason ?? 'unknown'}`;
+};
+
 /**
  * Authenticate every committed Profile before any key/domain/capacity is
  * trusted. Profiles come from public gossip: one that fails here (a foreign
@@ -158,14 +170,10 @@ export const assertEntityInfraContextAuthority = async (
   frameTxs: readonly EntityTx[],
 ): Promise<void> => {
   for (const profile of context.gossipProfiles) {
-    const result = await verifyProfileSignature(profile, env, observerState);
-    if (result.valid) continue;
-    const entityId = profile.entityId.toLowerCase();
-    const owner = originatedPaymentOwner(observerState, frameTxs, context, entityId);
-    const rejected = new MalformedEntityFrameInputError(
-      owner?.type ?? 'htlcPayment',
-      `HTLC_PAYMENT_PROFILE_AUTHORITY_INVALID:${entityId}:${result.reason ?? 'unknown'}`,
-    );
+    const refusal = await getProfileAuthorityRefusal(env, profile, observerState);
+    if (refusal === undefined) continue;
+    const owner = originatedPaymentOwner(observerState, frameTxs, context, profile.entityId.toLowerCase());
+    const rejected = new MalformedEntityFrameInputError(owner?.type ?? 'htlcPayment', refusal);
     if (owner) rejected.frameTx = owner;
     throw rejected;
   }

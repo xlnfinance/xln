@@ -47,7 +47,7 @@ const continuationActionToTx = (
 };
 
 /**
- * Select at most one deterministic continuation per Entity frame.
+ * Select the next continuation. An Entity frame executes at most one.
  *
  * The continuation is signed Entity State, not a retry queue. Waiting is
  * therefore passive: a committed Account input or J event wakes the Entity.

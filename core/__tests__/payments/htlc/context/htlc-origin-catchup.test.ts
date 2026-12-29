@@ -43,6 +43,9 @@ import type { AccountTx } from '../../../../types/account';
 import type { EntityTx } from '../../../../types/entity-tx';
 import { addr, entity, makeAccount, makeJurisdiction, makeState } from '../../../helpers/cross-j';
 
+/** Every Profile is genuine and no draft may close unprepared. */
+const untroubled = { assertRouteAuthority: async () => {}, refusableDrafts: new Map<EntityTx, string>() };
+
 test('a payment belongs to the vote that first reaches quorum within one frame', async () => {
   const source = entity('a1');
   const target = entity('a2');
@@ -82,6 +85,7 @@ test('a payment belongs to the vote that first reaches quorum within one frame',
   // Missing profiles refuse this payment. Only the command crossing quorum should leave the queue.
   const prepare = () => materializeHtlcPreparedInfraContext({
     state, proposalTxs: [voteB, voteC], profiles: [],
+    assertRouteAuthority: untroubled.assertRouteAuthority, standingVotes: new Set(),
     entityEncryptionPublicKey: state.entityEncryptionPublicKey,
     entityEncryptionPrivateKey: hexlify(deriveSignerKeySync(source, 'entity-encryption')),
     isEntityOnline: () => undefined,
@@ -154,7 +158,7 @@ test('htlcPayment uses preceding certified catch-up height for preparation and v
     },
   };
   const prepare = async (proposalTxs: EntityTx[]) => {
-    const input = { state, proposalTxs, profiles, height: 1, resolveRoute: async () => [source, target] };
+    const input = { state, proposalTxs, profiles, ...untroubled, resolveRoute: async () => [source, target] };
     const originated = await materializeOriginatedHtlcPayments(input);
     expect(() => assertOriginatedHtlcPayments({ ...input, originated })).not.toThrow();
     return { input, originated };
@@ -168,7 +172,7 @@ test('htlcPayment uses preceding certified catch-up height for preparation and v
       state,
       proposalTxs: [payment, duplicatePayment],
       profiles,
-      height: 1,
+      ...untroubled,
       resolveRoute: async () => [source, target],
     }),
   ).rejects.toMatchObject({
@@ -187,7 +191,7 @@ test('htlcPayment uses preceding certified catch-up height for preparation and v
       state,
       proposalTxs: [unroutablePayment],
       profiles,
-      height: 1,
+      ...untroubled,
       resolveRoute: async () => [source, target],
     }),
   ).rejects.toMatchObject({
@@ -281,7 +285,7 @@ test.each([2n, 3n])('WAL replays the votes reaching quorum %s and co-validators 
   const advertisedProfiles = await profilesWith(1);
   const prepareOriginated = (proposalTxs: EntityTx[]) => materializeOriginatedHtlcPayments({
     state: { ...validator.replica.state, timestamp: frame.timestamp }, proposalTxs,
-    profiles: advertisedProfiles, resolveRoute: async tx => tx.data.route,
+    profiles: advertisedProfiles, ...untroubled, resolveRoute: async tx => tx.data.route,
   });
   frame.entityContext = {
     ...frame.entityContext, htlc: { ...frame.entityContext.htlc, originated: await prepareOriginated(effective) },

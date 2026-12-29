@@ -409,8 +409,8 @@ describe('pending outbound payment capacity accounting', () => {
       entityEncryptionPrivateKey: hubPrivateKey,
       isEntityOnline: () => true,
       profiles: [],
-      parentFrameHash: hubState.prevFrameHash!,
-      height: hubState.height + 1,
+      assertRouteAuthority: async () => { throw new Error('Inbound preparation never checks an origin route'); },
+      standingVotes: new Set(),
       resolveRoute: async () => { throw new Error('unexpected route resolve'); },
     });
     expect(matRetransmit.entries).toHaveLength(2);
@@ -426,8 +426,8 @@ describe('pending outbound payment capacity accounting', () => {
       entityEncryptionPrivateKey: hubPrivateKey,
       isEntityOnline: () => true,
       profiles: [],
-      parentFrameHash: hubState.prevFrameHash!,
-      height: hubState.height + 1,
+      assertRouteAuthority: async () => { throw new Error('Inbound preparation never checks an origin route'); },
+      standingVotes: new Set(),
       resolveRoute: async () => { throw new Error('unexpected route resolve'); },
     });
     expect(matWithDirect.entries[0]?.outcome).toEqual({ kind: 'reject', reason: 'insufficient_capacity' });
@@ -917,8 +917,8 @@ describe('pending outbound payment capacity accounting', () => {
         entityEncryptionPrivateKey: hubPrivateKey,
         isEntityOnline: () => true,
         profiles: [],
-        parentFrameHash: hubState.prevFrameHash ?? '',
-        height: hubState.height + 1,
+        assertRouteAuthority: async () => { throw new Error('Inbound preparation never checks an origin route'); },
+        standingVotes: new Set(),
         resolveRoute: async () => { throw new Error('unexpected route resolve'); },
       });
       await assertHtlcPreparedInfraContext({

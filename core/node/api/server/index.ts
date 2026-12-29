@@ -1124,7 +1124,7 @@ const createHttpServer = (options: XlnServerOptions, session: ServerSession) =>
         pushDebugEvent(relayStore, { event: 'ws_open', details: { wsType: ws.data.type } });
       },
       pong: ws => handleSharedRelayPong(ws),
-      drain: ws => ws.data.relaySlot?.drain(ws.getBufferedAmount()),
+      drain: ws => ws.data.relaySlot?.noteBuffered(ws.getBufferedAmount()),
       message: (ws, message) => {
         serverIdleWatch.noteActivity();
         return handleWebSocketMessage(session, ws, message);

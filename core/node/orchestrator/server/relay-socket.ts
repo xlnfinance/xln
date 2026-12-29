@@ -41,7 +41,7 @@ export const createOrchestratorRelaySocketHandlers = (
     },
     message: (ws, raw) => handleSharedRelayMessage(sharedOptions, ws, raw),
     pong: ws => handleSharedRelayPong(ws),
-    drain: ws => ws.data.relaySlot.drain(ws.getBufferedAmount()),
+    drain: ws => ws.data.relaySlot.noteBuffered(ws.getBufferedAmount()),
     close: ws => {
       cleanupSharedRelaySocket(sharedOptions, ws);
     },

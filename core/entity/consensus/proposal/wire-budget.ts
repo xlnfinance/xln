@@ -44,7 +44,7 @@ type FittedProposal = { txs: EntityTx[]; entityContext: EntityInfraContext };
 
 /** The longest FIFO prefix that this rule reaches and that fits with its own context: live and replay cut alike. */
 const fitTxPrefix = async (
-  { env, replica, proposalTxs, jPrefixCertificate }: EntityProposalWireBudgetParams,
+  { env, replica, proposalTxs, jPrefixCertificate, standingVotes }: EntityProposalWireBudgetParams,
   requiredPrefixCount: number,
   source: EntityInfraContext | ((txs: EntityTx[]) => Promise<EntityInfraContext>),
 ): Promise<FittedProposal & { bytes: number; contextBytes: number }> => {
@@ -60,6 +60,7 @@ const fitTxPrefix = async (
     );
     const fit = fitMeasuredEntityPrefix({
       state: replica.state, txs, entityContext, requiredPrefixCount, maxBytes,
+      ...(standingVotes ? { standingVotes } : {}),
       measure, txBytes: meter.txBytes, replayed: typeof source !== 'function',
     });
     if (fit.fits) {
@@ -81,15 +82,16 @@ type EntityProposalWireBudgetParams = {
   jPrefixCertificate?: JPrefixCertificate | undefined;
   /** Exact FIFO prefix ending at a Runtime-tagged atomic AccountInput. */
   requiredPrefixCount?: number;
+  standingVotes?: ReadonlySet<EntityTx>;
 };
 
 const fitLiveEntityProposal = async (
   params: EntityProposalWireBudgetParams,
   requiredPrefixCount: number,
 ): Promise<FittedProposal> => timePerfPhase('entity.wireFit', async () => {
-  const { env, replica, proposalTxs } = params;
+  const { env, replica, proposalTxs, standingVotes = new Set<EntityTx>() } = params;
   const contextOf = (txs: EntityTx[]) =>
-    materializeEntityInfraContext(env, replica, txs, { usePersistedReplayContext: false });
+    materializeEntityInfraContext(env, replica, txs, { usePersistedReplayContext: false, standingVotes });
   if (proposalTxs.length === 0) return { txs: proposalTxs, entityContext: await contextOf(proposalTxs) };
   const { txs, entityContext, bytes, contextBytes } = await fitTxPrefix(params, requiredPrefixCount, slice => {
     countOp('entity.wireFit.attempt', slice.length);
