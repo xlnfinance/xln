@@ -543,6 +543,36 @@ describe('test artifact cleanup', () => {
     }
   }, 15_000);
 
+  test('a signal that arrives as soon as the child starts still stops the child', async () => {
+    const root = makeTempWorkspace();
+    const pidPath = join(root, 'child.pid');
+    const wrapper = spawn(process.execPath, [
+      join(process.cwd(), 'core/scripts/e2e/runners/run-with-test-cleanup.ts'),
+      `--cwd=${root}`,
+      '--reason=signal-at-start',
+      '--',
+      '/bin/sh',
+      '-c',
+      `echo $$ > '${pidPath}'; kill -TERM $PPID; exec sleep 30`,
+    ], {
+      cwd: process.cwd(),
+      env: independentTestRunEnv(root, { XLN_TEST_LEASE_PROBE_ROOT: root }),
+      stdio: 'ignore',
+    });
+    let childPid = 0;
+    try {
+      await waitForProcessExit(wrapper);
+      childPid = Number(readFileSync(pidPath, 'utf8'));
+      expect(childPid).toBeGreaterThan(0);
+      expect(wrapper.exitCode).toBe(143);
+      await waitForPidExit(childPid);
+    } finally {
+      if (wrapper.exitCode === null && wrapper.signalCode === null) wrapper.kill('SIGKILL');
+      if (childPid > 0) killProcessIfAlive(childPid);
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 15_000);
+
   test('e2e scope refreshes isolated artifacts without deleting the live dev build', () => {
     const root = makeTempWorkspace();
     try {
