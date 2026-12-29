@@ -1,8 +1,23 @@
-import type { AccountView } from '../views';
+import type { AccountView, WalletAccountPage } from '../views';
 
 export type AccountFilter = 'all' | 'attention' | 'settling' | 'disputed' | 'hubs';
 
 export const MANAGE_ACCOUNTS_PAGE_SIZE = 50;
+
+export const accountPageQuery = (accountsPage: number) => ({ accountsPage, accountsLimit: MANAGE_ACCOUNTS_PAGE_SIZE });
+
+/** Keep page positions stable across frames, replacing even a page that became empty. */
+export function replaceAccountPage(
+	previous: ReadonlyMap<number, WalletAccountPage>,
+	index: number,
+	page: WalletAccountPage | null,
+): ReadonlyMap<number, WalletAccountPage> {
+	if ((previous.get(index) ?? null) === page) return previous;
+	const pages = new Map(previous);
+	if (page) pages.set(index, page);
+	else pages.delete(index);
+	return pages;
+}
 
 const ENTITY_ID_HEX_RE = /^0x[0-9a-f]{64}$/i;
 
