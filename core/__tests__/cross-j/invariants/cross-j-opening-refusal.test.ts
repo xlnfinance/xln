@@ -187,6 +187,47 @@ test('a late refusal leaves a partially filled target order tradable until remov
   }]);
 });
 
+test('a disputed target book reports final amounts once when a late refusal removes its partial order', async () => {
+  const f4 = buildFixture('disputed-target-order', { sourceChainId: 8453, targetChainId: 1 });
+  const r4 = {
+    ...f4.resting('early-tgt-fill'),
+    status: 'partially_filled' as const,
+    fillSeq: 1,
+    cumulativeFillRatio: 16_384,
+    executionSourceAmount: 250_000_000n,
+    executionTargetAmount: 225_000_000n,
+  };
+  storeCrossJurisdictionRoute(f4.targetHub, r4);
+  putTestCrossPull(getTestAccountForWrite(f4.targetHub, f4.targetUserId), r4, 'target');
+  expect(crossJurisdictionBookOwnerRef(r4)).toBe(f4.targetHubId);
+  installCrossJBook(f4.targetHub, r4);
+  const account = getTestAccountForWrite(f4.targetHub, f4.targetUserId);
+  account.status = 'disputed';
+  const clear = {
+    type: 'requestCrossJurisdictionClear' as const,
+    data: { orderId: r4.orderId, openingRefusal: 'too-late' as const },
+  };
+  const removed = await handleRequestCrossJurisdictionClearEntityTx(
+    f4.targetHub, clear, f4.env, optionsFor(f4.env, f4.targetHub, true),
+  );
+  expect(hasCrossJurisdictionBookOrder(removed.newState, r4)).toBe(false);
+  expect(removed.outputs).toMatchObject([{
+    entityId: f4.sourceHubId,
+    entityTxs: [{
+      type: 'crossJurisdictionFillNotice',
+      data: {
+        orderId: r4.orderId, fillSeq: 1, cancelRemainder: true,
+        cumulativeExecutionSourceAmount: 250_000_000n, cumulativeExecutionTargetAmount: 225_000_000n,
+      },
+    }],
+  }]);
+  expect(removed.newState.crossJurisdictionSwaps?.get(r4.orderId)?.status).toBe('clear_requested');
+  const repeated = await handleRequestCrossJurisdictionClearEntityTx(
+    removed.newState, clear, f4.env, optionsFor(f4.env, removed.newState, true),
+  );
+  expect(repeated.outputs).toEqual([]);
+});
+
 test('a sibling refusal permits an unpaired target close only when the source Pull is absent', async () => {
   const f = buildFixture('auth-and-routing');
   const route = f.resting('ord-auth');

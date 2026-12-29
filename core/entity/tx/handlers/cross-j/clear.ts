@@ -181,7 +181,13 @@ const endOpeningOfSibling = (
     // A late opening refusal cannot cancel the unfilled remainder of an active order.
     const stillTrading = account && (account.status ?? 'active') === 'active'
       && (route.status === 'resting' || route.status === 'partially_filled');
-    if (!stillTrading) removeCrossJurisdictionBookOrder(newState, route, storageChanges);
+    const removed = !stillTrading && removeCrossJurisdictionBookOrder(newState, route, storageChanges);
+    if (removed && leg === 'target' && crossJurisdictionBookOwnerRef(route) === normalizeEntityRef(newState.entityId)) {
+      if (route.status === 'resting' || route.status === 'partially_filled') {
+        transitionCrossJurisdictionRouteStatus(route, 'clear_requested', newState.timestamp);
+      }
+      return { newState, outputs: [buildCrossJurisdictionFillNoticeOutput(route, true)] };
+    }
     if (reveal) transitionCrossJurisdictionRouteStatus(route, 'clear_requested', newState.timestamp);
     addMessage(newState, `🌉 Cross-j opening refusal ${orderId}: preserved ${leg} leg state (${route.status})`);
     return { newState, outputs: reveal ? wakeLocalProposer(newState) : [] };
