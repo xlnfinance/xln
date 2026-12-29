@@ -40,6 +40,15 @@ describe('Copilot audit P2 regressions (ui-2-002, ui-2-003, ui-2-004)', () => {
     expect(draft('dispute_sim', { counterpartyId: '../settings' }).path).toBe('/manage');
   });
 
+  test('a dispute simulation opens balances and leaves dispute controls closed', () => {
+    const simulation = draft('dispute_sim', { counterpartyId: hub, token: 'USDC' });
+    expect(simulation.path).toBe(`/accounts/${hub}?token=1`);
+    expect(simulation.label).toContain('balances');
+    expect(draft('credit_limit', { counterpartyId: hub, token: 'USDC' })).toMatchObject({
+      path: `/accounts/${hub}?manage=all&token=1`, label: expect.stringContaining('who may owe'),
+    });
+  });
+
   test('a clause draft keeps its source and a bounded name', () => {
     const clause = resolveClauseHandoff({
       type: 'draft_clause',
