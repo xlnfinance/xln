@@ -1,11 +1,14 @@
 import { resolveDisputeLogReferences, disputeReferenceFilter } from '../events/dispute/log-reference';
 import type { Depository, EntityRegistry } from '../../../../jurisdictions/typechain-types/index';
 import type { RuntimeReplica, RuntimeTx } from '../../../runtime/types';
+import { getJScanHistory } from '../../../runtime/mempool/j-scan-carry';
+import type { JReplica } from '../../../types/jurisdiction-runtime';
 import {
   buildRegisteredTokenCursorTx,
   enqueueJHistoryRange,
   findWatcherJurisdictionReplica,
   getMinimumScannedSignerJHeight,
+  isEntityReplicaRelevantToWatcher,
   processEventBatch,
   settleSeenLogs,
   stageSeenLogs,
@@ -21,6 +24,8 @@ import {
 } from '../../machine/registration-evidence';
 import { CANONICAL_J_EVENTS } from '../../machine/event-catalog';
 import { decodeJEventLog } from '../../machine/events/log-decoder';
+import { getJEventJurisdictionRef } from '../../machine/event-observation';
+import { getEntityCertifiedJAnchor, getValidatorJExpectedBlockHash } from '../../machine/local-history';
 type BrowserVmHistoryOptions = {
   chainId: number;
   depositoryAddress: string;
@@ -165,6 +170,27 @@ const buildObservedInputs = (
   return inputs;
 };
 
+/** The VM may be idle after restore. A saved height alone cannot identify the block at that height. */
+const assertRestoredTip = (options: BrowserVmHistoryOptions, env: RuntimeReplica, watcher: JReplica, height: number): void => {
+  const { browserVM, depositoryAddress, entityRegistryAddress, chainId } = options;
+  if (browserVM.getChainId() !== BigInt(chainId)
+    || browserVM.getDepositoryAddress().toLowerCase() !== depositoryAddress.toLowerCase()
+    || browserVM.getEntityRegistryAddress().toLowerCase() !== entityRegistryAddress.toLowerCase()
+    || watcher.contracts?.entityRegistry?.toLowerCase() !== entityRegistryAddress.toLowerCase()) {
+    throw new Error(`BROWSERVM_WATCHER_STACK_CONFLICT:${chainId}:${depositoryAddress}`);
+  }
+  const hash = browserVM.getBlockHashAt(height).toLowerCase();
+  const jurisdiction = getJEventJurisdictionRef(watcher).toLowerCase();
+  for (const [key, replica] of env.state.eReplicas) {
+    if (!isEntityReplicaRelevantToWatcher(env, replica, watcher)) continue;
+    const history = getJScanHistory(env, key, replica);
+    const source = history?.jurisdictionRef ?? getEntityCertifiedJAnchor(replica.state)?.jurisdictionRef;
+    if (source?.toLowerCase() !== jurisdiction || getValidatorJExpectedBlockHash(replica.state, history, height) !== hash) {
+      throw new Error(`BROWSERVM_WATCHER_TIP_CONFLICT:${height}:${key}`);
+    }
+  }
+};
+
 export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) => {
   let watcherUnsubscribe: (() => void) | null = null;
   let watcherEnv: RuntimeReplica | null = null;
@@ -177,7 +203,8 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
 
   const poll = async (): Promise<void> => {
     const env = watcherEnv;
-    if (!env) return;
+    const subscription = watcherUnsubscribe;
+    if (!env || !subscription) return;
     const watcherReplica = findWatcherJurisdictionReplica(env, options.depositoryAddress, options.chainId);
     if (!watcherReplica) {
       throw new Error(`BROWSERVM_WATCHER_JURISDICTION_MISSING:${options.chainId}:${options.depositoryAddress}`);
@@ -195,12 +222,20 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
       options.browserVM.getEntityRegistryDeploymentBlock(),
       Math.min(committedCursor + 1, minimumLocalScan === null ? committedCursor + 1 : minimumLocalScan + 1),
     );
-    if (fromBlock > targetBlock) return;
+    if (fromBlock > targetBlock) {
+      // No outstanding range. Only report a tip already covered by this exact stack and every local seat.
+      if (targetBlock > 0 && committedCursor === targetBlock && minimumLocalScan === targetBlock) {
+        assertRestoredTip(options, env, watcherReplica, targetBlock);
+        progress = { scannedThroughHeight: targetBlock };
+      }
+      return;
+    }
     const tipBlockHash = options.browserVM.getBlockHashAt(targetBlock);
     const logs = await options.browserVM.getAuthenticatedLogsForRange(fromBlock, targetBlock, [
       options.depositoryAddress,
       options.entityRegistryAddress,
     ]);
+    if (watcherUnsubscribe !== subscription) return;
     const { byBlock, authorityTxsByBlock } = await collectHistoricalEvents(
       options,
       env,
@@ -209,6 +244,7 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
       targetBlock,
       tipBlockHash,
     );
+    if (watcherUnsubscribe !== subscription) return;
     // A poll that throws before its enqueue is re-read from the same block;
     // its dedup keys must not outlive it or those J events are dropped.
     stageSeenLogs(txCounter);
@@ -243,20 +279,23 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
     progress = { scannedThroughHeight: Math.max(progress.scannedThroughHeight, targetBlock) };
   };
 
-  const pollSerialized = async (): Promise<void> => {
-    if (pollInFlight) return await pollInFlight;
-    const currentPoll = (async () => {
+  const drainPolls = async (): Promise<void> => {
+    try {
       do {
         wakePending = false;
         await poll();
       } while (wakePending);
-    })();
-    pollInFlight = currentPoll;
-    try {
-      await currentPoll;
     } finally {
-      if (pollInFlight === currentPoll) pollInFlight = null;
+      pollInFlight = null;
     }
+  };
+
+  const pollSerialized = (): Promise<void> => pollInFlight ??= drainPolls();
+
+  // An event and an import can both arrive after the active scan chose its last block.
+  const requestScan = (): Promise<void> => {
+    wakePending = true;
+    return pollSerialized();
   };
 
   const stopWatching = (): void => {
@@ -270,15 +309,12 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
     startWatching(env: RuntimeReplica): void {
       if (watcherUnsubscribe) return;
       watcherEnv = env;
-      watcherUnsubscribe = options.browserVM.onAny(async () => {
-        if (watcherEnv) await pollSerialized();
-      });
+      watcherUnsubscribe = options.browserVM.onAny(requestScan);
     },
     wakeWatcher(): void {
       if (!watcherEnv || watcherEnv.scenarioMode) return;
-      wakePending = true;
       // A fault of the in-process chain has no caller here. It surfaces as an unhandled rejection.
-      void pollSerialized();
+      void requestScan();
     },
     isWatching: (): boolean => watcherUnsubscribe !== null,
     stopWatching,
