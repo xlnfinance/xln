@@ -9,6 +9,7 @@ use super::*;
 #[derive(Clone, Copy)]
 enum Kind {
     Text,
+    BoundedId,
     Integer,
     Token,
     Flag,
@@ -25,6 +26,7 @@ pub(super) type Check = fn(&Value, u64, &str) -> Checked;
 fn check(value: &Value, kind: Kind, index: u64, path: &str) -> Checked {
     match kind {
         Text => text(value, index, path).map(drop),
+        BoundedId => bounded_id(value, index, path).map(drop),
         Integer => unsigned(value, index, path).map(drop),
         Token => token_id(value, index, path).map(drop),
         Flag => boolean(value, index, path).map(drop),
@@ -53,7 +55,7 @@ pub(super) fn cross_pull_lock(value: &Value, index: u64, path: &str) -> Checked 
 
 pub(super) fn cross_pull_close(value: &Value, index: u64, path: &str) -> Checked {
     let required = [
-        ("pullId", Text),
+        ("pullId", BoundedId),
         ("binary", Text),
         ("crossJurisdiction", Record),
     ];

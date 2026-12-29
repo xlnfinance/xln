@@ -658,6 +658,18 @@ impl AccountConsensus {
         txs: Vec<AccountTx>,
         context: &'static str,
     ) -> Result<AccountAdmission, StateError> {
+        let (admitted, summary) = self.plan_local_admission(&[], txs, context)?;
+        self.mempool.extend(admitted);
+        Ok(summary)
+    }
+
+    /// Entity effects see earlier admissions before the outbound worker writes the queue.
+    pub fn plan_local_admission(
+        &self,
+        staged: &[AccountTx],
+        txs: Vec<AccountTx>,
+        context: &'static str,
+    ) -> Result<(Vec<AccountTx>, AccountAdmission), StateError> {
         // Validate through the canonical frame projection itself. Collapsing
         // every projection error into `UnsupportedFrameTx` hid typed field
         // failures such as an unsafe policyVersion and let admission disagree
@@ -665,13 +677,15 @@ impl AccountConsensus {
         for tx in &txs {
             canonical_tx_value(tx)?;
         }
-        assert_mempool_within_limit(self.mempool.len(), self.pending_tx_count(), context)?;
+        let queued_len = self.mempool.len() + staged.len();
+        assert_mempool_within_limit(queued_len, self.pending_tx_count(), context)?;
         let mut summary = AccountAdmission::default();
         let mut admitted: Vec<AccountTx> = Vec::with_capacity(txs.len());
         let mut seen_lifecycle = HashSet::new();
         for queued in self
             .mempool
             .iter()
+            .chain(staged)
             .chain(self.pending.iter().flat_map(|pending| &pending.frame.txs))
         {
             if let Some(identity) = local_admission_identity(queued)? {
@@ -695,6 +709,7 @@ impl AccountConsensus {
                 let queued = self
                     .mempool
                     .iter()
+                    .chain(staged)
                     .chain(self.pending.iter().flat_map(|pending| &pending.frame.txs))
                     .chain(&admitted)
                     .filter_map(|tx| match tx {
@@ -722,7 +737,7 @@ impl AccountConsensus {
                     }
                 }
             }
-            if self.mempool.len() + self.pending_tx_count() + admitted.len()
+            if queued_len + self.pending_tx_count() + admitted.len()
                 == crate::input::mempool::ACCOUNT_MEMPOOL_SIZE
             {
                 return Err(StateError::MempoolAdmissionRejected {
@@ -735,15 +750,9 @@ impl AccountConsensus {
             }
             admitted.push(tx);
         }
-        assert_mempool_admission(
-            self.mempool.len(),
-            self.pending_tx_count(),
-            admitted.len(),
-            context,
-        )?;
+        assert_mempool_admission(queued_len, self.pending_tx_count(), admitted.len(), context)?;
         summary.admitted = admitted.len();
-        self.mempool.extend(admitted);
-        Ok(summary)
+        Ok((admitted, summary))
     }
 
     fn pending_tx_count(&self) -> usize {

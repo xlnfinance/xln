@@ -25,6 +25,7 @@ use super::tagged_json::canonical_value_from_tagged_json;
 mod structured_account_tx;
 
 const JS_MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+const MAX_HTLC_REASON_BYTES: usize = 1024;
 
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 #[error("RUNTIME_ACCOUNT_INPUT_JSON:{operation_index}:{path}:{reason}")]
@@ -112,6 +113,33 @@ fn nonempty_text(
         return Err(invalid(operation_index, path, "STRING_EMPTY"));
     }
     Ok(value)
+}
+
+fn bounded_id(
+    value: &Value,
+    operation_index: u64,
+    path: &str,
+) -> Result<String, AccountInputJsonError> {
+    let id = value
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| invalid(operation_index, path, "ACCOUNT_TX_ID_INVALID"))?;
+    if id.len() > xln_rscore_engine::MAX_SWAP_OFFER_ID_BYTES {
+        return Err(invalid(operation_index, path, "ACCOUNT_TX_ID_TOO_LONG"));
+    }
+    Ok(id.to_owned())
+}
+
+fn offer_reference(
+    value: &Value,
+    operation_index: u64,
+    path: &str,
+) -> Result<String, AccountInputJsonError> {
+    value
+        .as_str()
+        .filter(|id| xln_rscore_engine::is_canonical_offer_id(id))
+        .map(str::to_owned)
+        .ok_or_else(|| invalid(operation_index, path, "ACCOUNT_TX_OFFER_ID_INVALID"))
 }
 
 fn boolean(value: &Value, operation_index: u64, path: &str) -> Result<bool, AccountInputJsonError> {
@@ -504,7 +532,7 @@ fn decode_htlc_resolve(
                 path,
             )?;
             HtlcResolveOutcome::Secret {
-                secret: text(
+                secret: bounded_id(
                     field(value, "secret", operation_index, path)?,
                     operation_index,
                     &format!("{path}.secret"),
@@ -519,9 +547,18 @@ fn decode_htlc_resolve(
                 operation_index,
                 path,
             )?;
-            HtlcResolveOutcome::Error {
-                reason: optional_text(value, "reason", operation_index, path)?,
+            let reason = optional_text(value, "reason", operation_index, path)?;
+            if reason
+                .as_ref()
+                .is_some_and(|s| s.len() > MAX_HTLC_REASON_BYTES)
+            {
+                return Err(invalid(
+                    operation_index,
+                    format!("{path}.reason"),
+                    "ACCOUNT_TX_ID_TOO_LONG",
+                ));
             }
+            HtlcResolveOutcome::Error { reason }
         }
         _ => {
             return Err(invalid(
@@ -532,7 +569,7 @@ fn decode_htlc_resolve(
         }
     };
     Ok(AccountTx::HtlcResolve(HtlcResolveTx {
-        lock_id: text(
+        lock_id: bounded_id(
             field(value, "lockId", operation_index, path)?,
             operation_index,
             &format!("{path}.lockId"),
@@ -663,7 +700,7 @@ fn decode_swap_resolve(
     let (offer_id, offer_id_path) = required("offerId")?;
     let (cancel_remainder, cancel_remainder_path) = required("cancelRemainder")?;
     Ok(AccountTx::SwapResolve {
-        offer_id: text(offer_id, operation_index, &offer_id_path)?,
+        offer_id: offer_reference(offer_id, operation_index, &offer_id_path)?,
         give_token_id: token("giveTokenId")?,
         want_token_id: token("wantTokenId")?,
         expected_resting_give_amount: amount("expectedRestingGiveAmount")?,
@@ -709,7 +746,7 @@ fn decode_lending_rate(
         path,
     )?;
     Ok(AccountTx::LendingRate {
-        position_id: text(
+        position_id: bounded_id(
             field(value, "positionId", operation_index, path)?,
             operation_index,
             &format!("{path}.positionId"),
@@ -729,7 +766,7 @@ fn decode_lending_rate(
             operation_index,
             &format!("{path}.tokenId"),
         )?,
-        claim_hash: text(
+        claim_hash: bounded_id(
             field(value, "claimHash", operation_index, path)?,
             operation_index,
             &format!("{path}.claimHash"),
@@ -763,7 +800,7 @@ fn decode_lending_fund(
         path,
     )?;
     Ok(AccountTx::LendingFund {
-        position_id: text(
+        position_id: bounded_id(
             field(value, "positionId", operation_index, path)?,
             operation_index,
             &format!("{path}.positionId"),
@@ -834,7 +871,7 @@ fn decode_lending_borrow_request(
             operation_index,
             &format!("{path}.maxLateMs"),
         )?,
-        request_id: text(
+        request_id: bounded_id(
             field(value, "requestId", operation_index, path)?,
             operation_index,
             &format!("{path}.requestId"),
@@ -892,7 +929,7 @@ fn decode_lending_repay(
         path,
     )?;
     Ok(AccountTx::LendingRepay {
-        loan_id: text(
+        loan_id: bounded_id(
             field(value, "loanId", operation_index, path)?,
             operation_index,
             &format!("{path}.loanId"),
@@ -917,7 +954,7 @@ fn decode_lending_repay(
             operation_index,
             &format!("{path}.amount"),
         )?,
-        claim_hash: text(
+        claim_hash: bounded_id(
             field(value, "claimHash", operation_index, path)?,
             operation_index,
             &format!("{path}.claimHash"),
@@ -951,7 +988,7 @@ fn decode_lending_disburse(
         path,
     )?;
     Ok(AccountTx::LendingDisburse {
-        loan_id: text(
+        loan_id: bounded_id(
             field(value, "loanId", operation_index, path)?,
             operation_index,
             &format!("{path}.loanId"),
@@ -986,7 +1023,7 @@ fn decode_lending_disburse(
             operation_index,
             &format!("{path}.interestBps"),
         )? as i64,
-        request_id: text(
+        request_id: bounded_id(
             field(value, "requestId", operation_index, path)?,
             operation_index,
             &format!("{path}.requestId"),
@@ -1027,7 +1064,7 @@ fn decode_credit_request(
         path,
     )?;
     Ok(AccountTx::CreditRequest {
-        request_id: text(
+        request_id: bounded_id(
             field(value, "requestId", operation_index, path)?,
             operation_index,
             &format!("{path}.requestId"),
@@ -1063,7 +1100,7 @@ fn decode_lending_close_request(
         path,
     )?;
     Ok(AccountTx::LendingCloseRequest {
-        position_id: text(
+        position_id: bounded_id(
             field(value, "positionId", operation_index, path)?,
             operation_index,
             &format!("{path}.positionId"),
@@ -1100,7 +1137,7 @@ fn decode_lending_close_payout(
         path,
     )?;
     Ok(AccountTx::LendingClosePayout {
-        position_id: text(
+        position_id: bounded_id(
             field(value, "positionId", operation_index, path)?,
             operation_index,
             &format!("{path}.positionId"),
@@ -1200,7 +1237,7 @@ fn decode_rebalance_refund(
         }
     };
     Ok(AccountTx::RebalanceRefund {
-        request_id: text(
+        request_id: bounded_id(
             field(value, "requestId", operation_index, path)?,
             operation_index,
             &format!("{path}.requestId"),
@@ -1561,7 +1598,7 @@ fn decode_account_tx_at(
         "swap_cancel_request" => {
             exact_fields(data, &["offerId"], &[], operation_index, &data_path)?;
             Ok(AccountTx::SwapCancelRequest {
-                offer_id: text(
+                offer_id: offer_reference(
                     field(data, "offerId", operation_index, &data_path)?,
                     operation_index,
                     &format!("{data_path}.offerId"),

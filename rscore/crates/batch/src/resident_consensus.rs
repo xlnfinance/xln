@@ -50,6 +50,22 @@ struct InboundWork {
     rows: Vec<AccountInputRow>,
 }
 
+/// Earlier Entity effects and the next command's Account transactions.
+type AdmissionRequest = (Vec<AccountTx>, Vec<AccountTx>);
+
+fn admission_error(account_id: AccountId, error: xln_rscore_engine::StateError) -> BatchError {
+    match error {
+        xln_rscore_engine::StateError::MempoolAdmissionRejected { index, maximum } => {
+            BatchError::AccountMempoolAdmissionRejected {
+                account_id,
+                tx_index: index,
+                maximum,
+            }
+        }
+        error => state_error(account_id, &error),
+    }
+}
+
 /// Every Account with rebalance work.
 type RebalanceIndex = BTreeMap<AccountId, RebalanceWork>;
 
@@ -308,8 +324,45 @@ fn is_cross_j_opening(tx: &AccountTx) -> bool {
     matches!(tx, AccountTx::CrossPullLock { .. })
 }
 
-/// The approved workspace hash and, beside waiting legs, the orders that stay held.
-type DeferredApprovalRequest = (String, Option<BTreeSet<String>>);
+/// Work visible to the Entity before the outbound Account pass.
+#[derive(Default)]
+pub struct SettlementQueue {
+    pub staged: Vec<AccountTx>,
+    pub held_orders: BTreeSet<String>,
+    pub timestamp: u64,
+}
+
+type DeferredApprovalRequest = (String, Option<SettlementQueue>);
+
+fn mutates_account_proof_body(account: &AccountConsensus, tx: &AccountTx) -> bool {
+    use AccountTx::*;
+    match tx {
+        SetCreditLimit { token_id, .. } => account.replica().state().delta(*token_id).is_none(),
+        CreditRequest { .. }
+        | RebalancePolicy { .. }
+        | SwapCancelRequest { .. }
+        | LendingBorrowRequest { .. } => false,
+        AddDelta { .. }
+        | DirectPayment { .. }
+        | HtlcLock(_)
+        | HtlcResolve(_)
+        | CrossPullLock { .. }
+        | CrossPullClose { .. }
+        | SwapOffer { .. }
+        | SwapResolve { .. }
+        | LendingFund { .. }
+        | LendingRate { .. }
+        | LendingRepay { .. }
+        | LendingDisburse { .. }
+        | LendingCloseRequest { .. }
+        | LendingClosePayout { .. }
+        | RequestCollateral { .. }
+        | RebalanceRefund { .. }
+        | SettleTransition { .. }
+        | JEventClaim(_) => true,
+    }
+}
+
 /// Bilateral Account frames named by height and state hash.
 type FrameNames = Vec<(u64, [u8; 32])>;
 type ResidentCrossJFrames = BTreeMap<AccountId, Vec<Option<ResidentCrossJFrame>>>;
@@ -2196,6 +2249,41 @@ impl ResidentConsensusEngine {
             .collect())
     }
 
+    pub fn plan_local_admissions<'a>(
+        &mut self,
+        requests: Vec<(AccountId, AdmissionRequest)>,
+        opened: impl Iterator<Item = &'a AccountSeed>,
+    ) -> Result<BTreeMap<AccountId, Vec<AccountTx>>, BatchError> {
+        let plan = |id, account: &AccountConsensus, (staged, txs): AdmissionRequest| {
+            // Like applyLocalAccountEffects, keep admitted siblings of a refused
+            // row. Only a batch error (e.g. overflow) rejects the command.
+            account
+                .plan_local_admission(&staged, txs, "rscoreConsensus:stage")
+                .map(|(admitted, _)| admitted)
+                .map_err(|error| admission_error(id, error))
+        };
+        let opened = opened
+            .map(|seed| (seed.account_id, seed))
+            .collect::<BTreeMap<_, _>>();
+        let mut planned = BTreeMap::new();
+        let mut resident = Vec::new();
+        for (id, request) in requests {
+            if let Some(seed) = opened.get(&id) {
+                let account = AccountConsensus::new(seed.replica.clone());
+                planned.insert(id, plan(id, &account, request)?);
+            } else {
+                resident.push((id, request));
+            }
+        }
+        planned.extend(
+            self.forest
+                .read_outbound(resident, move |id, account, _, request| {
+                    plan(id, account, request)
+                })?,
+        );
+        Ok(planned)
+    }
+
     pub fn local_financial_views(
         &mut self,
         requests: Vec<(AccountId, ResidentAccountFinancialViewRequest)>,
@@ -2227,7 +2315,8 @@ impl ResidentConsensusEngine {
             .forest
             .read_outbound(
                 requests,
-                |account_id, account, _, (approved_hash, held_orders)| {
+                |account_id, account, _, (approved_hash, queue)| {
+                    let queue = queue.unwrap_or_default();
                     let mut account = account.clone();
                     account.drop_stale_settlement_hankos().map_err(|detail| {
                         BatchError::AccountsTree {
@@ -2238,6 +2327,7 @@ impl ResidentConsensusEngine {
                     let transition_queued = account
                         .mempool()
                         .iter()
+                        .chain(&queue.staged)
                         .any(|tx| matches!(tx, AccountTx::SettleTransition { .. }));
                     if account.pending().is_some() || transition_queued {
                         return Ok(DeferredSettlementApproval::Wait { account_id });
@@ -2277,17 +2367,22 @@ impl ResidentConsensusEngine {
                     ]
                     .iter()
                     .any(|name| get(name).is_some());
-                    // Work that cannot go now does not drain, so nothing waits for it. Only an
-                    // active Account moves at all.
-                    let runnable = runnable(&account);
-                    let drains = !active(&account)?
-                        || account.mempool().iter().any(|tx| {
-                            runnable(tx)
-                                && !held_orders
-                                    .as_ref()
-                                    .is_some_and(|held| is_held_leg(tx, held))
-                        });
-                    if !account.mempool().is_empty() && drains && !proof_pinned {
+                    // A peer signature pins the proof and freezes ordinary financial work.
+                    let queued = account.mempool().len() + queue.staged.len();
+                    if !proof_pinned && queued > 0 {
+                        let runnable = runnable(&account);
+                        let changes_proof =
+                            account.mempool().iter().chain(&queue.staged).any(|tx| {
+                                mutates_account_proof_body(&account, tx)
+                                    && runnable(tx)
+                                    && !is_held_leg(tx, &queue.held_orders)
+                                    && !is_late_cross_j_opening(tx, queue.timestamp)
+                            });
+                        if !active(&account)? || changes_proof {
+                            return Ok(DeferredSettlementApproval::Wait { account_id });
+                        }
+                    }
+                    if queued >= ACCOUNT_MEMPOOL_SIZE {
                         return Ok(DeferredSettlementApproval::Wait { account_id });
                     }
                     let draft = account
@@ -3558,16 +3653,7 @@ fn apply_outbound_work(
     if !work.admissions.is_empty() {
         account
             .admit_txs(work.admissions, "rscoreConsensus:admit")
-            .map_err(|error| match error {
-                xln_rscore_engine::StateError::MempoolAdmissionRejected { index, maximum } => {
-                    BatchError::AccountMempoolAdmissionRejected {
-                        account_id,
-                        tx_index: index,
-                        maximum,
-                    }
-                }
-                error => state_error(account_id, &error),
-            })?;
+            .map_err(|error| admission_error(account_id, error))?;
         changed = true;
     }
     for update in work.envelope_updates {

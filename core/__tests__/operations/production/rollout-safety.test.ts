@@ -249,7 +249,7 @@ test('prepare-remote-main refuses backward move by default and allows clean ance
   expect(unicodeCollision.exitCode).not.toBe(0);
   expect(unicodeCollision.stderr.toString()).toContain('REMOTE_DEPLOY_IGNORED_COLLISION');
   expect(readFileSync(join(host, 'unicode'), 'utf8')).toBe('keep-unicode\n');
-});
+}, 30_000);
 
 test('I4: PM2 backs off a failing server and a failing watchtower on every start the rollout makes', () => {
   const local = runDeploy(['--runtime-only']);

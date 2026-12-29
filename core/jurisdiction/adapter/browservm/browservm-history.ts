@@ -169,6 +169,7 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
   let watcherUnsubscribe: (() => void) | null = null;
   let watcherEnv: RuntimeReplica | null = null;
   let pollInFlight: Promise<void> | null = null;
+  let wakePending = false;
   let progress: BrowserVmWatcherProgress = {
     scannedThroughHeight: 0,
   };
@@ -244,7 +245,12 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
 
   const pollSerialized = async (): Promise<void> => {
     if (pollInFlight) return await pollInFlight;
-    const currentPoll = poll();
+    const currentPoll = (async () => {
+      do {
+        wakePending = false;
+        await poll();
+      } while (wakePending);
+    })();
     pollInFlight = currentPoll;
     try {
       await currentPoll;
@@ -257,6 +263,7 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
     watcherUnsubscribe?.();
     watcherUnsubscribe = null;
     watcherEnv = null;
+    wakePending = false;
   };
 
   return {
@@ -266,6 +273,12 @@ export const createBrowserVmHistoryWatcher = (options: BrowserVmHistoryOptions) 
       watcherUnsubscribe = options.browserVM.onAny(async () => {
         if (watcherEnv) await pollSerialized();
       });
+    },
+    wakeWatcher(): void {
+      if (!watcherEnv || watcherEnv.scenarioMode) return;
+      wakePending = true;
+      // A fault of the in-process chain has no caller here. It surfaces as an unhandled rejection.
+      void pollSerialized();
     },
     isWatching: (): boolean => watcherUnsubscribe !== null,
     stopWatching,

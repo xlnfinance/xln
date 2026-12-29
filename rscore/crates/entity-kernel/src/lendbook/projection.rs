@@ -1,8 +1,17 @@
 use super::state::*;
 use crate::EntityKernelError as E;
+use num_bigint::BigInt;
 use std::collections::BTreeMap;
 use xln_rscore_engine::lending::LendingAccountView;
 use xln_rscore_protocol::CanonicalValue as V;
+
+#[derive(Default)]
+struct PrincipalTotals {
+    savings: BigInt,
+    loans: BigInt,
+    active: BigInt,
+}
+
 pub fn summarize_lending_state(
     book: Option<&LendingState>,
     time: u64,
@@ -13,21 +22,34 @@ pub fn summarize_lending_state(
 ) -> Result<V, E> {
     let empty = LendingState::default();
     let book = book.unwrap_or(&empty);
-    let token_matches = |v: &V| -> Result<bool, E> {
-        Ok(token.is_none_or(|t| number(v, "tokenId").is_ok_and(|id| id as f64 == t)))
+    let mut totals = BTreeMap::<u64, PrincipalTotals>::new();
+    let token = if let Some(id) = token {
+        if !(1.0..=f64::from(u16::MAX)).contains(&id) || id.fract() != 0.0 {
+            return Err(err("LENDING_TOKEN_ID_INVALID"));
+        }
+        // A filtered wallet needs explicit zeros even before its first position.
+        let id = id as u64;
+        totals.entry(id).or_default();
+        Some(id)
+    } else {
+        None
     };
+    let matching_token = |v: &V| -> Result<Option<u64>, E> {
+        let id = number(v, "tokenId")?;
+        Ok(token.is_none_or(|t| id == t).then_some(id))
+    };
+    let token_matches = |v: &V| matching_token(v).map(|id| id.is_some());
     let mut savings = Vec::new();
     let mut loans = Vec::new();
-    let mut savings_total = num_bigint::BigInt::from(0);
-    let mut loan_total = num_bigint::BigInt::from(0);
-    let mut active_total = num_bigint::BigInt::from(0);
+    // Totals cover the bank, regardless of whose positions are visible.
     for (id, v) in &book.savings {
-        if !token_matches(v)? {
+        let Some(token_id) = matching_token(v)? else {
             continue;
-        }
+        };
+        let sum = totals.entry(token_id).or_default();
         let status = text(v, "status")?;
         if matches!(status, "open" | "queued") {
-            savings_total += big(v, "principalAmount")?;
+            sum.savings += big(v, "principalAmount")?;
         }
         let lender = text(v, "lenderEntityId")?;
         if !user.is_empty() && lender.to_lowercase() != user {
@@ -46,7 +68,7 @@ pub fn summarize_lending_state(
         };
         if let Some(c) = claim
             && (c.kind != "demand"
-                || u64::from(c.token_id) != number(v, "tokenId")?
+                || u64::from(c.token_id) != token_id
                 || c.principal != big(v, "principalAmount")?)
         {
             return Err(err("LENDING_DEMAND_CLAIM_BINDING"));
@@ -73,16 +95,17 @@ pub fn summarize_lending_state(
         savings.push(row);
     }
     for (_, v) in &book.loans {
-        if !token_matches(v)? {
+        let Some(token_id) = matching_token(v)? else {
             continue;
-        }
+        };
+        let sum = totals.entry(token_id).or_default();
         let status = text(v, "status")?;
         let principal = big(v, "principalAmount")?;
         if !matches!(status, "repaid" | "disputed") {
-            loan_total += &principal;
+            sum.loans += &principal;
         }
         if matches!(status, "opening" | "active" | "closing") {
-            active_total += principal;
+            sum.active += principal;
         }
         if !user.is_empty() && text(v, "borrowerEntityId")?.to_lowercase() != user {
             continue;
@@ -161,20 +184,24 @@ pub fn summarize_lending_state(
     } else {
         V::Null
     };
+    let totals_by_token = totals
+        .into_iter()
+        .map(|(id, sum)| {
+            obj(vec![
+                ("tokenId", n(id)),
+                ("savingsPrincipalAmount", s(sum.savings.to_string())),
+                ("loanPrincipalAmount", s(sum.loans.to_string())),
+                ("activePrincipalAmount", s(sum.active.to_string())),
+            ])
+        })
+        .collect();
     let mut fields = vec![
         ("requestStatus", request_status),
         ("savings", V::Array(savings)),
         ("loans", V::Array(loans)),
         ("terms", V::Array(terms)),
         ("facilities", V::Array(facilities)),
-        (
-            "totals",
-            obj(vec![
-                ("savingsPrincipalAmount", s(savings_total.to_string())),
-                ("loanPrincipalAmount", s(loan_total.to_string())),
-                ("activePrincipalAmount", s(active_total.to_string())),
-            ]),
-        ),
+        ("totalsByToken", V::Array(totals_by_token)),
     ];
     // Absent when nobody asked, like the bank's own state.
     if !requests.is_empty() {

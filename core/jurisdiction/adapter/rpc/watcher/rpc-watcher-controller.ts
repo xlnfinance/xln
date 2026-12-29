@@ -65,6 +65,7 @@ const createWatcherSession = (
     generation,
     interval: null,
     manualPolling: env.scenarioMode === true,
+    wakePending: false,
     confirmationDepth: services.resolveFinalityDepth(env.scenarioMode === true),
     pollMs: resolveRpcWatcherPollMs(services.watchPollMs),
     // Reuse the common authenticated suffix after restore; the first poll
@@ -241,6 +242,7 @@ const pollOnce = (state: RpcWatcherControllerState, services: RpcWatcherServices
   const poll = waitForRpcCooldown(session)
     .then(async () => {
       if (isCancelled()) return;
+      session.wakePending = false;
       const before = session.lastSyncedBlock;
       const watchStartedUs = nowMicros();
       try {
@@ -280,6 +282,7 @@ const scheduleNextPoll = (
   delayMs: number,
 ): void => {
   session.interval = setTimeout(() => {
+    session.interval = null;
     if (state.session !== session || state.generation !== session.generation) return;
     const before = session.lastSyncedBlock;
     void pollOnce(state, services).finally(() => {
@@ -287,7 +290,7 @@ const scheduleNextPoll = (
       const advanced = session.lastSyncedBlock > before;
       // Local j_anchor / pendingHistoryRange commits complete in <10ms; re-poll promptly instead of sleeping pollMs (up to 5s).
       const pendingCommit = session.pendingAnchor !== null || session.pendingHistoryRange !== null;
-      const nextDelayMs = advanced ? 0 : pendingCommit ? Math.min(25, session.pollMs) : session.pollMs;
+      const nextDelayMs = advanced || session.wakePending ? 0 : pendingCommit ? Math.min(25, session.pollMs) : session.pollMs;
       scheduleNextPoll(state, services, session, nextDelayMs);
     });
   }, delayMs);
@@ -349,6 +352,16 @@ export const createRpcWatcherController = (services: RpcWatcherServices): RpcWat
 
     async pollNow(): Promise<void> {
       await pollOnce(state, services);
+    },
+
+    wakeWatcher(): void {
+      const session = state.session;
+      if (!session || session.manualPolling) return;
+      session.wakePending = true;
+      // Without a timer the loop is inside a poll. It reads the flag when that poll ends.
+      if (!session.interval) return;
+      clearTimeout(session.interval);
+      scheduleNextPoll(state, services, session, 0);
     },
 
     isWatching(): boolean {

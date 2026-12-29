@@ -239,6 +239,12 @@ export interface JAdapter {
   stopWatching(): void;
   /** Invalidates ingress synchronously, then waits for the current external poll to unwind. */
   stopWatchingAndWait(): Promise<void>;
+  /**
+   * Starts the next scan at once, or right after the one that runs now, instead of at the next interval: the Runtime
+   * committed something that this watcher has not looked for yet. Only a running watcher that schedules itself obeys;
+   * a scenario polls by hand.
+   */
+  wakeWatcher(): void;
   // Immediate poll for scenarios (no-op if watcher not started)
   pollNow?(): Promise<void>;
   /** Authenticated watcher progress that may be newer than the durable WAL cursor. */
