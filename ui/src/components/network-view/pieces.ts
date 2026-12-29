@@ -2,7 +2,7 @@
 
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { BALL, BELT, glassMaterial, KNOB, LOOKS, MOST_PARTS, RING, softSpot, solidMaterial, TUBE, tubeMaterial, type Theme } from './look';
+import { BALL, BELT, castMaterial, glassMaterial, KNOB, LOOKS, MOST_PARTS, RING, softSpot, solidMaterial, TUBE, tubeMaterial, type Theme } from './look';
 import { BALL_RADIUS, COLUMN, HUB_RING, type Ball, type Picture, type Plate, type Rail, type ReserveShape, type Tube } from './scene';
 import { must } from './must';
 
@@ -20,7 +20,8 @@ const INGOT = ((): THREE.BufferGeometry => {
 	bar.computeVertexNormals();
 	return bar;
 })();
-const FROM_ABOVE = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2 + 0.66).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), 0.62));
+const DISC = new THREE.CircleGeometry(1, 96);
+const FROM_ABOVE = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2 + 0.42).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), 1.16));
 const PICK = new THREE.MeshBasicMaterial();
 
 const free = (object: THREE.Object3D): void => {
@@ -60,7 +61,7 @@ const fill = (material: THREE.ShaderMaterial, { half, radius, rim, dim, parts }:
 class BallPiece {
 	readonly object = new THREE.Group();
 	readonly pick: THREE.Mesh;
-	private readonly reserve: { object: THREE.Object3D; show(share: number, radius: number): void };
+	private readonly reserve: { object: THREE.Object3D; show(share: number, radius: number, bars: number): void };
 	private readonly spot: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
 	/** Everything round about a ball turns to the viewer: a circle from every side. */
 	private readonly rings = new THREE.Group();
@@ -69,6 +70,7 @@ class BallPiece {
 	/** The glass and the ring, one wide: a hub grows with its accounts. */
 	private readonly shells = new THREE.Group();
 	private belt: THREE.Mesh | null = null;
+	private readonly disc: THREE.Mesh<THREE.CircleGeometry, THREE.MeshBasicMaterial>;
 	private seated = '[]';
 	private marked = '[]';
 	/** A column stands straight on the screen, wherever in the picture it is. */
@@ -82,7 +84,9 @@ class BallPiece {
 		this.pick = pickable(BALL, ball.id);
 		this.spot = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: spot, transparent: true, depthWrite: false }));
 		this.spot.position.z = -BALL_RADIUS[ball.look];
-		this.object.add(this.shells, this.spot, this.reserve.object, this.pick, this.rings);
+		this.disc = new THREE.Mesh(DISC, new THREE.MeshBasicMaterial({ color: look.edge, transparent: true, opacity: theme === 'dark' ? 0.34 : 0.2, depthWrite: false }));
+		this.disc.position.z = -BALL_RADIUS.hub;
+		this.object.add(this.disc, this.shells, this.spot, this.reserve.object, this.pick, this.rings);
 		this.rings.add(this.marks, this.board);
 		const glass = (size: number, x = 0, y = 0): void => {
 			const shell = new THREE.Mesh(BALL, glassMaterial(look));
@@ -100,12 +104,14 @@ class BallPiece {
 		if (ball.look === 'crowd') { glass(0.62, 0.95, 0.62); glass(0.52, -0.98, 0.5); }
 	}
 
-	update({ at, radius, ring: wide, reserve, marks, board }: Ball): void {
+	update({ at, radius, ring: wide, disc, reserve, bars, marks, board }: Ball): void {
 		this.shells.scale.setScalar(radius);
 		this.belt?.scale.setScalar(wide);
+		this.disc.visible = disc > 0;
+		if (disc > 0) this.disc.scale.setScalar(disc);
 		this.pick.scale.setScalar(radius * 1.1);
 		this.object.position.set(at.x, at.y, 0);
-		this.reserve.show(reserve, Math.min(radius, BALL_RADIUS.hub));
+		this.reserve.show(reserve, Math.min(radius, BALL_RADIUS.hub), bars);
 		const { under, secured, ink } = LOOKS[this.theme];
 		this.spot.scale.setScalar(radius * (under === 'light' ? 1.9 + Math.cbrt(reserve) * 0.9 : 3));
 		this.spot.material.color.set(under === 'light' ? secured : ink);
@@ -128,10 +134,10 @@ class BallPiece {
 		for (const member of [...this.board.children]) free(member);
 		const look = LOOKS[this.theme];
 		board.forEach((signed, index) => {
-			const angle = Math.PI / 2 - (index - (board.length - 1) / 2) * 0.4;
+			const aside = (index - (board.length - 1) / 2) * 0.46;
 			const member = new THREE.Mesh(BALL, signed ? solidMaterial(acting ? look.ink : look.rim, acting ? 0.1 : 0) : glassMaterial(look));
 			member.scale.setScalar(radius * 0.16);
-			member.position.set(Math.cos(angle) * radius * 1.42, Math.sin(angle) * radius * 1.42, 0);
+			member.position.set(aside * radius, radius * 1.36, 0);
 			this.board.add(member);
 		});
 	}
@@ -157,20 +163,25 @@ class BallPiece {
 	}
 
 	private stack(): BallPiece['reserve'] {
-		const { secured, glow } = LOOKS[this.theme];
-		const object = new THREE.InstancedMesh(INGOT, solidMaterial(secured, glow * 0.1), INGOTS);
+		const { secured } = LOOKS[this.theme];
+		const object = new THREE.InstancedMesh(INGOT, castMaterial(secured), INGOTS);
 		object.frustumCulled = false;
 		this.stacked = object;
-		return { object, show: (share, radius) => {
-			object.count = share > 0 ? Math.max(1, Math.round(share * INGOTS)) : 0;
-			// The full stack fits in the ball with its corners.
-			object.scale.setScalar((radius * 0.9) / Math.hypot(2.2, 2.75, 2.3));
-			const layers = Math.ceil(object.count / 3);
+		return { object, show: (_, __, bars) => {
+			// A part of a bar is a shorter bar.
+			object.count = Math.min(INGOTS, Math.ceil(bars));
+			// The full stack fits in the ball with its corners, and a bar is as large in everybody's.
+			object.scale.setScalar((BALL_RADIUS.person * 0.9) / Math.hypot(2.2, 2.75, 2.3));
+			// Each layer has one bar less than the one under it.
+			let base = 1;
+			while ((base * (base + 1)) / 2 < object.count) base += 1;
+			const rows = Array.from({ length: base }, (_, layer) => base - layer).reduce<number[]>((kept, most) => [...kept, Math.min(most, object.count - kept.reduce((sum, bars) => sum + bars, 0))], []).filter(bars => bars > 0);
+			const places = rows.flatMap((inRow, layer) => Array.from({ length: inRow }, (_, at) => ({ layer, place: at - (inRow - 1) / 2 })));
+			const layers = rows.length;
 			for (let index = 0; index < object.count; index += 1) {
-				// Three in a layer; a layer that is not full lies in the middle.
-				const layer = Math.floor(index / 3);
-				const place = (index % 3) - (Math.min(3, object.count - layer * 3) - 1) / 2;
-				object.setMatrixAt(index, new THREE.Matrix4().compose(new THREE.Vector3(0, place * 1.86, (layer - (layers - 1) / 2) * 1.18), new THREE.Quaternion(), new THREE.Vector3(1, 1, 1)));
+				const { layer, place } = must(places[index], 'place');
+				const long = Math.min(1, Math.max(0.12, bars - index));
+				object.setMatrixAt(index, new THREE.Matrix4().compose(new THREE.Vector3((long - 1) * 2.2, place * 1.86, (layer - (layers - 1) / 2) * 1.18), new THREE.Quaternion(), new THREE.Vector3(long, 1, 1)));
 			}
 			object.instanceMatrix.needsUpdate = true;
 		} };
@@ -222,8 +233,7 @@ class TubePiece {
 		this.knob.visible = knob !== null;
 		this.knob.position.set(middle + (knob ?? 0), aside, 0);
 		this.knob.scale.setScalar(radius * 1.32);
-		// What the step is about, or a person points at, is brighter glass.
-		must(this.tube.material.uniforms['uGlass'], 'glass').value = look.glass * (marks.length > 0 ? 2.4 : 1);
+		// What the step is about, or a person points at, has a bright edge. What is in the glass keeps its colour.
 		must(this.tube.material.uniforms['uLine'], 'line').value = disputed ? 1 : 0;
 		must(this.tube.material.uniforms['uLit'], 'edge').value = marks.length > 0 && !disputed ? 1 : 0;
 		fill(this.tube.material, {

@@ -166,7 +166,7 @@ export const sceneAt = (options: {
 	return {
 		key: `${recording}|${composition.standees.map(({ id }) => id).join()}`,
 		theme: settings.theme, reserves: settings.reserves, bars: settings.bars,
-		standees: here, replicas: crowded ? oneRowEach(piled, composition.reserveToken, new Set([selected, hovered, ...[...moved].filter(id => id.split(':').some(end => peopleShown.has(end)))].filter(id => id !== null))) : piled, lengthPerMinor: composition.scale.lengthPerMinor, fullReserve: composition.scale.fullReserve, reserveToken: composition.reserveToken,
+		standees: here, replicas: crowded ? oneRowEach(piled, composition.reserveToken, new Set([selected, hovered, ...[...moved].filter(id => id.split(':').some(end => peopleShown.has(end)))].filter(id => id !== null))) : piled, lengthPerMinor: composition.scale.lengthPerMinor, ownScale: composition.scale.ownScale, fullReserve: composition.scale.fullReserve, reserveToken: composition.reserveToken,
 		about: new Set([...moved, ...[...moved].flatMap(account => account.split(':')), ...step.entities.map(id => shownAs(composition, id)), ...(step.news === 'chain' ? ['chain'] : [])]),
 		marks, crowded, tight: composition.tight, narrow: composition.narrow, speaks: accounts.size <= TALKATIVE ? accounts : new Set(inQuestion), // Beside what the step is about nobody else speaks; whoever is pointed at does.
 		tagged: composition.standees.length > 14 ? new Set() : moved.size > 0 ? moved : accounts, links: linksOf(here, moved), asked: accounts.size <= TALKATIVE ? accounts : new Set([selected, hovered].filter(id => id !== null)),
@@ -193,7 +193,7 @@ export const captionAt = (playback: Playback, composition: Composition, step: St
 	if (said) {
 		const piled = said.who.filter(id => composition.pileOf.has(id)).length;
 		const groups = [...new Set(said.who.flatMap(id => composition.pileOf.get(id) ?? []))].map(id => names.get(id)).join(' and ');
-		const inside = `${said.who.length === piled ? '' : `${piled} of them `}${piled === 1 ? 'is' : 'are'} among the “${groups}”`;
+		const inside = `${said.who.length > piled ? `${piled} of them ${piled === 1 ? 'is' : 'are'}` : piled === 1 ? 'it is' : 'all of them are'} among the “${groups}”`;
 		return { ...caption, title: said.title, subtitle: sentence([said.subtitle, ...(piled > 0 ? [inside] : [])].filter(Boolean).join('; ')) };
 	}
 	return activity.length === 0 ? { ...caption, title: 'No money moves', subtitle: `Frame ${step.event.height}` } : caption;

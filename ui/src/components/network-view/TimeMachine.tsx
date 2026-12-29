@@ -5,21 +5,21 @@ import { must } from './must';
 const SPEEDS = [0.5, 1, 2, 4] as const;
 /** Marks closer than this many pixels would run into one another: a denser stretch of time becomes one mark. */
 const MARK_EVERY = 16;
-/** More steps than this are a rhythm: only what reaches the chain or a dispute has a mark. */
-export const MOST_DOTS = 60;
+/** More steps than this are a rhythm: a signed step is a tick, and only what reaches the chain or a dispute is a dot. */
+const MOST_DOTS = 60;
 const RANK: Record<NewsKind, number> = { none: 0, money: 1, chain: 2, dispute: 3 };
 
 type Mark = { at: number; kind: NewsKind };
 
 /** What happened when: a mark per event. */
-const marksOf = (steps: readonly Step[], most: number, dense: boolean): Mark[] => {
+const marksOf = (steps: readonly Step[], most: number): Mark[] => {
 	const count = Math.min(most, steps.length);
 	return Array.from({ length: count }, (_, index): Mark => {
 		const from = Math.floor((index * steps.length) / count);
 		const inside = steps.slice(from, Math.floor(((index + 1) * steps.length) / count));
 		const strongest = inside.reduce((top, { news }, at) => (RANK[news] > RANK[must(inside[top], 'step').news] ? at : top), 0);
 		return { at: from + strongest, kind: must(inside[strongest], 'step').news };
-	}).filter(({ kind }) => kind !== 'none' && !(dense && kind === 'money'));
+	});
 };
 
 /** Two marks that touch would read as one: the graver of them stays. */
@@ -42,7 +42,7 @@ export function TimeMachine(props: {
 }) {
 	const { steps, at, playing, speed, width, titleOf, onAt, onPlaying, onSpeed } = props;
 	const dense = steps.length > MOST_DOTS;
-	const marks = useMemo(() => apart(marksOf(steps, Math.max(12, Math.floor(width / (dense ? 6 : MARK_EVERY))), dense), ((dense ? 8 : 12) * (steps.length - 1)) / width), [steps, width, dense]);
+	const marks = useMemo(() => apart(marksOf(steps, Math.max(12, Math.floor(width / (dense ? 6 : MARK_EVERY)))), ((dense ? 8 : 12) * (steps.length - 1)) / width), [steps, width, dense]);
 	const track = useRef<HTMLDivElement>(null);
 	const [pointed, setPointed] = useState<number | null>(null);
 	const last = steps.length - 1;

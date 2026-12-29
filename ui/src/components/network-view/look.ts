@@ -30,6 +30,11 @@ export type Theme = keyof typeof LOOKS;
 /** The light belongs to the camera, so a surface reads the same from every side. */
 const STUDIO = /* glsl */ `
 	float rimOf(vec3 n, vec3 v) { return pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 2.4); }
+	// The same for a tube: at a slant its whole wall leans away, and only its two sides and its ends are an edge.
+	float sideOf(vec3 n, vec3 v, vec3 axis) {
+		float level = max(length(v - axis * dot(v, axis)), 0.05);
+		return pow(1.0 - clamp(dot(n, v) / mix(level, 1.0, smoothstep(0.0, 0.7, abs(dot(n, axis)))), 0.0, 1.0), 2.4);
+	}
 	float windowOf(vec3 n, vec3 v) {
 		vec3 r = reflect(-v, n);
 		float up = smoothstep(0.55, 1.0, dot(r, normalize(vec3(-0.35, 0.86, 0.38))));
@@ -70,6 +75,21 @@ export const solidMaterial = (color: number, glow: number): THREE.ShaderMaterial
 	vertexShader: roundVertex,
 	fragmentShader: `uniform vec3 uColor; uniform float uGlow; ${VARYINGS} ${STUDIO}
 		void main() { ${FACING} gl_FragColor = vec4(filled(uColor, n, n, v, uGlow), 1.0); }`,
+});
+
+/** Cast metal: each face of a bar has its own light, and its edges shine. */
+export const castMaterial = (color: number): THREE.ShaderMaterial => new THREE.ShaderMaterial({
+	uniforms: { uColor: { value: new THREE.Color(color) } },
+	vertexShader: roundVertex,
+	fragmentShader: `uniform vec3 uColor; ${VARYINGS} ${STUDIO}
+		void main() {
+			${FACING}
+			float up = clamp(dot(n, normalize(vec3(-0.15, 0.9, 0.42))), 0.0, 1.0);
+			float side = clamp(dot(n, normalize(vec3(-0.85, 0.1, 0.5))), 0.0, 1.0);
+			vec3 metal = uColor * (0.16 + 0.95 * up * up + 0.42 * side * side);
+			float edge = clamp(length(fwidth(n)) * 1.6, 0.0, 1.0);
+			gl_FragColor = vec4(metal + mix(uColor, vec3(1.0), 0.6) * (0.3 * pow(up, 10.0) + 0.35 * edge * (0.3 + up)), 1.0);
+		}`,
 });
 
 export const glassMaterial = ({ rim, glass }: Look): THREE.ShaderMaterial => new THREE.ShaderMaterial({
@@ -114,9 +134,10 @@ export const tubeMaterial = ({ glass, glow, room, rim }: Look): THREE.ShaderMate
 		void main() {
 			${FACING}
 			// A colour of its own is an outline: the glass inside stays empty.
-			vec3 body = mix(uBody, uRim, smoothstep(0.03, 0.3, rimOf(n, v)));
-			// The lamps run on over the round ends: a highlight that stops short would look like a second, smaller piece.
 			vec3 axis = normalize(vAxis);
+			float outline = sideOf(n, v, axis);
+			vec3 body = mix(uBody, uRim, smoothstep(0.03, 0.3, outline));
+			// The lamps run on over the round ends: a highlight that stops short would look like a second, smaller piece.
 			vec3 s = normalize(n - axis * dot(n, axis) * 0.8);
 			vec4 glass = hollow(body, uGlass, n, s, v);
 			glass.a *= 0.8;
@@ -136,14 +157,14 @@ export const tubeMaterial = ({ glass, glow, room, rim }: Look): THREE.ShaderMate
 					shown = vec4(uBody, 0.55 * (1.0 - smoothstep(0.05, 0.12, abs(across))));
 				} else if (uKind[i] > 2.5) {
 					// Credit nobody uses yet: fuller glass, with an end of its own.
-					shown = hollow(body, uGlass + 0.24, n, s, v);
+					shown = hollow(body, uGlass * 1.6 + 0.17, n, s, v);
 					shown = mix(shown, vec4(uBody, 0.85), 0.7 * smoothstep(0.72, 0.94, beyond));
 				} else if (uKind[i] > 0.5) {
 					vec3 color = uColor[i];
 					if (uKind[i] > 1.5) color = mix(color, vec3(1.0), 0.32 * smoothstep(0.42, 0.5, abs(fract(vAlong / uRadius * 0.8 + vTurn * 0.159) - 0.5) * 2.0 - 0.1));
 					shown = vec4(filled(color, n, s, v, uGlow) + uRim * rimOf(n, v) * 0.25, 1.0);
 					// A dispute runs round the money as well.
-					float edge = rimOf(n, v);
+					float edge = outline;
 					shown.rgb = mix(shown.rgb * (1.0 - uLine * 0.85 * smoothstep(0.02, 0.05, edge)), uRim, uLine * smoothstep(0.2, 0.3, edge));
 				}
 				shown = mix(shown, glass, smoothstep(0.98, 1.06, beyond));
@@ -166,7 +187,7 @@ export const tubeMaterial = ({ glass, glow, room, rim }: Look): THREE.ShaderMate
 				shown.a = max(shown.a, smoothstep(0.2, 0.5, rimOf(n, v)) * 0.8);
 			}
 			// What the step is about has a bright edge all around, whatever is in it.
-			shown = mix(shown, vec4(uRim, 1.0), uLit * smoothstep(0.1, 0.34, rimOf(n, v)));
+			shown = mix(shown, vec4(uRim, 1.0), uLit * smoothstep(0.1, 0.34, outline));
 			// What the step is not about steps back into the room and keeps its hue.
 			vec3 far = mix(sqrt(max(shown.rgb, 0.0)), sqrt(uFar), uDim);
 			gl_FragColor = vec4(mix(shown.rgb, far * far, min(uDim * 3.0, 1.0)), shown.a * (1.0 - uDim * 0.42));

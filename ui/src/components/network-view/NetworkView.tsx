@@ -11,9 +11,10 @@ import { createPlayback, type Playback, type Step } from './playback';
 import { useLiveRecording } from './live';
 import { focusOf, notesOf } from './movement';
 import { fetchRecording, listRecordings, readRecording, type OpenRecording, type RecordingEntry } from './recordings';
+import { barWorth, shortAmount } from './money';
 import { readSettings, writeSettings, type ViewSettings } from './settings';
 import { NetworkStage, type CameraPreset, type Pointed } from './stage';
-import { Glyph, MOST_DOTS, TimeMachine } from './TimeMachine';
+import { Glyph, TimeMachine } from './TimeMachine';
 import './network-view.css';
 import { must } from './must';
 
@@ -23,9 +24,12 @@ const STEP_MS = 1_300;
 const WHOLE_MS = 60_000;
 const LEAST_MS = 90;
 
-const LEGEND = [['reserve', 'Reserve'], ['hub', 'Hub'], ['member', 'Board member'], ['secured', 'Secured'], ['owed', 'Unsecured'], ['credit', 'Unused credit'], ['hold', 'On hold'], ['dispute', 'In dispute'], ['debt', 'Unpaid debt'], ['empty', 'No credit'], ['closed', 'Closed'], ['cut', 'Shortened to fit'], ['link', 'Same person'], ['knob', 'Balance'], ['now', 'This step'], ['scale', 'Separate scales'], ['split', 'Each side at its own end']] as const satisfies ReadonlyArray<readonly [Kind, string]>;
+const LEGEND = [['reserve', 'Reserve'], ['hub', 'Hub'], ['member', 'Board member'], ['secured', 'Secured'], ['owed', 'Unsecured'], ['credit', 'Unused credit'], ['hold', 'On hold'], ['dispute', 'In dispute'], ['debt', 'Unpaid debt'], ['empty', 'No credit'], ['closed', 'Closed'], ['cut', 'Shortened to fit'], ['link', 'Same person'], ['knob', 'Balance'], ['now', 'This step'], ['split', 'What each side has, apart'], ['scale', 'Each currency has its own scale']] as const satisfies ReadonlyArray<readonly [Kind, string]>;
 /** The marks on the line of time. */
 const MARKS = [['chain', 'On-chain step'], ['money', 'Signed step'], ['dispute', 'Dispute step']] as const;
+
+/** Bars can be counted and a column has a brim: what one bar and a full column are worth. */
+const measureOf = (full: bigint, token: number, shape: ViewSettings['reserves']): string => (shape === 'sphere' || full === 0n ? '' : shape === 'ingots' ? `: a bar is ${shortAmount(barWorth(full), token)}` : `: full at ${shortAmount(full, token)}`);
 
 type Loaded = { recording: OpenRecording; playback: Playback };
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -208,10 +212,10 @@ function Table({ recording, playback, live, library, settings: { value: settings
 				<TimeMachine steps={steps} at={Math.min(at, steps.length - 1)} playing={playing} speed={speed} width={window.innerWidth - 64} titleOf={titleOf} onAt={setAt} onPlaying={play} onSpeed={setSpeed} />
 				<div className="nv-legends">
 					<ul className="nv-legend" aria-label="What the colours mean">
-						{LEGEND.filter(([kind]) => drawn.split(' ').includes(kind)).map(([kind, words]) => <li key={kind} className={`of-${kind}`}>{kind !== 'scale' && kind !== 'split' && <i className={`is-${kind}${kind === 'reserve' ? ` is-${settings.reserves}` : ''}`} />}{words}</li>)}
+						{LEGEND.filter(([kind]) => drawn.split(' ').includes(kind)).map(([kind, words]) => <li key={kind} className={`of-${kind}`}>{kind !== 'scale' && <i className={`is-${kind}${kind === 'reserve' ? ` is-${settings.reserves}` : ''}`} />}{words}{kind === 'reserve' && measureOf(composition.scale.fullReserve, composition.reserveToken, settings.reserves)}</li>)}
 					</ul>
 					<ul className="nv-legend" aria-label="What the marks in time mean">
-						{MARKS.filter(([kind]) => steps.some(({ news }) => news === kind) && !(kind === 'money' && steps.length > MOST_DOTS)).map(([kind, words]) => <li key={kind}><i className={`nv-dot is-${kind}`} />{words}</li>)}
+						{MARKS.filter(([kind]) => steps.some(({ news }) => news === kind)).map(([kind, words]) => <li key={kind}><i className={`nv-dot is-${kind}`} />{words}</li>)}
 					</ul>
 				</div>
 			</footer>
