@@ -1,9 +1,9 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useApp } from '../../runtime/store';
 import type { AccountView } from '../../runtime/views';
 import { Icon } from '../Icons';
 import { roundUsdText, USD_UNIT, usdText, valueAt, type Position } from '../rcpan/position';
-import { barMoney, closedBar, length, longStep, nextScale, notches, openedBar, type Part } from './scale';
+import { barAssets, barDebt, barMoney, closedBar, length, longStep, nextScale, notches, openedBar, type Part } from './scale';
 import { useOnRuler, useUnitsPerPixel, useWidth } from './ruler';
 import { SimulateDispute, type DisputeScope } from './DisputeSimulation';
 import { MoneyTerm } from '../MoneyTerm';
@@ -19,7 +19,7 @@ type Format = (amount: bigint) => string;
 const SIZE: Record<ValueSize, readonly [number, number, number]> = { total: [20, 5, 12], account: [12, 3, 7], token: [8, 2, 5] };
 
 /**
- * One position in dollars on the ruler of the screen: secured, at risk, you owe, with notches at round amounts.
+ * One position in dollars on the ruler of the screen: you owe to the left of zero, secured and at risk to the right, with notches at round amounts.
  * Every money bar of the wallet is this one. Unused credit is a thin line after it, whole and in the same scale, if
  * the settings ask for it, and only on an Account: the tokens of an Account share its limit.
  */
@@ -34,7 +34,7 @@ type BarProps = { position: Position; size?: ValueSize; waits?: readonly Wait[] 
 export function waitSpans(waits: readonly Wait[], parts: readonly Part[], perPixel: bigint) {
   const used = new Map<string, number>();
   return waits.flatMap(({ part: kind, amount, still }) => {
-    if (kind === 'all') return [{ left: 0, width: parts.at(-1)?.to ?? 0, still }];
+    if (kind === 'all') return [{ left: parts[0]?.from ?? 0, width: (parts.at(-1)?.to ?? 0) - (parts[0]?.from ?? 0), still }];
     const part = parts.find(entry => entry.kind === kind);
     const taken = used.get(kind) ?? 0;
     const width = part ? Math.min(part.to - part.from - taken, Math.max(2, length(amount, perPixel))) : 0;
@@ -46,32 +46,53 @@ export function waitSpans(waits: readonly Wait[], parts: readonly Part[], perPix
 
 const useCredit = (position: Position, size: ValueSize) => useApp(s => s.creditBars) && size === 'account' ? valueAt(position.parts, 5) : 0n;
 
+/** The money that has just come in: a number that names the event, and its amount. */
+function useGain(assets: bigint) {
+  const before = useRef(assets);
+  const [gain, setGain] = useState({ id: 0, amount: 0n });
+  useEffect(() => {
+    const amount = assets - before.current;
+    // From nothing it is the wallet that loads, or a bar that is all new anyway.
+    if (amount !== 0n) setGain(({ id }) => ({ id: id + 1, amount: before.current > 0n && amount > 0n ? amount : 0n }));
+    before.current = assets;
+  }, [assets]);
+  return gain;
+}
+
 function MoneyBar({ position, size = 'token', waits = [] }: BarProps) {
   const { root, width } = useWidth();
   const perPixel = useUnitsPerPixel();
   const unused = useCredit(position, size);
-  useOnRuler(barMoney(position) + unused, width);
+  useOnRuler(barAssets(position) + unused, width, barDebt(position));
+  const most = useApp(s => s.barDebt);
   const [height, short, long] = SIZE[size];
   const parts = closedBar(position, perPixel);
-  const end = parts.at(-1)?.to ?? 0;
-  const shown = Math.min(end, width);
-  const cuts = notches(perPixel, shown);
+  // Zero stands at one place on all bars. Only a pinned scale can leave a debt no room, and then its left end is cut.
+  const zero = Math.min(most > 0n ? Math.max(2, length(most, perPixel)) : 0, width);
+  const end = Math.max(0, parts.at(-1)?.to ?? 0);
+  const owed = -Math.min(0, parts[0]?.from ?? 0);
+  const [left, right] = [Math.min(owed, zero), Math.min(end, width - zero)];
+  const shown = left + right;
+  const gain = useGain(barAssets(position) - position.holdIn);
+  const gained = Math.min(right, length(gain.amount, perPixel));
+  const cuts = [...notches(perPixel, right), ...notches(perPixel, left).map(notch => ({ ...notch, x: -notch.x }))];
   const cut = (tall: boolean) => cuts.filter(notch => notch.long === tall)
     .map(notch => `M${Math.round(notch.x) - (tall ? 1 : 0)} ${height}v${-(tall ? long : short)}h${tall ? 2 : 1}V${height}z`).join('');
   const held = length(position.holdOut, perPixel);
   const mine = parts.findLast(part => part.kind !== 'owe')?.to ?? 0;
   const arriving = length(position.holdIn, perPixel);
   const credit = length(unused, perPixel);
-  const free = Math.max(0, width - shown);
+  const free = Math.max(0, width - zero - right);
   return (
-    <span ref={root} className="vv-bar" data-size={size} data-usd={length(barMoney(position) - position.holdIn, USD_UNIT)} data-cut={end > width || undefined} aria-hidden="true">
+    <span ref={root} className="vv-bar" data-size={size} data-usd={length(barMoney(position) - position.holdIn, USD_UNIT)} data-cut={end > right + 0.01 ? 'right' : owed > left + 0.01 ? 'left' : undefined} style={{ paddingLeft: zero - left }} aria-hidden="true">
       {shown > 0 ? <span className="vv-money" style={{ width: shown }}>
-          <svg width={shown} height={height}>
+          <svg width={shown} height={height} viewBox={`${-left} 0 ${shown} ${height}`}>
             {parts.map(part => <rect key={part.kind} className={`vv-${part.kind}`} x={part.from} y={0} width={part.to - part.from} height={height} />)}
             {held > 0 ? <line className="vv-hold" x1={Math.max(0, mine - Math.max(2, held))} x2={mine} y1={height / 2} y2={height / 2} strokeWidth={height} /> : null}
             <path className="vv-notch" d={cut(false) + cut(true)} />
           </svg>
-          {waitSpans(waits, parts, perPixel).map(({ still, ...span }, i) => <i key={i} className="vv-wait" data-still={still || undefined} style={span} />)}
+          {waitSpans(waits, parts, perPixel).map(({ still, ...span }, i) => <i key={i} className="vv-wait" data-still={still || undefined} style={{ width: span.width, left: span.left + left }} />)}
+          {gained > 0 ? <i key={`gain-${gain.id}`} className="vv-gain" style={{ width: gained }} /> : null}
         </span> : null}
       {arriving > 0 ? <span className="vv-arriving" style={{ width: Math.min(free, Math.max(4, arriving)) }} /> : null}
       {credit > 0 ? <span className="vv-credit" data-cut={credit > free + 1 || undefined} style={{ width: Math.min(free, credit) }} /> : null}
@@ -82,7 +103,7 @@ function MoneyBar({ position, size = 'token', waits = [] }: BarProps) {
 /** The place of a bar whose money the bars below it draw. It keeps its say on the ruler, so opening a row moves no other bar. */
 function YieldedBar({ position, size }: { position: Position; size: ValueSize }) {
   const { root, width } = useWidth();
-  useOnRuler(barMoney(position) + useCredit(position, size), width);
+  useOnRuler(barAssets(position) + useCredit(position, size), width, barDebt(position));
   return <span ref={root} className="vv-bar" />;
 }
 

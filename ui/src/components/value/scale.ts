@@ -30,15 +30,23 @@ export const length = (value: bigint, perPixel: bigint) => Number((value * 1000n
 
 export const longStep = (perPixel: bigint) => roundStep(perPixel * LONG_NOTCH, USD_UNIT);
 
+/** What a closed bar shows to the right of zero, and to the left. */
+export const barAssets = (row: Position) => valueAt(row.parts, 1) + valueAt(row.parts, 2) + row.holdIn;
+export const barDebt = (row: Position) => valueAt(row.parts, 3);
 /** What a closed bar is long for: money and debt. Unused credit is a permission, and it is added only where the person has asked to see it. */
-export const barMoney = (row: Position) => valueAt(row.parts, 1) + valueAt(row.parts, 2) + valueAt(row.parts, 3) + row.holdIn;
+export const barMoney = (row: Position) => barAssets(row) + barDebt(row);
 
-/** Dollars for one pixel with which every bar of the screen fits. */
-export const fit = (bars: ReadonlyArray<{ money: bigint; width: number }>) =>
-  bars.reduce((most, { money, width }) => {
-    const usd = Number((money * BigInt(MICRO)) / USD_UNIT) / MICRO;
+export type OnRuler = Readonly<{ assets: bigint; debt: bigint; width: number }>;
+export const mostDebt = (bars: readonly OnRuler[]) => bars.reduce((most, { debt }) => (debt > most ? debt : most), 0n);
+
+/** Dollars for one pixel with which every bar of the screen fits. All of them have zero at one place, right of the largest debt. */
+export const fit = (bars: readonly OnRuler[]) => {
+  const debt = mostDebt(bars);
+  return bars.reduce((most, { assets, width }) => {
+    const usd = Number(((assets + debt) * BigInt(MICRO)) / USD_UNIT) / MICRO;
     return Math.max(most, usd / Math.max(1, width));
   }, 0);
+};
 
 /** Round amounts from the left end of a bar: the same dollars on every bar of the screen. */
 export function notches(perPixel: bigint, end: number): Notch[] {
@@ -53,24 +61,28 @@ export function notches(perPixel: bigint, end: number): Notch[] {
 }
 
 /**
- * A closed bar: secured, at risk, you owe, from the left edge of the column, so that all bars can be compared.
+ * A closed bar: what you owe lies left of zero, secured and at risk lie right of it, so a debt never looks like more money.
  * A part that is too small to see gets two pixels from the largest one, and the whole stays exact.
  */
 export function closedBar(row: Position, perPixel: bigint): Part[] {
-  const parts = ([1, 2, 3] as const)
+  const owe = barDebt(row);
+  const debt: Part[] = owe > 0n ? [{ kind: 'owe', amount: owe, from: -Math.max(SMALLEST, length(owe, perPixel)), to: 0 }] : [];
+  return [...debt, ...assetParts(row, perPixel)];
+}
+
+function assetParts(row: Position, perPixel: bigint): Part[] {
+  const parts = ([1, 2] as const)
     .map(i => ({ kind: LINE[i], amount: valueAt(row.parts, i) }))
     .filter(part => part.amount > 0n);
-  const largest = parts.toSorted((a, b) => (a.amount < b.amount ? 1 : -1))[0];
-  if (!largest) return [];
+  const [first, second] = parts;
+  if (!first) return [];
   const whole = Math.max(SMALLEST, length(parts.reduce((sum, part) => sum + part.amount, 0n), perPixel));
-  if (whole < SMALLEST * (parts.length + 1)) return [{ ...largest, from: 0, to: whole }];
-  const others = parts.filter(part => part !== largest).reduce((sum, part) => sum + Math.max(SMALLEST, length(part.amount, perPixel)), 0);
-  let at = 0;
-  return parts.map(part => {
-    const from = at;
-    at += part === largest ? whole - others : Math.max(SMALLEST, length(part.amount, perPixel));
-    return { ...part, from, to: at };
-  });
+  if (!second) return [{ ...first, from: 0, to: whole }];
+  const largest = first.amount >= second.amount ? first : second;
+  if (whole < SMALLEST * 3) return [{ ...largest, from: 0, to: whole }];
+  const other = Math.max(SMALLEST, length((largest === first ? second : first).amount, perPixel));
+  const border = largest === first ? whole - other : other;
+  return [{ ...first, from: 0, to: border }, { ...second, from: border, to: whole }];
 }
 
 /**

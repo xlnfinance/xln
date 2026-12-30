@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { catalog, lane } from '../../testing/account';
 import { niceUsdPerPx, roundStep } from '../../runtime/bar-scale';
 import { accountPosition, addPositions, cashPosition, claimPosition, roundUsdText, USD_UNIT, usdText, type Position } from '../rcpan/position';
-import { barMoney, closedBar, fit, length, longStep, nextScale, notches, openedBar, unitsPerPixel } from './scale';
+import { barAssets, barDebt, barMoney, closedBar, fit, length, longStep, nextScale, notches, openedBar, unitsPerPixel } from './scale';
 
 const USDC = 1_000_000n;
 const near = (actual: number, expected: number) => expect(Math.abs(actual - expected)).toBeLessThan(0.01);
@@ -14,8 +14,11 @@ const weth = cashPosition(2, 10n ** 17n, 0n, catalog)!;
 const total = addPositions([held, debt, weth]);
 
 const scaleOf = (rows: Position[], width: number) =>
-  unitsPerPixel(niceUsdPerPx(fit(rows.map(shown => ({ money: barMoney(shown), width }))), 1));
-const end = (shown: Position, perPixel: bigint) => closedBar(shown, perPixel).at(-1)?.to ?? 0;
+  unitsPerPixel(niceUsdPerPx(fit(rows.map(shown => ({ assets: barAssets(shown), debt: barDebt(shown), width }))), 1));
+const end = (shown: Position, perPixel: bigint) => {
+  const parts = closedBar(shown, perPixel);
+  return parts.length === 0 ? 0 : parts.at(-1)!.to - parts[0]!.from;
+};
 
 test('the magnifiers go through the same steps as the ruler, from any scale', () => {
   expect([1n, 3n, 10n, 11n, 26n, 51n, 401n].map(usd => roundStep(usd, 1n))).toEqual([1n, 5n, 10n, 25n, 50n, 100n, 800n]);
@@ -31,16 +34,16 @@ test('equal length is equal value for Accounts, a debt, WETH and the total', () 
   near(end(total, perPixel), end(held, perPixel) + end(debt, perPixel) + end(weth, perPixel));
 });
 
-test('every closed bar starts at the left edge, its parts touch and add up to the money', () => {
+test('a debt lies left of zero, money right of it, the parts touch and add up', () => {
   const perPixel = scaleOf([total], 634);
   for (const shown of [held, debt, weth, total]) {
     const parts = closedBar(shown, perPixel);
-    expect(parts[0]!.from).toBe(0);
+    for (const part of parts) expect(part.kind === 'owe' ? part.to : part.from).toBe(part.kind === 'risk' ? parts.find(other => other.kind === 'secured')?.to ?? 0 : 0);
     parts.slice(1).forEach((part, i) => expect(part.from).toBe(parts[i]!.to));
     expect(parts.reduce((sum, part) => sum + part.amount, 0n)).toBe(barMoney(shown));
   }
   expect(closedBar(debt, perPixel).map(part => part.kind)).toEqual(['owe']);
-  expect(closedBar(total, perPixel).map(part => part.kind)).toEqual(['secured', 'risk', 'owe']);
+  expect(closedBar(total, perPixel).map(part => part.kind)).toEqual(['owe', 'secured', 'risk']);
 });
 
 test('the longest bar fits every width, and unused credit never sets the scale', () => {
@@ -125,7 +128,14 @@ test('unused credit is off by default, and when it is asked for all of it fits t
   expect(useApp.getInitialState().creditBars).toBe(false);
   const credit = held.parts[5]!;
   for (const width of [120, 634]) {
-    const perPixel = unitsPerPixel(niceUsdPerPx(fit([{ money: barMoney(held) + credit, width }]), 1));
+    const perPixel = unitsPerPixel(niceUsdPerPx(fit([{ assets: barAssets(held) + credit, debt: 0n, width }]), 1));
     expect(end(held, perPixel) + length(credit, perPixel)).toBeLessThanOrEqual(width + 0.01);
+  }
+});
+
+test('with a debt on the screen every bar still fits right of the common zero', () => {
+  for (const width of [120, 634]) {
+    const perPixel = scaleOf([held, debt], width);
+    expect(length(barDebt(debt), perPixel) + end(held, perPixel)).toBeLessThanOrEqual(width + 0.01);
   }
 });

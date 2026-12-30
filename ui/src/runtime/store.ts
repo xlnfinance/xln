@@ -291,7 +291,9 @@ type AppState = {
   setUsdPerPx: (usdPerPx: number) => void;
   setScaleMode: (mode: ScaleMode) => void;
   /** The bars on the screen need at least this many dollars for one pixel; in auto mode the scale follows them. */
-  fitScale: (usdPerPx: number) => void;
+  fitScale: (usdPerPx: number, debt: bigint) => void;
+  /** The largest debt that a bar of the screen shows, in units of a dollar: so far from the left edge every bar has its zero. */
+  barDebt: bigint;
 
   /** The green bars of Reserve and External on-chain, where the whole amount is always secured. */
   plainBars: boolean;
@@ -449,7 +451,9 @@ export const useApp = create<AppState>((set, get) => ({
     localStorage.setItem(SCALE_MODE_KEY, mode);
     set({ scaleMode: mode });
   },
-  fitScale: needed => {
+  barDebt: 0n,
+  fitScale: (needed, barDebt) => {
+    if (barDebt !== get().barDebt) set({ barDebt });
     const shown = get().usdPerPx;
     if (get().scaleMode !== 'auto' || !(needed > 0)) return;
     const usdPerPx = niceUsdPerPx(needed, 1);

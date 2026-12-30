@@ -1,17 +1,18 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { useApp } from '../../runtime/store';
-import { fit, unitsPerPixel } from './scale';
+import { fit, mostDebt, unitsPerPixel, type OnRuler } from './scale';
 
 /**
  * Every bar on the screen reports its money and its width, and all of them draw with the one answer.
  * The answer lives in the settings as dollars for one pixel, because a person can pin it.
  */
-const bars = new Map<string, { money: bigint; width: number }>();
+const bars = new Map<string, OnRuler>();
 let waiting = false;
 
 function settle() {
   waiting = false;
-  useApp.getState().fitScale(fit([...bars.values()]));
+  const shown = [...bars.values()];
+  useApp.getState().fitScale(fit(shown), mostDebt(shown));
 }
 
 /** One answer for all bars of a commit, before the browser paints them. */
@@ -41,15 +42,15 @@ export function useWidth() {
   return { root, width };
 }
 
-export function useOnRuler(money: bigint, width: number) {
+export function useOnRuler(assets: bigint, width: number, debt = 0n) {
   const id = useId();
   useLayoutEffect(() => {
     if (width === 0) return;
-    bars.set(id, { money, width });
+    bars.set(id, { assets, debt, width });
     changed();
     return () => {
       bars.delete(id);
       changed();
     };
-  }, [id, money, width]);
+  }, [id, assets, debt, width]);
 }

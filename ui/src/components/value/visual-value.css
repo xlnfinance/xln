@@ -51,7 +51,7 @@
 .vv-arrow { display: grid; justify-items: end; color: var(--ink-2); }
 .vv[data-open] > .vv-press .vv-arrow svg { transform: rotate(180deg); }
 
-.vv-bar { display: flex; align-items: center; width: 100%; min-width: 0; overflow: hidden; }
+.vv-bar { display: flex; box-sizing: border-box; align-items: center; width: 100%; min-width: 0; overflow: hidden; }
 .vv-money { position: relative; flex: none; overflow: hidden; border-radius: 2px; }
 .vv-bar[data-size='account'] .vv-money { border-radius: 2px; }
 .vv-bar[data-size='total'] { --vv-behind: var(--bg); }
@@ -59,8 +59,8 @@
 /* The svg has its new width at once, so while the bar shrinks its old end is drawn past it. */
 .vv-money svg { display: block; overflow: visible; shape-rendering: crispEdges; }
 /* All bars of a screen change their scale in one calm movement. */
-.vv-money, .vv-money rect, .vv-credit, .vv-legend > i { transition: width .32s ease, x .32s ease; }
-@media (prefers-reduced-motion: reduce) { .vv-money, .vv-money rect, .vv-credit, .vv-legend > i { transition: none; } }
+.vv-bar, .vv-money, .vv-money rect, .vv-credit, .vv-legend > i { transition: width .32s ease, x .32s ease, padding-left .32s ease; }
+@media (prefers-reduced-motion: reduce) { .vv-bar, .vv-money, .vv-money rect, .vv-credit, .vv-legend > i { transition: none; } }
 rect.vv-secured { fill: var(--vv-secured); }
 rect.vv-risk { fill: var(--vv-risk); }
 rect.vv-owe { fill: var(--vv-owe); }
@@ -84,6 +84,10 @@ rect.vv-owe { fill: var(--vv-owe); }
   opacity: .6;
   animation: none;
 }
+/* Money that has just come in is bright for a moment. */
+.vv-gain { position: absolute; inset-block: 0; right: 0; background: var(--vv-behind); opacity: 0; animation: vv-gain 1.2s ease-out; }
+@keyframes vv-gain { from { opacity: .7; } }
+@media (prefers-reduced-motion: reduce) { .vv-gain { animation: none; } }
 @keyframes vv-wait { to { transform: translateX(12px); } }
 @media (prefers-reduced-motion: reduce) { .vv-wait::before { animation: none; } }
 /* On its way in: not here yet, so it is only the outline of a bar in strokes. */
@@ -91,7 +95,9 @@ rect.vv-owe { fill: var(--vv-owe); }
 .vv-credit { flex: none; height: 2px; background: var(--vv-credit); }
 /* What a pinned scale makes longer than the column is cut, and says so. Nothing fades out: a fade hides how much is missing. */
 .vv-bar[data-cut] .vv-money { border-radius: 2px 0 0 2px; }
-.vv-bar[data-cut] .vv-money, .vv-credit[data-cut] { mask-image: linear-gradient(105deg, #000 calc(100% - 14px), transparent 0 calc(100% - 11px), #000 0 calc(100% - 7px), transparent 0 calc(100% - 4px), #000 0); }
+.vv-bar[data-cut='left'] { --vv-cut: -105deg; }
+.vv-bar[data-cut='left'] .vv-money { border-radius: 0 2px 2px 0; }
+.vv-bar[data-cut] .vv-money, .vv-credit[data-cut] { mask-image: linear-gradient(var(--vv-cut, 105deg), #000 calc(100% - 14px), transparent 0 calc(100% - 11px), #000 0 calc(100% - 7px), transparent 0 calc(100% - 4px), #000 0); }
 
 .vv-facts { display: grid; gap: 12px; padding: 8px 32px 16px 368px; }
 .vv-state dl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 16px; margin: 0; }
