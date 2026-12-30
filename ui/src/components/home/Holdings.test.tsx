@@ -211,3 +211,13 @@ test('the sum of an Account with one token is written once', async () => {
   expect(html).toContain('aria-label="USDC: 250.00 USDC"');
   expect(text(html)).not.toContain('250.00');
 });
+
+test('the line under the total names every kind of money of the Entity once, the debt first', async () => {
+  await prepare();
+  const { EntityBar } = await import('./EntityBar');
+  const draw = (tokenId?: number) => renderToStaticMarkup(<EntityBar wallet={wallet} lending={new Map([[1, -usdc(100)]])} tokenId={tokenId} />);
+  const html = draw(1);
+  expect([...html.split('eb-key')[0]!.matchAll(/data-kind="(\w+)"/g)].map(match => match[1])).toEqual(['owe', 'onchain', 'reserve', 'secured', 'risk']);
+  for (const words of ['You owe $112', 'External on-chain $30', 'Reserve $75', 'Collateralized $40', 'Unsecured $100']) expect(text(html)).toContain(words);
+  expect(html).not.toContain('Unused credit');
+});

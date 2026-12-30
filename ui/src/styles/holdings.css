@@ -54,6 +54,26 @@ section > .hold-card:last-child { margin-bottom: 0; }
 .home-batch > svg { flex: none; }
 .ledger-app .home-batch .btn { width: auto; background: var(--surface-solid); }
 
+/* Thinner than the bars of the lists: this one shows shares of the whole Entity, not dollars on the ruler. */
+.entity-bar { --eb-onchain: light-dark(#3d9be0, #6cb8f0); --eb-reserve: light-dark(#d6931e, #e5ad4a); margin: 0; }
+.eb-line { display: flex; gap: 2px; height: 6px; }
+.eb-line i { flex: 1 1 0; min-width: 3px; background: var(--eb); transition: flex-grow .32s ease; }
+.eb-line i:first-child { border-radius: 2px 0 0 2px; }
+.eb-line i:last-child { border-radius: 0 2px 2px 0; }
+.eb-line i:only-child { border-radius: 2px; }
+/* Zero lies between what is owed and what is held. */
+.eb-line i[data-kind='owe']:not(:last-child) { margin-right: 6px; }
+.entity-bar [data-kind='owe'] { --eb: var(--debt); }
+.entity-bar [data-kind='onchain'] { --eb: var(--eb-onchain); }
+.entity-bar [data-kind='reserve'] { --eb: var(--eb-reserve); }
+.entity-bar [data-kind='secured'] { --eb: var(--coll); }
+.entity-bar [data-kind='risk'] { --eb: var(--risk); }
+.entity-bar [data-kind='credit'] { --eb: light-dark(#c9c9ce, #4a4a4a); }
+.eb-key { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 8px 0 0; color: var(--ink-2); font-size: 12px; line-height: 16px; }
+.eb-key i { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 2px; background: var(--eb); }
+.eb-key b { color: var(--ink); font-weight: 600; }
+@media (prefers-reduced-motion: reduce) { .eb-line i { transition: none; } }
+
 .balance-card { margin: var(--gap-block) 0 0; padding: var(--edge); }
 .balance-card summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; min-height: 20px; }
 .balance-card summary { font-weight: 600; }

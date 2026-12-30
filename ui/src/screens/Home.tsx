@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { BalanceCard } from '../components/home/BalanceCard';
 import { BatchStrip } from '../components/home/BatchStrip';
+import { EntityBar } from '../components/home/EntityBar';
 import { Holdings } from '../components/home/Holdings';
 import { RecoveryCoverageCard } from '../components/home/RecoveryCoverageCard';
 import { TestMoney } from '../components/home/TestMoney';
@@ -122,6 +123,7 @@ export function Home() {
           {wallet.entityId}
         </span>
       </header>
+      {loaded ? <EntityBar wallet={wallet} lending={lending} tokenId={token?.tokenId} /> : null}
       <div className="home-actions">
         <WalletActions skin={skin} blocked={!commandReady || !loaded}>
           <button type="button" className="btn" onClick={() => setAddingMoney(true)} data-testid="home-add-money">
