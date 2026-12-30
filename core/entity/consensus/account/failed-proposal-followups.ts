@@ -1,5 +1,5 @@
 import type { AccountFailedHtlcLock, AccountFailedLendingDisbursement } from '../../../account/consensus/types';
-import { accountMempoolHeadroom } from '../../../account/input/mempool';
+import { accountRoomReader } from '../../../account/input/mempool';
 import { compareStableText } from '../../../protocol/serialization';
 import type { AccountReplica, AccountTx, AccountTxBatch } from '../../../types/account';
 import type { EntityRuntimeContext } from '../../runtime-context';
@@ -39,7 +39,9 @@ const filterForwardedHtlcLocksByUpstreamRoom = (
   stagedAccountTxs?: (accountId: string) => readonly AccountTx[],
 ): readonly AccountTx[] | null | undefined => {
   if (!txs.some(tx => tx.type === 'htlc_lock')) return undefined;
-  const remainingRoom = new Map<string, number>();
+  const roomOf = accountRoomReader(stagedAccountTxs);
+  /** Rooms that earlier locks of this window have taken. */
+  const taken = new Map<string, number>();
   const kept: AccountTx[] = [];
   let skipped = false;
   for (const tx of txs) {
@@ -58,11 +60,9 @@ const filterForwardedHtlcLocksByUpstreamRoom = (
       kept.push(tx);
       continue;
     }
-    const room =
-      remainingRoom.get(inboundId) ??
-      accountMempoolHeadroom(inboundAccount, stagedAccountTxs?.(inboundId));
-    if (room > 0) {
-      remainingRoom.set(inboundId, room - 1);
+    const takenBefore = taken.get(inboundId) ?? 0;
+    if (roomOf(inboundId, inboundAccount) > takenBefore) {
+      taken.set(inboundId, takenBefore + 1);
       kept.push(tx);
     } else {
       skipped = true;
@@ -105,6 +105,7 @@ export const wakeBackpressuredHtlcDownstreamAccounts = (
 ): void => {
   if (state.paybook.entries.size === 0) return;
   const toWake: string[] = [];
+  const roomOf = accountRoomReader(stagedAccountTxs);
   for (const outId of state.accounts.workKeys(ACCOUNT_WORK_QUEUED)) {
     if (proposableAccounts.has(outId)) continue;
     const outboundAccount = state.accounts.get(outId);
@@ -120,7 +121,7 @@ export const wakeBackpressuredHtlcDownstreamAccounts = (
       }
       const inId = entry.inboundEntity.trim().toLowerCase();
       const inboundAccount = state.accounts.get(inId);
-      if (inboundAccount && accountMempoolHeadroom(inboundAccount, stagedAccountTxs(inId)) > 0) {
+      if (inboundAccount && roomOf(inId, inboundAccount) > 0) {
         toWake.push(outId);
         break;
       }

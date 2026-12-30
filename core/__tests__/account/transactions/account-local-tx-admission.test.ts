@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import { applyAccountEnqueue } from '../../../account/input/local-tx-admission';
 import { applyAccountInput } from '../../../account/consensus/index';
 import { selectProposalWindow } from '../../../account/consensus/proposal/admission';
-import { accountMempoolHeadroom, assertAccountMempoolWithinLimit } from '../../../account/input/mempool';
+import { accountMempoolHeadroom, accountRoomReader, assertAccountMempoolWithinLimit } from '../../../account/input/mempool';
 import { accountHasProposableMempool } from '../../../entity/consensus/account/mempool-eligibility';
 import { proposeAccountFrame } from '../../../account/consensus/proposal/propose';
 import { prependUniqueMempoolTxs } from '../../../account/consensus/helpers';
@@ -256,6 +256,18 @@ describe('account mempool multiplicity', () => {
     }
     const nearlyFull = { mempool: Array.from({ length: LIMITS.ACCOUNT_MEMPOOL_SIZE - 10 }, () => PAYMENT) };
     expect(accountMempoolHeadroom(nearlyFull, Array.from({ length: 20 }, (_, index) => end(index)))).toBe(10);
+  });
+
+  // Counterexample: 10,000 locks waited for the room of one full Account, and each of them counted its 10,000 rows again.
+  test('a full queue is counted once for all who ask for its room', () => {
+    let reads = 0;
+    const row = { get type() { reads += 1; return 'add_delta'; }, data: { tokenId: 1 } } as unknown as AccountTx;
+    const full = { mempool: Array.from({ length: LIMITS.ACCOUNT_MEMPOOL_SIZE }, () => row) };
+    const roomOf = accountRoomReader(accountId => accountId === 'staged' ? [row] : []);
+    for (let index = 0; index < 1_000; index += 1) {
+      expect([roomOf('full', full), roomOf('staged', { mempool: [] })]).toEqual([0, LIMITS.ACCOUNT_MEMPOOL_SIZE - 1]);
+    }
+    expect(reads).toBe(LIMITS.ACCOUNT_MEMPOOL_SIZE + 1);
   });
 
   test('one batch and its rows in any order meet the same limit', () => {

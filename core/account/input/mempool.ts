@@ -55,6 +55,19 @@ const isWithinMempoolLimit = (...queues: (readonly AccountTx[])[]): boolean =>
 export const accountMempoolHeadroom = (account: AccountMempoolSubject, staged: readonly AccountTx[] = []): number =>
   Math.max(0, mempoolRoom(account.mempool, account.pendingFrame?.accountTxs ?? [], staged));
 
+/**
+ * The room of many Accounts while no queue changes. Each queue is counted once: with 10,000 rows in it and 10,000 locks
+ * that ask for its room, a count for each of them stopped a hub for half a minute.
+ */
+export const accountRoomReader = (stagedAccountTxs?: (accountId: string) => readonly AccountTx[]) => {
+  const rooms = new Map<string, number>();
+  return (accountId: string, account: AccountMempoolSubject): number => {
+    const room = rooms.get(accountId) ?? accountMempoolHeadroom(account, stagedAccountTxs?.(accountId));
+    rooms.set(accountId, room);
+    return room;
+  };
+};
+
 export const assertAccountMempoolWithinLimit = (
   account: AccountMempoolSubject,
   context: string,

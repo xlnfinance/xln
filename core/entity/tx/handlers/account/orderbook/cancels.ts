@@ -1,5 +1,5 @@
-import { accountMempoolHeadroom } from '../../../../../account/input/mempool';
-import type { AccountReplica, AccountTx } from '../../../../../types/account';
+import { accountRoomReader } from '../../../../../account/input/mempool';
+import type { AccountTx } from '../../../../../types/account';
 import { halt } from '../../../processing/failures';
 
 import type { EntityInput, EntityState } from '../../../../types';
@@ -97,15 +97,7 @@ export function processOrderbookCancels(
   const workingBooks = new Map<string, BookState>();
   const queuedSwapResolutions = new Set<string>();
   const queuedCountByAccount = new Map<string, number>();
-  // The queues stand still while cancels are read: count each long one once.
-  const headroomByAccount = new Map<string, number>();
-  const headroomOf = (accountId: string, account: AccountReplica): number => {
-    const known = headroomByAccount.get(accountId);
-    if (known !== undefined) return known;
-    const headroom = accountMempoolHeadroom(account, stagedAccountTxs(accountId));
-    headroomByAccount.set(accountId, headroom);
-    return headroom;
-  };
+  const headroomOf = accountRoomReader(stagedAccountTxs);
   const ext = hubState.orderbookExt as OrderbookExtState | undefined;
   if (!ext) throw halt('ORDERBOOK_EXTENSION_REQUIRED_FOR_CANCEL');
 

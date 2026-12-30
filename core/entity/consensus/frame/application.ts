@@ -8,7 +8,7 @@ import { findInvalidInboundAccountParticipantTxs } from './account-input-commitm
  */
 
 import { accountInputAck, accountInputProposal, accountInputReferenceHeight } from '../../../account/consensus/flush';
-import { accountMempoolHeadroom } from '../../../account/input/mempool';
+import { accountMempoolHeadroom, accountRoomReader } from '../../../account/input/mempool';
 import { heldForwardWaits } from '../../../account/consensus/held-forward';
 import { proposeAccountFrame } from '../../../account/consensus/proposal/propose';
 import { isProposedAccountFrame } from '../../../account/consensus/result';
@@ -713,14 +713,14 @@ async function materializeDeferredSettlementApprovals(
       if ((visible.status ?? 'active') !== 'active' && logicalQueue.length > 0) continue;
       if (proofWork.length > 0) {
         const locksFull = (visible.state.locks?.size ?? 0) >= LIMITS.MAX_ACCOUNT_HTLC_LOCKS;
+        const roomOf = accountRoomReader(stagedAccountTxs);
         const hasBackpressuredForwardedHtlc = !locksFull && proofWork.some(tx => {
           if (tx.type !== 'htlc_lock') return false;
           const route = state.paybook.entries.get(tx.data.hashlock);
           if (!route || !failureNeedsUpstreamRoom(route)) return false;
           const inboundId = route.inboundEntity.trim().toLowerCase();
           const inboundAccount = state.accounts.get(inboundId);
-          return inboundAccount !== undefined
-            && accountMempoolHeadroom(inboundAccount, stagedAccountTxs(inboundId)) <= 0;
+          return inboundAccount !== undefined && roomOf(inboundId, inboundAccount) <= 0;
         });
         if (
           hasBackpressuredForwardedHtlc

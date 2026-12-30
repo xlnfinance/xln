@@ -321,7 +321,7 @@ test('R5 parity (Opus P2-1 / Neon P1-1a / Astra P1-1): upstream A dropping non-f
   expect(inline.remainingLocksInB).toBe(0);
   expect(inline.resolvesInA).toBe(4);
   expect(inline.paybookSize).toBe(0);
-}, 60_000);
+}, 20_000);
 
 test('R6 isolated Wave-1 headroom increase (Neon P2-1 / Astra P2-4): succeeding forwarded locks on B match workers=0 and workers=2 without hasForwardedHtlcFailure', async () => {
   const runScenario = async (workers: '0' | '2') => {
@@ -417,7 +417,7 @@ test('R6 isolated Wave-1 headroom increase (Neon P2-1 / Astra P2-4): succeeding 
   expect(pooled.remainingLocksInB).toBe(0);
   expect(inline.pendingLocksInB).toBe(4);
   expect(pooled.pendingLocksInB).toBe(4);
-}, 60_000);
+}, 20_000);
 
 test('a dead end that leaves the upstream queue changes no room, so both engines send the same forwarded locks', async () => {
   const runScenario = async (workers: '0' | '2') => {
@@ -530,7 +530,7 @@ test('a dead end that leaves the upstream queue changes no room, so both engines
   expect(pooled.remainingLocksInB).toBe(0);
   expect(inline.pendingLocksInB).toBe(4);
   expect(pooled.pendingLocksInB).toBe(4);
-}, 60_000);
+}, 20_000);
 
 test('R5 multi-outbound (Grok P1-1): two outbound accounts B and C sharing upstream A with headroom 1 never halt Runtime', async () => {
   const runScenario = async (workers: '0' | '2') => {
