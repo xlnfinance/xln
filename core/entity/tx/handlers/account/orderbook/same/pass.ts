@@ -17,7 +17,7 @@ import {
   type OrderbookExtState,
 } from '../../../../../../books/swap';
 import { getAccountPerspective } from '../../../../../../account/state/perspective';
-import { accountMempoolHeadroom } from '../../../../../../account/input/mempool';
+import { accountRoomReader, type AccountRoomReader } from '../../../../../../account/input/mempool';
 import { hasPendingSettlementTransition } from '../../../../../../account/tx/handlers/settlement/transition';
 import { SWAP_CONSTANTS } from '../../../../../../config/constants';
 import { crossJurisdictionLegPull } from '../../../../../../extensions/cross-j';
@@ -75,7 +75,7 @@ export type SameOrderbookPass = SameOrderbookProcessInput & {
   zeroFillCancels: Map<string, number>;
   queuedResolveCount: Map<string, number>;
   /** Free slots before this pass. The queues stand still while it runs, and an order check must not count a long one again. */
-  headroomBefore: Map<string, number>;
+  roomBefore: AccountRoomReader;
 };
 
 export const createSameOrderbookPass = (input: SameOrderbookProcessInput): SameOrderbookPass => ({
@@ -90,7 +90,7 @@ export const createSameOrderbookPass = (input: SameOrderbookProcessInput): SameO
   pairSweepCount: 0,
   zeroFillCancels: new Map(),
   queuedResolveCount: new Map(),
-  headroomBefore: new Map(),
+  roomBefore: accountRoomReader(input.stagedAccountTxs),
 });
 
 export const remainingSameAccountHeadroom = (
@@ -100,11 +100,9 @@ export const remainingSameAccountHeadroom = (
 ): number => {
   const account = pass.hubState.accounts.get(accountId);
   if (!account) return 0;
-  const headroom = pass.headroomBefore.get(accountId) ?? accountMempoolHeadroom(account, pass.stagedAccountTxs(accountId));
-  pass.headroomBefore.set(accountId, headroom);
   return Math.max(
     0,
-    headroom
+    pass.roomBefore(accountId, account)
       - (pass.queuedResolveCount.get(accountId) ?? 0)
       - (commandPendingResolves?.get(accountId)?.size ?? 0),
   );

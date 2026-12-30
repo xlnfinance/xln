@@ -1,5 +1,5 @@
 import type { AccountFailedHtlcLock, AccountFailedLendingDisbursement } from '../../../account/consensus/types';
-import { accountRoomReader } from '../../../account/input/mempool';
+import { accountRoomReader, type AccountRoomReader } from '../../../account/input/mempool';
 import { compareStableText } from '../../../protocol/serialization';
 import type { AccountReplica, AccountTx, AccountTxBatch } from '../../../types/account';
 import type { EntityRuntimeContext } from '../../runtime-context';
@@ -36,10 +36,9 @@ export const failureNeedsUpstreamRoom = (
 const filterForwardedHtlcLocksByUpstreamRoom = (
   state: EntityState,
   txs: readonly AccountTx[],
-  stagedAccountTxs?: (accountId: string) => readonly AccountTx[],
+  roomOf: AccountRoomReader,
 ): readonly AccountTx[] | null | undefined => {
   if (!txs.some(tx => tx.type === 'htlc_lock')) return undefined;
-  const roomOf = accountRoomReader(stagedAccountTxs);
   /** Rooms that earlier locks of this window have taken. */
   const taken = new Map<string, number>();
   const kept: AccountTx[] = [];
@@ -82,12 +81,12 @@ export const selectAccountProposalMempoolTxs = (
   account: AccountReplica,
   now?: number,
   stagedTxs?: readonly AccountTx[],
-  stagedAccountTxs?: (accountId: string) => readonly AccountTx[],
+  roomOf: AccountRoomReader = accountRoomReader(),
 ): readonly AccountTx[] | null | undefined => {
   const selected = selectCrossJOpeningAccountProposalTxs(env, state, account, now, stagedTxs);
   if (selected === null) return null;
   const base = selected ?? (stagedTxs && stagedTxs.length > 0 ? [...account.mempool, ...stagedTxs] : account.mempool);
-  const filtered = filterForwardedHtlcLocksByUpstreamRoom(state, base, stagedAccountTxs);
+  const filtered = filterForwardedHtlcLocksByUpstreamRoom(state, base, roomOf);
   if (filtered === undefined) return selected;
   return filtered;
 };

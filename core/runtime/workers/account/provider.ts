@@ -14,6 +14,7 @@ import {
 } from '../../../node/storage/schema/schema-state-docs';
 import type { RuntimeReplica } from '../../types';
 import type { StorageAccountDoc } from '../../../node/storage/types';
+import { accountRoomReader, type AccountRoomReader } from '../../../account/input/mempool';
 import type { AccountInput, AccountTx, AccountTxBatch } from '../../../types/account';
 import { MIN_MULTI_CLAIM_HEX_LENGTH } from '../../../hanko/abi';
 import { decodeHankoEnvelope } from '../../../hanko/codec';
@@ -278,14 +279,17 @@ const selectWorkerProposals = (
   env: RuntimeReplica,
   batch: AccountAuthorityEntityBatchOutbound,
   accountIds: readonly string[],
+  roomOf: AccountRoomReader = accountRoomReader(),
 ) => accountIds.flatMap(accountId => {
   const account = batch.entityState.accounts.get(accountId);
   if (account === undefined) throw new Error(`TS_ACCOUNT_WORKER_PROVIDER_POST_ACCOUNT_MISSING:${accountId}`);
-  const selectedMempoolTxs = selectAccountProposalMempoolTxs(env, batch.entityState, account);
+  const selectedMempoolTxs = selectAccountProposalMempoolTxs(env, batch.entityState, account, undefined, undefined, roomOf);
   if (selectedMempoolTxs === null) return [];
+  const positions = new Map<AccountTx, number>();
+  if (selectedMempoolTxs) account.mempool.forEach((tx, position) => { if (!positions.has(tx)) positions.set(tx, position); });
   const selectedMempoolPositions = selectedMempoolTxs?.map(tx => {
-    const position = account.mempool.indexOf(tx);
-    if (position < 0) throw new Error(`TS_ACCOUNT_WORKER_PROVIDER_SELECTION_NOT_IN_MEMPOOL:${accountId}`);
+    const position = positions.get(tx);
+    if (position === undefined) throw new Error(`TS_ACCOUNT_WORKER_PROVIDER_SELECTION_NOT_IN_MEMPOOL:${accountId}`);
     return position;
   });
   const counterpartyBoardAuthority = certifiedBoardFor(env, batch.entityState, accountId);
@@ -812,15 +816,18 @@ export class TsAccountWorkerAuthority {
     const generatedAdmissions: Array<{ accountId: string; input: AccountTxBatch; result: HandleAccountInputResult }> = [];
     const deferredWave1AccountIds: string[] = [];
     const terminatedHashlocks = new Set<string>();
+    let roomOf = accountRoomReader();
     while (true) {
       const work = worklist.take();
       if (!work) break;
-      const requests = selectWorkerProposals(this.#env, batch, [work.accountId]);
+      const requests = selectWorkerProposals(this.#env, batch, [work.accountId], roomOf);
       if (requests.length === 0) {
         if (!work.force) worklist.unschedule(work.accountId);
         deferredWave1AccountIds.push(work.accountId);
         continue;
       }
+      // Only an Account that waits leaves every queue as it is.
+      roomOf = accountRoomReader();
       const step = await coordinator.prepareAccountFrames({
         ...frameBase, envelopeUpdates: [], txs: [], proposals: requests,
       });

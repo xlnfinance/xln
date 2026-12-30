@@ -16,7 +16,7 @@ import { createEmptyEnv, processRuntime } from '../../../runtime';
 import {
   collectDueScheduledWakeJobs, createDueScheduledWakeInputs, getNextScheduledWakeTimestamp, refreshScheduledWakeIndex, settleScheduledWakeIndex,
 } from '../../../runtime/mempool/scheduled-wake';
-import type { AccountReplica } from '../../../types/account';
+import type { AccountReplica, AccountTx } from '../../../types/account';
 import { installJurisdictions, makeAccount, makeJurisdiction, makeState, openWritableEntityAccounts } from '../../helpers/cross-j';
 import { catalogUsdReferenceTokens, createTestJReplica } from '../../helpers/j-replica';
 
@@ -140,6 +140,35 @@ test.each(cases.map(row => [row.name, row] as const))('one hour of a hub with %s
   state.timestamp = dueAt;
   expect(await tick(state), 'the first wake does the work').toBe(true);
 }, 30_000); // 3,600 looks at a hub: 1.5 s alone, and over the usual 5 s beside the other test processes.
+
+// Counterexample: a silent peer with a full queue asks for collateral in 128 tokens while the hub has no reserve.
+test('one look at a hub without reserve reads the queue of an Account a fixed number of times', () => {
+  const row = cases.find(({ request, reserve, queueFull }) => request && !queueFull && reserve === '0')!;
+  const reads = (tokens: number): number => {
+    const state = hubWith(row);
+    const account = state.accounts.get(peerId)!;
+    const first = row.token ?? 1;
+    const fee = account.state.requestedRebalanceFeeState.get(first)!;
+    let count = 0;
+    const entry = { get type() { count += 1; return 'swap_cancel_request'; }, data: { offerId: 'offer' } } as unknown as AccountTx;
+    let { deltas, requestedRebalance, requestedRebalanceFeeState } = account.state;
+    for (let token = 1; token <= tokens; token += 1) {
+      deltas = deltas.updated(token, { ...deltas.get(first)!, tokenId: token });
+      requestedRebalance = requestedRebalance.updated(token, 400n);
+      requestedRebalanceFeeState = requestedRebalanceFeeState.updated(token, { ...fee, feeTokenId: token });
+    }
+    const crowded = { ...account, mempool: Array.from({ length: 1_000 }, () => entry), state: { ...account.state, deltas, requestedRebalance, requestedRebalanceFeeState } };
+    const accounts = new Proxy(state.accounts, { get: (target, name) => {
+      if (name === 'get') return (id: string) => id === peerId ? crowded : undefined;
+      const member: unknown = Reflect.get(target, name);
+      return typeof member === 'function' ? member.bind(target) : member;
+    } });
+    collectDueScheduledWakeJobs({ ...state, accounts }, vectors.timestamp + 3_600_000, true);
+    return count;
+  };
+  expect(reads(1)).toBeGreaterThan(0);
+  expect(reads(3)).toBe(reads(1));
+});
 
 test('the Entity height of a hub stands still until its reserve is back', async () => {
   const seed = 'hub-rebalance-wake-height';

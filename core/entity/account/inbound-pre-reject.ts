@@ -1,7 +1,7 @@
 import { accountInputOpeningRefusal, accountInputProposal } from '../../account/consensus/flush';
 import { isCrossJOpeningAccountTx } from '../../account/consensus/dispute/deadline-policy';
 import { acceptsExternalAccountInput } from '../../account/consensus/dispute/policy';
-import { heldForwardRoom, isTrustedPayerLeg } from '../../account/consensus/held-forward';
+import { heldForwardRoomReader, isTrustedPayerLeg } from '../../account/consensus/held-forward';
 import { deriveDelta } from '../../account/utils';
 import { requiredHubFee } from '../../pathfinding/fees';
 import { isLeftEntity } from '../../protocol/identity/entity-id';
@@ -80,6 +80,7 @@ const trustedPaymentAdmissionError = (
   payee: string,
   { amount, forwardAmount = 0n, tokenId }: Extract<AccountTx, { type: 'direct_payment' }>['data'],
   taken: Map<string, number>,
+  roomOf: ReturnType<typeof heldForwardRoomReader>,
 ): string | undefined => {
   const account = entityState.accounts.get(payee);
   if (!account || !acceptsExternalAccountInput(account)) return 'TRUSTED_PAYEE_ACCOUNT_UNAVAILABLE';
@@ -89,7 +90,7 @@ const trustedPaymentAdmissionError = (
     : { outCapacity: 0n, inCapacity: 0n };
   if (amount - forwardAmount < requiredHubFee(entityState.hubRebalanceConfig, amount, room)) return 'TRUSTED_FEE_BELOW_POLICY';
   const count = taken.get(payee) ?? 0;
-  if (count >= heldForwardRoom(account)) return 'TRUSTED_PAYEE_QUEUE_FULL';
+  if (count >= roomOf(payee, account)) return 'TRUSTED_PAYEE_QUEUE_FULL';
   taken.set(payee, count + 1);
   return undefined;
 };
@@ -110,6 +111,7 @@ export const refusedAccountFrames = (
   const refused = new Map<AccountInput, string>();
   const opened = new Set<string>();
   let taken = new Map<string, number>();
+  const roomOf = heldForwardRoomReader();
   for (const input of inputs) {
     const frame = accountInputProposal(input)?.frame;
     if (!frame?.accountTxs.some(tx => tx.type === 'lending_fund' || isTrustedPayerLeg(tx))) continue;
@@ -124,7 +126,7 @@ export const refusedAccountFrames = (
     for (const tx of frame.accountTxs) {
       const next = tx.type === 'direct_payment' ? tx.data.route[1] : undefined;
       if (tx.type === 'direct_payment' && next !== undefined && tx.data.route.length === 2 && isTrustedPayerLeg(tx)) {
-        reason = trustedPaymentAdmissionError(entityState, next.toLowerCase(), tx.data, asked);
+        reason = trustedPaymentAdmissionError(entityState, next.toLowerCase(), tx.data, asked, roomOf);
         if (reason) break;
       }
       if (tx.type !== 'lending_fund' || tx.data.hubEntityId !== entityState.entityId) continue;

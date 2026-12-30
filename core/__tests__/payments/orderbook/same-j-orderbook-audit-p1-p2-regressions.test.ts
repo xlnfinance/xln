@@ -453,6 +453,23 @@ describe('Wave 5D Same-J Orderbook & Swap audit regressions', () => {
     expect(cancelled.bookUpdates[0]!.book.orders.size).toBe(0);
   });
 
+  // Counterexample: the queue to a peer is nearly full, and the peer signs one frame with 10,000 cancels of one offer.
+  test('repeated cancels of one offer walk the queue of its Account once and queue one end', () => {
+    const { state, ext, aliceAcc } = setupHub();
+    const ask = makeOffer(aliceAcc, 'ask', 2, 1, BASE, QUOTE, PRICE);
+    storeOffer(aliceAcc, ask);
+    seedBookWithOrder(ext, '1/2', ALICE, ask);
+    let reads = 0;
+    const row = { get type() { reads += 1; return 'add_delta'; }, data: { tokenId: 1 } } as unknown as AccountTx;
+    for (const { rows, ends } of [{ rows: LIMITS.ACCOUNT_MEMPOOL_SIZE, ends: 0 }, { rows: LIMITS.ACCOUNT_MEMPOOL_SIZE - 1, ends: 1 }]) {
+      reads = 0;
+      aliceAcc.mempool = Array.from({ length: rows }, () => row);
+      const { accountTxs } = processOrderbookCancels(state, Array.from({ length: 1_000 }, () => ({ accountId: ALICE, offerId: ask.offerId })));
+      expect(accountTxs.map(({ tx }) => tx.type)).toEqual(Array.from({ length: ends }, () => 'swap_resolve' as const));
+      expect(reads).toBeLessThanOrEqual(4 * rows);
+    }
+  });
+
   for (const sourceOwnsBook of [true, false]) {
     const owner = sourceOwnsBook ? 'source' : 'target';
     test(`P2-5: the ${owner} Hub closes only the unplaceable remainder after two fills`, () => {

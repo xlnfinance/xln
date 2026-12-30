@@ -7,7 +7,7 @@
 import { LIMITS } from '../../config/constants';
 import { isLeftEntity } from '../../protocol/identity/entity-id';
 import type { AccountReplica, AccountTx } from '../../types/account';
-import { accountMempoolHeadroom } from '../input/mempool';
+import { accountMempoolHeadroom, countOncePerAccount } from '../input/mempool';
 import { getSignedSettlementWorkspaceTxError } from '../tx/handlers/settlement/transition';
 import { effectiveAccountOutCapacity } from '../validation/lending-risk';
 
@@ -77,3 +77,6 @@ export const heldForwardRoom = (account: AccountReplica): number => Math.max(
     accountMempoolHeadroom(account),
   ),
 );
+
+/** The same room for many payments of one pass. */
+export const heldForwardRoomReader = () => countOncePerAccount<AccountReplica>(heldForwardRoom);

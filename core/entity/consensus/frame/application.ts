@@ -8,7 +8,7 @@ import { findInvalidInboundAccountParticipantTxs } from './account-input-commitm
  */
 
 import { accountInputAck, accountInputProposal, accountInputReferenceHeight } from '../../../account/consensus/flush';
-import { accountMempoolHeadroom, accountRoomReader } from '../../../account/input/mempool';
+import { accountMempoolHeadroom, accountRoomReader, type AccountRoomReader } from '../../../account/input/mempool';
 import { heldForwardWaits } from '../../../account/consensus/held-forward';
 import { proposeAccountFrame } from '../../../account/consensus/proposal/propose';
 import { isProposedAccountFrame } from '../../../account/consensus/result';
@@ -724,7 +724,7 @@ async function materializeDeferredSettlementApprovals(
         });
         if (
           hasBackpressuredForwardedHtlc
-          || hasAccountWorkNow(env, state, { ...visible, mempool: proofWork }, state.timestamp, [], stagedAccountTxs)
+          || hasAccountWorkNow(env, state, { ...visible, mempool: proofWork }, state.timestamp, [], roomOf)
         ) {
           continue;
         }
@@ -943,6 +943,7 @@ function resolveCrossJOpeningProposalTxs(
   state: EntityState,
   accountKey: string,
   account: AccountReplica,
+  roomOf: AccountRoomReader,
 ): readonly AccountTx[] | null | undefined {
   const authority = context.accountConsensusContext.accountAuthorityExecutionScope;
   if (authority?.consumeDeferredAccountProposalWait?.(accountKey) === true) {
@@ -954,7 +955,7 @@ function resolveCrossJOpeningProposalTxs(
     }
     return authority.preparedAccountProposalTxs(accountKey);
   }
-  return selectAccountProposalMempoolTxs(context.env, state, account);
+  return selectAccountProposalMempoolTxs(context.env, state, account, undefined, undefined, roomOf);
 }
 
 async function proposePendingAccountFrames(
@@ -964,6 +965,7 @@ async function proposePendingAccountFrames(
 ): Promise<number> {
   const worklist = createCanonicalAccountWorklist(context.proposableAccounts);
   let proposedFrames = 0;
+  let roomOf = accountRoomReader();
 
   while (true) {
     const work = worklist.take();
@@ -979,7 +981,7 @@ async function proposePendingAccountFrames(
     }
     const { counterparty } = getAccountPerspective(account.state, state.entityId);
 
-    const crossJOpeningProposalTxs = resolveCrossJOpeningProposalTxs(context, state, accountKey, account);
+    const crossJOpeningProposalTxs = resolveCrossJOpeningProposalTxs(context, state, accountKey, account, roomOf);
     if (crossJOpeningProposalTxs === null && !force) {
       worklist.unschedule(accountKey);
       entityLog.debug('account.cross_j_opening_cohort_wait', {
@@ -988,6 +990,8 @@ async function proposePendingAccountFrames(
       });
       continue;
     }
+    // Only an Account that waits leaves every queue as it is.
+    roomOf = accountRoomReader();
 
     const requiredResponse = force ? context.forcedAccountInputs.get(accountKey) : undefined;
     if (force && requiredResponse === undefined) {

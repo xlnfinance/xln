@@ -1,5 +1,6 @@
 import type { EntityRuntimeContext } from '../../runtime-context';
 import type { EntityState } from '../../types';
+import { accountRoomReader, type AccountRoomReader } from '../../../account/input/mempool';
 import type { AccountReplica } from '../../../types/account';
 import {
   ACCOUNT_WORK_PENDING,
@@ -79,19 +80,20 @@ export const hasAccountWorkNow = (
   account: AccountReplica,
   now: number,
   stagedTxs: readonly import('../../../types/account').AccountTx[] = [],
-  stagedAccountTxs?: (accountId: string) => readonly import('../../../types/account').AccountTx[],
+  roomOf?: AccountRoomReader,
 ): boolean => {
-  const selected = selectAccountProposalMempoolTxs(env, state, account, now, stagedTxs, stagedAccountTxs);
+  const selected = selectAccountProposalMempoolTxs(env, state, account, now, stagedTxs, roomOf);
   const candidates = selected ?? (stagedTxs.length > 0 ? [...account.mempool, ...stagedTxs] : account.mempool);
   return selected !== null
     && accountHasProposableMempool(account, candidates.filter(tx => !isLateOpeningAccountTx(tx, now)), stagedTxs);
 };
 
 export const hasProposableAccount = (env: EntityRuntimeContext, state: EntityState): boolean => {
+  const roomOf = accountRoomReader();
   for (const accountId of state.accounts.workKeys(ACCOUNT_WORK_QUEUED)) {
     const account = state.accounts.get(accountId);
     if (!account || !accountHasProposableMempool(account)) continue;
-    if (hasAccountWorkNow(env, state, account, env.state.timestamp)) return true;
+    if (hasAccountWorkNow(env, state, account, env.state.timestamp, [], roomOf)) return true;
   }
   return false;
 };

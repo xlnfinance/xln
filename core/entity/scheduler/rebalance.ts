@@ -6,7 +6,7 @@ import type { EntityRuntimeContext } from '../runtime-context';
 import type { EntityTx } from '../../types/entity-tx';
 import { isLeftEntity } from '../id';
 import { getEntityLeaderState } from '../consensus/leader';
-import { accountMempoolHeadroom, uncommittedAccountTxs } from '../../account/input/mempool';
+import { accountRoomReader, uncommittedAccountTxs, type AccountRoomReader } from '../../account/input/mempool';
 import { deriveDelta } from '../../account/utils';
 import { normalizeRebalanceMatchingStrategy, type RebalanceMatchingStrategy } from '../../extensions/rebalance/policy';
 import { entityTokenUsdAnchors, type EntityTokenUsdAnchors } from '../../jurisdiction/machine/jurisdiction-runtime';
@@ -154,14 +154,19 @@ const rebalanceAccounts = (state: EntityState): Array<[string, AccountReplica]> 
     return (account.status ?? 'active') === 'active' ? [[accountId, account] as [string, AccountReplica]] : [];
   });
 
-const hasQueuedRefund = (account: AccountReplica, tokenId: number, staged?: readonly AccountTx[]): boolean =>
-  uncommittedAccountTxs(account, staged).some(tx => tx.type === 'rebalance_refund' && tx.data.requestTokenId === tokenId);
+const queuedRefundTokens = (account: AccountReplica, staged?: readonly AccountTx[]): ReadonlySet<number> =>
+  new Set(uncommittedAccountTxs(account, staged).flatMap(tx => tx.type === 'rebalance_refund' ? [tx.data.requestTokenId] : []));
 
 /**
  * docs/rebalance.md 3.2: a hub that cannot lock the money in time gives the whole prepaid fee back.
  * The full refund also ends the request, so the next debt can ask again.
  */
-const refundOfRequest = (run: RebalanceScan, counterpartyId: string, tokenId: number): RequestRefund | null => {
+const refundOfRequest = (
+  run: RebalanceScan,
+  counterpartyId: string,
+  tokenId: number,
+  roomOf: AccountRoomReader,
+): RequestRefund | null => {
   const account = run.state.accounts.get(counterpartyId);
   const feeState = account?.state.requestedRebalanceFeeState.get(tokenId);
   const delta = account?.state.deltas.get(tokenId);
@@ -177,7 +182,7 @@ const refundOfRequest = (run: RebalanceScan, counterpartyId: string, tokenId: nu
   // The fee is paid in the token of the request. Without capacity the refund waits for a later tick.
   if (amount <= 0n || deriveDelta(delta, hubIsLeft).outCapacity < amount) return null;
   // A silent peer can fill the mempool, and one transaction too many fails the whole wake of the hub.
-  if (accountMempoolHeadroom(account, run.stagedAccountTxs?.(counterpartyId)) < LIMITS.ACCOUNT_MEMPOOL_SIZE / 2) return null;
+  if (roomOf(counterpartyId, account) < LIMITS.ACCOUNT_MEMPOOL_SIZE / 2) return null;
   return { counterpartyId, tokenId, requestId: feeState.requestId, amount, dueAt: feeState.requestedAt + timeoutMs };
 };
 
@@ -205,6 +210,7 @@ const evaluateR2CRequest = (
   counterpartyId: string,
   tokenId: number,
   requestedAmount: bigint,
+  isRefunding: (tokenId: number) => boolean,
 ): R2CTarget | null => {
   if (requestedAmount <= 0n) return null;
   const feeState = account.state.requestedRebalanceFeeState.get(tokenId);
@@ -226,7 +232,7 @@ const evaluateR2CRequest = (
   // marker and permits a new economic operation.
   if ((account.shadow.rebalance.submittedAtByToken.get(tokenId) ?? 0) > 0) return null;
   // A refund on its way ends this request, so a deposit now would be a gift.
-  if (hasQueuedRefund(account, tokenId, run.stagedAccountTxs?.(counterpartyId))) return null;
+  if (isRefunding(tokenId)) return null;
   // INVARIANT: the hub deposits collateral on its own only for an anchored
   // token; a request in an unanchored token waits for a manual deposit.
   if (run.anchorOf(asTokenId(tokenId)).kind !== 'anchored') {
@@ -266,6 +272,7 @@ const fundR2CTarget = (
   run: RebalanceScan,
   target: R2CTarget,
   effectiveReserves: Map<number, bigint>,
+  roomOf: AccountRoomReader,
 ): R2CTarget | null => {
   const reserve = effectiveReserves.get(target.tokenId) ?? 0n;
   const amount = target.amount > reserve ? reserve : target.amount;
@@ -279,7 +286,7 @@ const fundR2CTarget = (
       tokenId: target.tokenId,
       requestedAmount: String(target.amount),
     });
-    const refund = refundOfRequest(run, target.counterpartyId, target.tokenId);
+    const refund = refundOfRequest(run, target.counterpartyId, target.tokenId, roomOf);
     if (refund) run.refund(refund);
     return null;
   }
@@ -290,8 +297,12 @@ const fundR2CTarget = (
 const collectR2CTargets = (run: RebalanceScan): R2CTarget[] => {
   const targets: R2CTarget[] = [];
   for (const [counterpartyId, account] of rebalanceAccounts(run.state)) {
+    // Up to 128 tokens ask about one queue of up to 10,000 rows, so it is read once and only if a token asks.
+    let refunding: ReadonlySet<number> | undefined;
+    const isRefunding = (tokenId: number): boolean =>
+      (refunding ??= queuedRefundTokens(account, run.stagedAccountTxs?.(counterpartyId))).has(tokenId);
     for (const [tokenId, amount] of account.state.requestedRebalance) {
-      const target = evaluateR2CRequest(run, account, counterpartyId, tokenId, amount);
+      const target = evaluateR2CRequest(run, account, counterpartyId, tokenId, amount, isRefunding);
       if (target) targets.push(target);
     }
   }
@@ -300,12 +311,13 @@ const collectR2CTargets = (run: RebalanceScan): R2CTarget[] => {
   const { entityId, reserves, jBatchState, outDebtsByToken } = run.state;
   const effectiveReserves = draftFreeReserves(entityId, reserves, jBatchState?.batch, outDebtsByToken);
   const funded: R2CTarget[] = [];
+  const roomOf = accountRoomReader(run.stagedAccountTxs);
   for (const requested of targets) {
     if (funded.length >= HUB_MAX_R2C_PER_TICK) {
       run.warn(`⚠️ Hub rebalance: capped R→C targets this tick ${HUB_MAX_R2C_PER_TICK}/${targets.length}`);
       break;
     }
-    const target = fundR2CTarget(run, requested, effectiveReserves);
+    const target = fundR2CTarget(run, requested, effectiveReserves, roomOf);
     if (target) funded.push(target);
   }
   return funded;

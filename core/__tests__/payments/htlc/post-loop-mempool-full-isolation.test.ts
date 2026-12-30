@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { LIMITS } from '../../../config/constants';
 import { createDefaultDelta } from '../../../account/state/delta';
-import { accountMempoolHeadroom } from '../../../account/input/mempool';
+import { accountMempoolHeadroom, accountRoomReader } from '../../../account/input/mempool';
 import {
   applyCommand,
   commitBookOverlay,
@@ -15,7 +15,7 @@ import { markWorkingOrderbookOffer, normalizeSwapOfferForOrderbook } from '../..
 import { processOrderbookSwaps } from '../../../entity/tx/handlers/account/orderbook';
 import { processOrderbookCancels } from '../../../entity/tx/handlers/account/orderbook/cancels';
 import { releasedDeferredSameOffers, releasedSamePairs } from '../../../entity/tx/handlers/account/orderbook/same/ack-resume';
-import { hasAccountWorkNow } from '../../../entity/consensus/account/work-index';
+import { hasAccountWorkNow, hasProposableAccount } from '../../../entity/consensus/account/work-index';
 import { PersistentEntityCollectionMap } from '../../../entity/state/persistent-collection-map';
 import { createEmptyEnv } from '../../../runtime';
 import { EntityAccountCandidateMap } from '../../../entity/state/candidate-map';
@@ -32,7 +32,9 @@ import {
   putTestAccountSwapOffer,
 } from '../../helpers/cross-j';
 import { catalogTokenRegistry, catalogUsdReferenceTokens } from '../../helpers/j-replica';
-import type { AccountReplica, AccountTx } from '../../../types/account';
+import { refusedAccountFrames } from '../../../entity/account/inbound-pre-reject';
+import type { EntityState } from '../../../entity/types';
+import type { AccountInput, AccountReplica, AccountTx } from '../../../types/account';
 
 const hub = entity('11');
 const maker = entity('22');
@@ -472,6 +474,55 @@ test('R5 hasAccountWorkNow subtracts stagedAccountTxs on upstream Account A (Neo
     outAcc,
     hubState.timestamp,
     [],
-    (id: string) => id === maker ? [fillerTx] : [],
+    accountRoomReader(id => id === maker ? [fillerTx] : []),
   )).toBe(false);
+});
+
+/** One queue row that counts how often somebody reads it. */
+const countedRow = (): { row: AccountTx; reads: () => number } => {
+  let reads = 0;
+  return { row: { get type() { reads += 1; return 'add_delta'; }, data: { tokenId: 1 } } as unknown as AccountTx, reads: () => reads };
+};
+
+// Counterexample: 10,000 Accounts each hold one lock that waits for the room of the same full payer.
+test('a wake check counts the queue of a full payer once for all Accounts that wait for it', () => {
+  const { env, hubState } = setupHub();
+  const { row, reads } = countedRow();
+  const payer = { ...hubState.accounts.get(maker)!, mempool: Array.from({ length: LIMITS.ACCOUNT_MEMPOOL_SIZE }, () => row) };
+  const waiting = Array.from({ length: 200 }, (_, index) => {
+    const hashlock = `0x${index.toString(16).padStart(64, '0')}`;
+    const lock = { type: 'htlc_lock', data: { lockId: hashlock, hashlock, tokenId: 1, amount: 1n, timelock: 1n, revealBeforeHeight: 1 } } as AccountTx;
+    return { id: `waiting-${index}`, hashlock, account: { ...hubState.accounts.get(taker)!, mempool: [lock] } };
+  });
+  const accounts = new Map([[maker, payer], ...waiting.map(({ id, account }) => [id, account] as const)]);
+  const state = {
+    ...hubState,
+    paybook: { ...hubState.paybook, entries: new Map(waiting.map(({ id, hashlock }) => [hashlock, {
+      hashlock, tokenId: 1, amount: 1n, inboundEntity: maker, outboundEntity: id, pendingFee: 0n, createdTimestamp: 1,
+    }])) },
+    accounts: { get: (id: string) => accounts.get(id), workKeys: () => waiting.map(({ id }) => id) },
+  } as unknown as EntityState;
+  expect(hasProposableAccount(env, state)).toBe(false);
+  expect(reads()).toBe(LIMITS.ACCOUNT_MEMPOOL_SIZE);
+  payer.mempool.pop();
+  expect(hasProposableAccount(env, state)).toBe(true);
+});
+
+test('many Trusted payments to one payee count its queue once', () => {
+  const { hubState } = setupHub();
+  const { row, reads } = countedRow();
+  const payee = { ...hubState.accounts.get(taker)!, mempool: Array.from({ length: LIMITS.ACCOUNT_MEMPOOL_SIZE - 2 }, () => row) };
+  const payer = hubState.accounts.get(maker)!;
+  const state = { ...hubState, accounts: { get: (id: string) => id === taker ? payee : id === maker ? payer : undefined } } as unknown as EntityState;
+  const payment = { type: 'direct_payment', data: {
+    tokenId: 1, amount: 1_000n, forwardAmount: 900n, route: [hubState.entityId, taker], fromEntityId: maker,
+    toEntityId: hubState.entityId, deliveryMode: 'trusted',
+  } } as unknown as AccountTx;
+  const inputs = Array.from({ length: 100 }, () => ({
+    kind: 'ack_frame', fromEntityId: maker, toEntityId: hubState.entityId,
+    proposal: { frame: { height: payer.currentHeight + 1, timestamp: 1, accountTxs: [payment] } },
+  }) as unknown as AccountInput);
+  const refused = refusedAccountFrames(state, inputs);
+  expect(inputs.map(input => refused.get(input))).toEqual(inputs.map((_, index) => index < 2 ? undefined : 'TRUSTED_PAYEE_QUEUE_FULL'));
+  expect(reads()).toBeLessThanOrEqual(4 * LIMITS.ACCOUNT_MEMPOOL_SIZE);
 });

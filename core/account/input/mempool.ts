@@ -56,17 +56,27 @@ export const accountMempoolHeadroom = (account: AccountMempoolSubject, staged: r
   Math.max(0, mempoolRoom(account.mempool, account.pendingFrame?.accountTxs ?? [], staged));
 
 /**
- * The room of many Accounts while no queue changes. Each queue is counted once: with 10,000 rows in it and 10,000 locks
- * that ask for its room, a count for each of them stopped a hub for half a minute.
+ * Keeps one number per Account while no queue changes. A queue holds up to 10,000 rows, and thousands of locks, payments
+ * or cancels may ask for the room of one Account: a count for each of them stopped a hub for half a minute.
+ * Use a reader inside one pass, and take a new one after anything that may change a queue.
  */
-export const accountRoomReader = (stagedAccountTxs?: (accountId: string) => readonly AccountTx[]) => {
-  const rooms = new Map<string, number>();
-  return (accountId: string, account: AccountMempoolSubject): number => {
-    const room = rooms.get(accountId) ?? accountMempoolHeadroom(account, stagedAccountTxs?.(accountId));
-    rooms.set(accountId, room);
-    return room;
+export const countOncePerAccount = <Account>(count: (account: Account, accountId: string) => number) => {
+  const counted = new Map<string, number>();
+  return (accountId: string, account: Account): number => {
+    const known = counted.get(accountId);
+    if (known !== undefined) return known;
+    const fresh = count(account, accountId);
+    counted.set(accountId, fresh);
+    return fresh;
   };
 };
+
+/** The free slots of many Accounts, with the work that this frame has staged for them. */
+export const accountRoomReader = (stagedAccountTxs?: (accountId: string) => readonly AccountTx[]) =>
+  countOncePerAccount<AccountMempoolSubject>((account, accountId) =>
+    accountMempoolHeadroom(account, stagedAccountTxs?.(accountId)));
+
+export type AccountRoomReader = ReturnType<typeof accountRoomReader>;
 
 export const assertAccountMempoolWithinLimit = (
   account: AccountMempoolSubject,

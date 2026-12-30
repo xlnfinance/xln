@@ -98,6 +98,8 @@ export function processOrderbookCancels(
   const queuedSwapResolutions = new Set<string>();
   const queuedCountByAccount = new Map<string, number>();
   const headroomOf = accountRoomReader(stagedAccountTxs);
+  /** A frame may name one offer 10,000 times. The first answer stands, and only it walks the queue of the Account. */
+  const answered = new Set<string>();
   const ext = hubState.orderbookExt as OrderbookExtState | undefined;
   if (!ext) throw halt('ORDERBOOK_EXTENSION_REQUIRED_FOR_CANCEL');
 
@@ -109,6 +111,10 @@ export function processOrderbookCancels(
     if (!offer && !route) continue;
 
     const namespacedOrderId = swapKey(accountId, offerId);
+    if (!route) {
+      if (answered.has(namespacedOrderId)) continue;
+      answered.add(namespacedOrderId);
+    }
     const matchingBooks: Array<{ bookKey: string; book: BookState; ownerId: string }> = [];
     for (const bookKey of getOrderbookPairsForOrder(ext, namespacedOrderId)) {
       const book = workingBook(workingBooks, ext, bookKey);
