@@ -114,7 +114,8 @@ test('credit officer never burns quota or PoW nonce when commandReady drops or d
 
     // 2. Deadline expires during async readCreditEvidence -> OFFICER_BUSY, nonce & quota preserved.
     const proofDeadline = mine('1001', baseNow);
-    onRead = () => setSystemTime(baseNow + 16_000);
+    // The officer counts its 15 s from the question, and a slow machine asks long after baseNow.
+    onRead = () => setSystemTime(Date.now() + 16_000);
     await expect(officer.decide(proofDeadline)).rejects.toThrow('OFFICER_BUSY');
     setSystemTime();
     expect(ledger.spent(proofDeadline)).toBe(0n);
@@ -130,6 +131,7 @@ test('credit officer never burns quota or PoW nonce when commandReady drops or d
 
     // 4. Bank terms expire during async readCreditEvidence -> BANK_TERMS_UNAVAILABLE, nonce & quota preserved.
     const proofTerms = mine('1003', baseNow);
+    const termsEnd = Date.now() + 10_000;
     await command(env, bank, {
       type: 'lendingSetTerms',
       data: {
@@ -140,10 +142,10 @@ test('credit officer never burns quota or PoW nonce when commandReady drops or d
         savingsInterestBps: 100,
         loanInterestBps: 200,
         loanLateMs: 3_600_000,
-        expiresAt: baseNow + 10_000,
+        expiresAt: termsEnd,
       },
     });
-    onRead = () => setSystemTime(baseNow + 10_000);
+    onRead = () => setSystemTime(termsEnd);
     await expect(officer.decide(proofTerms)).rejects.toThrow('BANK_TERMS_UNAVAILABLE');
     setSystemTime();
     expect(ledger.spent(proofTerms)).toBe(0n);
