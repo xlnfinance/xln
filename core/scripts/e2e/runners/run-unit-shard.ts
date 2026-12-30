@@ -17,8 +17,13 @@ if (process.argv.includes('--plan')) {
   process.exit(0);
 }
 
+/** A group that hangs ends here under its own name, and the job still has time for the groups behind it. */
+const GROUP_LIMIT_MS = 15 * 60_000;
+
 const run = (args: string[]): boolean => {
-  const result = spawnSync('bun', args, { stdio: 'inherit', env: sanitizeChildProcessEnv(process.env) });
+  const result = spawnSync('bun', args, {
+    stdio: 'inherit', env: sanitizeChildProcessEnv(process.env), timeout: GROUP_LIMIT_MS, killSignal: 'SIGKILL',
+  });
   if (result.error) throw result.error;
   return result.status === 0;
 };

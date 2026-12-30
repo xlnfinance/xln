@@ -1,0 +1,2 @@
+[test]
+preload = ["./core/__tests__/helpers/process/worker-answers.ts"]
