@@ -1,3 +1,4 @@
+import { LONG_PX, roundStep } from '../../runtime/bar-scale';
 import { USD_UNIT, valueAt, type Position } from '../rcpan/position';
 
 export type PartKind = 'secured' | 'risk' | 'owe' | 'theirs' | 'room';
@@ -7,42 +8,36 @@ export type Notch = Readonly<{ value: bigint; x: number; long: boolean }>;
 /** The order of `Position.parts`: what can leave, then the balance mark, then what can arrive. */
 const LINE = ['room', 'secured', 'risk', 'owe', 'theirs', 'room'] as const satisfies readonly PartKind[];
 const SMALLEST = 2;
-/** At the end of the longest bar stays this much for the line of unused credit. */
-const CREDIT_ROOM = 24;
-/** The long notches, and so the legend, are at least this far apart. */
+/** With a scale that a person has set, the long notches are at least this far apart. */
 const LONG_NOTCH = 50n;
 const NOTCHES_IN_LONG = 10n;
 
-/** The next of 1, 2, 5, 10, 20, 50 ... units. */
-export function roundStep(atLeast: bigint): bigint {
-  for (let power = 1n; ; power *= 10n) {
-    for (const step of [1n, 2n, 5n]) if (step * power >= atLeast) return step * power;
-  }
-}
 const stepBelow = (step: bigint) => {
-  for (let lower = 1n, next = 2n; ; lower = next, next = roundStep(next + 1n)) if (next >= step) return lower;
+  for (let lower = 1n, next = 2n; ; lower = next, next = roundStep(next + 1n, USD_UNIT)) if (next >= step) return lower;
 };
 
 const MICRO = 1_000_000;
 const micros = (usdPerPx: number) => BigInt(Math.max(1, Math.round(usdPerPx * MICRO)));
 export const unitsPerPixel = (usdPerPx: number) => (micros(usdPerPx) * USD_UNIT) / BigInt(MICRO);
-/** One press on the legend: the next round scale, wider or finer. */
-export const nextScale = (usdPerPx: number, wider: boolean) =>
-  Number(wider ? roundStep(micros(usdPerPx) + 1n) : stepBelow(micros(usdPerPx))) / MICRO;
+/** One press on the legend: the long notch is worth the next step, more or less. */
+export const nextScale = (usdPerPx: number, wider: boolean) => {
+  const long = unitsPerPixel(usdPerPx) * BigInt(LONG_PX);
+  return length(wider ? roundStep(long + 1n, USD_UNIT) : stepBelow(long), USD_UNIT) / LONG_PX;
+};
 
 /** Exact money to pixels. Only here an amount becomes a number that is not exact. */
 export const length = (value: bigint, perPixel: bigint) => Number((value * 1000n) / perPixel) / 1000;
 
-export const longStep = (perPixel: bigint) => roundStep(perPixel * LONG_NOTCH);
+export const longStep = (perPixel: bigint) => roundStep(perPixel * LONG_NOTCH, USD_UNIT);
 
-/** What a closed bar is long for: money and debt. Unused credit is a permission and never sets the scale. */
+/** What a closed bar is long for: money and debt. Unused credit is a permission, and it is added only where the person has asked to see it. */
 export const barMoney = (row: Position) => valueAt(row.parts, 1) + valueAt(row.parts, 2) + valueAt(row.parts, 3) + row.holdIn;
 
 /** Dollars for one pixel with which every bar of the screen fits. */
 export const fit = (bars: ReadonlyArray<{ money: bigint; width: number }>) =>
   bars.reduce((most, { money, width }) => {
     const usd = Number((money * BigInt(MICRO)) / USD_UNIT) / MICRO;
-    return Math.max(most, usd / Math.max(CREDIT_ROOM, width - CREDIT_ROOM));
+    return Math.max(most, usd / Math.max(1, width));
   }, 0);
 
 /** Round amounts from the left end of a bar: the same dollars on every bar of the screen. */

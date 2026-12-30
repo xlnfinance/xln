@@ -1,15 +1,25 @@
-/** A bar of one cent for one pixel is long enough for any wallet. */
-const FINEST = 0.01;
+/** On the ruler of the wallet a long notch is this many pixels from the next one, whatever it is worth. */
+export const LONG_PX = 80;
+const MICRO = 1_000_000;
 
-/** One shared USD scale, rounded up so the limiting bar fits its measured width. */
-export function niceUsdPerPx(maxUsd: number, trackPx: number): number {
-  const raw = Math.max(FINEST, maxUsd / trackPx);
-  // A whole power stays exact below one dollar too: 10 ** -2 is not 0.01 in every engine.
-  const magnitude = Number(`1e${Math.floor(Math.log10(raw))}`);
-  // Close steps keep the longest bar long, and still every payment does not move all bars.
-  for (const step of [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) {
-    const scale = Number((step * magnitude).toPrecision(2));
-    if (scale >= raw) return scale;
+/**
+ * What a long notch may be worth: 1, 2, 5, 10 dollars, and from 25 on always twice the one before: 25, 50, 100, 200, 400 ...
+ * `dollar` says in which units the amounts are. Below a dollar the steps are 1, 2 and 5 times a power of ten of a unit.
+ */
+export function roundStep(atLeast: bigint, dollar: bigint): bigint {
+  if (atLeast > 10n * dollar) {
+    let step = 25n * dollar;
+    while (step < atLeast) step *= 2n;
+    return step;
   }
-  throw new Error('BAR_SCALE_INVALID');
+  for (let power = 1n; ; power *= 10n) {
+    for (const step of [1n, 2n, 5n]) if (step * power >= atLeast) return step * power;
+  }
+}
+
+/** One shared USD scale, rounded up so the limiting bar fits its measured width. Payments grow the bars, and only a doubling moves the ruler. */
+export function niceUsdPerPx(maxUsd: number, trackPx: number): number {
+  const long = Math.max(1, (maxUsd / trackPx) * LONG_PX);
+  // Twelve digits: the noise of a division must not take the next step.
+  return Number(roundStep(BigInt(Math.ceil(Number((long * MICRO).toPrecision(12)))), BigInt(MICRO))) / MICRO / LONG_PX;
 }

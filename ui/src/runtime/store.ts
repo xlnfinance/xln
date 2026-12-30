@@ -110,6 +110,7 @@ const USD_PER_PX_KEY = 'xln-ui-usd-per-px';
 const SCALE_MODE_KEY = 'xln-ui-scale-mode';
 const PLACES_KEY = 'xln-ui-places';
 const PLAIN_BARS_KEY = 'xln-ui-plain-bars';
+const CREDIT_BARS_KEY = 'xln-ui-credit-bars';
 const KEPT_TERMS_KEY = 'xln-ui-kept-terms';
 const HIDDEN_ORDERS_KEY = 'xln-ui-hidden-orders';
 const INACTIVITY_LOCK_KEY = 'xln-ui-inactivity-lock-minutes';
@@ -295,6 +296,9 @@ type AppState = {
   /** The green bars of Reserve and External on-chain, where the whole amount is always secured. */
   plainBars: boolean;
   setPlainBars: (visible: boolean) => void;
+  /** Unused credit after the bar of an Account. Off by default: a limit is often far more than the money, and it is drawn whole or not at all. */
+  creditBars: boolean;
+  setCreditBars: (visible: boolean) => void;
   places: PlaceVisibility;
   setPlaceVisible: (place: PlaceKey, visible: boolean) => void;
 
@@ -450,7 +454,7 @@ export const useApp = create<AppState>((set, get) => ({
     if (get().scaleMode !== 'auto' || !(needed > 0)) return;
     const usdPerPx = niceUsdPerPx(needed, 1);
     // A balance that moves around a step must not make every bar jump forth and back.
-    if (usdPerPx === shown || (usdPerPx < shown && niceUsdPerPx(needed * 1.1, 1) === shown)) return;
+    if (usdPerPx === shown || (usdPerPx < shown && niceUsdPerPx(needed * 1.25, 1) === shown)) return;
     set({ usdPerPx });
   },
   setUsdPerPx: value => {
@@ -464,6 +468,11 @@ export const useApp = create<AppState>((set, get) => ({
   setPlainBars: visible => {
     localStorage.setItem(PLAIN_BARS_KEY, String(visible));
     set({ plainBars: visible });
+  },
+  creditBars: getStoredItem(CREDIT_BARS_KEY) === 'true',
+  setCreditBars: visible => {
+    localStorage.setItem(CREDIT_BARS_KEY, String(visible));
+    set({ creditBars: visible });
   },
   places: readInitialPlaces(),
   setPlaceVisible: (place, visible) => {

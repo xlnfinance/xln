@@ -20,8 +20,8 @@ const SIZE: Record<ValueSize, readonly [number, number, number]> = { total: [20,
 
 /**
  * One position in dollars on the ruler of the screen: secured, at risk, you owe, with notches at round amounts.
- * Every money bar of the wallet is this one. Unused credit is a thin line after it, and only on an Account:
- * the tokens of an Account share its limit.
+ * Every money bar of the wallet is this one. Unused credit is a thin line after it, whole and in the same scale, if
+ * the settings ask for it, and only on an Account: the tokens of an Account share its limit.
  */
 export function ValueBar({ plain = false, ...bar }: BarProps & { plain?: boolean }) {
   const plainBars = useApp(s => s.plainBars);
@@ -44,10 +44,13 @@ export function waitSpans(waits: readonly Wait[], parts: readonly Part[], perPix
   });
 }
 
+const useCredit = (position: Position, size: ValueSize) => useApp(s => s.creditBars) && size === 'account' ? valueAt(position.parts, 5) : 0n;
+
 function MoneyBar({ position, size = 'token', waits = [] }: BarProps) {
   const { root, width } = useWidth();
   const perPixel = useUnitsPerPixel();
-  useOnRuler(barMoney(position), width);
+  const unused = useCredit(position, size);
+  useOnRuler(barMoney(position) + unused, width);
   const [height, short, long] = SIZE[size];
   const parts = closedBar(position, perPixel);
   const end = parts.at(-1)?.to ?? 0;
@@ -58,7 +61,7 @@ function MoneyBar({ position, size = 'token', waits = [] }: BarProps) {
   const held = length(position.holdOut, perPixel);
   const mine = parts.findLast(part => part.kind !== 'owe')?.to ?? 0;
   const arriving = length(position.holdIn, perPixel);
-  const credit = size === 'account' ? length(valueAt(position.parts, 5), perPixel) : 0;
+  const credit = length(unused, perPixel);
   const free = Math.max(0, width - shown);
   return (
     <span ref={root} className="vv-bar" data-size={size} data-usd={length(barMoney(position) - position.holdIn, USD_UNIT)} data-cut={end > width || undefined} aria-hidden="true">
@@ -71,16 +74,15 @@ function MoneyBar({ position, size = 'token', waits = [] }: BarProps) {
           {waitSpans(waits, parts, perPixel).map(({ still, ...span }, i) => <i key={i} className="vv-wait" data-still={still || undefined} style={span} />)}
         </span> : null}
       {arriving > 0 ? <span className="vv-arriving" style={{ width: Math.min(free, Math.max(4, arriving)) }} /> : null}
-      {/* Without money there is nothing that the line continues, and alone it looks like a control to drag. */}
-      {credit > 0 && shown > 0 ? <span className="vv-credit" data-on={credit > free || undefined} style={{ width: Math.min(free, credit) }} /> : null}
+      {credit > 0 ? <span className="vv-credit" data-cut={credit > free + 1 || undefined} style={{ width: Math.min(free, credit) }} /> : null}
     </span>
   );
 }
 
 /** The place of a bar whose money the bars below it draw. It keeps its say on the ruler, so opening a row moves no other bar. */
-function YieldedBar({ position }: { position: Position }) {
+function YieldedBar({ position, size }: { position: Position; size: ValueSize }) {
   const { root, width } = useWidth();
-  useOnRuler(barMoney(position), width);
+  useOnRuler(barMoney(position) + useCredit(position, size), width);
   return <span ref={root} className="vv-bar" />;
 }
 
@@ -152,7 +154,8 @@ const KEY = [['secured', MONEY_WORDS.collateralized], ['risk', MONEY_WORDS.unsec
 
 /** What the colours of the bars mean. */
 export function ValueKey({ secured = MONEY_WORDS.collateralized, moving = true }: { secured?: string; moving?: boolean }) {
-  const shown = KEY.filter(([kind]) => moving || kind !== 'moving').map(([kind, label]) => [kind, kind === 'secured' ? secured : label] as const);
+  const creditBars = useApp(s => s.creditBars);
+  const shown = KEY.filter(([kind]) => (moving || kind !== 'moving') && (creditBars || kind !== 'room')).map(([kind, label]) => [kind, kind === 'secured' ? secured : label] as const);
   return <div className="vv-key">{shown.map(([kind, label]) => <span key={kind}><i className={`vv-${kind}`} />{label}</span>)}</div>;
 }
 
@@ -262,7 +265,7 @@ export function VisualValue({
         <span className="vv-amount num" data-zero={spoken?.signed === 0n || undefined} data-testid={amountTestId}>{written ? null : value}{under && !written ? <span className="vv-under">{under}</span> : null}</span>
         {!position ? <span className="vv-bar" />
           : drawn ? <ValueBar position={position} size={size} plain={plain} waits={waits} />
-            : <YieldedBar position={position} />}
+            : <YieldedBar position={position} size={size} />}
         {told.length > 0 ? <span className="vv-told" data-testid="value-waits">{told.map(text => <span key={text}>{text}</span>)}</span> : null}
         <span className="vv-arrow"><Icon name="chevronDown" size={18} /></span>
       </button>

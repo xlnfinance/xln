@@ -88,7 +88,7 @@ export function usdWeight(tokenId: number, catalog: Catalog): bigint {
 export function roundUsdText(value: bigint): string {
   const dollars = value / USD_UNIT;
   const [size, unit] = dollars >= 10n ** 9n ? [10n ** 9n, 'B'] : dollars >= 10n ** 6n ? [10n ** 6n, 'M'] : [1n, ''];
-  return unit ? `$${dollars / size}${unit}` : usdText(value);
+  return unit && dollars % size === 0n ? `$${dollars / size}${unit}` : usdText(value);
 }
 
 /** Dollars of a position from this file. */

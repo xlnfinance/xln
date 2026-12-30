@@ -27,6 +27,8 @@ export function Appearance() {
   const setTheme = useApp(s => s.setTheme);
   const plainBars = useApp(s => s.plainBars);
   const setPlainBars = useApp(s => s.setPlainBars);
+  const creditBars = useApp(s => s.creditBars);
+  const setCreditBars = useApp(s => s.setCreditBars);
   const { locale, setLocale } = useI18n();
   return (
     <>
@@ -208,6 +210,19 @@ export function Appearance() {
             checked={plainBars}
             onChange={event => setPlainBars(event.target.checked)}
             aria-label="Show bars of Reserve and External on-chain"
+          />
+        </label>
+        <label className="setting">
+          <span>
+            <span className="t">Unused credit on the bars</span>
+            <span className="s" style={{ display: 'block' }}>A limit is often much larger than the money. It is drawn in full, so the money looks shorter.</span>
+          </span>
+          <input
+            type="checkbox"
+            data-testid="settings-credit-bars"
+            checked={creditBars}
+            onChange={event => setCreditBars(event.target.checked)}
+            aria-label="Show unused credit on the bars of Accounts"
           />
         </label>
         <div className="setting">

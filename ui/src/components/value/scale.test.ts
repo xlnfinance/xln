@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
 import { catalog, lane } from '../../testing/account';
-import { niceUsdPerPx } from '../../runtime/bar-scale';
-import { accountPosition, addPositions, cashPosition, claimPosition, USD_UNIT, usdText, type Position } from '../rcpan/position';
-import { barMoney, closedBar, fit, length, longStep, nextScale, notches, openedBar, roundStep, unitsPerPixel } from './scale';
+import { niceUsdPerPx, roundStep } from '../../runtime/bar-scale';
+import { accountPosition, addPositions, cashPosition, claimPosition, roundUsdText, USD_UNIT, usdText, type Position } from '../rcpan/position';
+import { barMoney, closedBar, fit, length, longStep, nextScale, notches, openedBar, unitsPerPixel } from './scale';
 
 const USDC = 1_000_000n;
 const near = (actual: number, expected: number) => expect(Math.abs(actual - expected)).toBeLessThan(0.01);
@@ -17,10 +17,11 @@ const scaleOf = (rows: Position[], width: number) =>
   unitsPerPixel(niceUsdPerPx(fit(rows.map(shown => ({ money: barMoney(shown), width }))), 1));
 const end = (shown: Position, perPixel: bigint) => closedBar(shown, perPixel).at(-1)?.to ?? 0;
 
-test('steps are 1, 2 and 5 times a power of ten, up and down', () => {
-  expect([1n, 2n, 3n, 5n, 6n, 11n, 21n, 51n, 999n].map(roundStep)).toEqual([1n, 2n, 5n, 5n, 10n, 20n, 50n, 100n, 1000n]);
-  expect([1, 3.7, 0.5].map(scale => nextScale(scale, true))).toEqual([2, 5, 1]);
-  expect([1, 3.7, 0.02].map(scale => nextScale(scale, false))).toEqual([0.5, 2, 0.01]);
+test('the magnifiers go through the same steps as the ruler, from any scale', () => {
+  expect([1n, 3n, 10n, 11n, 26n, 51n, 401n].map(usd => roundStep(usd, 1n))).toEqual([1n, 5n, 10n, 25n, 50n, 100n, 800n]);
+  const step = (usd: number, wider: boolean) => nextScale(usd / 80, wider) * 80;
+  expect([1, 5, 10, 25, 100, 130].map(usd => step(usd, true))).toEqual([2, 10, 25, 50, 200, 200]);
+  expect([1, 5, 25, 50, 200, 130].map(usd => step(usd, false))).toEqual([0.5, 2, 10, 25, 100, 100]);
 });
 
 test('equal length is equal value for Accounts, a debt, WETH and the total', () => {
@@ -47,8 +48,8 @@ test('the longest bar fits every width, and unused credit never sets the scale',
   for (const width of [120, 343, 634, 1032]) {
     const perPixel = scaleOf([held, debt, total], width);
     expect(perPixel).toBe(scaleOf([less, debt, addPositions([less, debt, weth])], width));
-    expect(end(total, perPixel)).toBeLessThanOrEqual(width - 24 + 0.01);
-    expect(end(total, perPixel)).toBeGreaterThan((width - 24) * 0.75);
+    expect(end(total, perPixel)).toBeLessThanOrEqual(width + 0.01);
+    expect(end(total, perPixel)).toBeGreaterThan(width * 0.4);
   }
 });
 
@@ -60,7 +61,7 @@ test('a credit limit of any size moves no bar', () => {
 });
 
 test('notches are the same round amounts on every bar, and the legend is the long one', () => {
-  for (const usdPerPx of [0.01, 0.2, 1, 1.2, 2, 5, 3.7, 5000]) {
+  for (const usdPerPx of [0.01, 0.0125, 0.2, 0.3125, 1, 1.2, 2, 5, 3.7, 5000]) {
     const perPixel = unitsPerPixel(usdPerPx);
     const [short, long] = [notches(perPixel, 200), notches(perPixel, 634)];
     expect(long.slice(0, short.length)).toEqual(short);
@@ -113,4 +114,18 @@ test('savings and loans join the total, and a token without a rate has no place 
   expect([claims.signed, claims.parts[2]!, claims.parts[3]!].map(usdText)).toEqual(['$20', '$30', '$10']);
   expect(cashPosition(4, 5n, 0n, catalog)).toBeNull();
   expect(row({ collateral: 5n, ondelta: 5n }, 4).signed).toBe(0n);
+});
+
+test('the legend names a doubled sum exactly, also above a million', () => {
+  expect([100n, 1_638_400n, 2_000_000n].map(usd => roundUsdText(usd * USD_UNIT))).toEqual(['$100', '$1,638,400', '$2M']);
+});
+
+test('unused credit is off by default, and when it is asked for all of it fits the column', async () => {
+  const { useApp } = await import('../../runtime/store');
+  expect(useApp.getInitialState().creditBars).toBe(false);
+  const credit = held.parts[5]!;
+  for (const width of [120, 634]) {
+    const perPixel = unitsPerPixel(niceUsdPerPx(fit([{ money: barMoney(held) + credit, width }]), 1));
+    expect(end(held, perPixel) + length(credit, perPixel)).toBeLessThanOrEqual(width + 0.01);
+  }
 });
